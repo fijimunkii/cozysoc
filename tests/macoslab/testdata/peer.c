@@ -121,6 +121,9 @@ int main(int argc, char **argv) {
                 word(a + 6) != 1 || memcmp(a + 8, source_mac, 6) ||
                 memcmp(a + 14, source_ip, 4) || memcmp(a + 24, peer_ip, 4)) continue;
             if (++arps > 16) die("ARP reply budget exceeded");
+            /* The kernel holds a request until this resolves, so the test needs its capture time. */
+            printf("{\"event\":\"arp\",\"at_us\":%llu}\n",
+                   (unsigned long long)header->ts.tv_sec * 1000000 + header->ts.tv_usec);
             uint8_t out[60] = {0};
             memcpy(out, source_mac, 6); memcpy(out + 6, peer_mac, 6); put(out + 12, 0x0806);
             memcpy(out + 14, a, 8); put(out + 20, 2);

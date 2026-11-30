@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -186,24 +187,54 @@ func (p *peer) stop(t *testing.T) {
 		}
 	})
 }
+
+// minPeerEchoGapUS allows capture-timestamp jitter around the sender's 1 s pacing.
+const minPeerEchoGapUS = 950000
+
+// checkEchoPacing is independent wire evidence that requests were not sent in a
+// burst. The sender paces send calls, but the kernel holds a request until
+// neighbor resolution completes, so a slow ARP reply moves that request later on
+// the wire without the sender having sent it late. The ARP request the peer
+// captured before an echo bounds when that echo's send call can have happened.
+func checkEchoPacing(events []peerEvent) error {
+	var sentBy, pendingARP int64
+	seen := false
+	for _, e := range events {
+		switch e.Event {
+		case "arp":
+			if pendingARP == 0 {
+				pendingARP = e.AtUS
+			}
+		case "echo":
+			if seen && e.AtUS-sentBy < minPeerEchoGapUS {
+				return fmt.Errorf("observed a request burst: echo %d was captured %d us after the previous request was sent", e.Seq, e.AtUS-sentBy)
+			}
+			sentBy = e.AtUS
+			if pendingARP != 0 && pendingARP < sentBy {
+				sentBy = pendingARP
+			}
+			pendingARP, seen = 0, true
+		}
+	}
+	return nil
+}
+
 func (p *peer) assertEchoes(t *testing.T, want int) {
 	t.Helper()
 	p.stop(t)
 	count, summaries := 0, 0
-	var previous int64
 	for _, e := range p.events {
 		switch e.Event {
 		case "ready":
+		case "arp":
+			if e.AtUS <= 0 {
+				t.Fatal("unexpected observed ARP request")
+			}
 		case "echo":
 			count++
 			if e.Seq != count || e.Bytes != 40 || e.AtUS <= 0 {
 				t.Fatal("unexpected observed echo")
 			}
-			// The sender enforces >=1s; capture timestamps have scheduling jitter.
-			if previous != 0 && e.AtUS-previous < 950000 {
-				t.Fatal("observed a request burst")
-			}
-			previous = e.AtUS
 		case "summary":
 			summaries++
 			if e.Echoes != want {
@@ -215,6 +246,9 @@ func (p *peer) assertEchoes(t *testing.T, want int) {
 	}
 	if count != want || summaries != 1 {
 		t.Fatalf("missing peer evidence: count=%d summaries=%d", count, summaries)
+	}
+	if err := checkEchoPacing(p.events); err != nil {
+		t.Fatal(err)
 	}
 }
 func fixtureIfconfig(t *testing.T, args ...string) {

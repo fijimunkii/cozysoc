@@ -64,7 +64,9 @@ of the destination, especially against an observer who can see the request.
 
 There is at least one second between attempt starts, implemented conservatively
 from the preceding send syscall's completion. A slow operation never causes a
-catch-up burst. Each attempt has at most a one-second reply window and the entire
+catch-up burst. The pacing applies to send calls, not to wire times: a request
+the kernel holds for neighbor resolution leaves later than its send call, so
+on-wire spacing after it can be shorter than one second by that delay. Each attempt has at most a one-second reply window and the entire
 sample at most five seconds, further shortened by the plan and caller deadlines.
 Wall rollback fails closed; the exact expiry boundary is already expired.
 The absolute wall deadline carried by the caller context is checked independently

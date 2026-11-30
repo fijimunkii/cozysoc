@@ -57,7 +57,10 @@ DNS resolver, external endpoint or arbitrary discovered host is probed.
 The observer checks sequence, count, ICMP size and capture-time spacing
 independently of the sender's returned counters. Its burst assertion uses a
 950 ms capture-time threshold to allow scheduling jitter; the sender still
-requires at least one second between attempts. This is not precision hardware
+requires at least one second between attempts. The kernel holds a request until
+neighbor resolution completes, so a request that follows a captured ARP request
+is treated as sent no later than that ARP request; otherwise a slow ARP reply
+would read as a burst the sender did not send. This is not precision hardware
 timing certification. The cancel/source-loss cases observe a further 1.1 seconds
 after the sender returns to catch a queued second request.
 
