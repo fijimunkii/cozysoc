@@ -34,6 +34,9 @@ type Controller struct {
 	clockFault bool
 	gapCount   uint64
 	lastGap    *gapReadings
+	// started makes Start take effect once. A second call would run a second
+	// ticker and re-baseline over ticks already recorded.
+	started bool
 }
 
 // gapReadings bounds one gap by Elapsed-clock readings: the tick before it and
@@ -88,8 +91,15 @@ func (c *Controller) Start(ctx context.Context) {
 	// baseline shortens the first measured interval and is not recorded. A
 	// ticker goroutine that then does not get to run for more than the gap
 	// threshold is recorded as a gap like any other stall.
-	ticker := time.NewTicker(c.tickInterval)
+	//
+	// Start takes effect once per controller; later calls do nothing.
 	c.mu.Lock()
+	if c.started {
+		c.mu.Unlock()
+		return
+	}
+	c.started = true
+	ticker := time.NewTicker(c.tickInterval)
 	c.baselineLocked()
 	c.mu.Unlock()
 	go func() {

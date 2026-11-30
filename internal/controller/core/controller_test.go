@@ -156,8 +156,10 @@ func TestStartMeasuresTheFirstIntervalFromStart(t *testing.T) {
 // the clock: the first on-time tick would then be measured against it and
 // record startup time as a missed-ticker gap.
 func TestStartThatCannotReadTheClockDropsTheConstructionBaseline(t *testing.T) {
-	controller, clock := fakeController(2 * time.Second)
-	clock.pass(10 * time.Second) // Startup work between construction and Start.
+	// An hour interval keeps the real ticker from firing and reading the fake
+	// clock while the test drives the ticks itself.
+	controller, clock := fakeController(time.Hour)
+	clock.pass(10 * time.Hour) // Startup work between construction and Start.
 	clock.unreadable = true
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -167,12 +169,12 @@ func TestStartThatCannotReadTheClockDropsTheConstructionBaseline(t *testing.T) {
 	}
 
 	clock.unreadable = false
-	clock.pass(2 * time.Second)
+	clock.pass(time.Hour)
 	controller.RecordTick() // First readable tick: the baseline.
 	if got := controller.Health(); got.GapCount != 0 || got.State != "ok" {
 		t.Fatalf("startup before a readable baseline was recorded as a gap: %+v", got)
 	}
-	clock.pass(2 * time.Second)
+	clock.pass(time.Hour)
 	controller.RecordTick()
 	if got := controller.Health(); got.GapCount != 0 || got.State != "ok" {
 		t.Fatalf("on-time tick after the baseline = %+v", got)
@@ -184,7 +186,7 @@ func TestStartThatCannotReadTheClockDropsTheConstructionBaseline(t *testing.T) {
 func TestStartThatCanReadTheClockClearsAConstructionFault(t *testing.T) {
 	clock := newFakeClock()
 	clock.unreadable = true
-	controller := newController("test", 1, 2*time.Second, nil, clock.hostClock())
+	controller := newController("test", 1, time.Hour, nil, clock.hostClock())
 	if got := controller.Health(); got.State != "degraded" {
 		t.Fatalf("health with no readable baseline = %+v", got)
 	}
@@ -195,6 +197,41 @@ func TestStartThatCanReadTheClockClearsAConstructionFault(t *testing.T) {
 	if got := controller.Health(); got.State != "ok" || got.LastTickAt.IsZero() || got.GapCount != 0 {
 		t.Fatalf("health after a readable Start = %+v", got)
 	}
+}
+
+// Start takes effect once. A second call must not re-baseline: after a clock
+// fault it would clear the fault on a reading that has not advanced, and with
+// an unreadable clock it would drop the baseline that later ticks are measured
+// against.
+func TestStartTakesEffectOnce(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	t.Run("does not clear a clock fault", func(t *testing.T) {
+		controller, clock := fakeController(time.Hour)
+		controller.Start(ctx)
+		clock.pass(time.Hour)
+		controller.RecordTick()
+		controller.RecordTick() // The clock did not advance: a fault.
+		controller.Start(ctx)
+		if got := controller.Health(); got.State != "degraded" || !got.LastTickAt.IsZero() {
+			t.Fatalf("a second Start cleared the clock fault: %+v", got)
+		}
+	})
+	t.Run("does not drop the baseline", func(t *testing.T) {
+		controller, clock := fakeController(time.Hour)
+		controller.Start(ctx)
+		clock.pass(time.Hour)
+		controller.RecordTick()
+		clock.unreadable = true
+		controller.Start(ctx)
+		clock.unreadable = false
+		clock.pass(10 * time.Hour) // Longer than three intervals since the last tick.
+		controller.RecordTick()
+		if got := controller.Health(); got.GapCount != 1 || got.State != "ok" {
+			t.Fatalf("a second Start hid a gap: %+v", got)
+		}
+	})
 }
 
 // While the latest tick could not read an advancing clock, the clock is known
