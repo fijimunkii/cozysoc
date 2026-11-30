@@ -1,6 +1,7 @@
 package devicewatch
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -143,12 +144,19 @@ func TestEffectiveCoverageMakesOperationalFailurePrimary(t *testing.T) {
 	// A closed ingestion path stores nothing, so it disconnects coverage even
 	// while the sensor runs, and outranks a degraded, stale or starting sensor.
 	health.Pipeline = PipelineHealth{State: OperationalDisconnected, Reason: "closed", NextStep: "Restart the controller."}
-	for _, sensor := range []OperationalState{OperationalCurrent, OperationalDegraded, OperationalUnavailable, OperationalStale, OperationalStarting} {
+	for _, sensor := range []OperationalState{OperationalCurrent, OperationalDegraded, OperationalStale, OperationalStarting} {
 		health.Sensor = SensorHealth{State: sensor, NextStep: "Sensor step."}
 		state, reason, next = EffectiveCoverage(report, health)
 		if state != CoverageDisconnected || reason != "ingestion-closed" || next != "Restart the controller." {
 			t.Fatalf("closed ingestion with %s sensor = %s %s %q", sensor, state, reason, next)
 		}
+	}
+	// With no runtime on this host the closed pipeline is a placeholder; the
+	// platform guidance must not be replaced by restart advice.
+	health.Sensor = SensorHealth{State: OperationalUnavailable, NextStep: "Use a supported platform."}
+	state, reason, next = EffectiveCoverage(report, health)
+	if state != CoverageDegraded || reason != "sensor-degraded" || next != "Use a supported platform." {
+		t.Fatalf("no runtime with placeholder pipeline = %s %s %q", state, reason, next)
 	}
 	// A stopped runtime is still named first.
 	health.Sensor = SensorHealth{State: OperationalDisconnected, NextStep: "Restart Device Watch."}
@@ -168,5 +176,50 @@ func TestEffectiveCoverageMakesOperationalFailurePrimary(t *testing.T) {
 	state, reason, next = EffectiveCoverage(report, health)
 	if state != CoverageDisconnected || reason != "sensor-disconnected" || next != "Restart Device Watch." {
 		t.Fatalf("disconnected effective coverage = %s %s %q", state, reason, next)
+	}
+}
+
+// The aggregate must follow health as the driver derives it, not only as a
+// test states it: a real closed ingestion path under a running sensor
+// disconnects coverage, while a host with no runtime keeps its platform
+// guidance although its placeholder pipeline also reads as closed.
+func TestEffectiveCoverageFromDerivedOperationalHealth(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	report := CoverageReport{State: CoverageActiveLimited, Reason: "fresh-limited", NextStep: "Use Traffic Watch."}
+
+	store, inspector := lifecycleScopeFixture(t)
+	running := &fakeRuntimeControl{
+		running:   true,
+		scopeID:   "scope.home",
+		state:     RuntimeState{Running: true, LastAttemptAt: now, LastSuccessfulAt: now},
+		ingestion: storage.IngestionHealth{State: storage.IngestionHealthClosed},
+	}
+	driver, err := newLifecycleDriver(store, running, inspector, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	health, err := driver.OperationalHealth(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if health.Sensor.State != OperationalCurrent || health.Pipeline.State != OperationalDisconnected {
+		t.Fatalf("derived health = sensor %s pipeline %s", health.Sensor.State, health.Pipeline.State)
+	}
+	state, reason, next := EffectiveCoverage(report, health)
+	if state != CoverageDisconnected || reason != "ingestion-closed" || !strings.Contains(next, "Restart the controller") {
+		t.Fatalf("closed ingestion under a running sensor = %s %s %q", state, reason, next)
+	}
+
+	noRuntime, err := newLifecycleDriver(store, nil, inspector, "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	health, err = noRuntime.OperationalHealth(context.Background(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, reason, next = EffectiveCoverage(report, health)
+	if state != CoverageDegraded || reason != "sensor-degraded" || !strings.Contains(next, "supported passive runtime") {
+		t.Fatalf("host without a runtime = %s %s %q", state, reason, next)
 	}
 }
