@@ -158,7 +158,7 @@ and remaining packaged/hardware limits.
 ## Restricted HTTPS TCP peer
 
 The HTTPS lab adds a test-only [libslirp](https://gitlab.freedesktop.org/slirp/libslirp)
-peer, baseline version 4.9.4 (BSD-3-Clause), supplied by Homebrew with pkgconf.
+peer, baseline version 4.9.7 (BSD-3-Clause), supplied by Homebrew with pkgconf.
 It is compiled only into the disposable lab helper and is not linked into or
 installed with Cozy SOC. CI rejects a changed version until the baseline is
 reviewed. This is test infrastructure, not a new product security engine or
