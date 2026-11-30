@@ -1,0 +1,7 @@
+.observation-pause { min-width: 0; margin-bottom: 18px; padding: 20px 24px; border-color: #d4c59f; background: #fffaf0; overflow-wrap: anywhere; }
+.observation-pause h2 { margin: 4px 0 8px; font-size: 1.15rem; }
+.observation-pause p:not(.eyebrow) { max-width: 76ch; margin: 0 0 8px; color: #544f40; line-height: 1.55; }
+.observation-pause p.observation-pause-record { margin-bottom: 0; color: #655f4f; font-size: .86rem; }
+/* The status region stays in the page so a later failed read is announced; it takes no space while empty. */
+.observation-pause-status { min-width: 0; }
+.observation-pause-unavailable { min-width: 0; margin: 0 0 18px; padding-left: 1rem; border-left: 3px solid currentColor; color: #655023; line-height: 1.55; overflow-wrap: anywhere; }

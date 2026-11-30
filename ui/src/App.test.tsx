@@ -276,6 +276,507 @@ describe("App product navigation", () => {
     expect(screen.getByRole("heading", { name: "Device Watch" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "Synthetic demo data" })).toBeTruthy();
   });
+
+  describe("controller pause notice", () => {
+    const paused: AppData = { ...liveData, pauses: { recorded_since: "2026-09-09T19:00:00Z", gap_count: 1, last_pause: { started_at: "2026-09-09T22:00:00Z", ended_at: "2026-09-10T00:30:00Z", gap_count: 1, paused_ms: 9_000_000 } } };
+    const title = "Cozy SOC recorded none of its regular health checks for about 2 hours 30 minutes";
+    const failedRead = /could not read its controller's record of gaps in its health checks/;
+    const pauseStatus = () => Array.from(document.querySelectorAll<HTMLElement>('[role="status"].observation-pause-status'));
+    // The one pause status region on the page, which must stay the same element
+    // for a later message to be announced.
+    const onlyPauseStatus = () => {
+      const regions = pauseStatus();
+      expect(regions).toHaveLength(1);
+      return regions[0]!;
+    };
+
+    it("states a controller pause where status and coverage are read, and nowhere it could mislead", async () => {
+      let rejectRefresh: (error: Error) => void = () => undefined;
+      const loadData = vi.fn()
+        .mockResolvedValueOnce(paused)
+        .mockImplementationOnce(() => new Promise<AppData>((_resolve, reject) => { rejectRefresh = reject; }))
+        .mockResolvedValue(liveData);
+      render(<App loadData={loadData} />);
+      await screen.findByRole("status", { name: "Live controller data" });
+      const notice = screen.getByRole("region", { name: title });
+      expect(notice.textContent).toContain("It recorded none between ");
+      expect(notice.textContent).toContain("Cozy SOC may have missed activity in this period");
+      expect(notice.textContent).not.toMatch(/nothing is known/i);
+      // The pause does not replace or restate current evidence.
+      expect(screen.getByText("1 visible now")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Coverage" }));
+      expect(screen.getByRole("region", { name: title })).toBeTruthy();
+      for (const other of ["Devices", "Activity", "Findings", "Tools"]) {
+        fireEvent.click(screen.getByRole("button", { name: other }));
+        expect(screen.queryByRole("region", { name: title })).toBeNull();
+        expect(pauseStatus()).toEqual([]);
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+      await act(async () => { rejectRefresh(new Error("offline")); });
+      // A stale view hides the pause with the rest of the live evidence.
+      expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+      expect(screen.queryByRole("region", { name: title })).toBeNull();
+      expect(onlyPauseStatus().textContent).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Retry live read" }));
+      await screen.findByRole("status", { name: "Live controller data" });
+      // No pause read in this result: nothing is claimed either way.
+      expect(screen.queryByRole("region", { name: title })).toBeNull();
+      expect(screen.queryByText(failedRead)).toBeNull();
+      expect(onlyPauseStatus().textContent).toBe("");
+    });
+
+    it("announces a pause read that fails on first load in a region that was already on the page", async () => {
+      let resolveFirst: (data: AppData) => void = () => undefined;
+      const loadData = vi.fn().mockImplementationOnce(() => new Promise<AppData>((resolve) => { resolveFirst = resolve; }));
+      render(<App loadData={loadData} />);
+      // Before any read has answered the region is present and silent.
+      expect(screen.getByRole("status", { name: "Live data connection status" })).toBeTruthy();
+      const status = onlyPauseStatus();
+      expect(status.textContent).toBe("");
+      await waitFor(() => expect(loadData).toHaveBeenCalledTimes(1));
+
+      await act(async () => { resolveFirst({ ...liveData, pauses: null }); });
+      await screen.findByRole("status", { name: "Live controller data" });
+      expect(onlyPauseStatus()).toBe(status);
+      expect(status.textContent).toMatch(failedRead);
+      expect(status.textContent).toContain("Do not take that as continuous observation");
+      expect(screen.queryByRole("region", { name: /regular health checks/ })).toBeNull();
+      // The other evidence is unaffected.
+      expect(screen.getByText("1 visible now")).toBeTruthy();
+      // Coverage shows the same region, not a new one.
+      fireEvent.click(screen.getByRole("button", { name: "Coverage" }));
+      expect(onlyPauseStatus()).toBe(status);
+      expect(status.textContent).toMatch(failedRead);
+    });
+
+    it("announces a pause read that fails after the first connection attempt failed", async () => {
+      const loadData = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ ...liveData, pauses: null });
+      render(<App loadData={loadData} />);
+      await screen.findByRole("alert", { name: "Live monitoring unavailable" });
+      const status = onlyPauseStatus();
+      expect(status.textContent).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Retry live connection" }));
+      await screen.findByRole("status", { name: "Live controller data" });
+      expect(onlyPauseStatus()).toBe(status);
+      expect(status.textContent).toMatch(failedRead);
+    });
+
+    it("announces a pause read that fails on recovery from a stale view", async () => {
+      const loadData = vi.fn().mockResolvedValueOnce(paused).mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ ...liveData, pauses: null });
+      render(<App loadData={loadData} />);
+      await screen.findByRole("status", { name: "Live controller data" });
+      const status = onlyPauseStatus();
+      expect(status.textContent).toBe("");
+      expect(screen.getByRole("region", { name: title })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      await screen.findByRole("alert", { name: "Live evidence out of date" });
+      // Stale: the pause is withheld, and the region stays, silent.
+      expect(screen.queryByRole("region", { name: title })).toBeNull();
+      expect(onlyPauseStatus()).toBe(status);
+      expect(status.textContent).toBe("");
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry live read" }));
+      await screen.findByRole("status", { name: "Live controller data" });
+      expect(onlyPauseStatus()).toBe(status);
+      expect(status.textContent).toMatch(failedRead);
+      expect(status.textContent).toContain("Do not take that as continuous observation");
+      expect(screen.queryByRole("region", { name: title })).toBeNull();
+    });
+
+    it("announces a pause read that fails on refresh and recovers in the same region", async () => {
+      const loadData = vi.fn().mockResolvedValueOnce(paused).mockResolvedValueOnce({ ...liveData, pauses: null }).mockResolvedValue(paused);
+      render(<App loadData={loadData} />);
+      await screen.findByRole("status", { name: "Live controller data" });
+      const status = onlyPauseStatus();
+      expect(status.textContent).toBe("");
+
+      // The refresh keeps the page mounted, so the message lands in the status
+      // region that was already there and is announced without moving focus.
+      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(status.textContent).toMatch(failedRead));
+      expect(onlyPauseStatus()).toBe(status);
+      expect(screen.queryByRole("region", { name: title })).toBeNull();
+      expect(screen.getByText("1 visible now")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      await screen.findByRole("region", { name: title });
+      expect(onlyPauseStatus()).toBe(status);
+      expect(status.textContent).toBe("");
+    });
+
+    it("does not let a superseded refresh replace the newer pause read", async () => {
+      let resolveSuperseded: (data: AppData) => void = () => undefined;
+      const loadData = vi.fn()
+        .mockResolvedValueOnce(liveData)
+        .mockImplementationOnce(() => new Promise<AppData>((resolve) => { resolveSuperseded = resolve; }))
+        .mockResolvedValue(paused);
+      render(<App loadData={loadData} />);
+      await screen.findByRole("status", { name: "Live controller data" });
+      expect(screen.queryByRole("region", { name: title })).toBeNull();
+
+      // The second refresh starts while the first is still waiting, as it does
+      // when the first one's pause read is inside its grace.
+      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      await screen.findByRole("region", { name: title });
+      expect(loadData).toHaveBeenCalledTimes(3);
+
+      // The superseded refresh then answers with a failed pause read.
+      await act(async () => { resolveSuperseded({ ...liveData, pauses: null }); });
+      expect(screen.getByRole("region", { name: title })).toBeTruthy();
+      expect(onlyPauseStatus().textContent).toBe("");
+      expect(screen.queryByText(failedRead)).toBeNull();
+    });
+
+    it("never shows pauses in the synthetic demo", async () => {
+      render(<App loadData={async () => Promise.reject(new Error("offline"))} />);
+      await screen.findByRole("alert", { name: "Live monitoring unavailable" });
+      fireEvent.click(screen.getByRole("button", { name: "Use synthetic demo" }));
+      expect(screen.getByRole("status", { name: "Synthetic demo data" })).toBeTruthy();
+      for (const page of ["Overview", "Coverage"]) {
+        fireEvent.click(screen.getByRole("button", { name: page }));
+        expect(screen.queryByText(/regular health checks|record of gaps/)).toBeNull();
+        expect(onlyPauseStatus().textContent).toBe("");
+      }
+    });
+
+    const noGap: AppData = { ...liveData, pauses: { recorded_since: "2026-09-09T19:00:00Z", gap_count: 0 } };
+    type Visibility = { mockReturnValue: (state: DocumentVisibilityState) => unknown };
+    const hide = (visibility: Visibility) => {
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
+    };
+    const show = (visibility: Visibility) => {
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+    };
+    const awayAndBack = (visibility: Visibility) => { hide(visibility); show(visibility); };
+    const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    // A read the test answers by hand.
+    const heldRead = () => {
+      const read: { finish: (data: AppData) => void; load: () => Promise<AppData> } = { finish: () => undefined, load: () => new Promise<AppData>((resolve) => { read.finish = resolve; }) };
+      return read;
+    };
+
+    it("does not let a refresh that began before the page was hidden set the view live", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const earlier = heldRead();
+        const later = heldRead();
+        const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
+        render(<App loadData={loadData} />);
+        await screen.findByRole("status", { name: "Live controller data" });
+
+        // A refresh has read a pause record with no gap in it and is still
+        // waiting on another read when the computer sleeps.
+        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+        awayAndBack(visibility);
+        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        // No second read starts beside the one in flight.
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(2);
+
+        // The earlier read's last part arrives. Its pause record predates the
+        // sleep, so it must not make the view live. One fresh read follows it.
+        await act(async () => { earlier.finish(noGap); });
+        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
+        expect(screen.queryByText("1 visible now")).toBeNull();
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(3));
+
+        // The read made after the return carries the gap recorded meanwhile.
+        await act(async () => { later.finish(paused); });
+        expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+        expect(screen.getByRole("region", { name: title })).toBeTruthy();
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(3);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("does not let a read that settles in the same turn as the return set the view live", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const earlier = heldRead();
+        const later = heldRead();
+        const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
+        render(<App loadData={loadData} />);
+        await screen.findByRole("status", { name: "Live controller data" });
+        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+
+        // The page returns and the read in flight answers before anything
+        // else can run: it is already marked when its answer is handled.
+        await act(async () => {
+          hide(visibility);
+          visibility.mockReturnValue("visible");
+          document.dispatchEvent(new Event("visibilitychange"));
+          earlier.finish(noGap);
+        });
+        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(3));
+        await act(async () => { later.finish(paused); });
+        expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+        expect(screen.getByRole("region", { name: title })).toBeTruthy();
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("starts no extra read however often the page is hidden and shown, and one when the read in flight settles", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const earlier = heldRead();
+        const later = heldRead();
+        const last = heldRead();
+        const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load).mockImplementationOnce(last.load);
+        render(<App loadData={loadData} />);
+        await screen.findByRole("status", { name: "Live controller data" });
+        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+
+        for (let i = 0; i < 6; i++) {
+          awayAndBack(visibility);
+          await settle();
+        }
+        for (let i = 0; i < 6; i++) awayAndBack(visibility);
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(2);
+
+        await act(async () => { earlier.finish(noGap); });
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(3));
+        // More returns while the fresh read is in flight mark it too, and it
+        // is replaced by one more when it settles, never by several at once.
+        awayAndBack(visibility);
+        awayAndBack(visibility);
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(3);
+        await act(async () => { later.finish(paused); });
+        expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
+        expect(screen.queryByRole("region", { name: title })).toBeNull();
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(4));
+        await act(async () => { last.finish(noGap); });
+        expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(4);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("starts one read, not two, when a visible page with nothing in flight is shown twice at once", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const later = heldRead();
+        const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(later.load).mockResolvedValue(noGap);
+        render(<App loadData={loadData} />);
+        await screen.findByRole("status", { name: "Live controller data" });
+        await settle();
+        awayAndBack(visibility);
+        awayAndBack(visibility);
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(2);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("discards a read that was in flight when the page was hidden, even with no return yet", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const earlier = heldRead();
+        const later = heldRead();
+        const loadData = vi.fn().mockResolvedValueOnce(liveData).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
+        render(<App loadData={loadData} />);
+        await screen.findByRole("status", { name: "Live controller data" });
+        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+        hide(visibility);
+        await act(async () => { earlier.finish(paused); });
+        // Its result is not shown; one fresh read replaces it.
+        expect(screen.queryByRole("region", { name: title })).toBeNull();
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(3));
+        await act(async () => { later.finish(paused); });
+        expect(screen.getByRole("region", { name: title })).toBeTruthy();
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("does not let a first read that began before the page was hidden set the view live", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const earlier = heldRead();
+        const later = heldRead();
+        const loadData = vi.fn().mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
+        render(<App loadData={loadData} />);
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(1));
+        awayAndBack(visibility);
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(1);
+        await act(async () => { earlier.finish(noGap); });
+        expect(screen.getByRole("status", { name: "Live data connection status" })).toBeTruthy();
+        expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+        await act(async () => { later.finish(paused); });
+        expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+        expect(screen.getByRole("region", { name: title })).toBeTruthy();
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("refreshes a first read from a background tab that is shown before its live view is rendered", async () => {
+      // The app opens in a background tab and its first read is in flight
+      // across a sleep. The read settles, its in-flight state is cleared, and
+      // the tab is shown before the page has rendered the live view.
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      visibility.mockReturnValue("hidden");
+      try {
+        const beforeSleep = heldRead();
+        const afterWake = heldRead();
+        const loadData = vi.fn().mockImplementationOnce(beforeSleep.load).mockImplementationOnce(afterWake.load).mockResolvedValue(noGap);
+        render(<App loadData={loadData} />);
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(1));
+        await act(async () => {
+          beforeSleep.finish(noGap);
+          for (let i = 0; i < 10; i++) await Promise.resolve();
+          visibility.mockReturnValue("visible");
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        // The just-published view is out of date and one fresh read starts.
+        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
+        expect(screen.queryByText("1 visible now")).toBeNull();
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(2);
+        await act(async () => { afterWake.finish(paused); });
+        expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+        expect(screen.getByRole("region", { name: title })).toBeTruthy();
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(2);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("does not refresh an unavailable or demo view that the page has not rendered yet when the tab is shown", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      visibility.mockReturnValue("hidden");
+      try {
+        let fail: (error: Error) => void = () => undefined;
+        const loadData = vi.fn().mockImplementationOnce(() => new Promise<AppData>((_resolve, reject) => { fail = reject; }));
+        render(<App loadData={loadData} />);
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(1));
+        await act(async () => {
+          fail(new Error("offline"));
+          for (let i = 0; i < 10; i++) await Promise.resolve();
+          visibility.mockReturnValue("visible");
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        expect(screen.getByRole("alert", { name: "Live monitoring unavailable" })).toBeTruthy();
+        await settle();
+        expect(loadData).toHaveBeenCalledTimes(1);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("replaces a first read that fails after the page was hidden, without calling the page unavailable", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        let failEarlier: (error: Error) => void = () => undefined;
+        const loadData = vi.fn()
+          .mockImplementationOnce(() => new Promise<AppData>((_resolve, reject) => { failEarlier = reject; }))
+          .mockResolvedValue(paused);
+        render(<App loadData={loadData} />);
+        await waitFor(() => expect(loadData).toHaveBeenCalledTimes(1));
+        awayAndBack(visibility);
+        await act(async () => { failEarlier(new Error("offline")); });
+        await screen.findByRole("status", { name: "Live controller data" });
+        expect(screen.queryByRole("alert", { name: "Live monitoring unavailable" })).toBeNull();
+        expect(loadData).toHaveBeenCalledTimes(2);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("does not spend the one-time session token twice when the page is hidden during the first read", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      window.history.replaceState(null, document.title, `/#bootstrap=${"b".repeat(43)}`);
+      let releaseSession: () => void = () => undefined;
+      const sessionHeld = new Promise<void>((resolve) => { releaseSession = resolve; });
+      const requests: string[] = [];
+      const made = (request: string) => requests.filter((entry) => entry === request).length;
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      // The web process accepts a bootstrap token once: a second exchange is refused.
+      let exchanged = false;
+      const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const path = String(input);
+        const method = init?.method ?? "GET";
+        requests.push(`${method} ${path}`);
+        if (path === "/api/session" && method === "POST") {
+          if (exchanged) return json({ error: "unauthorized" }, 401);
+          exchanged = true;
+          await sessionHeld;
+          return new Response(null, { status: 204 });
+        }
+        if (path === "/api/coverage") return json({ as_of: "2026-09-10T01:00:00Z", reports: [] });
+        if (path === "/api/controller/pauses") return json({ recorded_since: "2026-09-09T19:00:00Z", gap_count: 0 });
+        return json({ error: "unavailable" }, 503);
+      });
+      try {
+        // The real loader: the first read exchanges the token before anything else.
+        render(<App />);
+        await waitFor(() => expect(made("POST /api/session")).toBe(1));
+        awayAndBack(visibility);
+        awayAndBack(visibility);
+        await settle();
+        expect(made("POST /api/session")).toBe(1);
+        expect(made("GET /api/coverage")).toBe(0);
+
+        releaseSession();
+        await screen.findByRole("status", { name: "Live controller data" });
+        expect(screen.queryByRole("alert", { name: "Live monitoring unavailable" })).toBeNull();
+        // The interrupted first read was discarded and read again once, with
+        // the session it had established.
+        expect(made("POST /api/session")).toBe(1);
+        expect(made("GET /api/coverage")).toBe(2);
+      } finally {
+        fetcher.mockRestore();
+        visibility.mockRestore();
+        window.history.replaceState(null, document.title, "/");
+      }
+    });
+
+    it("starts no read on return to a page that is unavailable or showing the demo", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        const loadData = vi.fn().mockRejectedValue(new Error("offline"));
+        render(<App loadData={loadData} />);
+        await screen.findByRole("alert", { name: "Live monitoring unavailable" });
+        awayAndBack(visibility);
+        fireEvent.click(screen.getByRole("button", { name: "Use synthetic demo" }));
+        awayAndBack(visibility);
+        await settle();
+        expect(screen.getByRole("status", { name: "Synthetic demo data" })).toBeTruthy();
+        expect(loadData).toHaveBeenCalledTimes(1);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+  });
+
   it("keeps core evidence live when only a requested local sample fails", async () => {
     render(<App loadData={async () => liveData} loadLocalQuality={async () => { throw new Error("private-source-error"); }} />);
     await screen.findByRole("status", { name: "Live controller data" });

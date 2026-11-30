@@ -78,6 +78,7 @@ type webHandler struct {
 	adguardReview          *webAdGuardReviewState
 	adguardCollecting      bool
 	loadDiagnostics        func(context.Context) (api.DiagnosticPreview, error)
+	loadControllerHealth   func(context.Context) (api.Health, error)
 	loadLocalQuality       func(context.Context) (api.LocalNetworkQuality, error)
 	loadGatewayHistory     func(context.Context) (api.GatewayHistory, error)
 	loadHTTPSHistory       func(context.Context) (api.HTTPSHistory, error)
@@ -263,6 +264,7 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	configureWebResolverHistory(handler, dir)
 	configureWebHTTPSHistory(handler, dir)
 	configureWebQualityDiagnosis(handler, dir)
+	configureWebControllerPauses(handler, dir)
 	configureWebGatewayCheck(handler, dir)
 	configureWebResolverCheck(handler, dir)
 	configureWebHTTPSCheck(handler, dir)
@@ -427,6 +429,8 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleAdGuardCollectionReview(w, r)
 	case "/api/adguard/collection/run":
 		h.handleAdGuardCollectionRun(w, r)
+	case "/api/controller/pauses":
+		h.handleControllerPauses(w, r)
 	case "/api/diagnostics/preview":
 		h.handleDiagnosticsPreview(w, r)
 	case "/api/coverage":

@@ -31,7 +31,8 @@ The process E2E suite exercises real executable/process boundaries rather than c
 - clean restart with session-secret rotation;
 - forced process termination and stale socket/session recovery;
 - the authenticated `device-label` mutation, including restart persistence, idempotent repeat behavior, explicit clear, rejected invalid/unknown targets, and durable audit transitions;
-- explicit network enrollment, including local candidate discovery, real authenticated enrollment, idempotent re-enrollment, unsafe-interface rejection, conflicting-network refusal, restart persistence, and durable audit evidence; and
+- explicit network enrollment, including local candidate discovery, real authenticated enrollment, idempotent re-enrollment, unsafe-interface rejection, conflicting-network refusal, restart persistence, and durable audit evidence;
+- a controller stopped with `SIGSTOP` for longer than the health-gap threshold and continued, with the web pause route answering 503 during the stop and every record read afterwards counting the gap (a stopped process, not a host sleep); and
 - Device Watch control on the Linux reference runner, including safe rejection of unsupported enablement without persisting enabled intent and safe idempotent disable.
 
 The device-label E2E uses a deterministic SQLite fixture only to seed one scope/device while the controller is stopped. The state-changing requests themselves travel through the built CLI, session secret, Unix socket, controller authorization, scoped storage transaction, and durable audit path. Direct database inspection occurs only after shutdown to verify audit evidence.
