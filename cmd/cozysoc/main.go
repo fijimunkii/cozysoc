@@ -304,7 +304,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 
 	lifecycle, err := capability.NewLifecycleEngine(instances, map[string]capability.LifecycleDriver{
 		devicewatch.CapabilityID: deviceWatchDriver,
-	}, logger)
+	}, capability.HostEnvironment(), logger)
 	if err != nil {
 		return fmt.Errorf("initialize capability lifecycle: %w", err)
 	}

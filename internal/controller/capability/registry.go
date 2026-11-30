@@ -2,6 +2,7 @@ package capability
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 )
 
@@ -54,6 +55,13 @@ type Environment struct {
 	OS        string
 	Arch      string
 	OSVersion string
+}
+
+// HostEnvironment reports the platform facts of the running controller. The OS
+// version is empty when the platform has no supported way to read it, which
+// fails closed against any target that declares a minimum version.
+func HostEnvironment() Environment {
+	return Environment{OS: runtime.GOOS, Arch: runtime.GOARCH, OSVersion: hostOSVersion()}
 }
 
 type TargetMatch struct {

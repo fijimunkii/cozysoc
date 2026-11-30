@@ -272,7 +272,7 @@ func TestConnectionUsesCanonicalDurableConfigContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lifecycle, err := capability.NewLifecycleEngine(instances, nil, nil)
+	lifecycle, err := capability.NewLifecycleEngine(instances, nil, capability.HostEnvironment(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

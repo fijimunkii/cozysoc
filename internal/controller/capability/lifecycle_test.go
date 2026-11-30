@@ -36,6 +36,10 @@ func (d *testLifecycleDriver) Verify(context.Context, DriverRequest) (Verificati
 	return d.verification, d.verifyErr
 }
 
+// supportedTestEnvironment satisfies the device-watch target copied by the
+// harness, so lifecycle tests behave the same on every CI host.
+var supportedTestEnvironment = Environment{OS: "darwin", Arch: "arm64", OSVersion: "13.0"}
+
 func newLifecycleHarness(t *testing.T, ownership OwnershipMode, desired DesiredState) (*LifecycleEngine, *testLifecycleDriver) {
 	t.Helper()
 	builtins, err := Builtins()
@@ -86,7 +90,7 @@ func newLifecycleHarness(t *testing.T, ownership OwnershipMode, desired DesiredS
 			{ID: "data-fresh", Status: SignalFresh},
 		}},
 	}
-	engine, err := NewLifecycleEngine(instances, map[string]LifecycleDriver{manifest.ID: driver}, nil)
+	engine, err := NewLifecycleEngine(instances, map[string]LifecycleDriver{manifest.ID: driver}, supportedTestEnvironment, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
