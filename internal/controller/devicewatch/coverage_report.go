@@ -100,9 +100,10 @@ func EnrolledNeighborFamilies(binding ScopeBinding) NeighborFamilies {
 	for _, raw := range binding.Prefixes {
 		prefix, err := netip.ParsePrefix(raw)
 		// An IPv4-mapped IPv6 prefix is neither a native ARP nor a native NDP
-		// range; enrollment never records one, so do not narrow on it.
+		// range; enrollment never records one, so do not narrow on it. The
+		// binding is still readable, so its interface still constrains evidence.
 		if err != nil || prefix.Addr().Is4In6() {
-			return DualStackNeighborFamilies()
+			return NeighborFamilies{IPv4: true, IPv6: true, Interface: binding.InterfaceName}
 		}
 		if prefix.Addr().Is4() {
 			families.IPv4 = true
@@ -401,7 +402,7 @@ func deviceWatchBlindSpots(families NeighborFamilies) []CoverageBlindSpot {
 		{
 			ID:       "restricted-broadcast-multicast",
 			Summary:  "Restricted broadcast or multicast can hide devices",
-			Detail:   "Neighbor entries come from ARP broadcast and NDP multicast exchanges with this Mac. A network that filters or rate-limits that traffic leaves fewer entries, and one that answers on behalf of other devices can show several addresses behind one hardware address. Device Watch cannot detect either passively.",
+			Detail:   "Neighbor entries come from ARP broadcast and NDP multicast exchanges with this Mac. A network that filters or rate-limits that traffic can leave fewer entries, and one that answers on behalf of other devices can show several addresses behind one hardware address. Device Watch cannot detect either passively.",
 			NextStep: "Do not read the device count as the number of devices on the network; it shows only what this Mac could resolve.",
 		},
 	}

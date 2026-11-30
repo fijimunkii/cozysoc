@@ -149,32 +149,41 @@ func hasAPICoverageDimension(dimensions []api.CoverageDimension, kind, value str
 	return false
 }
 
-// Narrowing the expected sources is optional. If the scope list cannot be read,
-// the retained evidence is still reported with both sources expected, so the
-// NDP failure in it stays visible.
-func TestControllerAPIHandlerCoverageKeepsBothFamiliesWhenScopesAreUnreadable(t *testing.T) {
+// A scope that is not in the active list keeps both sources expected, so the
+// NDP failure in the retained evidence stays visible. A failed scope read is
+// an error: guessing would verify a family or an interface the scope never
+// enrolled.
+func TestControllerAPIHandlerCoverageWithoutAReadableScope(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
-	for name, prepare := range map[string]func(*fakeCoverageControllerStore){
-		"scope list fails":    func(store *fakeCoverageControllerStore) { store.activeErr = errors.New("scope read failed") },
-		"scope is not active": func(store *fakeCoverageControllerStore) { store.activeScopes = nil },
-	} {
-		t.Run(name, func(t *testing.T) {
-			// ARP is current and the NDP utility is unavailable.
-			store := coverageControllerStore(t, now, true, false)
-			prepare(store)
-			control := &fakeDeviceWatchAPIControl{scopeID: "scope.home", configured: true}
-			handler, err := newControllerAPIHandler(core.New("test", 1, time.Second, nil), store, control)
-			if err != nil {
-				t.Fatal(err)
-			}
-			handler.now = func() time.Time { return now }
-			result, err := handler.DeviceWatchCoverage(context.Background())
-			if err != nil {
-				t.Fatalf("coverage read failed instead of expecting both sources: %v", err)
-			}
-			if result.State != "degraded" || result.Reason != "source-partial" || len(result.Sources) != 2 {
-				t.Fatalf("coverage = %s/%s with sources %+v", result.State, result.Reason, result.Sources)
-			}
-		})
+	handlerFor := func(t *testing.T, store *fakeCoverageControllerStore) *controllerAPIHandler {
+		t.Helper()
+		control := &fakeDeviceWatchAPIControl{scopeID: "scope.home", configured: true}
+		handler, err := newControllerAPIHandler(core.New("test", 1, time.Second, nil), store, control)
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler.now = func() time.Time { return now }
+		return handler
 	}
+	t.Run("scope is not active", func(t *testing.T) {
+		// ARP is current and the NDP utility is unavailable.
+		store := coverageControllerStore(t, now, true, false)
+		store.activeScopes = nil
+		result, err := handlerFor(t, store).DeviceWatchCoverage(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.State != "degraded" || result.Reason != "source-partial" || len(result.Sources) != 2 {
+			t.Fatalf("coverage = %s/%s with sources %+v", result.State, result.Reason, result.Sources)
+		}
+	})
+	t.Run("scope list fails", func(t *testing.T) {
+		// Both utilities are current: a guessed dual-stack reading would be healthy.
+		store := coverageControllerStore(t, now, true, true)
+		store.activeErr = errors.New("scope read failed")
+		result, err := handlerFor(t, store).DeviceWatchCoverage(context.Background())
+		if err == nil {
+			t.Fatalf("coverage was reported without a readable scope: %+v", result)
+		}
+	})
 }

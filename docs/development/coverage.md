@@ -69,7 +69,9 @@ The response reports each expected source independently:
 
 A source whose address family has no enrolled prefix is not listed, its address family is not part of the configured scope, and the report carries an `ipv4-not-enrolled` or `ipv6-not-enrolled` known limit instead. An IPv4-only enrollment with a healthy ARP source is therefore `active-limited` with one source, while an unavailable NDP source on a scope that enrolled an IPv6 prefix stays listed as `unavailable` and degrades coverage. When no expected source is available the reason is `source-unavailable`, even if the utility for a non-enrolled family still ran. [Device Watch](device-watch.md#expected-sources-follow-the-enrolled-address-families) describes the rule and the link-local decision.
 
-Narrowing applies only when the binding of the active enrolled scope can be read. A retired, missing or unreadable scope, a failed scope read, or a stored IPv4-mapped IPv6 prefix keeps both sources expected, in the coverage API and in capability verification alike. A retained sample that names a different interface from the enrolled one is reported as `invalid-evidence`, not evaluated against that scope's families.
+Narrowing applies only when the binding of the active enrolled scope can be read. In the coverage API, a retired, missing or unparseable scope keeps both sources expected, and a failed read of the scope list fails the request instead of guessing. Capability verification narrows only for an active scope whose binding parses, keeps both sources expected for a retired one, and leaves the observation signal `missing` when the scope cannot be read at all. A stored IPv4-mapped IPv6 prefix keeps both sources expected. Whenever the binding is readable, a retained sample that names a different interface from the enrolled one is reported as `invalid-evidence`, not evaluated against that scope.
+
+The two paths read the scope separately, so a store failure that affects only one of them can make verification and the coverage API differ until the next read.
 
 Both utilities still run for every scope. If either one's output exceeds the snapshot size bound, the whole collection fails and coverage reports the sensor as degraded, including when the oversized output belongs to a family the scope did not enroll.
 
@@ -197,7 +199,7 @@ Every configured Device Watch report preserves these limitations:
 
 1. **Host neighbor cache only** (`host-neighbor-cache-only`) — only peers recently resolved by the enrolled Mac may appear. An unseen device is unknown, not proved absent or safe.
 2. **Isolated segments are not observed** (`isolated-segments-not-observed`) — client isolation and other VLANs/subnets may hide devices from this observation point.
-3. **Restricted broadcast or multicast** (`restricted-broadcast-multicast`) — a network that filters or rate-limits ARP broadcast and NDP multicast leaves fewer neighbor entries, and one that answers on behalf of other devices can show several addresses behind one hardware address. The device count shows what this Mac could resolve, not how many devices exist.
+3. **Restricted broadcast or multicast** (`restricted-broadcast-multicast`) — a network that filters or rate-limits ARP broadcast and NDP multicast can leave fewer neighbor entries, and one that answers on behalf of other devices can show several addresses behind one hardware address. The device count shows what this Mac could resolve, not how many devices exist.
 4. **No traffic monitoring** (`no-traffic-monitoring`) — ARP/NDP evidence does not reveal other devices' uploads, east-west flows, packet contents, or application behavior.
 
 Client isolation and broadcast/multicast restrictions cannot be detected from a neighbor cache. Device Watch does not probe for them; both limits are listed on every report whether or not the network applies such a restriction.

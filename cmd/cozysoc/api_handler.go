@@ -372,7 +372,11 @@ func (h *controllerAPIHandler) DeviceWatchCoverage(ctx context.Context) (api.Dev
 		}, nil
 	}
 
-	report, err := devicewatch.CurrentCoverage(ctx, h.store, scopeID, h.enrolledNeighborFamilies(ctx, scopeID), asOf)
+	families, err := h.enrolledNeighborFamilies(ctx, scopeID)
+	if err != nil {
+		return api.DeviceWatchCoverage{}, err
+	}
+	report, err := devicewatch.CurrentCoverage(ctx, h.store, scopeID, families, asOf)
 	if err != nil {
 		return api.DeviceWatchCoverage{}, err
 	}
@@ -433,24 +437,25 @@ func (h *controllerAPIHandler) DeviceWatchCoverage(ctx context.Context) (api.Dev
 }
 
 // enrolledNeighborFamilies reads which neighbor address families the active
-// enrolled scope expects. A scope that is retired, missing or unreadable, or a
-// failed scope read, keeps both expected: narrowing is an optimization of
-// honesty, so it must never stop retained evidence from being reported or hide
-// a source failure.
-func (h *controllerAPIHandler) enrolledNeighborFamilies(ctx context.Context, scopeID string) devicewatch.NeighborFamilies {
+// enrolled scope expects. A failed scope read is returned: without the binding
+// the report could neither narrow the sources nor check which interface the
+// evidence names, and guessing would verify coverage the scope never enrolled.
+// A scope that is retired, missing or unparseable keeps both sources expected,
+// as before bindings were consulted, so a source failure is never hidden.
+func (h *controllerAPIHandler) enrolledNeighborFamilies(ctx context.Context, scopeID string) (devicewatch.NeighborFamilies, error) {
 	scopes, err := h.store.ListActiveDeviceWatchScopes(ctx)
 	if err != nil {
-		return devicewatch.DualStackNeighborFamilies()
+		return devicewatch.NeighborFamilies{}, err
 	}
 	for _, scope := range scopes {
 		if scope.ID != scopeID {
 			continue
 		}
 		if binding, parseErr := devicewatch.ParseScopeBinding(scope); parseErr == nil {
-			return devicewatch.EnrolledNeighborFamilies(binding)
+			return devicewatch.EnrolledNeighborFamilies(binding), nil
 		}
 	}
-	return devicewatch.DualStackNeighborFamilies()
+	return devicewatch.DualStackNeighborFamilies(), nil
 }
 
 func (h *controllerAPIHandler) LabelDevice(ctx context.Context, params api.DeviceLabelParams) (api.DeviceLabelResult, error) {

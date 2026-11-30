@@ -24,7 +24,7 @@ func TestEnrolledNeighborFamiliesFollowEnrolledPrefixes(t *testing.T) {
 		{name: "IPv6 with link-local IPv4", prefixes: []string{"169.254.0.0/16", "2001:db8::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true, Interface: "en0"}},
 		{name: "unreadable binding expects both", prefixes: []string{"not-a-prefix"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
 		{name: "empty binding expects both", want: NeighborFamilies{IPv4: true, IPv6: true}},
-		{name: "IPv4-mapped IPv6 prefix expects both", prefixes: []string{"::ffff:192.0.2.0/120"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
+		{name: "IPv4-mapped IPv6 prefix expects both and keeps the interface", prefixes: []string{"192.168.1.0/24", "::ffff:192.0.2.0/120"}, want: NeighborFamilies{IPv4: true, IPv6: true, Interface: "en0"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -268,19 +268,27 @@ func sharedFamilies(dimensions []sharedcoverage.Dimension) []string {
 // coverage of an interface that was never enrolled.
 func TestCoverageRejectsEvidenceFromAnotherInterface(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
-	// The fixture sample names en0.
-	reader := fakeCoverageReader{ok: true, sample: coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, false, 0)}
+	// The fixture samples name en0.
+	ndpDown := fakeCoverageReader{ok: true, sample: coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, false, 0)}
+	bothCurrent := fakeCoverageReader{ok: true, sample: coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, true, 0)}
+	ipv4Only := []string{"192.168.1.0/24"}
+	dualStack := []string{"192.168.1.0/24", "2001:db8::/64"}
+	mapped := []string{"192.168.1.0/24", "::ffff:192.0.2.0/120"}
 	for name, test := range map[string]struct {
+		reader        fakeCoverageReader
 		interfaceName string
+		prefixes      []string
 		wantState     CoverageState
 		wantReason    string
 	}{
-		"enrolled interface":    {interfaceName: "en0", wantState: CoverageActiveLimited, wantReason: "fresh-limited"},
-		"a different interface": {interfaceName: "en1", wantState: CoverageDegraded, wantReason: "invalid-evidence"},
+		"enrolled interface":                           {reader: ndpDown, interfaceName: "en0", prefixes: ipv4Only, wantState: CoverageActiveLimited, wantReason: "fresh-limited"},
+		"a different interface":                        {reader: ndpDown, interfaceName: "en1", prefixes: ipv4Only, wantState: CoverageDegraded, wantReason: "invalid-evidence"},
+		"a different interface with healthy sources":   {reader: bothCurrent, interfaceName: "en1", prefixes: dualStack, wantState: CoverageDegraded, wantReason: "invalid-evidence"},
+		"a different interface behind a mapped prefix": {reader: bothCurrent, interfaceName: "en1", prefixes: mapped, wantState: CoverageDegraded, wantReason: "invalid-evidence"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			families := EnrolledNeighborFamilies(ScopeBinding{InterfaceName: test.interfaceName, InterfaceIndex: 7, Prefixes: []string{"192.168.1.0/24"}})
-			report, err := CurrentCoverage(context.Background(), reader, "scope.home", families, now)
+			families := EnrolledNeighborFamilies(ScopeBinding{InterfaceName: test.interfaceName, InterfaceIndex: 7, Prefixes: test.prefixes})
+			report, err := CurrentCoverage(context.Background(), test.reader, "scope.home", families, now)
 			if err != nil {
 				t.Fatal(err)
 			}
