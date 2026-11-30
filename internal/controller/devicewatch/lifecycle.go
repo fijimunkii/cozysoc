@@ -167,7 +167,10 @@ func (d *LifecycleDriver) Verify(ctx context.Context, request capability.DriverR
 		if scope, getErr := d.store.GetNetworkScope(ctx, scopeID); getErr == nil {
 			families := DualStackNeighborFamilies()
 			if binding, parseErr := ParseScopeBinding(scope); parseErr == nil {
-				families = EnrolledNeighborFamilies(binding)
+				// Narrow only for an active scope, as the coverage API does.
+				if scope.RetiredAt == nil {
+					families = EnrolledNeighborFamilies(binding)
+				}
 				if _, currentErr := ValidateCurrentScope(ctx, d.inspector, binding); currentErr == nil {
 					scopeStatus = capability.SignalFresh
 				}

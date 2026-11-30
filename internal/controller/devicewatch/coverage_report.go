@@ -75,9 +75,14 @@ type CoverageSampleReader interface {
 // counts: enrollment records it and link-local NDP neighbors are persisted.
 // The zero value expects both families, so an unset value cannot remove every
 // expected source from a report.
+//
+// Interface, when set, is the enrolled interface the families were read from.
+// Evidence naming another interface is then invalid: the expectation must not
+// be applied to a sample it was not derived for.
 type NeighborFamilies struct {
-	IPv4 bool
-	IPv6 bool
+	IPv4      bool
+	IPv6      bool
+	Interface string
 }
 
 // DualStackNeighborFamilies expects both sources. It is the fallback when the
@@ -94,7 +99,9 @@ func EnrolledNeighborFamilies(binding ScopeBinding) NeighborFamilies {
 	var families NeighborFamilies
 	for _, raw := range binding.Prefixes {
 		prefix, err := netip.ParsePrefix(raw)
-		if err != nil {
+		// An IPv4-mapped IPv6 prefix is neither a native ARP nor a native NDP
+		// range; enrollment never records one, so do not narrow on it.
+		if err != nil || prefix.Addr().Is4In6() {
 			return DualStackNeighborFamilies()
 		}
 		if prefix.Addr().Is4() {
@@ -103,6 +110,7 @@ func EnrolledNeighborFamilies(binding ScopeBinding) NeighborFamilies {
 			families.IPv6 = true
 		}
 	}
+	families.Interface = binding.InterfaceName
 	return families
 }
 
@@ -160,7 +168,8 @@ func CurrentCoverage(ctx context.Context, reader CoverageSampleReader, scopeID s
 	report.FreshUntil = report.EvidenceAt.Add(coverageFreshnessWindow)
 
 	evidence, err := decodeCoverageEvidence(sample.Evidence)
-	if err != nil || sample.SchemaVersion != evidence.SchemaVersion || !coverageStatusConsistent(sample.Status, evidence.Sources) {
+	if err != nil || sample.SchemaVersion != evidence.SchemaVersion || !coverageStatusConsistent(sample.Status, evidence.Sources) ||
+		(families.Interface != "" && evidence.Interface != families.Interface) {
 		report.State = CoverageDegraded
 		report.Reason = "invalid-evidence"
 		report.Sources = expectedCoverageSources(unknownCoverageSources(), families)
@@ -392,8 +401,8 @@ func deviceWatchBlindSpots(families NeighborFamilies) []CoverageBlindSpot {
 		{
 			ID:       "restricted-broadcast-multicast",
 			Summary:  "Restricted broadcast or multicast can hide devices",
-			Detail:   "Neighbor entries come from ARP broadcast and NDP multicast exchanges with this Mac. A network that filters, proxies, or rate-limits that traffic leaves fewer entries, and Device Watch cannot detect the restriction passively.",
-			NextStep: "Do not read a low device count as few devices on the network; it shows only what this Mac could resolve.",
+			Detail:   "Neighbor entries come from ARP broadcast and NDP multicast exchanges with this Mac. A network that filters or rate-limits that traffic leaves fewer entries, and one that answers on behalf of other devices can show several addresses behind one hardware address. Device Watch cannot detect either passively.",
+			NextStep: "Do not read the device count as the number of devices on the network; it shows only what this Mac could resolve.",
 		},
 	}
 	if !families.expects("ipv4") {

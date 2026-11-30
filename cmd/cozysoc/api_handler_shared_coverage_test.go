@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -146,4 +147,34 @@ func hasAPICoverageDimension(dimensions []api.CoverageDimension, kind, value str
 		}
 	}
 	return false
+}
+
+// Narrowing the expected sources is optional. If the scope list cannot be read,
+// the retained evidence is still reported with both sources expected, so the
+// NDP failure in it stays visible.
+func TestControllerAPIHandlerCoverageKeepsBothFamiliesWhenScopesAreUnreadable(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	for name, prepare := range map[string]func(*fakeCoverageControllerStore){
+		"scope list fails":    func(store *fakeCoverageControllerStore) { store.activeErr = errors.New("scope read failed") },
+		"scope is not active": func(store *fakeCoverageControllerStore) { store.activeScopes = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			// ARP is current and the NDP utility is unavailable.
+			store := coverageControllerStore(t, now, true, false)
+			prepare(store)
+			control := &fakeDeviceWatchAPIControl{scopeID: "scope.home", configured: true}
+			handler, err := newControllerAPIHandler(core.New("test", 1, time.Second, nil), store, control)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler.now = func() time.Time { return now }
+			result, err := handler.DeviceWatchCoverage(context.Background())
+			if err != nil {
+				t.Fatalf("coverage read failed instead of expecting both sources: %v", err)
+			}
+			if result.State != "degraded" || result.Reason != "source-partial" || len(result.Sources) != 2 {
+				t.Fatalf("coverage = %s/%s with sources %+v", result.State, result.Reason, result.Sources)
+			}
+		})
+	}
 }

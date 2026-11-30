@@ -17,13 +17,14 @@ func TestEnrolledNeighborFamiliesFollowEnrolledPrefixes(t *testing.T) {
 		prefixes []string
 		want     NeighborFamilies
 	}{
-		{name: "IPv4 only", prefixes: []string{"192.168.1.0/24"}, want: NeighborFamilies{IPv4: true}},
-		{name: "IPv4 with link-local IPv6", prefixes: []string{"192.168.1.0/24", "fe80::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
-		{name: "dual stack", prefixes: []string{"192.168.1.0/24", "2001:db8::/64", "fe80::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
-		{name: "IPv6 only", prefixes: []string{"2001:db8::/64", "fe80::/64"}, want: NeighborFamilies{IPv6: true}},
-		{name: "IPv6 with link-local IPv4", prefixes: []string{"169.254.0.0/16", "2001:db8::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
+		{name: "IPv4 only", prefixes: []string{"192.168.1.0/24"}, want: NeighborFamilies{IPv4: true, Interface: "en0"}},
+		{name: "IPv4 with link-local IPv6", prefixes: []string{"192.168.1.0/24", "fe80::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true, Interface: "en0"}},
+		{name: "dual stack", prefixes: []string{"192.168.1.0/24", "2001:db8::/64", "fe80::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true, Interface: "en0"}},
+		{name: "IPv6 only", prefixes: []string{"2001:db8::/64", "fe80::/64"}, want: NeighborFamilies{IPv6: true, Interface: "en0"}},
+		{name: "IPv6 with link-local IPv4", prefixes: []string{"169.254.0.0/16", "2001:db8::/64"}, want: NeighborFamilies{IPv4: true, IPv6: true, Interface: "en0"}},
 		{name: "unreadable binding expects both", prefixes: []string{"not-a-prefix"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
 		{name: "empty binding expects both", want: NeighborFamilies{IPv4: true, IPv6: true}},
+		{name: "IPv4-mapped IPv6 prefix expects both", prefixes: []string{"::ffff:192.0.2.0/120"}, want: NeighborFamilies{IPv4: true, IPv6: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -243,7 +244,7 @@ func TestCoverageAlwaysListsPassiveObservationLimits(t *testing.T) {
 				t.Fatalf("client isolation limit = %+v", isolation)
 			}
 			restricted := gaps["restricted-broadcast-multicast"]
-			if !strings.Contains(restricted.Summary, "broadcast or multicast") || !strings.Contains(restricted.Detail, "cannot detect") || !strings.Contains(restricted.NextStep, "low device count") {
+			if !strings.Contains(restricted.Summary, "broadcast or multicast") || !strings.Contains(restricted.Detail, "cannot detect") || !strings.Contains(restricted.Detail, "on behalf of other devices") || !strings.Contains(restricted.NextStep, "number of devices on the network") {
 				t.Fatalf("restricted broadcast/multicast limit = %+v", restricted)
 			}
 		})
@@ -259,4 +260,36 @@ func sharedFamilies(dimensions []sharedcoverage.Dimension) []string {
 	}
 	slices.Sort(families)
 	return families
+}
+
+// The expected families come from one enrolled interface. A sample naming a
+// different interface must not have those expectations applied to it: with ARP
+// current and NDP unavailable it would otherwise read as healthy IPv4-only
+// coverage of an interface that was never enrolled.
+func TestCoverageRejectsEvidenceFromAnotherInterface(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0).UTC()
+	// The fixture sample names en0.
+	reader := fakeCoverageReader{ok: true, sample: coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, false, 0)}
+	for name, test := range map[string]struct {
+		interfaceName string
+		wantState     CoverageState
+		wantReason    string
+	}{
+		"enrolled interface":    {interfaceName: "en0", wantState: CoverageActiveLimited, wantReason: "fresh-limited"},
+		"a different interface": {interfaceName: "en1", wantState: CoverageDegraded, wantReason: "invalid-evidence"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			families := EnrolledNeighborFamilies(ScopeBinding{InterfaceName: test.interfaceName, InterfaceIndex: 7, Prefixes: []string{"192.168.1.0/24"}})
+			report, err := CurrentCoverage(context.Background(), reader, "scope.home", families, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.State != test.wantState || report.Reason != test.wantReason {
+				t.Fatalf("coverage = %s/%s, want %s/%s", report.State, report.Reason, test.wantState, test.wantReason)
+			}
+			if test.wantReason == "invalid-evidence" && (report.InterfaceName != "" || report.Sources[0].State != CoverageSourceUnknown) {
+				t.Fatalf("rejected evidence still described the other interface: %+v", report)
+			}
+		})
+	}
 }

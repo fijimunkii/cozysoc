@@ -335,3 +335,44 @@ func lifecycleConfiguration(t *testing.T, desired capability.DesiredState) capab
 		Values: map[string]json.RawMessage{"network_scope_id": raw},
 	}
 }
+
+// The coverage API narrows expected sources only for an active scope. Verify
+// must agree: stale enabled configuration that still names a retired IPv4-only
+// scope keeps both sources expected, so its NDP gap is not read as fresh.
+func TestLifecycleVerifyExpectsBothFamiliesForRetiredScope(t *testing.T) {
+	store, inspector := lifecycleScopeFixtureWithPrefixes(t, netip.MustParsePrefix("192.168.1.42/24"))
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := store.CreateSensor(context.Background(), domain.Sensor{
+		ID: "sensor.dw.test", ScopeID: "scope.home", Kind: "desktop-neighbor-cache", Ownership: "builtin",
+		RegisteredAt: now.Add(-time.Minute), Metadata: json.RawMessage(`{"schema_version":1}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// ARP is current and the NDP utility is unavailable.
+	if err := store.InsertCoverageSample(context.Background(), coverageFixtureWithSources(now.Add(-time.Minute), "partial", true, false)); err != nil {
+		t.Fatal(err)
+	}
+	if retired, err := store.RetireDeviceWatchScope(context.Background(), "scope.home"); err != nil || !retired {
+		t.Fatalf("retire scope = %v, %v", retired, err)
+	}
+	runtime := &fakeRuntimeControl{
+		running:   true,
+		scopeID:   "scope.home",
+		state:     RuntimeState{LastAttemptAt: now.Add(-time.Minute), LastSuccessfulAt: now.Add(-time.Minute)},
+		ingestion: storage.IngestionHealth{State: storage.IngestionHealthCurrent, Capacity: 4},
+	}
+	driver, err := newLifecycleDriver(store, runtime, inspector, "darwin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver.now = func() time.Time { return now }
+	report, err := driver.Verify(context.Background(), capability.DriverRequest{
+		Configuration: lifecycleConfiguration(t, capability.DesiredEnabled),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Signals) < 2 || report.Signals[1].ID != "observation-freshness" || report.Signals[1].Status != capability.SignalFailed {
+		t.Fatalf("verification = %+v, want observation-freshness failed", report.Signals)
+	}
+}
