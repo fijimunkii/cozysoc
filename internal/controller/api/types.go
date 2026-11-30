@@ -75,8 +75,10 @@ type Status struct {
 }
 
 type Health struct {
-	State      string     `json:"state"`
-	LastTickAt time.Time  `json:"last_tick_at"`
+	State string `json:"state"`
+	// LastTickAt and LastGapAt are omitted when the controller could not read
+	// its clocks well enough to place them.
+	LastTickAt time.Time  `json:"last_tick_at,omitzero"`
 	GapCount   uint64     `json:"gap_count"`
 	LastGapAt  *time.Time `json:"last_gap_at,omitempty"`
 }

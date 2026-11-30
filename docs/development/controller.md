@@ -16,7 +16,7 @@ Issue #7 introduced the first production-oriented Cozy SOC process: an independe
 - strict top-level request decoding and typed per-method parameters;
 - atomic live capability-intent persistence through `config.json`;
 - JSON structured logs that do not log request payloads, written to stderr or, with `--log-file PATH`, to a file capped at 4 MiB with one previous file kept and fatal traces in a crash file beside it;
-- a health ticker that records long scheduling/sleep gaps; and
+- a health ticker that records long scheduling/sleep gaps (see [Health gaps](#health-gaps)); and
 - typed CLI clients in the same `cozysoc` executable using the same protected IPC path.
 
 `cozysoc service` registers this process as a per-user launchd agent on macOS; see the [service guide](service.md). That is an unsigned developer path. Reboot, sleep/resume, denied-registration and sustained-run evidence remain gated by #5/#56, and signed packaging by #28.
@@ -94,6 +94,24 @@ go run ./cmd/cozysoc device-label --state-dir /tmp/cozysoc-dev DEVICE_ID "Living
 An empty label argument clears the user label.
 
 The controller creates the state directory mode `0700`, `config.json` and the SQLite database mode `0600`, and `controller.sock` / `controller.auth` mode `0600` while the service is running.
+
+## Health gaps
+
+The health ticker runs every two seconds. A tick that arrives more than three intervals (six seconds) after the latest tick records a gap: `health` increments `gap_count` and sets `last_gap_at`. `state` is `ok` only when the controller could read its clocks as a pair, the latest tick could read the clock, and no more than six seconds have passed since that tick. Otherwise it is `degraded`, including after a suspend longer than six seconds and before the next tick.
+
+Intervals are measured on a monotonic clock: `CLOCK_MONOTONIC_RAW` on macOS and `CLOCK_BOOTTIME` on Linux. Both keep advancing while the host is suspended, which Go's own monotonic clock does not do on either. macOS `CLOCK_MONOTONIC` also counts sleep but follows time adjustments, so the raw clock is used. On every other platform the controller uses Go's monotonic clock, and whether a host suspend is detected there depends on whether that clock advances during one; this has not been established here for any of them. The source is fixed per platform and never changes while the process runs. The wall clock takes no part in the decision: setting it forward or backward neither creates a gap nor hides one.
+
+A gap means that more than six seconds passed on that clock between two consecutive ticks that could read it. The host was suspended, the process was stopped or not scheduled, or the clock could not be read for that long; the record does not say which, and it is not a measurement of the network. The record is held in memory and starts again with the process; time the controller was not running is not a recorded gap.
+
+A tick whose clock read fails, or whose reading has not advanced past the latest tick, is not counted as a tick and is not taken to mean that no time passed. `state` is `degraded` from then until a tick can read the clock again. That tick is measured against the latest readable one, so a run of unreadable ticks longer than six seconds is recorded as one gap and a shorter run is not. The controller cannot show that it ran without a suspend during such a run and does not assume that it did. If the clock cannot be read when the controller starts, the first readable tick becomes the baseline and nothing before it is recorded.
+
+The first interval is measured from `Start`, not from construction, and `Start` takes effect once per controller. The ticker is created and then the baseline is taken, so a delay between those two steps shortens the first measured interval and is not recorded. A ticker that then does not get to run for more than six seconds is recorded as a gap like any other stall. If the clock cannot be read at `Start`, a baseline read at construction is dropped, so startup time is not later counted as a gap.
+
+`last_tick_at` and `last_gap_at` are labels computed when `health` is read. The controller reads the wall clock between two readings of the monotonic clock and accepts the three as one sample only if both readings succeeded, the second is not before the first, and they are at most one millisecond apart. It tries three times. A label is the sample's wall time minus the time elapsed since the tick it labels, so it is never later than that wall time, and it moves when the wall clock is adjusted; two reads can differ by the resolution of the clocks. If no sample could be taken, the sample is before the latest tick, or the latest tick could not read an advancing clock, `state` is `degraded` and both times are omitted rather than derived from a clock known to be unreliable. After a clock step the labels no longer line up with timestamps that other records took from the wall clock before the step.
+
+Unit tests drive the ticker with an injected clock through the threshold boundary for both a tick and a health read, suspends, wall-clock steps in both directions, clock reads that fail across several ticks and then recover, readings that do not advance, and samples that cannot be paired. A real sleep/resume cycle has not been exercised; that remains gated by #5/#56.
+
+Clock evidence, 2026-11-30, macOS 27.2.1 on Apple Silicon: `CLOCK_MONOTONIC_RAW` read 398h17m18s, `CLOCK_MONOTONIC` 398h17m09s and `CLOCK_UPTIME_RAW`, the source of Go's monotonic clock, 168h50m03s. The raw clock is 229h27m ahead of the uptime clock, the host's sleep since boot, and 9.3 seconds ahead of `CLOCK_MONOTONIC`. Over an eight-second interval that contained a five-second `SIGSTOP` of a test process, all three clocks and Go's monotonic clock advanced by the same 8.002 seconds. The effect of a wall-clock step on either macOS clock was not measured.
 
 ## Local web UI
 
