@@ -24,15 +24,21 @@ type Controller struct {
 	capabilities  capabilityLister
 	clock         hostClock
 
-	mu       sync.RWMutex
-	lastTick time.Duration // Elapsed-clock reading of the latest tick.
-	gapCount uint64
-	lastGap  *gapReadings
+	mu sync.RWMutex
+	// lastTick is the Elapsed-clock reading of the latest tick that could be
+	// read. haveTick is false until one exists.
+	lastTick time.Duration
+	haveTick bool
+	// clockFault is set when the most recent tick, or the baseline, could not
+	// read an advancing Elapsed clock. It clears at the next tick that can.
+	clockFault bool
+	gapCount   uint64
+	lastGap    *gapReadings
 }
 
 // gapReadings bounds one gap by Elapsed-clock readings: the tick before it and
 // the first tick after it. Wall-time labels are derived when the gap is read,
-// so they always agree with the wall clock as it is then.
+// from the wall clock as it is then.
 type gapReadings struct {
 	start, end time.Duration
 }
@@ -42,14 +48,28 @@ func New(version string, configVersion int, tickInterval time.Duration, capabili
 }
 
 func newController(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister, clock hostClock) *Controller {
-	return &Controller{
+	c := &Controller{
 		version:       version,
 		configVersion: configVersion,
 		startedAt:     time.Now(),
 		tickInterval:  tickInterval,
 		capabilities:  capabilities,
 		clock:         clock,
-		lastTick:      clock.Elapsed(),
+	}
+	c.baselineLocked()
+	return c
+}
+
+// baselineLocked moves the latest tick to now, never backward. A clock that
+// cannot be read leaves any earlier tick in place and marks the fault.
+func (c *Controller) baselineLocked() {
+	now, ok := c.clock.Elapsed()
+	if !ok {
+		c.clockFault = true
+		return
+	}
+	if !c.haveTick || now > c.lastTick {
+		c.lastTick, c.haveTick = now, true
 	}
 }
 
@@ -58,13 +78,16 @@ func (c *Controller) Version() string {
 }
 
 func (c *Controller) Start(ctx context.Context) {
-	// Measure the first interval from here: startup work between construction
-	// and the first tick is not a gap in a running ticker.
+	// The ticker is created before the baseline is taken, so the first tick is
+	// due one interval after the baseline however long the goroutine below
+	// takes to start. Startup work between construction and Start is not
+	// measured. A goroutine that does not get to run for more than the gap
+	// threshold is a stalled ticker and is recorded as a gap like any other.
+	ticker := time.NewTicker(c.tickInterval)
 	c.mu.Lock()
-	c.lastTick = max(c.lastTick, c.clock.Elapsed())
+	c.baselineLocked()
 	c.mu.Unlock()
 	go func() {
-		ticker := time.NewTicker(c.tickInterval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -78,22 +101,32 @@ func (c *Controller) Start(ctx context.Context) {
 }
 
 // RecordTick records that the ticker ran now. A gap is decided only from the
-// Elapsed clock: more than gapMultiplier intervals since the previous tick.
-// A reading that does not advance is ignored, so the latest tick never moves
-// backward.
+// Elapsed clock: more than gapMultiplier intervals since the latest tick that
+// could be read.
+//
+// A tick whose clock read fails, or whose reading has not advanced past the
+// latest tick, is not a tick. It is never taken to mean that no time passed:
+// the latest tick stays where it was and the fault is kept until a tick can
+// read the clock again. That tick is measured against the latest readable
+// one, so a run of unreadable ticks longer than the threshold is recorded as
+// one gap bounded by the readable ticks either side of it. The controller
+// cannot show that it ran without a suspend during such a run, and does not
+// assume it did. If no tick could ever be read, the first readable one becomes
+// the baseline and nothing before it is recorded.
 func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := c.clock.Elapsed()
-	if now <= c.lastTick {
+	now, ok := c.clock.Elapsed()
+	if !ok || (c.haveTick && now <= c.lastTick) {
+		c.clockFault = true
 		return
 	}
-	if now-c.lastTick > c.tickInterval*gapMultiplier {
+	if c.haveTick && now-c.lastTick > c.tickInterval*gapMultiplier {
 		c.gapCount++
 		c.lastGap = &gapReadings{start: c.lastTick, end: now}
 	}
-	c.lastTick = now
+	c.lastTick, c.haveTick, c.clockFault = now, true, false
 }
 
 func (c *Controller) Status() api.Status {
@@ -111,26 +144,33 @@ func (c *Controller) Status() api.Status {
 	}
 }
 
+// Health reports "ok" only when the clocks could be sampled as a pair, the
+// latest tick could read the clock, and no more than gapMultiplier intervals
+// have passed since it. Otherwise the state is "degraded".
+//
+// Times are labels: the wall time of the sample shifted by the Elapsed time
+// since the reading they label. They are present only when a paired sample was
+// taken and it is not before the latest tick, and are then never later than
+// that sample's wall time. When the clocks cannot be read or paired the times
+// are omitted rather than guessed.
 func (c *Controller) Health() api.Health {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
+	health := api.Health{State: "degraded", GapCount: c.gapCount}
 	// Sampled under the lock, so no later tick can precede this instant.
-	now, wall := c.clock.sample()
-	label := func(reading time.Duration) time.Time { return wall.Add(reading - now).UTC() }
-
-	state := "ok"
-	if now-c.lastTick > c.tickInterval*gapMultiplier {
-		state = "degraded"
+	now := c.clock.sample()
+	if !now.ok || !c.haveTick || now.elapsed < c.lastTick {
+		return health
 	}
-	health := api.Health{
-		State:      state,
-		LastTickAt: label(c.lastTick),
-		GapCount:   c.gapCount,
-	}
+	label := func(reading time.Duration) time.Time { return now.wall.Add(reading - now.elapsed).UTC() }
+	health.LastTickAt = label(c.lastTick)
 	if c.lastGap != nil {
 		lastGap := label(c.lastGap.end)
 		health.LastGapAt = &lastGap
+	}
+	if !c.clockFault && now.elapsed-c.lastTick <= c.tickInterval*gapMultiplier {
+		health.State = "ok"
 	}
 	return health
 }
