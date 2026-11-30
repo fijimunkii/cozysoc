@@ -64,7 +64,7 @@ Purpose: provide the native window, OS integration needed by the UI, and a **nar
 
 The shell is not the controller. It may help package/register the controller, but after installation the OS service mechanism owns the controller lifecycle. Shell exit, renderer reload, or shell crash must not be interpreted as a controller shutdown request.
 
-The current preferred shell is documented separately as a Proposed ADR because #5 must validate packaging, service registration, and resource behavior.
+The current preferred shell is documented separately as a Proposed ADR because #5 must validate packaging, service registration, and resource behavior. v0.1 does not include a shell: `cozysoc web` serves the shared UI to a local browser through the same typed, allowlisted boundary.
 
 ### Controller
 

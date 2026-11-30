@@ -81,6 +81,12 @@ sleep/resume, offline operation and blind spots must be understandable. Scoped
 discovery and network-quality checks must work without router changes, mandatory
 Docker or an account. Developer-only and unsigned builds must be clearly marked.
 
+The v0.1 interface is the shared frontend served to a local browser by
+`cozysoc web`. A native desktop shell is not part of v0.1 scope; the
+[Tauri decision](adr/0004-tauri-desktop-shell.md) stays Proposed and is
+evaluated after the alpha. This does not relax the installed-service,
+lifecycle, authority-boundary or accessibility requirements above.
+
 ### v0.2
 
 Meet v0.1 requirements and provide a secure always-on hub path, existing-instance
