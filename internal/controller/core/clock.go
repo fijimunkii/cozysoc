@@ -62,3 +62,25 @@ func (c hostClock) sample() clockSample {
 	}
 	return clockSample{}
 }
+
+// clockRead is the clock reading of one tick or baseline. When paired is true
+// it comes from one sample and wall is the wall-clock time of elapsed. When
+// only the Elapsed clock could be read, paired is false and wall is zero: the
+// reading can still decide a gap, but nothing can be placed in wall-clock
+// time from it.
+type clockRead struct {
+	elapsed    time.Duration
+	wall       time.Time
+	ok, paired bool
+}
+
+// read takes a paired sample and, if none can be taken, falls back to a bare
+// Elapsed reading. A tick uses the sample's own Elapsed reading, so its wall
+// time belongs to exactly the reading the gap is decided from.
+func (c hostClock) read() clockRead {
+	if s := c.sample(); s.ok {
+		return clockRead{elapsed: s.elapsed, wall: s.wall.UTC(), ok: true, paired: true}
+	}
+	elapsed, ok := c.Elapsed()
+	return clockRead{elapsed: elapsed, ok: ok}
+}
