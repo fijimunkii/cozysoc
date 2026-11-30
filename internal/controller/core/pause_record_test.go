@@ -25,7 +25,7 @@ func TestObservationRecordBoundsEachGapByItsTicks(t *testing.T) {
 	born := clock.wall
 
 	record := mustRecord(t, controller)
-	if !record.ProcessStartedAt.Equal(born) || !record.CompleteSince.Equal(born) || len(record.Gaps) != 0 {
+	if !record.ProcessStartedAt.Equal(born) || record.GapsDropped || len(record.Gaps) != 0 {
 		t.Fatalf("a new controller reported %+v", record)
 	}
 
@@ -125,22 +125,22 @@ func TestObservationRecordKeepsTheMostRecentGapsAndSaysWhereItStarts(t *testing.
 		sleepThenTick(controller, clock, time.Minute)
 	}
 	record := mustRecord(t, controller)
-	if len(record.Gaps) != maxGapRecords || !record.CompleteSince.Equal(born) || !record.Gaps[0].StartedAt.Equal(starts[0]) {
-		t.Fatalf("a full record: %d gaps, complete since %s", len(record.Gaps), record.CompleteSince)
+	if len(record.Gaps) != maxGapRecords || record.GapsDropped || !record.Gaps[0].StartedAt.Equal(starts[0]) {
+		t.Fatalf("a full record: %d gaps, dropped %t", len(record.Gaps), record.GapsDropped)
 	}
 
 	// A gap that has not been ticked yet is reported beyond the bound and does
 	// not displace a recorded one.
 	clock.pass(time.Minute)
 	record = mustRecord(t, controller)
-	if len(record.Gaps) != maxGapRecords+1 || !record.CompleteSince.Equal(born) || !record.Gaps[0].StartedAt.Equal(starts[0]) {
-		t.Fatalf("a pending gap displaced a recorded one: %d gaps, first %s, complete since %s", len(record.Gaps), record.Gaps[0].StartedAt, record.CompleteSince)
+	if len(record.Gaps) != MaxObservationGaps || record.GapsDropped || !record.Gaps[0].StartedAt.Equal(starts[0]) {
+		t.Fatalf("a pending gap displaced a recorded one: %d gaps, first %s, dropped %t", len(record.Gaps), record.Gaps[0].StartedAt, record.GapsDropped)
 	}
 
 	controller.RecordTick()
 	record = mustRecord(t, controller)
-	if len(record.Gaps) != maxGapRecords || !record.Gaps[0].StartedAt.Equal(starts[1]) || !record.CompleteSince.Equal(starts[1]) || !record.ProcessStartedAt.Equal(born) {
-		t.Fatalf("after dropping the oldest gap: %d gaps, first %s, complete since %s", len(record.Gaps), record.Gaps[0].StartedAt, record.CompleteSince)
+	if len(record.Gaps) != maxGapRecords || !record.Gaps[0].StartedAt.Equal(starts[1]) || !record.GapsDropped || !record.ProcessStartedAt.Equal(born) {
+		t.Fatalf("after dropping the oldest gap: %d gaps, first %s, dropped %t", len(record.Gaps), record.Gaps[0].StartedAt, record.GapsDropped)
 	}
 	if health := controller.Health(); health.GapCount != maxGapRecords+1 {
 		t.Fatalf("gap_count = %d, want every gap counted", health.GapCount)

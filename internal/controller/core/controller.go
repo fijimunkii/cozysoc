@@ -16,6 +16,10 @@ const gapMultiplier = 3
 // the record is then complete only from the oldest gap kept.
 const maxGapRecords = 1024
 
+// MaxObservationGaps is the most gaps an ObservationRecord can hold: every
+// kept gap and one whose closing tick has not run yet.
+const MaxObservationGaps = maxGapRecords + 1
+
 // pauseJoinWindow groups gaps for people: gaps separated by no more than this
 // much running time are reported as one pause. A sleeping host wakes briefly
 // for maintenance and sleeps again, so one sleep is recorded as several gaps.
@@ -78,9 +82,9 @@ type ObservationGap struct {
 }
 
 // ObservationRecord is this process's gap record as of one read. It is held
-// in memory and lost when the process exits. Gaps are oldest first and
-// complete from CompleteSince: the process start, or the start of the oldest
-// gap kept once older ones were dropped to keep the bound.
+// in memory and lost when the process exits. Gaps are in the order they
+// happened. GapsDropped means older gaps were dropped to keep the bound: the
+// record is then complete only from the start of its first gap.
 //
 // Unlike the times in Health, these are not re-derived from the current wall
 // clock, so a wall-clock change after a gap does not move it relative to
@@ -89,7 +93,7 @@ type ObservationGap struct {
 // recorded either side of a change are then not in wall-clock order.
 type ObservationRecord struct {
 	ProcessStartedAt time.Time
-	CompleteSince    time.Time
+	GapsDropped      bool
 	Gaps             []ObservationGap
 }
 
@@ -239,8 +243,7 @@ func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
 	if !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
 		return ObservationRecord{}, false
 	}
-	started := c.startedAt.Round(0).UTC()
-	record := ObservationRecord{ProcessStartedAt: started, CompleteSince: started, Gaps: make([]ObservationGap, 0, len(c.gaps)+1)}
+	record := ObservationRecord{ProcessStartedAt: c.startedAt.Round(0).UTC(), GapsDropped: c.gapsDropped, Gaps: make([]ObservationGap, 0, len(c.gaps)+1)}
 	for _, gap := range c.gaps {
 		ended := gap.endWall
 		if !gap.labelled {
@@ -251,9 +254,6 @@ func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
 	if now.elapsed-c.lastTick > c.tickInterval*gapMultiplier {
 		ended := now.wall.UTC()
 		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: ended.Add(c.lastTick - now.elapsed), EndedAt: ended})
-	}
-	if c.gapsDropped {
-		record.CompleteSince = record.Gaps[0].StartedAt
 	}
 	return record, true
 }
