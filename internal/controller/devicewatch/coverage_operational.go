@@ -1,9 +1,16 @@
 package devicewatch
 
 func EffectiveCoverage(report CoverageReport, operational OperationalHealth) (CoverageState, string, string) {
-	switch operational.Sensor.State {
-	case OperationalDisconnected:
+	if operational.Sensor.State == OperationalDisconnected {
 		return CoverageDisconnected, "sensor-disconnected", operational.Sensor.NextStep
+	}
+	// A stopped ingestion path stores nothing the sensor collects, so it
+	// disconnects coverage as a stopped runtime does and outranks every
+	// degraded, stale or starting cause.
+	if operational.Pipeline.State == OperationalDisconnected {
+		return CoverageDisconnected, "ingestion-" + operational.Pipeline.Reason, operational.Pipeline.NextStep
+	}
+	switch operational.Sensor.State {
 	case OperationalStale:
 		return CoverageStale, "sensor-stale", operational.Sensor.NextStep
 	case OperationalDegraded, OperationalUnavailable:

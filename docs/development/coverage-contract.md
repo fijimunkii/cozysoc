@@ -185,7 +185,7 @@ The rows cover:
 - a first collection, one source becoming unavailable or permission-denied, both sources unavailable, source recovery, and a quiet collection with zero neighbors, which remains valid limited coverage;
 - the three-minute freshness boundary, stale evidence, recovery by a new collection, and replayed historical samples, which neither make missing evidence current nor mask a newer source gap;
 - future-dated evidence and evidence claiming whole-network traffic visibility, both of which fail closed as degraded; and
-- a starting, disconnected, stale, or failing sensor, measured ingestion lag, backpressure, queue pressure alone, database quota, and the SQLite-full cases, with the latest evidence still visible under an operational cause.
+- a starting, disconnected, stale, or failing sensor, a closed ingestion path, measured ingestion lag, backpressure, queue pressure alone, database quota, and the SQLite-full cases, with the latest evidence still visible under an operational cause.
 
 Operational health is an input to these rows. Its derivation from runtime, ingestion, and storage state is tested in the `devicewatch` package.
 

@@ -140,6 +140,30 @@ func TestEffectiveCoverageMakesOperationalFailurePrimary(t *testing.T) {
 		t.Fatalf("awaiting sqlite full recovery = %s %s %q", state, reason, next)
 	}
 
+	// A closed ingestion path stores nothing, so it disconnects coverage even
+	// while the sensor runs, and outranks a degraded, stale or starting sensor.
+	health.Pipeline = PipelineHealth{State: OperationalDisconnected, Reason: "closed", NextStep: "Restart the controller."}
+	for _, sensor := range []OperationalState{OperationalCurrent, OperationalDegraded, OperationalUnavailable, OperationalStale, OperationalStarting} {
+		health.Sensor = SensorHealth{State: sensor, NextStep: "Sensor step."}
+		state, reason, next = EffectiveCoverage(report, health)
+		if state != CoverageDisconnected || reason != "ingestion-closed" || next != "Restart the controller." {
+			t.Fatalf("closed ingestion with %s sensor = %s %s %q", sensor, state, reason, next)
+		}
+	}
+	// A stopped runtime is still named first.
+	health.Sensor = SensorHealth{State: OperationalDisconnected, NextStep: "Restart Device Watch."}
+	state, reason, next = EffectiveCoverage(report, health)
+	if state != CoverageDisconnected || reason != "sensor-disconnected" || next != "Restart Device Watch." {
+		t.Fatalf("stopped runtime with closed ingestion = %s %s %q", state, reason, next)
+	}
+	// A path that is still closing is degraded, not disconnected.
+	health.Sensor = SensorHealth{State: OperationalCurrent}
+	health.Pipeline = PipelineHealth{State: OperationalDegraded, Reason: "closing", NextStep: "Allow shutdown to complete."}
+	state, reason, _ = EffectiveCoverage(report, health)
+	if state != CoverageDegraded || reason != "ingestion-closing" {
+		t.Fatalf("closing ingestion = %s %s", state, reason)
+	}
+
 	health.Sensor = SensorHealth{State: OperationalDisconnected, NextStep: "Restart Device Watch."}
 	state, reason, next = EffectiveCoverage(report, health)
 	if state != CoverageDisconnected || reason != "sensor-disconnected" || next != "Restart Device Watch." {

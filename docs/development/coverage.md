@@ -56,7 +56,7 @@ The detail read model uses the same current evidence and operational checks that
 
 A current sample with one working expected source and one unavailable expected source is **degraded**, not verified merely because some evidence still arrives. The working source remains visible as `current` in the detail response so partial usefulness is preserved without hiding the gap.
 
-Operational causes take precedence over an otherwise-fresh evidence sample. For example, if the last sample is still inside its freshness window but the Device Watch runtime has stopped, the aggregate state is `disconnected`, while the old evidence remains visible underneath with its timestamp.
+Operational causes take precedence over an otherwise-fresh evidence sample. For example, if the last sample is still inside its freshness window but the Device Watch runtime has stopped, the aggregate state is `disconnected`, while the old evidence remains visible underneath with its timestamp. A closed ingestion path is `disconnected` in the same way, with reason `ingestion-closed`, even while the sensor keeps collecting: nothing it collects is being stored. It outranks a degraded, stale or starting sensor; a stopped runtime is still named first. A path that is still closing is `degraded`.
 
 The shared report also preserves the evidence/operation distinction underneath aggregate degradation. Current ARP/NDP evidence can keep its verified address-family dimensions even when a separate ingestion-lag or storage-health failure makes the observation point operationally degraded.
 
