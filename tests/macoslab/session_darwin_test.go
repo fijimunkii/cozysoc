@@ -342,7 +342,7 @@ func nativeResolverCLI(t *testing.T, ctx context.Context, client *localapi.Clien
 	queries, summaries := 0, 0
 	for _, e := range peer.events {
 		switch e.Event {
-		case "ready":
+		case "ready", "arp":
 		case "query":
 			queries++
 			if e.Bytes != 30 {

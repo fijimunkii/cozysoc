@@ -86,7 +86,7 @@ func runDNSLab(t *testing.T, mode string) {
 	queries, summaries := 0, 0
 	for _, e := range p.events {
 		switch e.Event {
-		case "ready":
+		case "ready", "arp":
 		case "query":
 			queries++
 			if e.Bytes != 30 {
