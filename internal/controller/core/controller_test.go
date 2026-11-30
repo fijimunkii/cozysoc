@@ -23,6 +23,36 @@ func TestHealthDegradesWhenTickerIsStaleAndRecovers(t *testing.T) {
 	}
 }
 
+// A suspended host stops Go's monotonic clock, so the ticks around a sleep are
+// one interval apart monotonically and much further apart on the wall clock.
+func TestHostSleepIsRecordedAlthoughTheMonotonicClockStopped(t *testing.T) {
+	controller := New("test", 1, time.Second, nil)
+	now := time.Now()
+
+	controller.recordTickLocked(now, time.Second, time.Second)
+	if got := controller.Health(); got.GapCount != 0 || got.LastGapAt != nil {
+		t.Fatalf("steady tick recorded a gap: %+v", got)
+	}
+
+	resumed := now.Add(time.Hour)
+	controller.recordTickLocked(resumed, time.Second, time.Hour)
+	got := controller.Health()
+	if got.GapCount != 1 || got.LastGapAt == nil || !got.LastGapAt.Equal(resumed) {
+		t.Fatalf("host sleep was not recorded: %+v", got)
+	}
+
+	// A stall with the wall clock stepped backwards is still a gap.
+	controller.recordTickLocked(resumed.Add(time.Second), time.Minute, -time.Hour)
+	if got := controller.Health(); got.GapCount != 2 {
+		t.Fatalf("scheduling stall was not recorded: %+v", got)
+	}
+
+	controller.recordTickLocked(resumed.Add(2*time.Second), time.Second, time.Second)
+	if got := controller.Health(); got.GapCount != 2 {
+		t.Fatalf("resumed tick recorded another gap: %+v", got)
+	}
+}
+
 func TestStatusSeparatesAPIVersionFromControllerVersion(t *testing.T) {
 	controller := New("v0.1-test", 2, time.Second, nil)
 	status := controller.Status()

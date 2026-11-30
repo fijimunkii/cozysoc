@@ -64,8 +64,16 @@ func (c *Controller) RecordTick(now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if now.Sub(c.lastTick) > c.tickInterval*gapMultiplier {
-		gapAt := now.UTC()
+	c.recordTickLocked(now, now.Sub(c.lastTick), now.Round(0).Sub(c.lastTick.Round(0)))
+}
+
+// recordTickLocked takes the time since the previous tick on both clocks. Go's
+// monotonic clock stops while a macOS or Linux host sleeps, so a suspend is
+// visible only on the wall clock; a scheduling stall advances both. A forward
+// wall-clock step is indistinguishable from a suspend here.
+func (c *Controller) recordTickLocked(now time.Time, monotonic, wall time.Duration) {
+	if max(monotonic, wall) > c.tickInterval*gapMultiplier {
+		gapAt := now.Round(0).UTC()
 		c.gapCount++
 		c.lastGapAt = &gapAt
 	}

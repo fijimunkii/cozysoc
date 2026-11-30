@@ -16,7 +16,7 @@ Issue #7 introduced the first production-oriented Cozy SOC process: an independe
 - strict top-level request decoding and typed per-method parameters;
 - atomic live capability-intent persistence through `config.json`;
 - JSON structured logs that do not log request payloads, written to stderr or, with `--log-file PATH`, to a file capped at 4 MiB with one previous file kept and fatal traces in a crash file beside it;
-- a health ticker that records long scheduling/sleep gaps; and
+- a health ticker that records long scheduling/sleep gaps (see [Health gaps](#health-gaps)); and
 - typed CLI clients in the same `cozysoc` executable using the same protected IPC path.
 
 `cozysoc service` registers this process as a per-user launchd agent on macOS; see the [service guide](service.md). That is an unsigned developer path. Reboot, sleep/resume, denied-registration and sustained-run evidence remain gated by #5/#56, and signed packaging by #28.
@@ -94,6 +94,14 @@ go run ./cmd/cozysoc device-label --state-dir /tmp/cozysoc-dev DEVICE_ID "Living
 An empty label argument clears the user label.
 
 The controller creates the state directory mode `0700`, `config.json` and the SQLite database mode `0600`, and `controller.sock` / `controller.auth` mode `0600` while the service is running.
+
+## Health gaps
+
+The health ticker runs every two seconds. A tick that arrives more than three intervals after the previous one records a gap: `health` increments `gap_count` and sets `last_gap_at` to that tick. The time between ticks is measured on both clocks and the longer reading is used. Go's monotonic clock stops while a macOS or Linux host sleeps, so a suspend appears only on the wall clock; a scheduling stall advances both.
+
+A gap means this process did not run its ticker. It is not a measurement of the network and does not say why the process paused. A forward wall-clock step larger than the threshold is indistinguishable from a suspend and is recorded as a gap. The record is held in memory and starts again when the process starts; time the controller was not running is not a recorded gap.
+
+Detection is covered by unit tests with supplied clock readings. It has not been exercised across a real sleep/resume cycle, which remains gated by #5/#56.
 
 ## Local web UI
 
