@@ -94,6 +94,7 @@ The manifest reserves `device-observation` and `coverage-sample` output contract
 
 The catalog, configured-instance model, live configuration reconciliation, internal lifecycle engine, first real Device Watch driver, and initial #12-backed evidence/operational verification are established. Issue #9 remains open for:
 
-- safe managed-versus-external ownership transitions;
-- artifact provenance/update/uninstall behavior for capabilities that distribute artifacts; and
+- safe managed-versus-external ownership transitions; and
 - demonstration against a real external service integration before generalizing managed service lifecycle behavior.
+
+v0.1 has no managed engine. Its catalog holds the built-in Device Watch and two externally owned connections, AdGuard Home and OPNsense; no shipped manifest uses the `managed-local` or `managed-remote` ownership modes. Artifact download, integrity and provenance checks, renewed consent when required privileges change, missing-runtime and port-conflict handling, upgrade and uninstall apply only to managed engines. Those acceptance criteria moved from #9 to #16, whose managed AdGuard Home deployment is the first managed engine.
