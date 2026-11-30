@@ -97,11 +97,17 @@ The controller creates the state directory mode `0700`, `config.json` and the SQ
 
 ## Health gaps
 
-The health ticker runs every two seconds. A tick that arrives more than three intervals after the previous one records a gap: `health` increments `gap_count` and sets `last_gap_at` to that tick. The time between ticks is measured on both clocks and the longer reading is used. Go's monotonic clock stops while a macOS or Linux host sleeps, so a suspend appears only on the wall clock; a scheduling stall advances both.
+The health ticker runs every two seconds. A tick that arrives more than three intervals (six seconds) after the previous one records a gap: `health` increments `gap_count` and sets `last_gap_at`. `state` is `degraded` while more than three intervals have passed since the latest tick, including after a resume and before the next tick.
 
-A gap means this process did not run its ticker. It is not a measurement of the network and does not say why the process paused. A forward wall-clock step larger than the threshold is indistinguishable from a suspend and is recorded as a gap. The record is held in memory and starts again when the process starts; time the controller was not running is not a recorded gap.
+Intervals are measured on a monotonic clock that keeps advancing while the host is suspended: `CLOCK_MONOTONIC` on macOS and `CLOCK_BOOTTIME` on Linux. Go's own monotonic clock stops during a suspend on both. On any other platform the controller falls back to Go's monotonic clock, so a host suspend is not detected there and only a stalled or stopped process is. The wall clock takes no part in the decision: setting it forward or backward neither creates a gap nor hides one.
 
-Detection is covered by unit tests with supplied clock readings. It has not been exercised across a real sleep/resume cycle, which remains gated by #5/#56.
+A gap means that more than six seconds passed on that clock between two consecutive ticks. The host was suspended, or the process was stopped or not scheduled; the record does not say which, and it is not a measurement of the network. The first interval is measured from the start of the ticker, not from construction. The record is held in memory and starts again with the process; time the controller was not running is not a recorded gap.
+
+`last_tick_at` and `last_gap_at` are labels computed when `health` is read: the current wall-clock time minus the time elapsed since that tick. They always lie on the current wall-clock timeline, never in the future, and they move when the wall clock is adjusted; two reads can differ by the resolution of the clocks, about a microsecond. After a clock step they no longer line up with timestamps that other records took from the wall clock before the step.
+
+Unit tests drive the ticker with an injected clock through the threshold boundary, suspends, and wall-clock steps in both directions. A real sleep/resume cycle has not been exercised; that remains gated by #5/#56.
+
+Clock evidence, 2026-11-30, macOS 27.2 on Apple Silicon: `CLOCK_MONOTONIC` read 397h40m and `CLOCK_UPTIME_RAW`, the source of Go's monotonic clock, 168h12m, a difference of 229h27m of host sleep since boot. Across a five-second `SIGSTOP` of a test process both clocks and Go's monotonic clock advanced by the same 5.09 seconds.
 
 ## Local web UI
 
