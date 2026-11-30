@@ -12,6 +12,15 @@ import (
 
 const gapMultiplier = 3
 
+// maxGapRecords bounds the in-memory gap record. Older gaps are dropped, and
+// the record is then complete only from the oldest gap kept.
+const maxGapRecords = 1024
+
+// pauseJoinWindow groups gaps for people: gaps separated by no more than this
+// much running time are reported as one pause. A sleeping host wakes briefly
+// for maintenance and sleeps again, so one sleep is recorded as several gaps.
+const pauseJoinWindow = 5 * time.Minute
+
 type capabilityLister interface {
 	List() []capability.Instance
 }
@@ -33,17 +42,55 @@ type Controller struct {
 	// read an advancing Elapsed clock. It clears at the next tick that can.
 	clockFault bool
 	gapCount   uint64
-	lastGap    *gapReadings
+	// gaps holds the most recent gaps, oldest first, at most maxGapRecords.
+	// gapsDropped is set once an older gap has been dropped to keep the bound.
+	gaps        []gapRecord
+	gapsDropped bool
+	// since is the Elapsed-clock reading from which gaps are measured.
+	since     time.Duration
+	haveSince bool
 	// started makes Start take effect once. A second call would run a second
 	// ticker and re-baseline over ticks already recorded.
 	started bool
 }
 
-// gapReadings bounds one gap by Elapsed-clock readings: the tick before it and
-// the first tick after it. Wall-time labels are derived when the gap is read,
-// from the wall clock as it is then.
-type gapReadings struct {
+// gapRecord bounds one gap by Elapsed-clock readings: the tick before it and
+// the first tick after it.
+//
+// endWall is the wall-clock time of the tick that ended the gap, taken from
+// the first paired clock sample at or after that tick; labelled is false until
+// one could be taken. It is kept so the gap can be compared with timestamps
+// that other records took from the wall clock near the same moment: a later
+// wall-clock change does not move it. Health does not use it.
+type gapRecord struct {
 	start, end time.Duration
+	endWall    time.Time
+	labelled   bool
+}
+
+// ObservationGap bounds one gap in wall-clock time as it was when the gap
+// ended: EndedAt is the first tick after the gap and StartedAt is EndedAt
+// minus the gap's measured length, the last tick before it. For a gap whose
+// next tick has not run yet, EndedAt is the read.
+type ObservationGap struct {
+	StartedAt time.Time
+	EndedAt   time.Time
+}
+
+// ObservationRecord is this process's gap record as of one read. It is held
+// in memory and lost when the process exits. Gaps are oldest first and
+// complete from CompleteSince: the process start, or the start of the oldest
+// gap kept once older ones were dropped to keep the bound.
+//
+// Unlike the times in Health, these are not re-derived from the current wall
+// clock, so a wall-clock change after a gap does not move it relative to
+// timestamps stored near it. A wall-clock change while the controller was
+// paused moves that gap's StartedAt by the size of the change, and gaps
+// recorded either side of a change are then not in wall-clock order.
+type ObservationRecord struct {
+	ProcessStartedAt time.Time
+	CompleteSince    time.Time
+	Gaps             []ObservationGap
 }
 
 func New(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister) *Controller {
@@ -54,7 +101,7 @@ func newController(version string, configVersion int, tickInterval time.Duration
 	c := &Controller{
 		version:       version,
 		configVersion: configVersion,
-		startedAt:     time.Now(),
+		startedAt:     clock.Wall(),
 		tickInterval:  tickInterval,
 		capabilities:  capabilities,
 		clock:         clock,
@@ -76,6 +123,10 @@ func (c *Controller) baselineLocked() {
 	}
 	if !c.haveTick || now > c.lastTick {
 		c.lastTick, c.haveTick = now, true
+	}
+	// Until a gap is recorded, measurement starts at the latest baseline.
+	if c.gapCount == 0 {
+		c.since, c.haveSince = c.lastTick, true
 	}
 	c.clockFault = false
 }
@@ -139,9 +190,72 @@ func (c *Controller) RecordTick() {
 	}
 	if c.haveTick && now-c.lastTick > c.tickInterval*gapMultiplier {
 		c.gapCount++
-		c.lastGap = &gapReadings{start: c.lastTick, end: now}
+		if len(c.gaps) == maxGapRecords {
+			c.gaps = append(c.gaps[:0], c.gaps[1:]...)
+			c.gapsDropped = true
+		}
+		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: now})
+	}
+	if !c.haveTick && c.gapCount == 0 {
+		// The first readable tick is the baseline; measurement starts here.
+		c.since, c.haveSince = now, true
 	}
 	c.lastTick, c.haveTick, c.clockFault = now, true, false
+	c.labelGapsLocked()
+}
+
+// labelGapsLocked gives every gap that has none yet its wall-clock label. It
+// runs at each tick, so a gap is normally labelled by the tick that records
+// it; a gap whose tick could not pair the clocks is labelled by the first
+// later tick that can. Unlabelled gaps are always the most recent ones.
+func (c *Controller) labelGapsLocked() {
+	last := len(c.gaps) - 1
+	if last < 0 || c.gaps[last].labelled {
+		return
+	}
+	now := c.clock.sample()
+	if !now.ok || now.elapsed < c.lastTick {
+		return
+	}
+	for i := last; i >= 0 && !c.gaps[i].labelled; i-- {
+		c.gaps[i].endWall, c.gaps[i].labelled = now.wall.Add(c.gaps[i].end-now.elapsed).UTC(), true
+	}
+}
+
+// ObservationRecord returns an owned copy of the gap record, or false when
+// the clocks cannot place it: no paired sample could be taken, the latest tick
+// could not read an advancing clock, or no tick exists yet. A caller must then
+// treat the record as unknown, not as empty.
+//
+// A gap is normally recorded by the first tick after it. A read that arrives
+// before that tick still reports the gap, ended by the read itself, so a
+// reader cannot miss a gap that has already ended. That entry is added beyond
+// the bound and never displaces a recorded gap.
+func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	now := c.clock.sample()
+	if !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
+		return ObservationRecord{}, false
+	}
+	started := c.startedAt.Round(0).UTC()
+	record := ObservationRecord{ProcessStartedAt: started, CompleteSince: started, Gaps: make([]ObservationGap, 0, len(c.gaps)+1)}
+	for _, gap := range c.gaps {
+		ended := gap.endWall
+		if !gap.labelled {
+			ended = now.wall.Add(gap.end - now.elapsed).UTC()
+		}
+		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: ended.Add(gap.start - gap.end), EndedAt: ended})
+	}
+	if now.elapsed-c.lastTick > c.tickInterval*gapMultiplier {
+		ended := now.wall.UTC()
+		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: ended.Add(c.lastTick - now.elapsed), EndedAt: ended})
+	}
+	if c.gapsDropped {
+		record.CompleteSince = record.Gaps[0].StartedAt
+	}
+	return record, true
 }
 
 func (c *Controller) Status() api.Status {
@@ -181,9 +295,26 @@ func (c *Controller) Health() api.Health {
 	}
 	label := func(reading time.Duration) time.Time { return now.wall.Add(reading - now.elapsed).UTC() }
 	health.LastTickAt = label(c.lastTick)
-	if c.lastGap != nil {
-		lastGap := label(c.lastGap.end)
+	if c.haveSince {
+		since := label(c.since)
+		health.RecordedSince = &since
+	}
+	if last := len(c.gaps) - 1; last >= 0 {
+		lastGap := label(c.gaps[last].end)
 		health.LastGapAt = &lastGap
+		// Walk back over the gaps that belong to the same pause.
+		first, paused := last, c.gaps[last].end-c.gaps[last].start
+		for first > 0 && c.gaps[first].start-c.gaps[first-1].end <= pauseJoinWindow {
+			first--
+			paused += c.gaps[first].end - c.gaps[first].start
+		}
+		health.LastPause = &api.HealthPause{
+			StartedAt: label(c.gaps[first].start),
+			EndedAt:   lastGap,
+			GapCount:  uint64(last - first + 1),
+			PausedMS:  paused.Milliseconds(),
+			Truncated: first == 0 && c.gapsDropped,
+		}
 	}
 	if now.elapsed-c.lastTick <= c.tickInterval*gapMultiplier {
 		health.State = "ok"
