@@ -57,6 +57,15 @@ export const demoCoverageRaw: unknown = {
           directions: [],
         },
         {
+          id: "restricted-broadcast-multicast",
+          kind: "observation-point-limited",
+          summary: "Restricted broadcast or multicast can hide devices",
+          detail: "A network that filters or rate-limits broadcast and multicast can leave fewer neighbor entries, one that answers on behalf of other devices can show several addresses behind one hardware address, and Device Watch cannot detect the restriction passively.",
+          next_step: "Do not read the device count as the number of devices on the network; it shows only what this Mac could resolve.",
+          dimensions: [],
+          directions: [],
+        },
+        {
           id: "no-traffic-monitoring",
           kind: "direction-not-observed",
           summary: "Device Watch does not observe other devices' traffic",

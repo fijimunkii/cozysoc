@@ -89,7 +89,7 @@ func TestControllerAPIHandlerProjectsCuratedCoverageDetails(t *testing.T) {
 	if result.Operational.Database.QuotaState != "current" || result.Operational.Database.FilesystemState != "current" || !result.Operational.Database.FilesystemSupported || result.Operational.Database.FilesystemAvailableBytes <= 0 {
 		t.Fatalf("coverage storage detail = %+v", result.Operational.Database)
 	}
-	if len(result.BlindSpots) != 3 || result.BlindSpots[2].ID != "no-traffic-monitoring" || result.BlindSpots[2].NextStep == "" {
+	if len(result.BlindSpots) != 4 || result.BlindSpots[2].ID != "restricted-broadcast-multicast" || result.BlindSpots[3].ID != "no-traffic-monitoring" || result.BlindSpots[3].NextStep == "" {
 		t.Fatalf("coverage blind spots = %+v", result.BlindSpots)
 	}
 }

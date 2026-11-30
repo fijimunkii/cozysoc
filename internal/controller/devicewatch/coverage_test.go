@@ -50,7 +50,7 @@ func TestCoverageVerificationSignalStates(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			signal, err := coverageVerificationSignal(context.Background(), test.reader, "scope.home", now)
+			signal, err := coverageVerificationSignal(context.Background(), test.reader, "scope.home", DualStackNeighborFamilies(), now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -64,7 +64,7 @@ func TestCoverageVerificationSignalStates(t *testing.T) {
 func TestFreshCoverageDoesNotRequireObservedNeighbors(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	sample := coverageFixture(now.Add(-time.Minute), "partial")
-	signal, err := coverageVerificationSignal(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	signal, err := coverageVerificationSignal(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}

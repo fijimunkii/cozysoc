@@ -12,7 +12,7 @@ import (
 
 func TestCurrentCoverageReportsMissingEvidenceAndBlindSpots(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestCurrentCoverageReportsMissingEvidenceAndBlindSpots(t *testing.T) {
 	if len(report.Sources) != 2 || report.Sources[0].State != CoverageSourceMissing || report.Sources[1].State != CoverageSourceMissing {
 		t.Fatalf("missing source details = %+v", report.Sources)
 	}
-	if len(report.BlindSpots) != 3 || report.BlindSpots[2].ID != "no-traffic-monitoring" {
+	if len(report.BlindSpots) != 4 || report.BlindSpots[2].ID != "restricted-broadcast-multicast" || report.BlindSpots[3].ID != "no-traffic-monitoring" {
 		t.Fatalf("missing blind spots = %+v", report.BlindSpots)
 	}
 }
@@ -30,7 +30,7 @@ func TestCurrentCoverageReportsMissingEvidenceAndBlindSpots(t *testing.T) {
 func TestCurrentCoverageReportsCurrentAndUnavailableSourcesIndependently(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	sample := coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, false, 2)
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestCurrentCoveragePreservesProvenPermissionDenial(t *testing.T) {
 	sources[1].(map[string]any)["permission_required"] = true
 	sample.SchemaVersion = 2
 	sample.Evidence, _ = json.Marshal(evidence)
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestCurrentCoveragePreservesProvenPermissionDenial(t *testing.T) {
 	evidence["schema_version"] = 1
 	sample.SchemaVersion = 1
 	sample.Evidence, _ = json.Marshal(evidence)
-	report, err = CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err = CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil || report.Reason != "invalid-evidence" {
 		t.Fatalf("v1 evidence claimed a permission diagnosis: report=%+v err=%v", report, err)
 	}
@@ -102,7 +102,7 @@ func TestCurrentCoverageReportsUnavailableStaleAndInvalidStates(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: test.sample, ok: true}, "scope.home", now)
+			report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: test.sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -134,7 +134,7 @@ func TestCurrentCoverageDoesNotEchoStoredLimitationText(t *testing.T) {
 	}
 	sample.Evidence = encoded
 
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}

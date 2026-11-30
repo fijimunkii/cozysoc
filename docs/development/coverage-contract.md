@@ -141,12 +141,16 @@ The Device Watch observation point is:
 
 - ID: `device-watch.local-neighbor-cache`;
 - kind: `host-neighbor-cache`;
-- configured network plus expected IPv4/IPv6 dimensions;
+- configured network plus one address-family dimension per family present in the enrolled prefixes;
+- one expected source per enrolled family (`arp-cache` for IPv4, `ndp-cache` for IPv6, link-local included);
 - enrolled interface when that fact is present in the trusted Device Watch report;
 - IPv4/IPv6 verified independently from current ARP/NDP source evidence;
 - periodic one-minute cadence;
-- no observed traffic directions; and
-- curated gaps for host-neighbor-cache incompleteness, isolated segments, and absent traffic visibility.
+- no observed traffic directions;
+- curated gaps for host-neighbor-cache incompleteness, isolated segments, restricted broadcast/multicast, and absent traffic visibility; and
+- for a scope that enrolled only one address family, an `address-family-not-enrolled` gap naming the other family, in place of a source or scope dimension for it.
+
+A family outside the enrolled prefixes is therefore a known limit, never an `expected-unverified` dimension or an unavailable source. This uses the existing gap vocabulary; the shared source states are unchanged.
 
 For current Device Watch coverage samples the shared window uses the trusted snapshot time as both start and end. This is intentionally narrower than inventing an observation interval the source did not establish.
 

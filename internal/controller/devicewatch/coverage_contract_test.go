@@ -12,7 +12,7 @@ import (
 func TestDeviceWatchCoverageContractSeparatesConfiguredVerifiedAndExpectedScope(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	sample := coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, false, 1)
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestDeviceWatchCoverageContractSeparatesConfiguredVerifiedAndExpectedScope(
 	if point.Cadence.Mode != sharedcoverage.CadencePeriodic || point.Cadence.Interval != defaultCollectionInterval {
 		t.Fatalf("cadence = %+v", point.Cadence)
 	}
-	if len(point.Gaps) != 3 || point.Gaps[2].ID != "no-traffic-monitoring" || len(point.Gaps[2].Directions) != 3 {
+	if len(point.Gaps) != 4 || point.Gaps[2].ID != "restricted-broadcast-multicast" || point.Gaps[3].ID != "no-traffic-monitoring" || len(point.Gaps[3].Directions) != 3 {
 		t.Fatalf("shared gaps = %+v", point.Gaps)
 	}
 }
@@ -59,7 +59,7 @@ func TestDeviceWatchCoverageContractPreservesPermissionSource(t *testing.T) {
 	evidence["sources"].([]any)[1].(map[string]any)["permission_required"] = true
 	sample.SchemaVersion = 2
 	sample.Evidence, _ = json.Marshal(evidence)
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestDeviceWatchCoverageContractPreservesPermissionSource(t *testing.T) {
 
 func TestDeviceWatchCoverageContractKeepsNoEvidenceExpectedUnverified(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestDeviceWatchCoverageContractKeepsNoEvidenceExpectedUnverified(t *testing
 func TestDeviceWatchCoverageContractMakesMeasuredLagAggregateState(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	sample := coverageDetailFixture(t, now.Add(-time.Minute), "partial", true, true, 0)
-	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", now)
+	report, err := CurrentCoverage(context.Background(), fakeCoverageReader{sample: sample, ok: true}, "scope.home", DualStackNeighborFamilies(), now)
 	if err != nil {
 		t.Fatal(err)
 	}

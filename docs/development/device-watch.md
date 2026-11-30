@@ -2,7 +2,7 @@
 
 Issue #11 begins with the narrowest useful discovery source: the operating system's existing IPv4 ARP and IPv6 NDP neighbor tables for one explicitly enrolled local interface.
 
-This is **presence evidence, not whole-network traffic visibility**. A host neighbor cache only contains peers the controller host has recently resolved on its local link. Client isolation, other VLANs/subnets, sleeping devices, stale cache entries, and devices that have never communicated with the host can all be absent.
+This is **presence evidence, not whole-network traffic visibility**. A host neighbor cache only contains peers the controller host has recently resolved on its local link. Client isolation, restricted broadcast/multicast, other VLANs/subnets, sleeping devices, stale cache entries, and devices that have never communicated with the host can all be absent. A low device count shows what this host resolved, not how many devices exist.
 
 ## Explicit network enrollment
 
@@ -62,7 +62,7 @@ Device Watch re-evaluates five declared verification signals while durable desir
 The signals are:
 
 1. `network-scope-enrolled` — the stored scope still resolves to the enrolled interface binding;
-2. `observation-freshness` — the newest retained Device Watch `CoverageSample` is current, internally valid, and reports both expected ARP/NDP sources available;
+2. `observation-freshness` — the newest retained Device Watch `CoverageSample` is current, internally valid, and reports every neighbor source the enrolled scope expects as available;
 3. `sensor-operational` — the configured runtime is running and completing collections within the freshness window;
 4. `ingestion-health` — accepted evidence is not measurably lagging and the bounded ingestion path has no active backpressure/drop, generic write failure, or typed SQLite-full failure; and
 5. `storage-health` — the controller database quota and, where supported, the host volume containing the state directory both have current capacity evidence without pressure/full state.
@@ -74,11 +74,24 @@ Coverage freshness is based on `CoverageSample.EndedAt`, not insertion order. Re
 Current Device Watch evidence maps as follows:
 
 - no retained sample: `missing`, leaving verification `unverified`;
-- fresh evidence with both expected ARP and NDP sources available: evidence freshness passes for the **limited passive neighbor-cache capability**;
-- fresh evidence with either expected source unavailable: evidence freshness fails, making verification `degraded` while the still-working source remains visible in coverage detail;
-- fresh evidence with neither source available: failed/degraded;
+- fresh evidence with every expected source available: evidence freshness passes for the **limited passive neighbor-cache capability**;
+- fresh evidence with one of two expected sources unavailable: evidence freshness fails, making verification `degraded` while the still-working source remains visible in coverage detail;
+- fresh evidence with no expected source available: failed/degraded;
 - evidence older than the freshness window: `stale`; and
 - unsupported, contradictory, or implausibly future evidence: failed rather than guessed healthy.
+
+### Expected sources follow the enrolled address families
+
+A neighbor source is expected only when the enrolled prefix set contains a prefix of its address family, because the collector discards every neighbor outside those prefixes:
+
+- an enrolled IPv4 prefix expects `arp-cache`; and
+- an enrolled IPv6 prefix expects `ndp-cache`.
+
+An IPv6 link-local prefix counts. macOS normally keeps `fe80::/64` on an interface even when the router offers no IPv6, enrollment records that prefix, and link-local NDP neighbors are persisted as in-scope evidence. Such a scope expects both sources, and an NDP gap still degrades it. The IPv6 dimension then means on-link neighbor evidence, not routed IPv6 connectivity.
+
+A scope with no IPv6 prefix at all, for example an interface with IPv6 turned off, expects only `arp-cache`. Coverage omits `ndp-cache` and the IPv6 dimension and adds the `ipv6-not-enrolled` known limit: IPv6 neighbor evidence is not applicable to this enrolled network. The collector still reads the NDP table, but its result neither degrades this scope nor stands in for a failed ARP source. The limit states a scope fact, not that no device on the network uses IPv6. A scope with no IPv4 prefix is handled the same way through `ipv4-not-enrolled`.
+
+The enrolled binding is read when coverage is evaluated. If it cannot be read, both sources stay expected, so a missing binding never hides a source failure. If the interface later gains a prefix of the other family, scope revalidation blocks collection until the network is retired and enrolled again, so a not-applicable family cannot silently become stale.
 
 Sensor health is evaluated separately from evidence. A runtime can be `starting`, `current`, `degraded`, `stale`, `disconnected`, or `unavailable`. A failed collection records only a coarse bounded error class; it is operational evidence, not a security finding.
 
@@ -104,11 +117,11 @@ A successful current sample may contain zero neighbors. That is still current he
 
 `device-watch.coverage` keeps its existing Device-Watch-specific fields and also returns a nested capability-independent `coverage` report described in [`coverage-contract.md`](coverage-contract.md). The legacy aggregate state/reason/next-step and the shared report come from the same validated evaluator result.
 
-The live Device Watch projection uses one observation point, `device-watch.local-neighbor-cache`, with kind `host-neighbor-cache`. It represents the configured network and expected IPv4/IPv6 families, marks address families verified independently from current ARP/NDP evidence, uses the one-minute periodic cadence, and maps the curated blind spots into explicit shared gaps.
+The live Device Watch projection uses one observation point, `device-watch.local-neighbor-cache`, with kind `host-neighbor-cache`. It represents the configured network and the address families of the enrolled prefixes, marks address families verified independently from current ARP/NDP evidence, uses the one-minute periodic cadence, and maps the curated blind spots into explicit shared gaps.
 
 The observation point declares **no observed traffic directions**. Its `no-traffic-monitoring` gap explicitly identifies ingress, egress, and east-west as traffic directions not established by Device Watch. Operational degradation such as measured ingestion lag can make the point degraded without erasing the latest address-family evidence that was actually verified.
 
-Before the first trusted coverage sample, the shared projection does not invent an interface value merely because the enrollment record exists elsewhere. It exposes the configured network and expected IPv4/IPv6 dimensions immediately and adds the interface once that fact is present in the trusted Device Watch coverage report.
+Before the first trusted coverage sample, the shared projection does not invent an interface value merely because the enrollment record exists elsewhere. It exposes the configured network and the enrolled address-family dimensions immediately and adds the interface once that fact is present in the trusted Device Watch coverage report.
 
 ## macOS passive source
 
@@ -125,7 +138,7 @@ Command output is capped at 1 MiB, individual parsed lines are bounded, and a sn
 
 macOS may omit a leading zero in an ARP or NDP link-layer octet (for example `0:2b`). The parser accepts one or two hexadecimal digits per octet in exactly six colon-separated octets and normalizes the address before recording evidence.
 
-One source may be unavailable while the other remains usable; coverage evidence records source availability independently. A current gap in either expected source degrades Device Watch verification. If neither source is available, Device Watch records an `unavailable` coverage sample and emits no device-arrival/departure inference.
+One source may be unavailable while the other remains usable; coverage evidence records the availability of both utilities independently. A current gap in an expected source degrades Device Watch verification; a source whose address family is outside the enrolled prefixes is not expected. If neither source is available, Device Watch records an `unavailable` coverage sample and emits no device-arrival/departure inference.
 
 ## Controller runtime
 
