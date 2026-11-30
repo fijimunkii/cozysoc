@@ -21,6 +21,11 @@ func readDarwinClock(t *testing.T, id int32) time.Duration {
 // clock rather than the one that follows time adjustments. The difference
 // between the first two is the host's sleep since boot, which may be zero.
 func TestDarwinSourceIsTheSuspendInclusiveRawClock(t *testing.T) {
+	// CLOCK_MONOTONIC reads within seconds of the raw clock, so the reading
+	// checks below cannot tell the two apart; the clock ID can.
+	if hostElapsedClockID != unix.CLOCK_MONOTONIC_RAW || hostElapsedClockID == unix.CLOCK_MONOTONIC || hostElapsedClockID == unix.CLOCK_UPTIME_RAW {
+		t.Fatalf("source clock ID = %d, want CLOCK_MONOTONIC_RAW (%d)", hostElapsedClockID, unix.CLOCK_MONOTONIC_RAW)
+	}
 	awakeOnly := readDarwinClock(t, unix.CLOCK_UPTIME_RAW)
 	reading, ok := readHostElapsed()
 	raw := readDarwinClock(t, unix.CLOCK_MONOTONIC_RAW)

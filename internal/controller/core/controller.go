@@ -60,17 +60,21 @@ func newController(version string, configVersion int, tickInterval time.Duration
 	return c
 }
 
-// baselineLocked moves the latest tick to now, never backward. A clock that
-// cannot be read leaves any earlier tick in place and marks the fault.
+// baselineLocked starts interval measurement at now. A readable clock moves
+// the latest tick forward, never backward, and clears an earlier fault. A
+// clock that cannot be read drops any earlier baseline and marks the fault:
+// the first readable tick then becomes the baseline, so time before it is not
+// measured against a reading taken before this call.
 func (c *Controller) baselineLocked() {
 	now, ok := c.clock.Elapsed()
 	if !ok {
-		c.clockFault = true
+		c.haveTick, c.clockFault = false, true
 		return
 	}
 	if !c.haveTick || now > c.lastTick {
 		c.lastTick, c.haveTick = now, true
 	}
+	c.clockFault = false
 }
 
 func (c *Controller) Version() string {
@@ -78,11 +82,12 @@ func (c *Controller) Version() string {
 }
 
 func (c *Controller) Start(ctx context.Context) {
-	// The ticker is created before the baseline is taken, so the first tick is
-	// due one interval after the baseline however long the goroutine below
-	// takes to start. Startup work between construction and Start is not
-	// measured. A goroutine that does not get to run for more than the gap
-	// threshold is a stalled ticker and is recorded as a gap like any other.
+	// Startup work between construction and Start is not measured: the baseline
+	// is taken here. The ticker is created first and its first tick is due one
+	// interval after that, so a delay between creating it and taking the
+	// baseline shortens the first measured interval and is not recorded. A
+	// ticker goroutine that then does not get to run for more than the gap
+	// threshold is recorded as a gap like any other stall.
 	ticker := time.NewTicker(c.tickInterval)
 	c.mu.Lock()
 	c.baselineLocked()
@@ -150,9 +155,10 @@ func (c *Controller) Status() api.Status {
 //
 // Times are labels: the wall time of the sample shifted by the Elapsed time
 // since the reading they label. They are present only when a paired sample was
-// taken and it is not before the latest tick, and are then never later than
-// that sample's wall time. When the clocks cannot be read or paired the times
-// are omitted rather than guessed.
+// taken, it is not before the latest tick, and the latest tick could read an
+// advancing clock; they are then never later than that sample's wall time.
+// During a clock fault, or when the clocks cannot be read or paired, the times
+// are omitted rather than derived from a clock known to be unreliable.
 func (c *Controller) Health() api.Health {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -160,7 +166,7 @@ func (c *Controller) Health() api.Health {
 	health := api.Health{State: "degraded", GapCount: c.gapCount}
 	// Sampled under the lock, so no later tick can precede this instant.
 	now := c.clock.sample()
-	if !now.ok || !c.haveTick || now.elapsed < c.lastTick {
+	if !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
 		return health
 	}
 	label := func(reading time.Duration) time.Time { return now.wall.Add(reading - now.elapsed).UTC() }
@@ -169,7 +175,7 @@ func (c *Controller) Health() api.Health {
 		lastGap := label(c.lastGap.end)
 		health.LastGapAt = &lastGap
 	}
-	if !c.clockFault && now.elapsed-c.lastTick <= c.tickInterval*gapMultiplier {
+	if now.elapsed-c.lastTick <= c.tickInterval*gapMultiplier {
 		health.State = "ok"
 	}
 	return health
