@@ -65,6 +65,10 @@ Proposed flow:
 4. UI connects locally when open; and
 5. uninstall/update coordinates unregister/replace/re-register without renderer-level generic service authority.
 
+#### v0.1 alpha path
+
+By maintainer decision on 2026-11-30, the v0.1 alpha does not use this flow. It has no signed app bundle, because the desktop shell is deferred ([ADR 0004](0004-tauri-desktop-shell.md)), so `cozysoc service install` registers an unsigned **per-user launchd agent** that runs `cozysoc serve` in place. launchd still owns start and restart, and the UI still has no service authority. The [service guide](../development/service.md) records its behavior and limits. The `SMAppService` flow above remains the proposal for a signed release and is not validated by the alpha path.
+
 ### Windows
 
 Future equivalent uses the Service Control Manager rather than a tray/UI child process.

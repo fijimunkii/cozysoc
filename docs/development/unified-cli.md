@@ -6,7 +6,8 @@ Current modes:
 
 - `cozysoc serve` — independently managed controller process;
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
-- `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client; and
+- `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
+- `cozysoc service install`, `status` and `uninstall` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md); and
 - `cozysoc dev` — **development-only** orchestration for the controller + web experience.
 
 The native external-router candidate uses `cozysoc opnsense-connect --endpoint
@@ -28,6 +29,6 @@ When dev exits, it stops only a temporary controller that it started itself. A p
 
 The self-spawn is a fixed internal orchestration path, not a generic process-execution API: users cannot supply another executable, subcommand, or arbitrary argv through `dev`. Nothing about this development helper grants process authority to React or the browser.
 
-Production lifecycle evidence must continue to exercise the independently service-managed `cozysoc serve` path. A successful `cozysoc dev` run is intentionally **not** proof that monitoring survives UI exit, login-session exit, or reboot.
+Production lifecycle evidence must continue to exercise the independently service-managed `cozysoc serve` path, which on macOS is the agent that `cozysoc service install` registers. A successful `cozysoc dev` run is intentionally **not** proof that monitoring survives UI exit, login-session exit, or reboot.
 
 The single executable is a packaging and operator-experience choice, not a collapse of trust or lifecycle boundaries.

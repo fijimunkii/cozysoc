@@ -1,0 +1,129 @@
+# macOS controller service
+
+`cozysoc service` registers the controller as a **per-user launchd agent** so that
+launchd, not a terminal or the UI, owns its lifetime. It is the v0.1 alpha
+registration path and an **unsigned developer path**: it is not a signed
+installer, does not authenticate the executable's publisher and is not a
+platform support claim. Issue #28 owns installers, signing and updates.
+
+The app-bundled `SMAppService` path in
+[ADR 0006](../adr/0006-reference-platforms-and-service-lifecycle.md) needs a
+signed bundle, which v0.1 does not have.
+
+## Commands
+
+```bash
+cozysoc service install [--state-dir PATH]
+cozysoc service status [--state-dir PATH]
+cozysoc service uninstall
+```
+
+All three are macOS-only, refuse to run as root and act only on the fixed label
+`com.cozysoc.controller` in the calling user's `gui/<uid>` launchd domain. Other
+platforms return an explicit unsupported error.
+
+### Install
+
+Install writes `~/Library/LaunchAgents/com.cozysoc.controller.plist` (mode 0600)
+and bootstraps it. The definition runs exactly:
+
+```text
+<this cozysoc executable> serve --state-dir <state directory>
+```
+
+- The executable is referenced **in place**; nothing is copied. Moving or deleting
+  it breaks the service until `service install` is run again from the new location.
+- The state directory defaults to the same directory the other commands use.
+- No experimental check flag is passed, so experimental checks stay off.
+- `RunAtLoad` and `KeepAlive` are set with a 10-second `ThrottleInterval`:
+  launchd starts the controller at login and restarts it whenever it exits, at
+  most once per 10 seconds.
+- Output goes to `~/Library/Logs/cozysoc/controller.log` (mode 0600, directory
+  0700). **The log is not rotated or bounded.**
+
+Install refuses, and registers nothing, when:
+
+- it runs as root;
+- the executable is not a regular executable file, is owned by another user, or
+  is group- or world-writable;
+- the executable is inside the temporary directory, as with `go run`;
+- a controller already answers for that state directory and launchd does not
+  manage it; or
+- launchd rejects the bootstrap. The definition is removed again in that case.
+
+After bootstrap, install waits up to 20 seconds for the controller to answer on
+its authenticated local socket and compares its PID with the PID launchd
+reports. If the controller does not answer, the command fails but leaves the
+agent registered, because launchd keeps retrying; the message names the log and
+the uninstall command.
+
+Running install again replaces the existing registration: the old job is
+unloaded and confirmed gone before the new definition is loaded.
+
+### Status
+
+Status reports three separate facts: whether the definition file exists and is
+the one this command writes, whether launchd has the job loaded and with which
+PID, and whether a controller answers for the state directory and whether its
+PID is the launchd one. A controller started by hand is reported as **not
+confirmed** as the launchd-managed process.
+
+`launchctl print` output is not a stable interface. If its PID line cannot be
+read, status and install say that no PID was reported and do not claim a match.
+
+Status describes service lifetime only. It is not network coverage; use
+`cozysoc coverage`.
+
+### Uninstall
+
+Uninstall unloads the job, waits up to 30 seconds for launchd to confirm it is
+gone, and only then removes the definition file. If launchd does not confirm,
+the command fails and leaves the definition in place so it can be run again.
+
+It removes only the registration. It keeps the state directory, the executable,
+the log and any integration credentials in the login keychain, and prints their
+locations. It does not contact or change connected AdGuard Home or OPNsense
+systems. Running it with nothing registered changes nothing.
+
+## What the agent does not provide
+
+- **No pre-login or boot-time monitoring.** A per-user agent starts at login. A
+  Mac waiting at the login window after a reboot runs no controller.
+- **No monitoring during sleep.** The controller records the gap; it cannot
+  observe through it.
+- **No privilege.** The controller runs as the logged-in user with the same
+  access it has from a terminal.
+- **No update, repair or signature check.** Replacing the executable in place
+  changes what the service runs at its next start.
+
+## Authority boundary
+
+The command is CLI-only. The web process and the controller API cannot invoke
+it, and it accepts no program, label or argument list from the caller. It runs
+the system `/bin/launchctl` directly, without a shell, with the fixed
+subcommands `print`, `bootstrap` and `bootout`. A definition file that differs
+in any byte from what install writes is reported as unrecognized.
+
+## Recorded check: November 30, 2026
+
+One developer-machine run on an Apple M4 Mac16,13, macOS 27.2.1, with a
+disposable state directory and an unsigned local build at main commit `5f7c691`
+plus this change:
+
+| Step | Result |
+| --- | --- |
+| Install | Registered; controller answered as the launchd PID |
+| `SIGKILL` after more than 10 s of uptime | New PID answered 0.07 s later |
+| `SIGKILL` immediately after that restart | New PID answered 10.10 s later (launchd throttle) |
+| Install over a running registration | Replaced; one controller, new PID |
+| Uninstall | Job gone from launchd, definition removed, state directory kept |
+| Uninstall again | Reported nothing registered, changed nothing |
+
+The second restart is 0.10 s over the 10-second recovery target in the
+[resource budgets](../architecture/resource-budgets.md); the budget table
+already notes that recovery is subject to service-manager backoff.
+
+Not exercised, and still required by #56: reboot and login, sleep/resume,
+network-interface change, registration denied through System Settings, UI
+close/reopen against the installed service, resource measurements and a
+sustained run. This single run is not that evidence.
