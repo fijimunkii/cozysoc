@@ -68,6 +68,11 @@ def main():
         while True:
             if (work / "abort").exists() or time.monotonic() >= until:
                 raise RuntimeError("CLI owner aborted or timed out")
+            # Sample exit BEFORE the read. The CLI writes its final line and then
+            # exits, so only a read that starts after an observed exit and returns
+            # nothing proves the PTY is drained. Checking exit after the read lets
+            # a line written between the two be dropped from the transcript.
+            exited = child.poll() is not None
             ready, _, _ = select.select([master, 0], [], [], 0.05)
             if 0 in ready:
                 raise RuntimeError("CLI owner closed its lifetime pipe")
@@ -100,7 +105,7 @@ def main():
                     raise RuntimeError("redirected CLI reached review")
             # Darwin may keep the PTY readable at EOF/EIO after the child exits.
             # Drain actual bytes, not endless readiness notifications.
-            if child.poll() is not None and not chunk:
+            if exited and not chunk:
                 break
         exit_code = child.wait(timeout=1)
         if termios.tcgetattr(slave) != before:
