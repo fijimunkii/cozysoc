@@ -30,6 +30,42 @@ describe("CoveragePanel", () => {
     expect(screen.getByLabelText("Recommended next step")).toBeTruthy();
   });
 
+  it("shows a family outside the enrolled scope as a known limit, not a source failure", () => {
+    const raw = structuredClone(demoCoverageRaw) as {
+      observation_points: Array<{
+        scope: Record<"configured" | "verified" | "expected_unverified", Array<{ kind: string; value: string }>>;
+        sources: Array<{ id: string }>;
+        gaps: unknown[];
+      }>;
+    };
+    const point = raw.observation_points[0];
+    if (point === undefined) throw new Error("demo point missing");
+    const enrolled = (dimension: { kind: string; value: string }) => !(dimension.kind === "address-family" && dimension.value === "ipv6");
+    point.scope.configured = point.scope.configured.filter(enrolled);
+    point.scope.verified = point.scope.verified.filter(enrolled);
+    point.sources = point.sources.filter((source) => source.id !== "ndp-cache");
+    point.gaps.push({
+      id: "ipv6-not-enrolled",
+      kind: "address-family-not-enrolled",
+      summary: "IPv6 neighbor evidence is not applicable to this enrolled network",
+      detail: "The enrolled interface had no IPv6 prefix, so NDP entries are outside the authorized scope and their absence is not a source failure.",
+      next_step: "If this interface later gains an IPv6 prefix, retire and re-enroll the network to bring IPv6 neighbors into scope.",
+      dimensions: [{ kind: "address-family", value: "ipv6" }],
+      directions: [],
+    });
+
+    render(<CoveragePanel report={parseCoverageReport(raw)} />);
+
+    expect(screen.getByRole("status", { name: "Coverage status: Active, with limits" })).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Configured scope" })).queryByText("IPV6")).toBeNull();
+    expect(within(screen.getByRole("group", { name: "Expected, not verified" })).queryByText("IPV6")).toBeNull();
+    expect(screen.getByText("IPv6 neighbor evidence is not applicable to this enrolled network")).toBeTruthy();
+    expect(screen.getByText("Affects: IPV6")).toBeTruthy();
+    expect(screen.getByText("Restricted broadcast or multicast can hide devices")).toBeTruthy();
+    expect(screen.queryByText("ndp-cache")).toBeNull();
+    expect(screen.getByText("Technical source status").closest("details")?.open).toBe(false);
+  });
+
   it("renders network-derived text as text rather than executable markup", () => {
     const report = structuredClone(parseCoverageReport(demoCoverageRaw));
     const point = report.observation_points[0];

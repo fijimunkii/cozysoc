@@ -165,12 +165,14 @@ func (d *LifecycleDriver) Verify(ctx context.Context, request capability.DriverR
 
 	if scopeID, err := scopeIDFromConfiguration(request.Configuration); err == nil {
 		if scope, getErr := d.store.GetNetworkScope(ctx, scopeID); getErr == nil {
+			families := DualStackNeighborFamilies()
 			if binding, parseErr := ParseScopeBinding(scope); parseErr == nil {
+				families = EnrolledNeighborFamilies(binding)
 				if _, currentErr := ValidateCurrentScope(ctx, d.inspector, binding); currentErr == nil {
 					scopeStatus = capability.SignalFresh
 				}
 			}
-			coverageSignal, coverageErr := coverageVerificationSignal(ctx, d.store, scopeID, now)
+			coverageSignal, coverageErr := coverageVerificationSignal(ctx, d.store, scopeID, families, now)
 			if coverageErr != nil {
 				return capability.VerificationReport{}, coverageErr
 			}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -67,6 +68,54 @@ type CoverageSampleReader interface {
 	LatestCoverageSample(context.Context, string, string) (domain.CoverageSample, bool, error)
 }
 
+// NeighborFamilies records which neighbor address families an enrolled scope
+// can produce in-scope evidence for. A family is expected only when the
+// enrolled prefix set contains a prefix of that family, because the collector
+// drops every neighbor outside those prefixes. An IPv6 link-local prefix
+// counts: enrollment records it and link-local NDP neighbors are persisted.
+// The zero value expects both families, so an unset value cannot remove every
+// expected source from a report.
+type NeighborFamilies struct {
+	IPv4 bool
+	IPv6 bool
+}
+
+// DualStackNeighborFamilies expects both sources. It is the fallback when the
+// enrolled binding cannot be read, so an unreadable scope never hides a source
+// failure.
+func DualStackNeighborFamilies() NeighborFamilies {
+	return NeighborFamilies{IPv4: true, IPv6: true}
+}
+
+func EnrolledNeighborFamilies(binding ScopeBinding) NeighborFamilies {
+	if ValidateScopeBinding(binding) != nil {
+		return DualStackNeighborFamilies()
+	}
+	var families NeighborFamilies
+	for _, raw := range binding.Prefixes {
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return DualStackNeighborFamilies()
+		}
+		if prefix.Addr().Is4() {
+			families.IPv4 = true
+		} else {
+			families.IPv6 = true
+		}
+	}
+	return families
+}
+
+func (f NeighborFamilies) expects(family string) bool {
+	if !f.IPv4 && !f.IPv6 {
+		return true
+	}
+	if family == "ipv4" {
+		return f.IPv4
+	}
+	return f.IPv6
+}
+
 type coverageEvidence struct {
 	SchemaVersion              int                      `json:"schema_version"`
 	Interface                  string                   `json:"interface"`
@@ -84,13 +133,13 @@ type coverageEvidenceSource struct {
 	PermissionRequired bool           `json:"permission_required,omitempty"`
 }
 
-func CurrentCoverage(ctx context.Context, reader CoverageSampleReader, scopeID string, now time.Time) (CoverageReport, error) {
+func CurrentCoverage(ctx context.Context, reader CoverageSampleReader, scopeID string, families NeighborFamilies, now time.Time) (CoverageReport, error) {
 	report := CoverageReport{
 		ScopeID:    scopeID,
 		State:      CoverageUnverified,
 		Reason:     "no-evidence",
-		Sources:    missingCoverageSources(),
-		BlindSpots: deviceWatchBlindSpots(),
+		Sources:    expectedCoverageSources(missingCoverageSources(), families),
+		BlindSpots: deviceWatchBlindSpots(families),
 		NextStep:   "Wait for the first Device Watch collection; if evidence does not appear, confirm the enrolled Mac is awake and Device Watch is enabled.",
 	}
 	if reader == nil {
@@ -114,13 +163,13 @@ func CurrentCoverage(ctx context.Context, reader CoverageSampleReader, scopeID s
 	if err != nil || sample.SchemaVersion != evidence.SchemaVersion || !coverageStatusConsistent(sample.Status, evidence.Sources) {
 		report.State = CoverageDegraded
 		report.Reason = "invalid-evidence"
-		report.Sources = unknownCoverageSources()
+		report.Sources = expectedCoverageSources(unknownCoverageSources(), families)
 		report.NextStep = "Restart the controller; if invalid Device Watch evidence persists, inspect local diagnostics before trusting coverage state."
 		return report, nil
 	}
 	report.InterfaceName = evidence.Interface
 	report.NeighborsInScope = evidence.NeighborsInScope
-	report.Sources = currentCoverageSources(evidence.Sources)
+	report.Sources = expectedCoverageSources(currentCoverageSources(evidence.Sources), families)
 
 	now = now.UTC()
 	if report.EvidenceAt.After(now.Add(coverageFutureTolerance)) {
@@ -144,22 +193,23 @@ func CurrentCoverage(ctx context.Context, reader CoverageSampleReader, scopeID s
 		return report, nil
 	}
 
-	switch sample.Status {
-	case "partial":
-		if hasUnavailableCoverageSource(report.Sources) {
-			report.State = CoverageDegraded
-			report.Reason = "source-partial"
-			if hasPermissionCoverageSource(report.Sources) {
-				report.NextStep = "Review the local controller's neighbor-table permissions, then retry Device Watch collection."
-			} else {
-				report.NextStep = "Restore the unavailable neighbor source if dual-stack device visibility matters; Device Watch remains limited even when both sources are current."
-			}
+	// The stored status covers both utilities. The state follows only the
+	// sources this scope expects, so a family outside the enrolled prefixes
+	// neither degrades coverage nor stands in for an expected source.
+	switch unavailable := countUnavailableCoverageSources(report.Sources); {
+	case unavailable == 0:
+		report.State = CoverageActiveLimited
+		report.Reason = "fresh-limited"
+		report.NextStep = "Use Traffic Watch rather than Device Watch when packet or flow visibility is required."
+	case unavailable < len(report.Sources):
+		report.State = CoverageDegraded
+		report.Reason = "source-partial"
+		if hasPermissionCoverageSource(report.Sources) {
+			report.NextStep = "Review the local controller's neighbor-table permissions, then retry Device Watch collection."
 		} else {
-			report.State = CoverageActiveLimited
-			report.Reason = "fresh-limited"
-			report.NextStep = "Use Traffic Watch rather than Device Watch when packet or flow visibility is required."
+			report.NextStep = "Restore the unavailable neighbor source if dual-stack device visibility matters; Device Watch remains limited even when both sources are current."
 		}
-	case "unavailable":
+	default:
 		report.State = CoverageDegraded
 		report.Reason = "source-unavailable"
 		if hasPermissionCoverageSource(report.Sources) {
@@ -296,13 +346,24 @@ func coverageSourceDetail(method NeighborMethod, family string, source coverageE
 	return detail
 }
 
-func hasUnavailableCoverageSource(sources []CoverageSourceDetail) bool {
+func expectedCoverageSources(sources []CoverageSourceDetail, families NeighborFamilies) []CoverageSourceDetail {
+	expected := make([]CoverageSourceDetail, 0, len(sources))
 	for _, source := range sources {
-		if source.State == CoverageSourceUnavailable || source.State == CoverageSourcePermission {
-			return true
+		if families.expects(source.AddressFamily) {
+			expected = append(expected, source)
 		}
 	}
-	return false
+	return expected
+}
+
+func countUnavailableCoverageSources(sources []CoverageSourceDetail) int {
+	unavailable := 0
+	for _, source := range sources {
+		if source.State == CoverageSourceUnavailable || source.State == CoverageSourcePermission {
+			unavailable++
+		}
+	}
+	return unavailable
 }
 
 func hasPermissionCoverageSource(sources []CoverageSourceDetail) bool {
@@ -314,8 +375,8 @@ func hasPermissionCoverageSource(sources []CoverageSourceDetail) bool {
 	return false
 }
 
-func deviceWatchBlindSpots() []CoverageBlindSpot {
-	return []CoverageBlindSpot{
+func deviceWatchBlindSpots(families NeighborFamilies) []CoverageBlindSpot {
+	blindSpots := []CoverageBlindSpot{
 		{
 			ID:       "host-neighbor-cache-only",
 			Summary:  "Only peers recently resolved by this Mac can appear",
@@ -329,10 +390,34 @@ func deviceWatchBlindSpots() []CoverageBlindSpot {
 			NextStep: "Use an observation point inside isolated segments when broader device visibility is required.",
 		},
 		{
-			ID:       "no-traffic-monitoring",
-			Summary:  "Device Watch does not observe other devices' traffic",
-			Detail:   "ARP/NDP neighbor evidence does not show internet uploads, east-west flows, packet contents, or application behavior.",
-			NextStep: "Use Traffic Watch when packet or flow visibility is needed; do not infer traffic coverage from Device Watch.",
+			ID:       "restricted-broadcast-multicast",
+			Summary:  "Restricted broadcast or multicast can hide devices",
+			Detail:   "Neighbor entries come from ARP broadcast and NDP multicast exchanges with this Mac. A network that filters, proxies, or rate-limits that traffic leaves fewer entries, and Device Watch cannot detect the restriction passively.",
+			NextStep: "Do not read a low device count as few devices on the network; it shows only what this Mac could resolve.",
 		},
+	}
+	if !families.expects("ipv4") {
+		blindSpots = append(blindSpots, familyNotEnrolledBlindSpot("ipv4", "IPv4", "ARP"))
+	}
+	if !families.expects("ipv6") {
+		blindSpots = append(blindSpots, familyNotEnrolledBlindSpot("ipv6", "IPv6", "NDP"))
+	}
+	return append(blindSpots, CoverageBlindSpot{
+		ID:       "no-traffic-monitoring",
+		Summary:  "Device Watch does not observe other devices' traffic",
+		Detail:   "ARP/NDP neighbor evidence does not show internet uploads, east-west flows, packet contents, or application behavior.",
+		NextStep: "Use Traffic Watch when packet or flow visibility is needed; do not infer traffic coverage from Device Watch.",
+	})
+}
+
+// familyNotEnrolledBlindSpot states that a family is outside the enrolled
+// prefixes. It is a scope fact, not a source failure and not a claim that no
+// device on the network uses that family.
+func familyNotEnrolledBlindSpot(family, label, protocol string) CoverageBlindSpot {
+	return CoverageBlindSpot{
+		ID:       family + "-not-enrolled",
+		Summary:  label + " neighbor evidence is not applicable to this enrolled network",
+		Detail:   "The enrolled interface had no " + label + " prefix, so " + protocol + " entries are outside the authorized scope and their absence is not a source failure. This does not show that no device on the network uses " + label + ".",
+		NextStep: "If this interface later gains an " + label + " prefix, retire and re-enroll the network to bring " + label + " neighbors into scope.",
 	}
 }

@@ -12,8 +12,8 @@ const (
 	coverageFutureTolerance = time.Minute
 )
 
-func coverageVerificationSignal(ctx context.Context, reader CoverageSampleReader, scopeID string, now time.Time) (capability.VerificationSignal, error) {
-	report, err := CurrentCoverage(ctx, reader, scopeID, now)
+func coverageVerificationSignal(ctx context.Context, reader CoverageSampleReader, scopeID string, families NeighborFamilies, now time.Time) (capability.VerificationSignal, error) {
+	report, err := CurrentCoverage(ctx, reader, scopeID, families, now)
 	if err != nil {
 		return capability.VerificationSignal{}, err
 	}
@@ -30,9 +30,9 @@ func coverageVerificationSignal(ctx context.Context, reader CoverageSampleReader
 		signal.Status = capability.SignalFailed
 		switch report.Reason {
 		case "source-partial":
-			signal.Message = "one or more current passive neighbor sources are unavailable"
+			signal.Message = "one or more expected passive neighbor sources are unavailable"
 		case "source-unavailable":
-			signal.Message = "current passive neighbor sources are unavailable"
+			signal.Message = "expected passive neighbor sources are unavailable"
 		case "clock-skew":
 			signal.Message = "latest Device Watch coverage sample is ahead of the controller clock"
 		default:

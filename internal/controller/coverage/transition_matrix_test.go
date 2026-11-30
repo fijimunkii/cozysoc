@@ -450,7 +450,7 @@ func assertCoverage(t *testing.T, phase string, world *matrixWorld, want wantCov
 
 // assertDeclaredLimitations checks the limits every configured Device Watch
 // report must keep, whatever its state: no observed traffic directions, and
-// the three curated gaps, each with a next step.
+// the four curated gaps, each with a next step.
 func assertDeclaredLimitations(t *testing.T, phase string, point sharedcoverage.ObservationPoint) {
 	t.Helper()
 	if len(point.Directions) != 0 {
@@ -463,13 +463,13 @@ func assertDeclaredLimitations(t *testing.T, phase string, point sharedcoverage.
 			t.Errorf("%s: gap %s has no next step", phase, gap.ID)
 		}
 	}
-	for _, id := range []string{"host-neighbor-cache-only", "isolated-segments-not-observed", "no-traffic-monitoring"} {
+	for _, id := range []string{"host-neighbor-cache-only", "isolated-segments-not-observed", "restricted-broadcast-multicast", "no-traffic-monitoring"} {
 		if _, ok := gaps[id]; !ok {
 			t.Errorf("%s: gap %s is missing from %+v", phase, id, point.Gaps)
 		}
 	}
-	if len(point.Gaps) != 3 {
-		t.Errorf("%s: gaps = %d, want the 3 curated Device Watch gaps", phase, len(point.Gaps))
+	if len(point.Gaps) != 4 {
+		t.Errorf("%s: gaps = %d, want the 4 curated Device Watch gaps", phase, len(point.Gaps))
 	}
 	unobserved := slices.Clone(gaps["no-traffic-monitoring"].Directions)
 	slices.Sort(unobserved)
@@ -531,9 +531,11 @@ func newMatrixWorld(t *testing.T) *matrixWorld {
 }
 
 // coverage mirrors the controller's device-watch.coverage handler.
+// The fixture scope carries no enrolled binding, for which the handler expects
+// both neighbor families.
 func (w *matrixWorld) coverage() sharedcoverage.Report {
 	w.t.Helper()
-	report, err := devicewatch.CurrentCoverage(context.Background(), w.store, matrixScopeID, w.now)
+	report, err := devicewatch.CurrentCoverage(context.Background(), w.store, matrixScopeID, devicewatch.DualStackNeighborFamilies(), w.now)
 	if err != nil {
 		w.t.Fatal(err)
 	}

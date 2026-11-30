@@ -220,6 +220,57 @@ func TestLifecycleVerifyConsumesFreshCoverageAndOperationalHealth(t *testing.T) 
 	}
 }
 
+func TestLifecycleVerifyExpectsOnlyEnrolledNeighborFamilies(t *testing.T) {
+	tests := []struct {
+		name     string
+		prefixes []netip.Prefix
+		want     capability.VerificationSignalStatus
+	}{
+		{name: "IPv4-only scope", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.42/24")}, want: capability.SignalFresh},
+		{name: "link-local IPv6 scope", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.42/24"), netip.MustParsePrefix("fe80::1234/64")}, want: capability.SignalFailed},
+		{name: "dual-stack scope", prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.42/24"), netip.MustParsePrefix("2001:db8::42/64")}, want: capability.SignalFailed},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store, inspector := lifecycleScopeFixtureWithPrefixes(t, test.prefixes...)
+			now := time.Now().UTC().Truncate(time.Second)
+			if err := store.CreateSensor(context.Background(), domain.Sensor{
+				ID: "sensor.dw.test", ScopeID: "scope.home", Kind: "desktop-neighbor-cache", Ownership: "builtin",
+				RegisteredAt: now.Add(-time.Minute), Metadata: json.RawMessage(`{"schema_version":1}`),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			// ARP is current and the NDP utility is unavailable.
+			if err := store.InsertCoverageSample(context.Background(), coverageFixtureWithSources(now.Add(-time.Minute), "partial", true, false)); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &fakeRuntimeControl{
+				running: true,
+				scopeID: "scope.home",
+				state: RuntimeState{
+					LastAttemptAt:    now.Add(-time.Minute),
+					LastSuccessfulAt: now.Add(-time.Minute),
+				},
+				ingestion: storage.IngestionHealth{State: storage.IngestionHealthCurrent, Capacity: 4},
+			}
+			driver, err := newLifecycleDriver(store, runtime, inspector, "darwin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			driver.now = func() time.Time { return now }
+			report, err := driver.Verify(context.Background(), capability.DriverRequest{
+				Configuration: lifecycleConfiguration(t, capability.DesiredEnabled),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Signals) != 5 || report.Signals[0].Status != capability.SignalFresh || report.Signals[1].ID != "observation-freshness" || report.Signals[1].Status != test.want {
+				t.Fatalf("verification = %+v, want observation-freshness %s", report.Signals, test.want)
+			}
+		})
+	}
+}
+
 func TestLifecycleVerifyDegradesOnCurrentPipelineFailure(t *testing.T) {
 	store, inspector := lifecycleScopeFixture(t)
 	now := time.Now().UTC()
@@ -244,12 +295,20 @@ func TestLifecycleVerifyDegradesOnCurrentPipelineFailure(t *testing.T) {
 
 func lifecycleScopeFixture(t *testing.T) (*storage.Store, fakeInspector) {
 	t.Helper()
+	return lifecycleScopeFixtureWithPrefixes(t, netip.MustParsePrefix("192.168.1.42/24"))
+}
+
+func lifecycleScopeFixtureWithPrefixes(t *testing.T, prefixes ...netip.Prefix) (*storage.Store, fakeInspector) {
+	t.Helper()
 	store, err := storage.Open(t.TempDir(), storage.DefaultLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	binding := ScopeBinding{InterfaceName: "en0", InterfaceIndex: 7, Prefixes: []string{"192.168.1.0/24"}}
+	binding := ScopeBinding{InterfaceName: "en0", InterfaceIndex: 7}
+	for _, prefix := range prefixes {
+		binding.Prefixes = append(binding.Prefixes, prefix.Masked().String())
+	}
 	metadata, err := EncodeScopeMetadata(binding)
 	if err != nil {
 		t.Fatal(err)
@@ -261,7 +320,7 @@ func lifecycleScopeFixture(t *testing.T) (*storage.Store, fakeInspector) {
 	}
 	return store, fakeInspector{state: InterfaceState{
 		Name: "en0", Index: 7, Flags: net.FlagUp | net.FlagBroadcast | net.FlagMulticast,
-		Prefixes: []netip.Prefix{netip.MustParsePrefix("192.168.1.42/24")},
+		Prefixes: prefixes,
 	}}
 }
 

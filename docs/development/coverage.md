@@ -47,14 +47,14 @@ Device Watch itself declares no observed traffic directions. Its shared `no-traf
 The detail read model uses the same current evidence and operational checks that feed lifecycle verification:
 
 - `unverified` — required current evidence or first-collection validation is not available yet;
-- `active-limited` — current passive neighbor-cache evidence exists, both expected ARP/NDP sources are available, and the sensor/ingestion/storage path is currently healthy, while Device Watch still has its declared observation-point limitations;
+- `active-limited` — current passive neighbor-cache evidence exists, every expected ARP/NDP source is available, and the sensor/ingestion/storage path is currently healthy, while Device Watch still has its declared observation-point limitations;
 - `degraded` — a source, sensor collection, measured ingestion-lag/write path, database quota, or host-volume capacity check is currently unhealthy, or retained coverage evidence is invalid/untrustworthy;
 - `stale` — the latest successful collection/evidence is older than the bounded freshness window; and
 - `disconnected` — the configured Device Watch runtime or ingestion path is no longer running.
 
-`active-limited` is deliberately not named `healthy`, `protected`, or `full`. Even with both ARP and NDP sources current, Device Watch remains a local passive-neighbor capability.
+`active-limited` is deliberately not named `healthy`, `protected`, or `full`. Even with every expected source current, Device Watch remains a local passive-neighbor capability.
 
-A current sample with one working source and one unavailable source is **degraded**, not verified merely because some evidence still arrives. The working source remains visible as `current` in the detail response so partial usefulness is preserved without hiding the gap.
+A current sample with one working expected source and one unavailable expected source is **degraded**, not verified merely because some evidence still arrives. The working source remains visible as `current` in the detail response so partial usefulness is preserved without hiding the gap.
 
 Operational causes take precedence over an otherwise-fresh evidence sample. For example, if the last sample is still inside its freshness window but the Device Watch runtime has stopped, the aggregate state is `disconnected`, while the old evidence remains visible underneath with its timestamp.
 
@@ -62,10 +62,12 @@ The shared report also preserves the evidence/operation distinction underneath a
 
 ## Source health
 
-The response reports the two currently expected sources independently:
+The response reports each expected source independently:
 
-- `arp-cache` / IPv4;
-- `ndp-cache` / IPv6.
+- `arp-cache` / IPv4, expected when the enrolled prefixes include an IPv4 prefix;
+- `ndp-cache` / IPv6, expected when the enrolled prefixes include an IPv6 prefix, link-local included.
+
+A source whose address family has no enrolled prefix is not listed, its address family is not part of the configured scope, and the report carries an `ipv4-not-enrolled` or `ipv6-not-enrolled` known limit instead. An IPv4-only enrollment with a healthy ARP source is therefore `active-limited` with one source, while an unavailable NDP source on a scope that enrolled an IPv6 prefix stays listed as `unavailable` and degrades coverage. When no expected source is available the reason is `source-unavailable`, even if the utility for a non-enrolled family still ran. [Device Watch](device-watch.md#expected-sources-follow-the-enrolled-address-families) describes the rule and the link-local decision.
 
 A source state can be:
 
@@ -189,9 +191,14 @@ The shared contract performs an additional structural validation over observatio
 
 Every configured Device Watch report preserves these limitations:
 
-1. **Host neighbor cache only** — only peers recently resolved by the enrolled Mac may appear. An unseen device is unknown, not proved absent or safe.
-2. **Isolated segments are not observed** — client isolation and other VLANs/subnets may hide devices from this observation point.
-3. **No traffic monitoring** — ARP/NDP evidence does not reveal other devices' uploads, east-west flows, packet contents, or application behavior.
+1. **Host neighbor cache only** (`host-neighbor-cache-only`) — only peers recently resolved by the enrolled Mac may appear. An unseen device is unknown, not proved absent or safe.
+2. **Isolated segments are not observed** (`isolated-segments-not-observed`) — client isolation and other VLANs/subnets may hide devices from this observation point.
+3. **Restricted broadcast or multicast** (`restricted-broadcast-multicast`) — a network that filters, proxies, or rate-limits ARP broadcast and NDP multicast leaves fewer neighbor entries. A low device count shows what this Mac could resolve, not how many devices exist.
+4. **No traffic monitoring** (`no-traffic-monitoring`) — ARP/NDP evidence does not reveal other devices' uploads, east-west flows, packet contents, or application behavior.
+
+Client isolation and broadcast/multicast restrictions cannot be detected from a neighbor cache. Device Watch does not probe for them; both limits are listed on every report whether or not the network applies such a restriction.
+
+A report for a scope that enrolled only one address family adds a fifth limit, `ipv6-not-enrolled` or `ipv4-not-enrolled`: neighbor evidence for that family is not applicable to the enrolled network. It marks a scope fact rather than a source failure, and it does not claim that no device uses that family.
 
 Each gap includes one concrete next step. These are guidance, not automated response actions.
 

@@ -2,6 +2,7 @@ package devicewatch
 
 import (
 	"fmt"
+	"strings"
 
 	sharedcoverage "github.com/fijimunkii/cozysoc/internal/controller/coverage"
 )
@@ -73,9 +74,14 @@ func UnconfiguredCoverageContract() sharedcoverage.Report {
 
 func deviceWatchCoverageScope(report CoverageReport) sharedcoverage.Scope {
 	network := sharedcoverage.Dimension{Kind: sharedcoverage.DimensionNetwork, Value: report.ScopeID}
-	ipv4 := sharedcoverage.Dimension{Kind: sharedcoverage.DimensionAddressFamily, Value: "ipv4"}
-	ipv6 := sharedcoverage.Dimension{Kind: sharedcoverage.DimensionAddressFamily, Value: "ipv6"}
-	configured := []sharedcoverage.Dimension{network, ipv4, ipv6}
+	// The report lists only the sources its enrolled scope expects, so a family
+	// outside the enrolled prefixes is not configured scope.
+	configured := []sharedcoverage.Dimension{network}
+	for _, source := range report.Sources {
+		if dimension, ok := addressFamilyDimension(source.AddressFamily); ok {
+			configured = append(configured, dimension)
+		}
+	}
 	var iface *sharedcoverage.Dimension
 	if report.InterfaceName != "" {
 		value := sharedcoverage.Dimension{Kind: sharedcoverage.DimensionInterface, Value: report.InterfaceName}
@@ -152,10 +158,16 @@ func sharedDeviceWatchGap(blindSpot CoverageBlindSpot) sharedcoverage.Gap {
 		NextStep: blindSpot.NextStep,
 	}
 	switch blindSpot.ID {
-	case "host-neighbor-cache-only":
+	case "host-neighbor-cache-only", "restricted-broadcast-multicast":
 		gap.Kind = "observation-point-limited"
 	case "isolated-segments-not-observed":
 		gap.Kind = "scope-not-observed"
+	case "ipv4-not-enrolled", "ipv6-not-enrolled":
+		gap.Kind = "address-family-not-enrolled"
+		gap.Dimensions = []sharedcoverage.Dimension{{
+			Kind:  sharedcoverage.DimensionAddressFamily,
+			Value: strings.TrimSuffix(blindSpot.ID, "-not-enrolled"),
+		}}
 	case "no-traffic-monitoring":
 		gap.Kind = "direction-not-observed"
 		gap.Directions = []sharedcoverage.Direction{
