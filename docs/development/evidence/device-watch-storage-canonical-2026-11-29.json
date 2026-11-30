@@ -1,0 +1,1364 @@
+{
+  "recorded_at_utc": "2026-11-30T03:34:38Z",
+  "measured_source_commit": "838d9b206d052d2d4efd27a062715548fc096fa0",
+  "production_baseline_commit": "838d9b206d052d2d4efd27a062715548fc096fa0",
+  "hardware": {
+    "model": "Mac16,13",
+    "processor": "Apple M4",
+    "logical_cpus": 10,
+    "memory_bytes": 25769803776
+  },
+  "os_version": "27.2.1",
+  "filesystem": "apfs",
+  "command": "TMPDIR=/private/tmp COZYSOC_CANONICAL_STORAGE_WORKLOAD=1 go test ./internal/controller/devicewatch -run '^TestCanonicalDeviceWatchDailyStorageWorkload$' -count=1 -timeout=35m -v",
+  "measurement_completed": true,
+  "test_exit_code": 0,
+  "report": {
+    "schema_version": 7,
+    "workload": "stable-100-neighbor-canonical-storage-v1",
+    "os": "darwin",
+    "architecture": "arm64",
+    "go_version": "go1.27.1",
+    "simulated_minutes": 1440,
+    "collection_interval_seconds": 60,
+    "devices": 100,
+    "new_observations": 144000,
+    "reopened_visible_devices": 100,
+    "reopened_claims": 288200,
+    "reopened_links": 288200,
+    "database_bytes_before": 524288,
+    "database_bytes_after": 30650368,
+    "database_growth_bytes": 30126080,
+    "wall_elapsed_ms": 887471,
+    "daily_target_bytes": 31457280,
+    "target_comparison": "within-target-component-only",
+    "allocation_before": {
+      "page_size": 4096,
+      "page_count": 128,
+      "free_pages": 0,
+      "objects": [
+        {
+          "name": "audit_events",
+          "table": "audit_events",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "audit_events_expiry_idx",
+          "table": "audit_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "audit_events_time_idx",
+          "table": "audit_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "coverage_expiry_idx",
+          "table": "coverage_samples",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 56,
+          "unused_bytes": 4029
+        },
+        {
+          "name": "coverage_samples",
+          "table": "coverage_samples",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 737,
+          "unused_bytes": 3346
+        },
+        {
+          "name": "coverage_scope_time_idx",
+          "table": "coverage_samples",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 87,
+          "unused_bytes": 3998
+        },
+        {
+          "name": "device_claim_links",
+          "table": "device_claim_links",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_claim_links_claim_time_idx",
+          "table": "device_claim_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_claim_links_device_time_idx",
+          "table": "device_claim_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_merges",
+          "table": "device_identity_merges",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_merges_target",
+          "table": "device_identity_merges",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_split_links",
+          "table": "device_identity_split_links",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_split_links_observation",
+          "table": "device_identity_split_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_split_targets",
+          "table": "device_identity_split_targets",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_splits",
+          "table": "device_identity_splits",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_splits_source",
+          "table": "device_identity_splits",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_splits_target",
+          "table": "device_identity_splits",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "devices",
+          "table": "devices",
+          "kind": "table",
+          "pages": 3,
+          "bytes": 12288,
+          "payload_bytes": 5500,
+          "unused_bytes": 6353
+        },
+        {
+          "name": "evidence_batch_identity_device",
+          "table": "evidence_batch_identity_routes",
+          "kind": "index",
+          "pages": 5,
+          "bytes": 20480,
+          "payload_bytes": 13308,
+          "unused_bytes": 6516
+        },
+        {
+          "name": "evidence_batch_identity_groups",
+          "table": "evidence_batch_identity_groups",
+          "kind": "table",
+          "pages": 7,
+          "bytes": 28672,
+          "payload_bytes": 20110,
+          "unused_bytes": 7967
+        },
+        {
+          "name": "evidence_batch_identity_routes",
+          "table": "evidence_batch_identity_routes",
+          "kind": "table",
+          "pages": 5,
+          "bytes": 20480,
+          "payload_bytes": 13308,
+          "unused_bytes": 6516
+        },
+        {
+          "name": "evidence_batch_identity_value",
+          "table": "evidence_batch_identity_routes",
+          "kind": "index",
+          "pages": 5,
+          "bytes": 20480,
+          "payload_bytes": 13308,
+          "unused_bytes": 6516
+        },
+        {
+          "name": "evidence_batch_lookup",
+          "table": "evidence_batch_lookup",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 3299,
+          "unused_bytes": 489
+        },
+        {
+          "name": "evidence_batch_replay",
+          "table": "evidence_batch_lookup",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "evidence_batch_sources",
+          "table": "evidence_batch_sources",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 62,
+          "unused_bytes": 4022
+        },
+        {
+          "name": "evidence_batches",
+          "table": "evidence_batches",
+          "kind": "table",
+          "pages": 21,
+          "bytes": 86016,
+          "payload_bytes": 79699,
+          "unused_bytes": 5512
+        },
+        {
+          "name": "evidence_batches_expiry",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 1398,
+          "unused_bytes": 2390
+        },
+        {
+          "name": "evidence_batches_identity_group",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 697,
+          "unused_bytes": 3091
+        },
+        {
+          "name": "evidence_batches_observation_time",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 1398,
+          "unused_bytes": 2390
+        },
+        {
+          "name": "evidence_batches_source",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 797,
+          "unused_bytes": 2991
+        },
+        {
+          "name": "finding_evidence",
+          "table": "finding_evidence",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "findings",
+          "table": "findings",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "findings_expiry_idx",
+          "table": "findings",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "findings_scope_time_idx",
+          "table": "findings",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "https_configurations",
+          "table": "https_configurations",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "identity_claims",
+          "table": "identity_claims",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "identity_claims_expiry_idx",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "identity_claims_scope_value_idx",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "ingestion_checkpoints",
+          "table": "ingestion_checkpoints",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "network_scopes",
+          "table": "network_scopes",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 132,
+          "unused_bytes": 3951
+        },
+        {
+          "name": "observations",
+          "table": "observations",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_expiry_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_kind_time_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_scope_time_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_sensor_time_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "resolver_configurations",
+          "table": "resolver_configurations",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sensors",
+          "table": "sensors",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 81,
+          "unused_bytes": 4003
+        },
+        {
+          "name": "sensors_scope_idx",
+          "table": "sensors",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 43,
+          "unused_bytes": 4042
+        },
+        {
+          "name": "sqlite_autoindex_audit_events_1",
+          "table": "audit_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_coverage_samples_1",
+          "table": "coverage_samples",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 47,
+          "unused_bytes": 4038
+        },
+        {
+          "name": "sqlite_autoindex_device_claim_links_1",
+          "table": "device_claim_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_devices_1",
+          "table": "devices",
+          "kind": "index",
+          "pages": 3,
+          "bytes": 12288,
+          "payload_bytes": 4599,
+          "unused_bytes": 7357
+        },
+        {
+          "name": "sqlite_autoindex_evidence_batch_identity_groups_1",
+          "table": "evidence_batch_identity_groups",
+          "kind": "index",
+          "pages": 7,
+          "bytes": 28672,
+          "payload_bytes": 20209,
+          "unused_bytes": 7983
+        },
+        {
+          "name": "sqlite_autoindex_evidence_batch_lookup_2",
+          "table": "evidence_batch_lookup",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 2199,
+          "unused_bytes": 1589
+        },
+        {
+          "name": "sqlite_autoindex_evidence_batch_sources_1",
+          "table": "evidence_batch_sources",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 44,
+          "unused_bytes": 4041
+        },
+        {
+          "name": "sqlite_autoindex_findings_1",
+          "table": "findings",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_https_configurations_1",
+          "table": "https_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_https_configurations_2",
+          "table": "https_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_https_configurations_3",
+          "table": "https_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_identity_claims_1",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_identity_claims_2",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_network_scopes_1",
+          "table": "network_scopes",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 20,
+          "unused_bytes": 4065
+        },
+        {
+          "name": "sqlite_autoindex_observations_1",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_observations_2",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_resolver_configurations_1",
+          "table": "resolver_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_resolver_configurations_2",
+          "table": "resolver_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_resolver_configurations_3",
+          "table": "resolver_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_sensors_1",
+          "table": "sensors",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 21,
+          "unused_bytes": 4064
+        },
+        {
+          "name": "sqlite_autoindex_storage_events_1",
+          "table": "storage_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_schema",
+          "table": "sqlite_schema",
+          "kind": "table",
+          "pages": 8,
+          "bytes": 32768,
+          "payload_bytes": 22899,
+          "unused_bytes": 9263
+        },
+        {
+          "name": "storage_events",
+          "table": "storage_events",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "storage_events_expiry_idx",
+          "table": "storage_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "storage_events_time_idx",
+          "table": "storage_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        }
+      ]
+    },
+    "allocation_after": {
+      "page_size": 4096,
+      "page_count": 7483,
+      "free_pages": 0,
+      "objects": [
+        {
+          "name": "audit_events",
+          "table": "audit_events",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "audit_events_expiry_idx",
+          "table": "audit_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "audit_events_time_idx",
+          "table": "audit_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "coverage_expiry_idx",
+          "table": "coverage_samples",
+          "kind": "index",
+          "pages": 25,
+          "bytes": 102400,
+          "payload_bytes": 83450,
+          "unused_bytes": 14331
+        },
+        {
+          "name": "coverage_samples",
+          "table": "coverage_samples",
+          "kind": "table",
+          "pages": 290,
+          "bytes": 1187840,
+          "payload_bytes": 1062017,
+          "unused_bytes": 112701
+        },
+        {
+          "name": "coverage_scope_time_idx",
+          "table": "coverage_samples",
+          "kind": "index",
+          "pages": 63,
+          "bytes": 258048,
+          "payload_bytes": 128121,
+          "unused_bytes": 124852
+        },
+        {
+          "name": "device_claim_links",
+          "table": "device_claim_links",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_claim_links_claim_time_idx",
+          "table": "device_claim_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_claim_links_device_time_idx",
+          "table": "device_claim_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_merges",
+          "table": "device_identity_merges",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_merges_target",
+          "table": "device_identity_merges",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_split_links",
+          "table": "device_identity_split_links",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_split_links_observation",
+          "table": "device_identity_split_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_split_targets",
+          "table": "device_identity_split_targets",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_splits",
+          "table": "device_identity_splits",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_splits_source",
+          "table": "device_identity_splits",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "device_identity_splits_target",
+          "table": "device_identity_splits",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "devices",
+          "table": "devices",
+          "kind": "table",
+          "pages": 3,
+          "bytes": 12288,
+          "payload_bytes": 5500,
+          "unused_bytes": 6353
+        },
+        {
+          "name": "evidence_batch_identity_device",
+          "table": "evidence_batch_identity_routes",
+          "kind": "index",
+          "pages": 5,
+          "bytes": 20480,
+          "payload_bytes": 13308,
+          "unused_bytes": 6516
+        },
+        {
+          "name": "evidence_batch_identity_groups",
+          "table": "evidence_batch_identity_groups",
+          "kind": "table",
+          "pages": 7,
+          "bytes": 28672,
+          "payload_bytes": 20110,
+          "unused_bytes": 7967
+        },
+        {
+          "name": "evidence_batch_identity_routes",
+          "table": "evidence_batch_identity_routes",
+          "kind": "table",
+          "pages": 5,
+          "bytes": 20480,
+          "payload_bytes": 13308,
+          "unused_bytes": 6516
+        },
+        {
+          "name": "evidence_batch_identity_value",
+          "table": "evidence_batch_identity_routes",
+          "kind": "index",
+          "pages": 5,
+          "bytes": 20480,
+          "payload_bytes": 13308,
+          "unused_bytes": 6516
+        },
+        {
+          "name": "evidence_batch_lookup",
+          "table": "evidence_batch_lookup",
+          "kind": "table",
+          "pages": 1501,
+          "bytes": 6148096,
+          "payload_bytes": 5027700,
+          "unused_bytes": 670088
+        },
+        {
+          "name": "evidence_batch_replay",
+          "table": "evidence_batch_lookup",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "evidence_batch_sources",
+          "table": "evidence_batch_sources",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 62,
+          "unused_bytes": 4022
+        },
+        {
+          "name": "evidence_batches",
+          "table": "evidence_batches",
+          "kind": "table",
+          "pages": 4404,
+          "bytes": 18038784,
+          "payload_bytes": 15706476,
+          "unused_bytes": 2281922
+        },
+        {
+          "name": "evidence_batches_expiry",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 9,
+          "bytes": 36864,
+          "payload_bytes": 23744,
+          "unused_bytes": 8516
+        },
+        {
+          "name": "evidence_batches_identity_group",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 6,
+          "bytes": 24576,
+          "payload_bytes": 13229,
+          "unused_bytes": 6779
+        },
+        {
+          "name": "evidence_batches_observation_time",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 12,
+          "bytes": 49152,
+          "payload_bytes": 23744,
+          "unused_bytes": 20768
+        },
+        {
+          "name": "evidence_batches_source",
+          "table": "evidence_batches",
+          "kind": "index",
+          "pages": 6,
+          "bytes": 24576,
+          "payload_bytes": 14729,
+          "unused_bytes": 5279
+        },
+        {
+          "name": "finding_evidence",
+          "table": "finding_evidence",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "findings",
+          "table": "findings",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "findings_expiry_idx",
+          "table": "findings",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "findings_scope_time_idx",
+          "table": "findings",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "https_configurations",
+          "table": "https_configurations",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "identity_claims",
+          "table": "identity_claims",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "identity_claims_expiry_idx",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "identity_claims_scope_value_idx",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "ingestion_checkpoints",
+          "table": "ingestion_checkpoints",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "network_scopes",
+          "table": "network_scopes",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 132,
+          "unused_bytes": 3951
+        },
+        {
+          "name": "observations",
+          "table": "observations",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_expiry_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_kind_time_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_scope_time_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "observations_sensor_time_idx",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "resolver_configurations",
+          "table": "resolver_configurations",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sensors",
+          "table": "sensors",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 81,
+          "unused_bytes": 4003
+        },
+        {
+          "name": "sensors_scope_idx",
+          "table": "sensors",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 43,
+          "unused_bytes": 4042
+        },
+        {
+          "name": "sqlite_autoindex_audit_events_1",
+          "table": "audit_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_coverage_samples_1",
+          "table": "coverage_samples",
+          "kind": "index",
+          "pages": 21,
+          "bytes": 86016,
+          "payload_bytes": 70481,
+          "unused_bytes": 10964
+        },
+        {
+          "name": "sqlite_autoindex_device_claim_links_1",
+          "table": "device_claim_links",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_devices_1",
+          "table": "devices",
+          "kind": "index",
+          "pages": 3,
+          "bytes": 12288,
+          "payload_bytes": 4599,
+          "unused_bytes": 7357
+        },
+        {
+          "name": "sqlite_autoindex_evidence_batch_identity_groups_1",
+          "table": "evidence_batch_identity_groups",
+          "kind": "index",
+          "pages": 7,
+          "bytes": 28672,
+          "payload_bytes": 20209,
+          "unused_bytes": 7983
+        },
+        {
+          "name": "sqlite_autoindex_evidence_batch_lookup_2",
+          "table": "evidence_batch_lookup",
+          "kind": "index",
+          "pages": 1049,
+          "bytes": 4296704,
+          "payload_bytes": 3442600,
+          "unused_bytes": 409220
+        },
+        {
+          "name": "sqlite_autoindex_evidence_batch_sources_1",
+          "table": "evidence_batch_sources",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 44,
+          "unused_bytes": 4041
+        },
+        {
+          "name": "sqlite_autoindex_findings_1",
+          "table": "findings",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_https_configurations_1",
+          "table": "https_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_https_configurations_2",
+          "table": "https_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_https_configurations_3",
+          "table": "https_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_identity_claims_1",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_identity_claims_2",
+          "table": "identity_claims",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_network_scopes_1",
+          "table": "network_scopes",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 20,
+          "unused_bytes": 4065
+        },
+        {
+          "name": "sqlite_autoindex_observations_1",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_observations_2",
+          "table": "observations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_resolver_configurations_1",
+          "table": "resolver_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_resolver_configurations_2",
+          "table": "resolver_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_resolver_configurations_3",
+          "table": "resolver_configurations",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_autoindex_sensors_1",
+          "table": "sensors",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 21,
+          "unused_bytes": 4064
+        },
+        {
+          "name": "sqlite_autoindex_storage_events_1",
+          "table": "storage_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "sqlite_schema",
+          "table": "sqlite_schema",
+          "kind": "table",
+          "pages": 8,
+          "bytes": 32768,
+          "payload_bytes": 22899,
+          "unused_bytes": 9263
+        },
+        {
+          "name": "storage_events",
+          "table": "storage_events",
+          "kind": "table",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "storage_events_expiry_idx",
+          "table": "storage_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        },
+        {
+          "name": "storage_events_time_idx",
+          "table": "storage_events",
+          "kind": "index",
+          "pages": 1,
+          "bytes": 4096,
+          "payload_bytes": 0,
+          "unused_bytes": 4088
+        }
+      ]
+    }
+  }
+}

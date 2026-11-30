@@ -96,7 +96,7 @@ The canonical [product roadmap](docs/roadmap.md) defines release scope, product 
 
 Installation and updates, hardware/service validation, resource budgets, privacy and recovery remain release requirements. [Issue #1](https://github.com/fijimunkii/cozysoc/issues/1) tracks execution against the documented roadmap.
 
-The last completed full-controller Device Watch [storage workload](docs/development/device-watch-storage-workload.md) measured **474.50 MiB** on the earlier writer against the **30 MiB/day** target. The canonical batch writer is now the live Device Watch path, and its earlier adapter-only result was **28.67 MiB/day**. The unchanged full-controller workload must be rerun before claiming the target or release readiness. Prototype and codec results do not establish production resource budgets or 24-hour reliability.
+The latest full Device Watch [storage workload](docs/development/device-watch-storage-workload.md) measured **28.73 MiB/day** on the live canonical batch writer against the **30 MiB/day** target; the earlier writer measured **474.50 MiB**. This is a component result with 1.27 MiB of margin, not a whole-controller storage budget: other stored data shares the same envelope and is not exercised by that workload. It does not establish CPU or memory budgets, retention recovery, 24-hour reliability or release readiness.
 
 ## Security and privacy
 
