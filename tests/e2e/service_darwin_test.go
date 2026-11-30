@@ -78,6 +78,13 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	}
 	mustContain("install", output, fmt.Sprintf("pid %d, the process launchd reports", first), definition, stateDir)
 	assertMode(t, definition, 0o600)
+	// The controller, not launchd, owns the log: structured records in a private file.
+	logPath := filepath.Join(home, "Library", "Logs", "cozysoc", "controller.log")
+	assertMode(t, logPath, 0o600)
+	if log, err := os.ReadFile(logPath); err != nil || !strings.Contains(string(log), `"msg":"controller_started"`) {
+		t.Fatalf("controller log has no start record (%v):\n%s", err, log)
+	}
+	assertMode(t, filepath.Join(home, "Library", "Logs", "cozysoc", "controller.crash.log"), 0o600)
 
 	output, err = service("status")
 	if err != nil {
