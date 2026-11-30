@@ -24,10 +24,6 @@ import (
 //
 // Operational health is an input here. Its derivation from runtime, ingestion
 // and storage state is covered in the devicewatch package.
-//
-// Not in this matrix: a running sensor whose ingestion path is closed.
-// coverage.md lists that under `disconnected`, while EffectiveCoverage reports
-// `degraded`. The row is left out until a maintainer decides which is intended.
 
 const (
 	matrixScopeID    = "scope.home"
@@ -254,6 +250,35 @@ func TestCoverageTransitionMatrix(t *testing.T) {
 			before: wantDisconnected,
 			when:   all(operationRecovers(), collects(collection{neighbors: 2})),
 			after:  wantCurrent.aged(0),
+		},
+		{
+			name:   "closed ingestion path disconnects coverage while the sensor still runs",
+			given:  currentEvidence,
+			before: wantCurrent,
+			when:   pipelineBecomes(devicewatch.PipelineHealth{State: devicewatch.OperationalDisconnected, Reason: "closed", NextStep: restartStep}),
+			after: wantCoverage{
+				state: sharedcoverage.StateDisconnected, reason: "ingestion-closed",
+				arp: sharedcoverage.SourceCurrent, ndp: sharedcoverage.SourceCurrent,
+				verified: []string{"ipv4", "ipv6"},
+				evidence: true, evidenceAge: time.Minute,
+				nextStep: restartStep,
+			},
+		},
+		{
+			name:   "closed ingestion path outranks a failing sensor collection",
+			given:  currentEvidence,
+			before: wantCurrent,
+			when: all(
+				sensorBecomes(devicewatch.SensorHealth{State: devicewatch.OperationalDegraded, Running: true, NextStep: collectStep}),
+				pipelineBecomes(devicewatch.PipelineHealth{State: devicewatch.OperationalDisconnected, Reason: "closed", NextStep: restartStep}),
+			),
+			after: wantCoverage{
+				state: sharedcoverage.StateDisconnected, reason: "ingestion-closed",
+				arp: sharedcoverage.SourceCurrent, ndp: sharedcoverage.SourceCurrent,
+				verified: []string{"ipv4", "ipv6"},
+				evidence: true, evidenceAge: time.Minute,
+				nextStep: restartStep,
+			},
 		},
 		{
 			name:   "missed collections make the sensor and its evidence stale",
