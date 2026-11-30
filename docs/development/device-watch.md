@@ -39,8 +39,9 @@ cozysoc device-watch-disable --state-dir PATH
 
 `device-watch.enable` does not accept a caller-supplied scope. It selects the single already-enrolled Device Watch scope and builds the typed capability configuration internally.
 
-Before enabled intent is persisted, the real Device Watch lifecycle driver performs side-effect-free preflight. Enable preflight checks:
+Before enabled intent is persisted, the lifecycle engine and the real Device Watch lifecycle driver perform side-effect-free preflight. Enable preflight checks:
 
+- the capability manifest declares a target for the running OS, architecture, and OS version (see [the capability catalog](capabilities.md#lifecycle-execution-contract));
 - the passive runtime is supported on the current platform;
 - a `network_scope_id` is present;
 - the scope still exists and contains a valid Device Watch binding; and

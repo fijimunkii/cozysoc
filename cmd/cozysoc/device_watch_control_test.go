@@ -178,6 +178,75 @@ func TestDeviceWatchControlBlockedEnableDoesNotPersistIntent(t *testing.T) {
 	}
 }
 
+func TestDeviceWatchControlEnableRequiresCatalogTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		environment capability.Environment
+		blocked     bool
+	}{
+		{name: "supported target", environment: capability.Environment{OS: "darwin", Arch: "arm64", OSVersion: "14.2"}},
+		{name: "unsupported architecture", environment: capability.Environment{OS: "darwin", Arch: "amd64", OSVersion: "14.2"}, blocked: true},
+		{name: "unsupported OS", environment: capability.Environment{OS: "linux", Arch: "arm64"}, blocked: true},
+		{name: "OS version too old", environment: capability.Environment{OS: "darwin", Arch: "arm64", OSVersion: "12.7.6"}, blocked: true},
+		{name: "OS version unknown", environment: capability.Environment{OS: "darwin", Arch: "arm64"}, blocked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			control, manager, driver, store := newDeviceWatchControlHarnessOn(t, true, tc.environment)
+			result, err := control.Enable(context.Background())
+			if !tc.blocked {
+				if err != nil || !result.Active || !driver.active {
+					t.Fatalf("supported enable result=%+v err=%v", result, err)
+				}
+				return
+			}
+			if !errors.Is(err, localapi.ErrMutationPrecondition) {
+				t.Fatalf("unsupported target enable error = %v", err)
+			}
+			if _, ok := manager.Capability(devicewatch.CapabilityID); ok {
+				t.Fatal("unsupported target enable persisted capability intent")
+			}
+			if driver.active {
+				t.Fatal("unsupported target enable activated runtime")
+			}
+			if count, _ := store.CapabilityIntentAuditCount(context.Background(), devicewatch.CapabilityID); count != 0 {
+				t.Fatalf("unsupported target enable wrote %d intent audits", count)
+			}
+		})
+	}
+}
+
+// A configuration enabled elsewhere must not start on an untargeted host, and
+// the user must still be able to withdraw that intent there.
+func TestDeviceWatchControlUntargetedHostRefusesStoredEnableButAllowsDisable(t *testing.T) {
+	control, manager, driver, store := newDeviceWatchControlHarnessOn(t, true, capability.Environment{OS: "darwin", Arch: "amd64", OSVersion: "14.2"})
+	ctx := context.Background()
+	scopes, err := store.ListActiveDeviceWatchScopes(ctx)
+	if err != nil || len(scopes) != 1 {
+		t.Fatalf("fixture scopes=%+v err=%v", scopes, err)
+	}
+	stored := capability.Configuration{
+		ID: devicewatch.CapabilityID, Ownership: capability.OwnershipBuiltin, Desired: capability.DesiredEnabled,
+		Values: map[string]json.RawMessage{"network_scope_id": rawScopeValue(t, scopes[0].ID)},
+	}
+	if _, _, err := manager.ReplaceCapability(devicewatch.CapabilityID, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.lifecycle.ApplyConfiguration(stored); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := control.Enable(ctx); !errors.Is(err, localapi.ErrMutationPrecondition) {
+		t.Fatalf("stored enable on untargeted host error = %v", err)
+	}
+	if driver.active {
+		t.Fatal("stored enable started the runtime on an untargeted host")
+	}
+	disabled, err := control.Disable(ctx)
+	if err != nil || disabled.Active || disabled.State.Desired != capability.DesiredDisabled {
+		t.Fatalf("disable on untargeted host result=%+v err=%v", disabled, err)
+	}
+}
+
 func TestDeviceWatchControlRollsBackFailedEnableAndStopsSideEffect(t *testing.T) {
 	control, manager, driver, store := newDeviceWatchControlHarness(t, true)
 	driver.failEnableAfterStart = true
@@ -219,7 +288,16 @@ func TestDeviceWatchControlFailedDisableStaysDurablyDisabled(t *testing.T) {
 	}
 }
 
+// controlTestEnvironment satisfies the device-watch catalog target so control
+// tests behave the same on every CI host.
+var controlTestEnvironment = capability.Environment{OS: "darwin", Arch: "arm64", OSVersion: "13.0"}
+
 func newDeviceWatchControlHarness(t *testing.T, ready bool) (*deviceWatchControl, *config.Manager, *controlTestDriver, *storage.Store) {
+	t.Helper()
+	return newDeviceWatchControlHarnessOn(t, ready, controlTestEnvironment)
+}
+
+func newDeviceWatchControlHarnessOn(t *testing.T, ready bool, environment capability.Environment) (*deviceWatchControl, *config.Manager, *controlTestDriver, *storage.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	registry, err := capability.Builtins()
@@ -255,7 +333,7 @@ func newDeviceWatchControlHarness(t *testing.T, ready bool) (*deviceWatchControl
 	driver := &controlTestDriver{ready: ready}
 	lifecycle, err := capability.NewLifecycleEngine(instances, map[string]capability.LifecycleDriver{
 		devicewatch.CapabilityID: driver,
-	}, nil)
+	}, environment, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

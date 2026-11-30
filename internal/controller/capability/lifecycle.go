@@ -98,10 +98,15 @@ type LifecycleResult struct {
 	Verification      *VerificationReport `json:"verification,omitempty"`
 }
 
+// CatalogTargetCheckID identifies the engine-owned preflight check that blocks
+// an activating action when the manifest declares no target for the host.
+const CatalogTargetCheckID = "catalog-target"
+
 type LifecycleEngine struct {
-	instances *Instances
-	drivers   map[string]LifecycleDriver
-	logger    *slog.Logger
+	instances   *Instances
+	drivers     map[string]LifecycleDriver
+	environment Environment
+	logger      *slog.Logger
 
 	stateMu sync.RWMutex
 	states  map[string]InstanceState
@@ -113,9 +118,12 @@ type LifecycleEngine struct {
 	retryDelay  time.Duration
 }
 
-func NewLifecycleEngine(instances *Instances, drivers map[string]LifecycleDriver, logger *slog.Logger) (*LifecycleEngine, error) {
+func NewLifecycleEngine(instances *Instances, drivers map[string]LifecycleDriver, environment Environment, logger *slog.Logger) (*LifecycleEngine, error) {
 	if instances == nil || instances.registry == nil {
 		return nil, fmt.Errorf("capability instances are required")
+	}
+	if environment.OS == "" || environment.Arch == "" {
+		return nil, fmt.Errorf("capability host environment is required")
 	}
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -124,6 +132,7 @@ func NewLifecycleEngine(instances *Instances, drivers map[string]LifecycleDriver
 	engine := &LifecycleEngine{
 		instances:   instances,
 		drivers:     make(map[string]LifecycleDriver, len(drivers)),
+		environment: environment,
 		logger:      logger,
 		states:      make(map[string]InstanceState),
 		locks:       make(map[string]*sync.Mutex),
@@ -268,6 +277,9 @@ func (e *LifecycleEngine) Run(ctx context.Context, id string, action LifecycleAc
 }
 
 func (e *LifecycleEngine) callPreflight(ctx context.Context, driver LifecycleDriver, request DriverRequest) (PreflightReport, int, error) {
+	if report, blocked := targetPreflight(request.Manifest, e.environment, request.Action); blocked {
+		return report, 0, nil
+	}
 	report, attempts, err := retryCall(ctx, e.maxAttempts, e.retryDelay, func() (PreflightReport, error) {
 		return driver.Preflight(ctx, request)
 	}, func(attempt int) {
@@ -385,6 +397,24 @@ func ownershipAllowsAction(ownership OwnershipMode, action LifecycleAction) bool
 	default:
 		return false
 	}
+}
+
+// targetPreflight fails closed before any driver call when an activating action
+// is requested on a host the manifest does not target. A match only admits the
+// action: the target keeps its declared evidence level and is never reported as
+// a passing check. Withdrawing actions stay available on every host.
+func targetPreflight(manifest Manifest, environment Environment, action LifecycleAction) (PreflightReport, bool) {
+	switch action {
+	case ActionDisable, ActionStop, ActionDisconnect, ActionUninstall:
+		return PreflightReport{}, false
+	}
+	match := MatchTarget(manifest, environment)
+	if match.Matched {
+		return PreflightReport{}, false
+	}
+	return PreflightReport{Checks: []PreflightCheck{{
+		ID: CatalogTargetCheckID, Status: CheckFail, Blocking: true, Message: match.Reason,
+	}}}, true
 }
 
 func desiredAllowsAction(desired DesiredState, action LifecycleAction) error {

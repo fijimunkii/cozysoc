@@ -29,6 +29,8 @@ Every v2 manifest must supply nonempty, bounded data-handling claims. Device Wat
 
 Catalog target matching means only that the manifest contains an entry for an OS/architecture/version. The target also carries its evidence level. A `candidate` match is **not** converted into a `tested` support claim.
 
+The lifecycle engine uses the same match as an admission gate, not as evidence. A host without a matching target cannot activate the capability; a host with one is only allowed to proceed to the driver's own preflight. A match is never reported as a passing check and never changes the target's evidence level or the capability's verification state.
+
 The initial `device-watch` manifest therefore records macOS 13+ Apple Silicon as `candidate`, matching the architecture support matrix. Its resource profile remains `unmeasured` until the real Foundation measurements are recorded.
 
 ## State model
@@ -61,8 +63,13 @@ Before an action executes, the lifecycle engine checks that:
 
 - the action is declared by the capability manifest;
 - the selected ownership mode permits it;
-- the action agrees with the already-persisted desired state; and
+- the action agrees with the already-persisted desired state;
+- for an activating action, the manifest declares a target for the running OS, architecture, and OS version; and
 - the registered driver's action-specific preflight has no unresolved blocking checks.
+
+The target check runs before any driver call. The controller reads its platform from the Go runtime's OS and architecture and, on macOS, the kernel-reported product version (`kern.osproductversion`); it runs no external command. When no target matches, preflight returns the single blocking `catalog-target` check with a bounded reason (`no target for <os>/<arch>`, `requires <os> <version> or newer`, or `OS version is missing or invalid`) and the driver is not consulted. An unreadable or malformed OS version fails closed against any target that declares a minimum version. Withdrawing actions (`disable`, `stop`, `disconnect`, `uninstall`) are exempt, so intent can always be withdrawn on a host the manifest does not target; `verify` is not gated.
+
+The gate applies to driver-backed lifecycle execution and proposed-configuration preflight. The externally owned AdGuard Home and OPNsense connections have no lifecycle driver; their connection configuration does not pass through this gate.
 
 Preflight is side-effect-free and returns bounded typed checks (`pass`, `fail`, or `unknown`). A blocked preflight prevents the mutating driver call. Retryable driver errors use a controller-owned bounded retry policy; cancellation interrupts both calls and retry waits. Operations and live configuration changes for the same capability share a per-capability lock so execution cannot race a stale configuration snapshot.
 
@@ -76,7 +83,7 @@ Device Watch is the first capability with a production lifecycle driver rather t
 
 The public `device-watch.enable` and `device-watch.disable` methods are deliberately capability-specific. Cozy SOC does **not** expose a generic `capability.run` or arbitrary lifecycle RPC.
 
-Enablement requires exactly one enrolled Device Watch network scope. A proposed enabled configuration is preflighted before durable intent changes. If preflight passes, the controller records the requested transition, writes `config.json` atomically, updates the lifecycle engine's configuration view, and executes normal lifecycle enable. If runtime enable fails, the runtime is stopped and the previous durable configuration is restored.
+Enablement requires exactly one enrolled Device Watch network scope. A proposed enabled configuration is preflighted before durable intent changes; that preflight includes the catalog target check, so a host outside the manifest's macOS 13+ Apple Silicon target is refused with `precondition_failed` before intent or a transition audit is written. The same check refuses startup reconciliation of an already-enabled configuration on such a host. If preflight passes, the controller records the requested transition, writes `config.json` atomically, updates the lifecycle engine's configuration view, and executes normal lifecycle enable. If runtime enable fails, the runtime is stopped and the previous durable configuration is restored.
 
 Disable is safety-biased. The desired state is durably changed to `disabled` before runtime stop executes, and disable preflight never depends on the enrolled network still being reachable/present. If runtime stop fails, the durable state stays disabled so a restart cannot resurrect monitoring the user asked to stop; an emergency stop is attempted as containment.
 
