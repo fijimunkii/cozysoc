@@ -1,0 +1,512 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/api"
+)
+
+// The alpha registers one per-user launchd agent that runs the fixed
+// `serve --state-dir DIR` subcommand of this executable. It is a CLI-only path:
+// nothing here is reachable from the web process or the controller API, and no
+// caller can supply another program, label or argument list.
+const (
+	serviceLabel        = "com.cozysoc.controller"
+	serviceReadyTimeout = 20 * time.Second
+	serviceStopTimeout  = 30 * time.Second
+	servicePollInterval = 200 * time.Millisecond
+)
+
+var errServiceUnsupported = errors.New("service registration is implemented only as a per-user launchd agent on macOS")
+
+const serviceUsage = `usage:
+  cozysoc service install [--state-dir PATH]
+  cozysoc service status [--state-dir PATH]
+  cozysoc service uninstall`
+
+// launchdJob is the whole launchd surface this command uses, for one fixed label
+// in the calling user's GUI domain.
+type launchdJob interface {
+	// Query reports whether the job is loaded and the PID launchd reports for it
+	// (0 when launchd reports none).
+	Query(ctx context.Context) (loaded bool, pid int, err error)
+	Bootstrap(ctx context.Context, plistPath string) error
+	// Bootout requests unload. Callers confirm the result with Query.
+	Bootout(ctx context.Context) error
+}
+
+type serviceEnv struct {
+	euid         int
+	home         string
+	tempDir      string
+	executable   func() (string, error)
+	ownedByUser  func(os.FileInfo) bool
+	job          launchdJob
+	probe        func(ctx context.Context, stateDir string) (api.Status, error)
+	readyTimeout time.Duration
+	stopTimeout  time.Duration
+	pollInterval time.Duration
+}
+
+type serviceDefinition struct {
+	Executable string
+	StateDir   string
+	LogPath    string
+}
+
+func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.File) error {
+	if len(args) == 0 {
+		return errors.New(serviceUsage)
+	}
+	fs := flag.NewFlagSet("service "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	stateDir := ""
+	switch args[0] {
+	case "install", "status":
+		fs.StringVar(&stateDir, "state-dir", "", "controller state directory")
+	case "uninstall":
+	default:
+		return errors.New(serviceUsage)
+	}
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("service %s takes flags only", args[0])
+	}
+	env, err := newServiceEnv()
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "install":
+		return env.install(ctx, stateDir, stdout)
+	case "status":
+		return env.status(ctx, stateDir, stdout)
+	default:
+		return env.uninstall(ctx, stdout)
+	}
+}
+
+func (e serviceEnv) plistPath() string {
+	return filepath.Join(e.home, "Library", "LaunchAgents", serviceLabel+".plist")
+}
+
+func (e serviceEnv) logPath() string {
+	return filepath.Join(e.home, "Library", "Logs", "cozysoc", "controller.log")
+}
+
+func (e serviceEnv) checkUser() error {
+	if e.euid == 0 {
+		return errors.New("refusing to register a per-user service as root; run this command as the logged-in user without sudo")
+	}
+	if !filepath.IsAbs(e.home) {
+		return errors.New("the user home directory could not be resolved; nothing was registered")
+	}
+	return nil
+}
+
+// resolveExecutable returns the stable on-disk path launchd will run. The
+// definition points at this executable in place; nothing is copied.
+func (e serviceEnv) resolveExecutable() (string, error) {
+	raw, err := e.executable()
+	if err != nil {
+		return "", fmt.Errorf("resolve the cozysoc executable: %w", err)
+	}
+	path, err := filepath.EvalSymlinks(raw)
+	if err != nil {
+		return "", fmt.Errorf("resolve the cozysoc executable: %w", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("inspect the cozysoc executable: %w", err)
+	}
+	if !filepath.IsAbs(path) || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return "", errors.New("the cozysoc executable is not a regular executable file")
+	}
+	if info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
+		return "", errors.New("refusing to register an executable that another user or group can replace; it must be owned by you and not group- or world-writable")
+	}
+	if temp, tempErr := filepath.EvalSymlinks(e.tempDir); tempErr == nil && temp != "" && pathWithin(path, temp) {
+		return "", errors.New("refusing to register a temporary executable (for example from `go run`); build or unpack cozysoc to a stable location first")
+	}
+	return path, nil
+}
+
+func pathWithin(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func validServicePath(path string) bool {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || !utf8.ValidString(path) {
+		return false
+	}
+	for _, r := range path {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func renderServicePlist(def serviceDefinition) ([]byte, error) {
+	for _, path := range []string{def.Executable, def.StateDir, def.LogPath} {
+		if !validServicePath(path) {
+			return nil, errors.New("service paths must be clean absolute paths without control characters")
+		}
+	}
+	text := func(value string) string {
+		var out bytes.Buffer
+		_ = xml.EscapeText(&out, []byte(value))
+		return out.String()
+	}
+	var out bytes.Buffer
+	fmt.Fprintf(&out, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>%s</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>%s</string>
+    <string>serve</string>
+    <string>--state-dir</string>
+    <string>%s</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>Umask</key><integer>63</integer>
+  <key>StandardOutPath</key><string>%s</string>
+  <key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, serviceLabel, text(def.Executable), text(def.StateDir), text(def.LogPath), text(def.LogPath))
+	return out.Bytes(), nil
+}
+
+// parseServicePlist accepts only the exact shape renderServicePlist writes. A
+// definition edited to run anything else is reported as unrecognized, not
+// described as a Cozy SOC service.
+func parseServicePlist(data []byte) (serviceDefinition, error) {
+	unrecognized := errors.New("not a recognized Cozy SOC service definition")
+	decoder := xml.NewDecoder(bytes.NewReader(data))
+	var (
+		depth     int
+		key       string
+		label     string
+		arguments []string
+		logPaths  = map[string]string{}
+		text      strings.Builder
+	)
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return serviceDefinition{}, unrecognized
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			depth++
+			text.Reset()
+		case xml.CharData:
+			text.Write(t)
+		case xml.EndElement:
+			value := text.String()
+			switch {
+			case depth == 3 && t.Name.Local == "key":
+				key = value
+			case depth == 3 && t.Name.Local == "string":
+				switch key {
+				case "Label":
+					label = value
+				case "StandardOutPath", "StandardErrorPath":
+					logPaths[key] = value
+				}
+			case depth == 4 && t.Name.Local == "string" && key == "ProgramArguments":
+				arguments = append(arguments, value)
+			}
+			text.Reset()
+			depth--
+		}
+	}
+	if label != serviceLabel || len(arguments) != 4 || arguments[1] != "serve" || arguments[2] != "--state-dir" {
+		return serviceDefinition{}, unrecognized
+	}
+	def := serviceDefinition{Executable: arguments[0], StateDir: arguments[3], LogPath: logPaths["StandardErrorPath"]}
+	if logPaths["StandardOutPath"] != def.LogPath {
+		return serviceDefinition{}, unrecognized
+	}
+	if expected, err := renderServicePlist(def); err != nil || !bytes.Equal(expected, data) {
+		return serviceDefinition{}, unrecognized
+	}
+	return def, nil
+}
+
+func (e serviceEnv) poll(ctx context.Context, timeout time.Duration, done func() (bool, error)) (bool, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		ok, err := done()
+		if ok || err != nil {
+			return ok, err
+		}
+		if !time.Now().Before(deadline) {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(e.pollInterval):
+		}
+	}
+}
+
+// unload asks launchd to stop and forget the job and returns only once launchd
+// no longer reports it.
+func (e serviceEnv) unload(ctx context.Context) error {
+	if err := e.job.Bootout(ctx); err != nil {
+		return err
+	}
+	gone, err := e.poll(ctx, e.stopTimeout, func() (bool, error) {
+		loaded, _, queryErr := e.job.Query(ctx)
+		return !loaded, queryErr
+	})
+	if err != nil {
+		return err
+	}
+	if !gone {
+		return fmt.Errorf("launchd did not confirm that the controller stopped within %s; the service is still registered, so run the command again", e.stopTimeout)
+	}
+	return nil
+}
+
+func (e serviceEnv) writeDefinition(def serviceDefinition, plist []byte) error {
+	path := e.plistPath()
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to replace %s because it is not a regular file", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("create the LaunchAgents directory: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(def.LogPath), 0o700); err != nil {
+		return fmt.Errorf("create the log directory: %w", err)
+	}
+	// launchd would otherwise create the log world-readable.
+	log, err := os.OpenFile(def.LogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return fmt.Errorf("prepare the controller log: %w", err)
+	}
+	if err := log.Close(); err != nil {
+		return fmt.Errorf("prepare the controller log: %w", err)
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+serviceLabel+".*")
+	if err != nil {
+		return fmt.Errorf("write the service definition: %w", err)
+	}
+	defer os.Remove(temp.Name())
+	if _, err := temp.Write(plist); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write the service definition: %w", err)
+	}
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write the service definition: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("write the service definition: %w", err)
+	}
+	if err := os.Rename(temp.Name(), path); err != nil {
+		return fmt.Errorf("write the service definition: %w", err)
+	}
+	return nil
+}
+
+func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Writer) error {
+	if err := e.checkUser(); err != nil {
+		return err
+	}
+	executable, err := e.resolveExecutable()
+	if err != nil {
+		return err
+	}
+	stateDir, err := resolveStateDir(stateDirFlag)
+	if err != nil {
+		return err
+	}
+	def := serviceDefinition{Executable: executable, StateDir: stateDir, LogPath: e.logPath()}
+	plist, err := renderServicePlist(def)
+	if err != nil {
+		return err
+	}
+	loaded, _, err := e.job.Query(ctx)
+	if err != nil {
+		return err
+	}
+	if loaded {
+		// Reinstall: replace the registration instead of running two definitions.
+		if err := e.unload(ctx); err != nil {
+			return err
+		}
+	} else if running, probeErr := e.probe(ctx, stateDir); probeErr == nil {
+		return fmt.Errorf("a controller (pid %d) is already running for %s and is not managed by launchd; stop it first. Nothing was registered", running.PID, stateDir)
+	}
+	if err := e.writeDefinition(def, plist); err != nil {
+		return err
+	}
+	if err := e.job.Bootstrap(ctx, e.plistPath()); err != nil {
+		_ = os.Remove(e.plistPath())
+		return fmt.Errorf("launchd refused the registration, so the definition was removed and nothing is registered: %w. If Cozy SOC is turned off under Login Items in System Settings, allow it there and run the command again", err)
+	}
+	var (
+		status    api.Status
+		launchPID int
+	)
+	ready, err := e.poll(ctx, e.readyTimeout, func() (bool, error) {
+		jobLoaded, pid, queryErr := e.job.Query(ctx)
+		if queryErr != nil || !jobLoaded {
+			return false, queryErr
+		}
+		current, probeErr := e.probe(ctx, stateDir)
+		if probeErr != nil || (pid != 0 && pid != current.PID) {
+			return false, nil
+		}
+		status, launchPID = current, pid
+		return true, nil
+	})
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return fmt.Errorf("the service is registered, but the controller did not answer within %s. launchd keeps retrying; read %s, check `cozysoc service status`, or remove it with `cozysoc service uninstall`", e.readyTimeout, def.LogPath)
+	}
+	fmt.Fprintf(out, "Registered the per-user launchd agent %s (unsigned developer path).\n", serviceLabel)
+	fmt.Fprintf(out, "  Definition: %s\n  Runs:       %s serve --state-dir %s\n  Log:        %s (not rotated)\n", e.plistPath(), def.Executable, def.StateDir, def.LogPath)
+	if launchPID == status.PID {
+		fmt.Fprintf(out, "Controller is answering as pid %d, the process launchd reports for this agent.\n", status.PID)
+	} else {
+		fmt.Fprintf(out, "Controller is answering as pid %d. launchd did not report a pid to compare it with.\n", status.PID)
+	}
+	fmt.Fprint(out, "launchd starts it when you log in and restarts it if it exits. It does not run before login or while this Mac sleeps.\n")
+	fmt.Fprint(out, "Moving or deleting the executable breaks the service; run `cozysoc service install` again from the new location.\n")
+	fmt.Fprint(out, "A running service is not network coverage. Enrollment and Device Watch are separate steps; see `cozysoc coverage`.\n")
+	return nil
+}
+
+func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
+	if err := e.checkUser(); err != nil {
+		return err
+	}
+	loaded, _, err := e.job.Query(ctx)
+	if err != nil {
+		return err
+	}
+	path := e.plistPath()
+	info, statErr := os.Lstat(path)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("inspect the service definition: %w", statErr)
+	}
+	present := statErr == nil
+	if !loaded && !present {
+		fmt.Fprintln(out, "No Cozy SOC service is registered for this user. Nothing was changed.")
+		return nil
+	}
+	if present && !info.Mode().IsRegular() {
+		return fmt.Errorf("refusing to remove %s because it is not a regular file", path)
+	}
+	var def serviceDefinition
+	recognized := false
+	if present {
+		if data, readErr := os.ReadFile(path); readErr == nil {
+			def, err = parseServicePlist(data)
+			recognized = err == nil
+		}
+	}
+	if loaded {
+		if err := e.unload(ctx); err != nil {
+			return err
+		}
+	}
+	if present {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove the service definition: %w", err)
+		}
+	}
+	fmt.Fprintf(out, "Removed the per-user launchd agent %s and its definition. The controller it ran has stopped.\n", serviceLabel)
+	fmt.Fprint(out, "Kept, because uninstall removes only the service registration:\n")
+	if recognized {
+		fmt.Fprintf(out, "  Controller data and configuration: %s\n  Executable: %s\n", def.StateDir, def.Executable)
+	} else {
+		fmt.Fprint(out, "  Controller data and configuration in the state directory the service used\n  The cozysoc executable\n")
+	}
+	fmt.Fprintf(out, "  Log: %s\n  Any integration credentials saved in your login keychain\n", e.logPath())
+	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
+	return nil
+}
+
+func (e serviceEnv) status(ctx context.Context, stateDirFlag string, out io.Writer) error {
+	if err := e.checkUser(); err != nil {
+		return err
+	}
+	stateDir, err := resolveStateDir(stateDirFlag)
+	if err != nil {
+		return err
+	}
+	path := e.plistPath()
+	data, readErr := os.ReadFile(path)
+	switch {
+	case errors.Is(readErr, os.ErrNotExist):
+		fmt.Fprintf(out, "Definition: not installed (%s)\n", path)
+	case readErr != nil:
+		return fmt.Errorf("read the service definition: %w", readErr)
+	default:
+		def, parseErr := parseServicePlist(data)
+		if parseErr != nil {
+			fmt.Fprintf(out, "Definition: %s exists but is not the definition this command writes; reinstall to replace it\n", path)
+			break
+		}
+		if stateDirFlag == "" {
+			stateDir = def.StateDir
+		}
+		fmt.Fprintf(out, "Definition: %s\n  Runs: %s serve --state-dir %s\n  Log:  %s\n", path, def.Executable, def.StateDir, def.LogPath)
+		if info, statErr := os.Stat(def.Executable); statErr != nil || !info.Mode().IsRegular() {
+			fmt.Fprint(out, "  The executable is missing, so launchd cannot start the controller; reinstall from its current location\n")
+		}
+	}
+	loaded, launchPID, err := e.job.Query(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !loaded:
+		fmt.Fprint(out, "launchd: not loaded\n")
+	case launchPID == 0:
+		fmt.Fprint(out, "launchd: loaded, no running process reported\n")
+	default:
+		fmt.Fprintf(out, "launchd: loaded, pid %d\n", launchPID)
+	}
+	current, probeErr := e.probe(ctx, stateDir)
+	switch {
+	case probeErr != nil:
+		fmt.Fprintf(out, "Controller API (%s): not answering\n", stateDir)
+	case loaded && launchPID == current.PID:
+		fmt.Fprintf(out, "Controller API (%s): answering as pid %d, the launchd-managed process; version %s, up %s\n", stateDir, current.PID, current.ControllerVersion, (time.Duration(current.UptimeMS) * time.Millisecond).Round(time.Second))
+	default:
+		fmt.Fprintf(out, "Controller API (%s): answering as pid %d, which is NOT confirmed as the launchd-managed process\n", stateDir, current.PID)
+	}
+	fmt.Fprint(out, "This reports service lifetime only. It is not network coverage; see `cozysoc coverage`.\n")
+	return nil
+}

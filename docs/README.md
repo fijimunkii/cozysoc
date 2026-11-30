@@ -16,7 +16,8 @@ support through their open/closed status.
 
 ## Current developer build
 
-- [Commands](development/unified-cli.md) and [controller](development/controller.md).
+- [Commands](development/unified-cli.md), [controller](development/controller.md) and
+  [macOS service registration](development/service.md).
 - [Frontend and local web](development/frontend.md).
 - [Onboarding](development/onboarding.md), [Device Watch](development/device-watch.md)
   and [coverage](development/coverage.md).

@@ -1,0 +1,120 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	launchctlPath    = "/bin/launchctl"
+	launchctlTimeout = 30 * time.Second
+)
+
+// launchctl's print output is documented as unstable, so a missing pid line is
+// reported as "no pid", never guessed.
+var launchctlPIDLine = regexp.MustCompile(`(?m)^\s*pid = ([0-9]{1,9})\s*$`)
+
+func newServiceEnv() (serviceEnv, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return serviceEnv{}, fmt.Errorf("resolve the user home directory: %w", err)
+	}
+	uid := os.Geteuid()
+	return serviceEnv{
+		euid:       uid,
+		home:       home,
+		tempDir:    os.TempDir(),
+		executable: os.Executable,
+		ownedByUser: func(info os.FileInfo) bool {
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			return ok && int(stat.Uid) == uid
+		},
+		job:          launchctlJob{domain: "gui/" + strconv.Itoa(uid)},
+		probe:        devControllerStatus,
+		readyTimeout: serviceReadyTimeout,
+		stopTimeout:  serviceStopTimeout,
+		pollInterval: servicePollInterval,
+	}, nil
+}
+
+// launchctlJob runs the fixed system launchctl with fixed subcommands for the
+// fixed Cozy SOC label. No shell, caller-supplied program or label is involved.
+type launchctlJob struct{ domain string }
+
+func (j launchctlJob) target() string { return j.domain + "/" + serviceLabel }
+
+// run returns exited=false only when launchctl itself could not be run.
+func (j launchctlJob) run(ctx context.Context, args ...string) (output []byte, code int, err error) {
+	runCtx, cancel := context.WithTimeout(ctx, launchctlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, launchctlPath, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	output, err = cmd.CombinedOutput()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return output, 0, nil
+	case runCtx.Err() != nil:
+		return nil, 0, fmt.Errorf("launchctl did not finish within %s", launchctlTimeout)
+	case errors.As(err, &exit) && exit.ExitCode() > 0:
+		return output, exit.ExitCode(), nil
+	default:
+		return nil, 0, fmt.Errorf("run %s: %w", launchctlPath, err)
+	}
+}
+
+func (j launchctlJob) Query(ctx context.Context) (bool, int, error) {
+	output, code, err := j.run(ctx, "print", j.target())
+	if err != nil || code != 0 {
+		return false, 0, err
+	}
+	pid := 0
+	if match := launchctlPIDLine.FindSubmatch(output); match != nil {
+		pid, _ = strconv.Atoi(string(match[1]))
+	}
+	return true, pid, nil
+}
+
+func (j launchctlJob) Bootstrap(ctx context.Context, plistPath string) error {
+	output, code, err := j.run(ctx, "bootstrap", j.domain, plistPath)
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("launchctl bootstrap exited %d (%s)", code, launchctlSummary(output))
+	}
+	return nil
+}
+
+func (j launchctlJob) Bootout(ctx context.Context) error {
+	// A nonzero exit here includes "already unloading"; the caller confirms with Query.
+	_, _, err := j.run(ctx, "bootout", j.target())
+	return err
+}
+
+// launchctlSummary keeps one bounded printable line of operating-system output.
+func launchctlSummary(output []byte) string {
+	line, _, _ := bytes.Cut(bytes.TrimSpace(output), []byte("\n"))
+	text := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, string(line))
+	if len(text) > 160 {
+		text = text[:160]
+	}
+	if text == "" {
+		return "no message"
+	}
+	return text
+}

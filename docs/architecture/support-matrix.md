@@ -16,7 +16,7 @@ This document separates framework/platform possibility from **Cozy SOC product s
 
 | Platform | Desktop UI | Controller | Hub / advanced sensor | Current architecture status | Promotion gate |
 | --- | --- | --- | --- | --- | --- |
-| macOS 13+ Apple Silicon | Candidate | Candidate | Not a reference sensor | First desktop-alpha candidate because macOS 13+ provides the modern `SMAppService` path for bundled launch agents/daemons. Exact OS minimum and architecture support remain unvalidated. | #5 service lifetime, packaging, permissions, sleep/resume, resource measurements |
+| macOS 13+ Apple Silicon | Candidate | Candidate | Not a reference sensor | First desktop-alpha candidate because macOS 13+ provides the modern `SMAppService` path for bundled launch agents/daemons. The v0.1 alpha instead registers an unsigned per-user launchd agent with `cozysoc service install`. Exact OS minimum and architecture support remain unvalidated. | #5 service lifetime, packaging, permissions, sleep/resume, resource measurements |
 | macOS Intel | Planned | Planned | Not a reference sensor | Framework/build possibility is not a support claim. | Explicit hardware/build matrix after alpha |
 | Windows 10/11 | Planned | Planned | Not initial reference | Long-running controller should integrate with the Windows Service Control Manager when implemented. | Windows-specific #5/#28 equivalent tests |
 | Linux desktop | Planned | Planned | Possible | Separate from headless hub support; desktop WebView/package requirements must be tested. | Platform packaging/UI tests |

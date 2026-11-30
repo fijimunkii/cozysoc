@@ -19,7 +19,7 @@ Issue #7 introduced the first production-oriented Cozy SOC process: an independe
 - a health ticker that records long scheduling/sleep gaps; and
 - typed CLI clients in the same `cozysoc` executable using the same protected IPC path.
 
-macOS service registration, reboot/crash lifecycle, final Tauri packaging, and real sleep/resume evidence remain gated by #5/#56.
+`cozysoc service` registers this process as a per-user launchd agent on macOS; see the [service guide](service.md). That is an unsigned developer path. Reboot, sleep/resume, denied-registration and sustained-run evidence remain gated by #5/#56, and signed packaging by #28.
 
 ## Run locally
 

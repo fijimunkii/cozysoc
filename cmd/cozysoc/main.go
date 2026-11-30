@@ -52,6 +52,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return runDev(ctx, args[1:], stdout, stderr)
 	case "web":
 		return runWeb(ctx, args[1:], stdout, stderr)
+	case "service":
+		return runServiceCommand(ctx, args[1:], stdout, stderr)
 	case "coverage":
 		return runCoverageCommand(ctx, args[1:], stdout, stderr)
 	case "adguard-connect":
@@ -147,6 +149,9 @@ Usage:
   cozysoc serve [--state-dir PATH] [--experimental-gateway-checks] [--experimental-resolver-checks] [--experimental-https-checks]
   cozysoc dev [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc web [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
+  cozysoc service install [--state-dir PATH] (per-user launchd agent, macOS only, unsigned developer path)
+  cozysoc service status [--state-dir PATH] (macOS only)
+  cozysoc service uninstall (macOS only)
   cozysoc coverage [--state-dir PATH]
   cozysoc adguard-connect [--state-dir PATH] --endpoint IP_ORIGIN [--username USER] (interactive macOS only)
   cozysoc adguard-status [--state-dir PATH]
