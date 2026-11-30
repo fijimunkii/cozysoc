@@ -33,6 +33,10 @@ If the implementation cannot meet a target on reasonable reference hardware, adj
 
 ## Desktop shell/UI targets
 
+v0.1 has no desktop shell, so the shell memory and launch targets have nothing to
+measure until one is adopted. The lifetime-coupling target already applies to
+`cozysoc web`: closing it must not stop the controller.
+
 | Metric | Initial target | Notes |
 | --- | ---: | --- |
 | Shell + WebView incremental resident memory | <= 256 MiB steady-state | Excludes controller and optional engines |

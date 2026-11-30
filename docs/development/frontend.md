@@ -1,6 +1,6 @@
 # Shared frontend and local web surface
 
-Issue #13 owns the first user-facing Cozy SOC experience. ADR 0003 is **Accepted** for a shared TypeScript/React UI. ADR 0004 remains **Proposed** for Tauri v2, so the shared UI remains browser-capable and does not depend on native renderer privileges.
+Issue #13 owns the first user-facing Cozy SOC experience. ADR 0003 is **Accepted** for a shared TypeScript/React UI. ADR 0004 remains **Proposed** for Tauri v2 and is deferred until after v0.1: the v0.1 alpha interface is this shared UI served to a local browser by `cozysoc web`, with no native renderer privileges.
 
 The [product roadmap](../roadmap.md) specifies one user-facing **`cozysoc` executable with multiple explicit modes**. A single executable does not imply a single process lifetime: production service management owns `cozysoc serve`; closing `cozysoc web` or a future desktop window must not stop that controller process.
 
@@ -164,7 +164,7 @@ Synthetic demo data spans the same navigation but keeps the persistent synthetic
 
 ## Desktop shell boundary
 
-This slice does not add Tauri or Wails. ADR 0004 remains Proposed until #5 proves packaging, service registration, UI-close/controller-survival, permission failure, sleep/reboot, resource, upgrade, and uninstall behavior. If Tauri is promoted, it should reuse the same `cozysoc` executable and web/shared-UI contract rather than create another controller or generic native bridge.
+v0.1 does not include Tauri or Wails; the [roadmap](../roadmap.md#v01-desktop-alpha) scopes the alpha to the local browser UI. ADR 0004 remains Proposed and is evaluated after the alpha. Service registration, UI-close/controller-survival, permission failure, sleep/reboot, resource, upgrade, and uninstall behavior are v0.1 requirements for the installed controller regardless of shell. If Tauri is promoted, it should reuse the same `cozysoc` executable and web/shared-UI contract rather than create another controller or generic native bridge.
 
 ## Next steps
 

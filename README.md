@@ -84,7 +84,7 @@ Accepted direction:
 
 Still provisional pending Foundation validation:
 
-- **Tauri v2** as the first thin desktop shell;
+- **Tauri v2** as the first thin desktop shell, deferred until after v0.1 (the alpha uses the local browser UI from `cozysoc web`);
 - **macOS 13+ Apple Silicon** as the first desktop reference candidate; and
 - **Ubuntu Server 26.04 LTS** on tested amd64/arm64 hardware as the initial headless hub/advanced-sensor candidate.
 

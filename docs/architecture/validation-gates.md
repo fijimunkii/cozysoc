@@ -51,7 +51,7 @@ On the first reference desktop candidate, prove:
 
 ### Desktop shell packaging
 
-Prove the preferred shell can distribute the controller artifact without requiring runtime parent-child ownership. Measure shell/controller startup and memory separately against the resource targets.
+Not required for v0.1, which uses the local browser UI. Before a desktop shell is adopted, prove the preferred shell can distribute the controller artifact without requiring runtime parent-child ownership. Measure shell/controller startup and memory separately against the resource targets.
 
 ### Packet visibility
 

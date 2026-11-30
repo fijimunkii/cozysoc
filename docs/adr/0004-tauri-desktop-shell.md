@@ -1,6 +1,7 @@
 # ADR 0004: Provisionally use Tauri v2 as the thin desktop shell
 
 - **Status:** Proposed
+- **Scope:** Deferred until after v0.1 by maintainer decision on 2026-11-29. The v0.1 desktop alpha uses the shared frontend served by `cozysoc web`; this ADR is neither accepted nor rejected by that decision.
 - **Date:** 2026-09-08
 - **Decision owners:** Cozy SOC maintainers
 - **Issues:** #3, #5, #8, #28
