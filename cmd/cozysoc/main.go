@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -146,7 +147,7 @@ func usageText() string {
 	return `cozysoc is the local Cozy SOC command-line entrypoint.
 
 Usage:
-  cozysoc serve [--state-dir PATH] [--experimental-gateway-checks] [--experimental-resolver-checks] [--experimental-https-checks]
+  cozysoc serve [--state-dir PATH] [--log-file PATH] [--experimental-gateway-checks] [--experimental-resolver-checks] [--experimental-https-checks]
   cozysoc dev [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc web [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc service install [--state-dir PATH] (per-user launchd agent, macOS only, unsigned developer path)
@@ -203,10 +204,11 @@ The web mode is a separate local UI process. It does not own controller lifetime
 `
 }
 
-func runServe(ctx context.Context, args []string, stdout, stderr *os.File) error {
+func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	stateDir := fs.String("state-dir", "", "controller state directory")
+	logFile := fs.String("log-file", "", "write size-bounded structured logs to this file instead of stderr, and crash output beside it")
 	experimentalHTTPS := fs.Bool("experimental-https-checks", false, "enable the experimental connection-bound native HTTPS-check protocol (macOS only)")
 	experimentalResolver := fs.Bool("experimental-resolver-checks", false, "enable the experimental connection-bound native resolver-check protocol (macOS only)")
 	experimentalGateway := fs.Bool("experimental-gateway-checks", false, "enable the experimental connection-bound native gateway-check protocol (macOS only)")
@@ -225,6 +227,22 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) error
 	}
 	if *experimentalGateway && runtime.GOOS != "darwin" {
 		return fmt.Errorf("experimental gateway checks require the validated macOS native path")
+	}
+
+	var logOutput io.Writer = stderr
+	if *logFile != "" {
+		logs, openErr := openServiceLogs(*logFile)
+		if openErr != nil {
+			return openErr
+		}
+		defer logs.Close()
+		// Registered after Close so it runs first; err is the named result.
+		defer func() {
+			if err != nil {
+				logs.recordExit(err)
+			}
+		}()
+		logOutput = logs.log
 	}
 
 	dir, err := resolveStateDir(*stateDir)
@@ -249,7 +267,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) error
 		return fmt.Errorf("load capability instances: %w", err)
 	}
 
-	logger := newLogger(stderr, cfg.LogLevel)
+	logger := newLogger(logOutput, cfg.LogLevel)
 	store, err := storage.Open(dir, storage.DefaultLimits())
 	if err != nil {
 		return fmt.Errorf("open controller storage: %w", err)
@@ -462,7 +480,7 @@ func resolveStateDir(explicit string) (string, error) {
 	return filepath.Join(base, "cozysoc"), nil
 }
 
-func newLogger(w *os.File, level string) *slog.Logger {
+func newLogger(w io.Writer, level string) *slog.Logger {
 	var slogLevel slog.Level
 	switch strings.ToLower(level) {
 	case "debug":

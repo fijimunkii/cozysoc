@@ -18,7 +18,7 @@ import (
 )
 
 // The alpha registers one per-user launchd agent that runs the fixed
-// `serve --state-dir DIR` subcommand of this executable. It is a CLI-only path:
+// `serve --state-dir DIR --log-file LOG` subcommand of this executable. It is a CLI-only path:
 // nothing here is reachable from the web process or the controller API, and no
 // caller can supply another program, label or argument list.
 const (
@@ -184,16 +184,18 @@ func renderServicePlist(def serviceDefinition) ([]byte, error) {
     <string>serve</string>
     <string>--state-dir</string>
     <string>%s</string>
+    <string>--log-file</string>
+    <string>%s</string>
   </array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>Umask</key><integer>63</integer>
-  <key>StandardOutPath</key><string>%s</string>
-  <key>StandardErrorPath</key><string>%s</string>
+  <key>StandardOutPath</key><string>/dev/null</string>
+  <key>StandardErrorPath</key><string>/dev/null</string>
 </dict>
 </plist>
-`, serviceLabel, text(def.Executable), text(def.StateDir), text(def.LogPath), text(def.LogPath))
+`, serviceLabel, text(def.Executable), text(def.StateDir), text(def.LogPath))
 	return out.Bytes(), nil
 }
 
@@ -208,7 +210,6 @@ func parseServicePlist(data []byte) (serviceDefinition, error) {
 		key       string
 		label     string
 		arguments []string
-		logPaths  = map[string]string{}
 		text      strings.Builder
 	)
 	for {
@@ -231,11 +232,8 @@ func parseServicePlist(data []byte) (serviceDefinition, error) {
 			case depth == 3 && t.Name.Local == "key":
 				key = value
 			case depth == 3 && t.Name.Local == "string":
-				switch key {
-				case "Label":
+				if key == "Label" {
 					label = value
-				case "StandardOutPath", "StandardErrorPath":
-					logPaths[key] = value
 				}
 			case depth == 4 && t.Name.Local == "string" && key == "ProgramArguments":
 				arguments = append(arguments, value)
@@ -244,13 +242,10 @@ func parseServicePlist(data []byte) (serviceDefinition, error) {
 			depth--
 		}
 	}
-	if label != serviceLabel || len(arguments) != 4 || arguments[1] != "serve" || arguments[2] != "--state-dir" {
+	if label != serviceLabel || len(arguments) != 6 || arguments[1] != "serve" || arguments[2] != "--state-dir" || arguments[4] != "--log-file" {
 		return serviceDefinition{}, unrecognized
 	}
-	def := serviceDefinition{Executable: arguments[0], StateDir: arguments[3], LogPath: logPaths["StandardErrorPath"]}
-	if logPaths["StandardOutPath"] != def.LogPath {
-		return serviceDefinition{}, unrecognized
-	}
+	def := serviceDefinition{Executable: arguments[0], StateDir: arguments[3], LogPath: arguments[5]}
 	if expected, err := renderServicePlist(def); err != nil || !bytes.Equal(expected, data) {
 		return serviceDefinition{}, unrecognized
 	}
@@ -305,7 +300,7 @@ func (e serviceEnv) writeDefinition(def serviceDefinition, plist []byte) error {
 	if err := os.MkdirAll(filepath.Dir(def.LogPath), 0o700); err != nil {
 		return fmt.Errorf("create the log directory: %w", err)
 	}
-	// launchd would otherwise create the log world-readable.
+	// Fail at install, not silently at first start, if the log cannot be written.
 	log, err := os.OpenFile(def.LogPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("prepare the controller log: %w", err)
@@ -394,7 +389,7 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 		return fmt.Errorf("the service is registered, but the controller did not answer within %s. launchd keeps retrying; read %s, check `cozysoc service status`, or remove it with `cozysoc service uninstall`", e.readyTimeout, def.LogPath)
 	}
 	fmt.Fprintf(out, "Registered the per-user launchd agent %s (unsigned developer path).\n", serviceLabel)
-	fmt.Fprintf(out, "  Definition: %s\n  Runs:       %s serve --state-dir %s\n  Log:        %s (not rotated)\n", e.plistPath(), def.Executable, def.StateDir, def.LogPath)
+	fmt.Fprintf(out, "  Definition: %s\n  Runs:       %s serve --state-dir %s\n  Log:        %s (at most %d MiB, plus one previous file)\n  Crash log:  %s\n", e.plistPath(), def.Executable, def.StateDir, def.LogPath, serviceLogMaxBytes>>20, serviceCrashPath(def.LogPath))
 	if launchPID == status.PID {
 		fmt.Fprintf(out, "Controller is answering as pid %d, the process launchd reports for this agent.\n", status.PID)
 	} else {
@@ -452,7 +447,7 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	} else {
 		fmt.Fprint(out, "  Controller data and configuration in the state directory the service used\n  The cozysoc executable\n")
 	}
-	fmt.Fprintf(out, "  Log: %s\n  Any integration credentials saved in your login keychain\n", e.logPath())
+	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
 	return nil
 }
@@ -481,7 +476,7 @@ func (e serviceEnv) status(ctx context.Context, stateDirFlag string, out io.Writ
 		if stateDirFlag == "" {
 			stateDir = def.StateDir
 		}
-		fmt.Fprintf(out, "Definition: %s\n  Runs: %s serve --state-dir %s\n  Log:  %s\n", path, def.Executable, def.StateDir, def.LogPath)
+		fmt.Fprintf(out, "Definition: %s\n  Runs: %s serve --state-dir %s\n  Log:  %s\n  Crash log: %s\n", path, def.Executable, def.StateDir, def.LogPath, serviceCrashPath(def.LogPath))
 		if info, statErr := os.Stat(def.Executable); statErr != nil || !info.Mode().IsRegular() {
 			fmt.Fprint(out, "  The executable is missing, so launchd cannot start the controller; reinstall from its current location\n")
 		}

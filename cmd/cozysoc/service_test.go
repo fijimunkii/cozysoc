@@ -122,7 +122,8 @@ func TestServicePlistRoundTripsAndEscapes(t *testing.T) {
 	text := string(plist)
 	for _, want := range []string{
 		"<key>Label</key><string>com.cozysoc.controller</string>",
-		"<string>/Users/a&amp;b/&lt;bin&gt;/cozysoc</string>\n    <string>serve</string>\n    <string>--state-dir</string>\n    <string>/Users/a&amp;b/state dir</string>",
+		"<string>/Users/a&amp;b/&lt;bin&gt;/cozysoc</string>\n    <string>serve</string>\n    <string>--state-dir</string>\n    <string>/Users/a&amp;b/state dir</string>\n    <string>--log-file</string>\n    <string>/Users/a&amp;b/Library/Logs/cozysoc/controller.log</string>",
+		"<key>StandardOutPath</key><string>/dev/null</string>", "<key>StandardErrorPath</key><string>/dev/null</string>",
 		"<key>RunAtLoad</key><true/>", "<key>KeepAlive</key><true/>",
 		"<key>ThrottleInterval</key><integer>10</integer>", "<key>Umask</key><integer>63</integer>",
 	} {
@@ -130,7 +131,7 @@ func TestServicePlistRoundTripsAndEscapes(t *testing.T) {
 			t.Fatalf("plist missing %q:\n%s", want, text)
 		}
 	}
-	if strings.Count(text, "<string>") != 7 {
+	if strings.Count(text, "<string>") != 9 {
 		t.Fatalf("plist carries unexpected string values:\n%s", text)
 	}
 	parsed, err := parseServicePlist(plist)
@@ -162,6 +163,8 @@ func TestServicePlistRejectsUnsafePathsAndEditedDefinitions(t *testing.T) {
 		"extra argument":   strings.Replace(string(plist), "<string>serve</string>", "<string>serve</string>\n    <string>--experimental-gateway-checks</string>", 1),
 		"other label":      strings.Replace(string(plist), serviceLabel, "com.example.other", 1),
 		"extra key":        strings.Replace(string(plist), "<key>RunAtLoad</key>", "<key>EnvironmentVariables</key><dict/>\n  <key>RunAtLoad</key>", 1),
+		"no log file":      strings.Replace(string(plist), "\n    <string>--log-file</string>\n    <string>/Users/u/Library/Logs/cozysoc/controller.log</string>", "", 1),
+		"captured stderr":  strings.Replace(string(plist), "<key>StandardErrorPath</key><string>/dev/null</string>", "<key>StandardErrorPath</key><string>/Users/u/err.log</string>", 1),
 		"not xml":          "bplist00",
 	} {
 		if _, err := parseServicePlist([]byte(edited)); err == nil {
@@ -192,7 +195,7 @@ func TestServiceInstallRegistersFixedDefinitionAndConfirmsController(t *testing.
 	if len(f.job.calls) != 1 || f.job.calls[0] != "bootstrap "+plistPath {
 		t.Fatalf("launchd calls = %q", f.job.calls)
 	}
-	for _, want := range []string{"pid 4242, the process launchd reports", "unsigned developer path", "not rotated", "not network coverage", "does not run before login"} {
+	for _, want := range []string{"pid 4242, the process launchd reports", "unsigned developer path", "at most 4 MiB, plus one previous file", "controller.crash.log", "not network coverage", "does not run before login"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output missing %q:\n%s", want, out)
 		}

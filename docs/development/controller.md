@@ -15,7 +15,7 @@ Issue #7 introduced the first production-oriented Cozy SOC process: an independe
 - bounded request size, deadline, and concurrent-client count;
 - strict top-level request decoding and typed per-method parameters;
 - atomic live capability-intent persistence through `config.json`;
-- JSON structured logs that do not log request payloads;
+- JSON structured logs that do not log request payloads, written to stderr or, with `--log-file PATH`, to a file capped at 4 MiB with one previous file kept and fatal traces in a crash file beside it;
 - a health ticker that records long scheduling/sleep gaps; and
 - typed CLI clients in the same `cozysoc` executable using the same protected IPC path.
 

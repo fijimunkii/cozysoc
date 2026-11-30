@@ -28,7 +28,7 @@ Install writes `~/Library/LaunchAgents/com.cozysoc.controller.plist` (mode 0600)
 and bootstraps it. The definition runs exactly:
 
 ```text
-<this cozysoc executable> serve --state-dir <state directory>
+<this cozysoc executable> serve --state-dir <state directory> --log-file <log file>
 ```
 
 - The executable is referenced **in place**; nothing is copied. Moving or deleting
@@ -38,8 +38,16 @@ and bootstraps it. The definition runs exactly:
 - `RunAtLoad` and `KeepAlive` are set with a 10-second `ThrottleInterval`:
   launchd starts the controller at login and restarts it whenever it exits, at
   most once per 10 seconds.
-- Output goes to `~/Library/Logs/cozysoc/controller.log` (mode 0600, directory
-  0700). **The log is not rotated or bounded.**
+- The controller writes its structured log to
+  `~/Library/Logs/cozysoc/controller.log` itself (mode 0600, directory 0700).
+  When the file would pass 4 MiB it becomes `controller.log.1`, replacing the
+  previous one, so the log holds at most about 8 MiB.
+- A fatal Go trace is written to `controller.crash.log` beside it. The file is
+  recreated at each start; a non-empty one from the previous run is kept as
+  `controller.crash.log.1`.
+- launchd discards stdout and stderr (`/dev/null`). When the controller exits
+  with an error it records the reason in the structured log as `controller_exit`.
+  A failure before the log file opens is not recorded anywhere.
 
 Install refuses, and registers nothing, when:
 
@@ -58,7 +66,9 @@ agent registered, because launchd keeps retrying; the message names the log and
 the uninstall command.
 
 Running install again replaces the existing registration: the old job is
-unloaded and confirmed gone before the new definition is loaded.
+unloaded and confirmed gone before the new definition is loaded. A definition
+written by a build that used a different format is reported as unrecognized by
+`service status`; running install again replaces it.
 
 ### Status
 
@@ -81,8 +91,8 @@ gone, and only then removes the definition file. If launchd does not confirm,
 the command fails and leaves the definition in place so it can be run again.
 
 It removes only the registration. It keeps the state directory, the executable,
-the log and any integration credentials in the login keychain, and prints their
-locations. It does not contact or change connected AdGuard Home or OPNsense
+the log directory and any integration credentials in the login keychain, and
+prints their locations. It does not contact or change connected AdGuard Home or OPNsense
 systems. Running it with nothing registered changes nothing.
 
 ## What the agent does not provide
@@ -108,7 +118,8 @@ in any byte from what install writes is reported as unrecognized.
 
 One developer-machine run on an Apple M4 Mac16,13, macOS 27.2.1, with a
 disposable state directory and an unsigned local build at main commit `5f7c691`
-plus this change:
+plus the first version of this command, whose definition let launchd capture
+stdout and stderr in one unbounded file:
 
 | Step | Result |
 | --- | --- |
