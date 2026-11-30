@@ -159,3 +159,44 @@ or budget is changed by this measurement.
 The [compression feasibility experiment](device-watch-compression-feasibility.md)
 compares bounded lossless batch encodings. Its payload-only results do not replace
 the persisted measurements above.
+
+## Recorded canonical result: November 29, 2026
+
+The [schema-7 result](evidence/device-watch-storage-canonical-2026-11-29.json)
+records the full 1,440-collection workload through the live canonical batch path
+at source `838d9b206d052d2d4efd27a062715548fc096fa0`, with no local production
+changes. Hardware was an Apple M4 Mac16,13 with 10 logical CPUs and 24 GiB RAM,
+running macOS 27.2.1 on APFS with Go 1.27.1. The schema, indexes, quota,
+journal, synchronization and retention settings were the defaults.
+
+| Measurement | Result |
+| --- | ---: |
+| Database after warm-up | 524,288 bytes |
+| Database after measured collections | 30,650,368 bytes |
+| Growth | 30,126,080 bytes (28.730 MiB) |
+| Architecture target | 31,457,280 bytes (30 MiB) |
+| Target comparison | `within-target-component-only`, 1.270 MiB under |
+| New observations / final devices | 144,000 / 100 |
+| Reopened claims / links | 288,200 / 288,200 |
+| Measured wall elapsed time | 887,471 ms |
+
+All collection, ingestion, final-device, page-accounting and reopen checks passed.
+After-minus-before allocated bytes by owning table, converted to MiB:
+
+| Owning table | Table pages (MiB) | Index pages (MiB) | Total (MiB) |
+| --- | ---: | ---: | ---: |
+| `evidence_batches` | 17.121 | 0.113 | 17.234 |
+| `evidence_batch_lookup` | 5.859 | 4.094 | 9.953 |
+| `coverage_samples` | 1.129 | 0.414 | 1.543 |
+| **Total** | **24.109** | **4.621** | **28.730** |
+
+Free-list growth was 0 bytes; the listed objects account for all file growth.
+Growth is 16.5 times smaller than the 474.496 MiB measured on the earlier writer.
+
+This is the Device Watch storage-volume component at the reference workload. As
+described under [Interpreting output](#interpreting-output), it is not a
+whole-controller budget pass: the remaining 1.270 MiB is the entire daily margin
+for audit events, findings, network-quality history and any other stored data
+under the same 30 MiB envelope, none of which this workload exercises. It also
+does not simulate retention recovery, and it is not CPU, memory, latency or
+sustained-operation evidence.

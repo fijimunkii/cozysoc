@@ -67,10 +67,12 @@ that the original target was impossible.
 
 The workload, collection cadence, evidence fidelity, durability, retention and
 1 GiB quota are unchanged. The canonical batch writer and read view are now the
-live Device Watch path. The last completed full-controller workload measured the
-earlier writer at 474.50 MiB/day; the live path needs its own full workload result
-before a 30 MiB/day claim. Historical evidence retains the target used when it
-was recorded.
+live Device Watch path. Its [full workload result](../development/device-watch-storage-workload.md#recorded-canonical-result-november-29-2026)
+on the same hardware model under macOS 27.2.1 grew by **28.730 MiB**, 1.270 MiB
+under the target; the earlier writer measured 474.50 MiB/day. This is a Device
+Watch component result. Other stored data shares the same envelope and is not
+measured by that workload, so the whole-controller storage budget remains
+unverified. Historical evidence retains the target used when it was recorded.
 
 ## Optional capability budgets
 
