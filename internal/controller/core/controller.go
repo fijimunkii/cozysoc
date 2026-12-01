@@ -35,9 +35,13 @@ type Controller struct {
 	version       string
 	configVersion int
 	startedAt     time.Time
-	tickInterval  time.Duration
-	capabilities  capabilityLister
-	clock         hostClock
+	// haveBorn is false if the Elapsed clock could not be read and paired
+	// with the wall clock at construction; uptime is then the wall-clock
+	// difference.
+	haveBorn     bool
+	tickInterval time.Duration
+	capabilities capabilityLister
+	clock        hostClock
 
 	mu sync.RWMutex
 	// lifetime identifies one unbroken run of this controller's Elapsed
@@ -45,6 +49,15 @@ type Controller struct {
 	// stamps with the same lifetime. It is chosen at construction and chosen
 	// again whenever the clock is seen going backwards or stopped.
 	lifetime string
+	// Uptime is counted from accepted tick readings, in one segment per
+	// timeline: uptimeCarried is what earlier segments counted, and while
+	// uptimeOn the current one counts from uptimeBase to lastTick. Between a
+	// break and the new timeline's first tick, uptime holds at uptimeCarried.
+	// uptimeReported is the highest uptime reported, which it never goes below.
+	uptimeBase     time.Duration
+	uptimeCarried  time.Duration
+	uptimeOn       bool
+	uptimeReported time.Duration
 	// lastTick is the Elapsed-clock reading of the latest tick that could be
 	// read. haveTick is false until one exists.
 	lastTick time.Duration
@@ -103,16 +116,28 @@ func NewWithClocks(version string, configVersion int, tickInterval time.Duration
 }
 
 func newController(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister, clock hostClock) *Controller {
+	// One sample gives started_at, the first baseline and the uptime base, so
+	// a suspend or a clock reset between separate reads cannot give them
+	// different starting points. Without a pair, uptime is the wall-clock
+	// difference from started_at instead.
+	born := clock.read()
+	startedAt := born.wall
+	if !born.paired {
+		startedAt = clock.Wall()
+	}
 	c := &Controller{
 		version:       version,
 		configVersion: configVersion,
-		startedAt:     time.Now(),
+		startedAt:     startedAt,
+		haveBorn:      born.paired,
+		uptimeBase:    born.elapsed,
+		uptimeOn:      born.paired,
 		tickInterval:  tickInterval,
 		capabilities:  capabilities,
 		clock:         clock,
 		lifetime:      newLifetime(),
 	}
-	c.baselineLocked()
+	c.baselineLocked(born.observations[len(born.observations)-1])
 	return c
 }
 
@@ -148,6 +173,7 @@ func (c *Controller) Lifetime() string {
 // a baseline over the break. Health starts again with it: the gap count,
 // the kept gaps and recorded_since all belong to one timeline.
 func (c *Controller) breakTimelineLocked(at time.Duration) {
+	c.endUptimeSegmentLocked()
 	c.lifetime = newLifetime()
 	c.latestSeen, c.broken, c.measuring = at, true, true
 	c.gapCount, c.pausedTotal = 0, 0
@@ -168,16 +194,19 @@ func (c *Controller) breakTimelineLocked(at time.Duration) {
 //
 // A baseline taken after a gap was recorded moves the latest tick forward but
 // leaves where the record begins alone.
-func (c *Controller) baselineLocked() {
-	o := c.clock.observeElapsed()
+func (c *Controller) baselineLocked(o clockObservation) {
 	elapsed, ok := o.elapsed, o.ok
 	if ok && c.haveTick && elapsed == c.lastTick && sameInstant(o, c.lastTickAt) {
 		c.clockFault = false
 		return
 	}
 	if !ok || (c.haveTick && elapsed <= c.lastTick) {
+		// The next baseline need not follow this one, so uptime ends its
+		// segment here and starts a new one at the next accepted tick.
+		c.endUptimeSegmentLocked()
 		c.haveTick, c.clockFault = false, true
 		if ok {
+			// Not advancing: a break, as a tick would find.
 			c.broken, c.latestSeen = true, elapsed
 			c.lifetime = newLifetime()
 		}
@@ -217,7 +246,7 @@ func (c *Controller) Start(ctx context.Context) {
 	// baseline now would leave the time since the latest of them unmeasured
 	// inside a record that claims to cover it.
 	if !c.measuring {
-		c.baselineLocked()
+		c.baselineLocked(c.clock.observeElapsed())
 		c.measuring = true
 	}
 	c.mu.Unlock()
@@ -311,6 +340,9 @@ func (c *Controller) observeLocked(o clockObservation) {
 		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: elapsed})
 	}
 	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault, c.measuring = elapsed, o.after, true, false, true
+	if c.haveBorn && !c.uptimeOn {
+		c.uptimeBase, c.uptimeOn = elapsed, true
+	}
 	c.broken = false
 	if !c.haveSince {
 		// The first readable tick is the baseline.
@@ -361,18 +393,73 @@ func (c *Controller) Stamp() (runstamp.Stamp, bool) {
 }
 
 func (c *Controller) Status() api.Status {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	// A full lock: uptime reads the clock, and an injected clock need not be
+	// safe for concurrent use.
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	return api.Status{
 		APIVersion:          api.Version,
 		ControllerVersion:   c.version,
 		PID:                 os.Getpid(),
 		StartedAt:           c.startedAt.UTC(),
-		UptimeMS:            time.Since(c.startedAt).Milliseconds(),
+		UptimeMS:            c.uptimeLocked().Milliseconds(),
 		ConfigSchemaVersion: c.configVersion,
 		Transport:           "unix",
 	}
+}
+
+// uptime is the time since construction on the Elapsed clock, so it counts
+// time the host was suspended wherever that clock does and is not moved by a
+// wall-clock change. Go's own monotonic clock stops during a suspend on macOS
+// and Linux, which made a process that slept look younger than it was.
+//
+// Once measurement has begun, a status read is a tick, and uptime is counted
+// only from readings the timeline accepted: a reading that goes backwards or
+// stands still breaks the timeline instead of moving uptime. Each timeline
+// counts from its first tick to its latest, and nothing is counted across a
+// break. Before measurement, the clock is read directly. Without a paired
+// sample at construction uptime is the wall-clock difference, which a clock
+// change does move. In every case uptime never goes below what was last
+// reported.
+func (c *Controller) uptimeLocked() time.Duration {
+	// A status read is a tick however uptime is counted, and before
+	// measurement its one reading is the one uptime is counted from.
+	now := c.clock.readOne()
+	c.readTickLocked(now)
+	var up time.Duration
+	switch {
+	case !c.haveBorn:
+		up = c.wallUptime()
+	case !c.measuring:
+		up = c.uptimeCarried
+		if now.ok && c.uptimeOn && now.elapsed > c.uptimeBase {
+			up += now.elapsed - c.uptimeBase
+		}
+	default:
+		up = c.uptimeCarried
+		if c.uptimeOn && c.haveTick && c.lastTick > c.uptimeBase {
+			up += c.lastTick - c.uptimeBase
+		}
+	}
+	c.uptimeReported = max(c.uptimeReported, up)
+	return c.uptimeReported
+}
+
+// endUptimeSegmentLocked adds what the current timeline counted, up to its
+// latest tick, to uptime, and counts nothing more until the next timeline's
+// first tick. The next segment counts on from no less than what was already
+// reported, so the floor never hides its progress.
+func (c *Controller) endUptimeSegmentLocked() {
+	if c.uptimeOn && c.haveTick && c.lastTick > c.uptimeBase {
+		c.uptimeCarried += c.lastTick - c.uptimeBase
+	}
+	c.uptimeCarried = max(c.uptimeCarried, c.uptimeReported)
+	c.uptimeOn = false
+}
+
+func (c *Controller) wallUptime() time.Duration {
+	return max(c.clock.Wall().Round(0).Sub(c.startedAt.Round(0)), 0)
 }
 
 // Health reports "ok" only when measurement has begun, the clocks could be

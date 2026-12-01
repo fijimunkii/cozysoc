@@ -612,6 +612,249 @@ func TestStatusSeparatesAPIVersionFromControllerVersion(t *testing.T) {
 	}
 }
 
+// Uptime counts time the host was suspended and ignores wall-clock changes.
+func TestStatusUptimeCountsSuspendedTimeAndIgnoresClockChanges(t *testing.T) {
+	controller, clock := fakeController(time.Second)
+	started := clock.wall
+	if got := controller.Status(); got.UptimeMS != 0 || !got.StartedAt.Equal(started) {
+		t.Fatalf("status at construction: %+v", got)
+	}
+	clock.pass(90 * time.Minute) // Awake or suspended: the Elapsed clock counts both.
+	clock.stepWall(-3 * time.Hour)
+	if got := controller.Status(); got.UptimeMS != (90*time.Minute).Milliseconds() || !got.StartedAt.Equal(started) {
+		t.Fatalf("uptime = %dms, want 90 minutes whatever the wall clock says", got.UptimeMS)
+	}
+}
+
+func TestStatusUptimeFallsBackToTheWallClockWhenTheElapsedClockCannotBeRead(t *testing.T) {
+	t.Run("unreadable now", func(t *testing.T) {
+		controller, clock := fakeController(time.Hour) // Start runs a real ticker; keep it idle.
+		controller.Start(t.Context())
+		clock.pass(time.Minute)
+		controller.RecordTick()
+		clock.pass(time.Minute)
+		clock.unreadable = true
+		// Uptime holds at the latest reading the controller accepted.
+		if got := controller.Status(); got.UptimeMS != time.Minute.Milliseconds() {
+			t.Fatalf("uptime = %dms, want the minute up to the latest tick", got.UptimeMS)
+		}
+	})
+	t.Run("unpaired at construction", func(t *testing.T) {
+		clock := newFakeClock()
+		base := clock.hostClock()
+		controller := newController("test", 1, time.Second, nil, hostClock{Wall: base.Wall, Running: base.Running, Elapsed: func() (time.Duration, bool) {
+			clock.elapsed += time.Hour // Every pair of reads is far apart.
+			return clock.elapsed, true
+		}})
+		controller.clock = base
+		started := controller.Status().StartedAt
+		clock.pass(time.Minute)
+		if got := controller.Status(); got.UptimeMS != clock.wall.Sub(started).Milliseconds() {
+			t.Fatalf("uptime = %dms, want the wall-clock difference from started_at %s", got.UptimeMS, started)
+		}
+	})
+	t.Run("unreadable at construction", func(t *testing.T) {
+		clock := newFakeClock()
+		clock.unreadable = true
+		controller := newController("test", 1, time.Second, nil, clock.hostClock())
+		clock.unreadable = false
+		clock.pass(time.Minute)
+		if got := controller.Status(); got.UptimeMS != time.Minute.Milliseconds() {
+			t.Fatalf("uptime = %dms, want the wall-clock minute", got.UptimeMS)
+		}
+	})
+}
+
+// After the controller finds its clock reset or stopped, uptime keeps what it
+// had counted, counts nothing across the break, and counts on from the new
+// timeline's first tick. It never goes backwards.
+func TestStatusUptimeAcrossATimelineBreak(t *testing.T) {
+	for name, breakClock := range map[string]func(*fakeClock){
+		"reset":   func(c *fakeClock) { c.elapsed -= 50 * time.Second },
+		"stopped": func(c *fakeClock) { c.stall(10 * time.Second) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			controller, clock := fakeController(time.Second)
+			clock.pass(time.Minute)
+			controller.RecordTick()
+			breakClock(clock)
+			controller.RecordTick() // Breaks the timeline.
+			if got := controller.Status(); got.UptimeMS != time.Minute.Milliseconds() {
+				t.Fatalf("uptime at the break = %dms, want the minute counted before it", got.UptimeMS)
+			}
+			clock.pass(time.Second)
+			controller.RecordTick() // The new timeline's first tick.
+			clock.pass(2 * time.Second)
+			if got := controller.Status(); got.UptimeMS != (time.Minute + 2*time.Second).Milliseconds() {
+				t.Fatalf("uptime after the break = %dms, want a minute and two seconds", got.UptimeMS)
+			}
+		})
+	}
+	t.Run("reading before the base not yet noticed", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		clock.pass(time.Minute)
+		controller.RecordTick()
+		clock.elapsed -= 2 * time.Minute
+		if got := controller.Status(); got.UptimeMS != time.Minute.Milliseconds() {
+			t.Fatalf("uptime = %dms, want the minute up to the latest tick", got.UptimeMS)
+		}
+	})
+}
+
+// A clock that could not be read at Start and was reset before the next
+// reading: uptime starts a new segment there instead of waiting for the old
+// base.
+func TestStatusUptimeAfterAnUnreadableStartAndAReset(t *testing.T) {
+	controller, clock := fakeController(time.Hour) // Start runs a real ticker; keep it idle.
+	clock.unreadable = true
+	controller.Start(t.Context())
+	clock.unreadable = false
+	clock.elapsed = time.Second
+	controller.RecordTick()
+	clock.pass(2 * time.Second)
+	if got := controller.Status(); got.UptimeMS != (2 * time.Second).Milliseconds() {
+		t.Fatalf("uptime = %dms, want the two seconds since the new baseline", got.UptimeMS)
+	}
+}
+
+// Uptime reported before Start is not hidden by the floor once a new segment
+// starts: it counts on from what was reported.
+func TestStatusUptimeCountsOnFromWhatWasReported(t *testing.T) {
+	controller, clock := fakeController(time.Hour) // Start runs a real ticker; keep it idle.
+	clock.pass(time.Minute)
+	if got := controller.Status(); got.UptimeMS != time.Minute.Milliseconds() {
+		t.Fatalf("uptime before Start = %dms", got.UptimeMS)
+	}
+	clock.unreadable = true
+	controller.Start(t.Context())
+	clock.unreadable = false
+	clock.elapsed = time.Second
+	controller.RecordTick()
+	clock.pass(2 * time.Second)
+	if got := controller.Status(); got.UptimeMS != (time.Minute + 2*time.Second).Milliseconds() {
+		t.Fatalf("uptime = %dms, want a minute and two seconds", got.UptimeMS)
+	}
+}
+
+// Before Start, a status read counts uptime from the one reading it takes.
+func TestStatusBeforeStartUsesItsOneReading(t *testing.T) {
+	clock := newFakeClock()
+	base := clock.hostClock()
+	controller := newController("test", 1, time.Hour, nil, base)
+	failNext := false
+	controller.clock = hostClock{Wall: base.Wall, Running: base.Running, Elapsed: func() (time.Duration, bool) {
+		failNext = !failNext
+		if !failNext {
+			return 0, false
+		}
+		return base.Elapsed()
+	}}
+	clock.pass(time.Minute)
+	if got := controller.Status(); got.UptimeMS != time.Minute.Milliseconds() {
+		t.Fatalf("uptime = %dms, want the minute from the status read's own reading", got.UptimeMS)
+	}
+}
+
+// A status read is a tick even when uptime is counted on the wall clock.
+func TestStatusIsATickWithAnUnpairedConstruction(t *testing.T) {
+	clock := newFakeClock()
+	base := clock.hostClock()
+	controller := newController("test", 1, time.Second, nil, hostClock{Wall: base.Wall, Running: base.Running, Elapsed: func() (time.Duration, bool) {
+		clock.elapsed += time.Hour // Every pair of reads is far apart.
+		return clock.elapsed, true
+	}})
+	controller.clock = base
+	clock.pass(time.Second)
+	controller.RecordTick()
+	before := mustStamp(t, controller)
+	clock.pass(3 * time.Second)
+	controller.Status()
+	clock.pass(3 * time.Second)
+	if gaps, _ := mustBetween(t, before, mustStamp(t, controller)); gaps != 0 {
+		t.Fatalf("%d gaps, want the status read to have ticked between two three-second intervals", gaps)
+	}
+}
+
+// Uptime never goes backwards, whatever the clock does before a tick notices.
+func TestStatusUptimeNeverGoesBackwards(t *testing.T) {
+	controller, clock := fakeController(time.Hour) // Start runs a real ticker; keep it idle.
+	controller.Start(t.Context())
+	clock.pass(60 * time.Second)
+	controller.RecordTick()
+	clock.pass(time.Second)
+	if got := controller.Status(); got.UptimeMS != (61 * time.Second).Milliseconds() {
+		t.Fatalf("uptime = %dms, want 61s", got.UptimeMS)
+	}
+	clock.elapsed -= 11 * time.Second // Reset, not yet noticed by a tick.
+	if got := controller.Status(); got.UptimeMS != (61 * time.Second).Milliseconds() {
+		t.Fatalf("uptime after a reset = %dms, want no less than 61s", got.UptimeMS)
+	}
+	clock.pass(time.Second)
+	controller.RecordTick() // The new timeline's first tick: nothing across the break.
+	clock.pass(2 * time.Second)
+	if got := controller.Status(); got.UptimeMS != (61*time.Second + 2*time.Second).Milliseconds() {
+		t.Fatalf("uptime on the new timeline = %dms, want 63s", got.UptimeMS)
+	}
+}
+
+// A stop that Start finds is a break: uptime counts nothing across it.
+func TestStatusUptimeAcrossAStopFoundAtStart(t *testing.T) {
+	controller, clock := fakeController(time.Hour) // Start runs a real ticker; keep it idle.
+	clock.stall(30 * time.Second)
+	controller.Start(t.Context())
+	clock.pass(time.Second)
+	if got := controller.Status(); got.UptimeMS != 0 {
+		t.Fatalf("uptime = %dms, want nothing counted across the stop", got.UptimeMS)
+	}
+	clock.pass(2 * time.Second)
+	if got := controller.Status(); got.UptimeMS != (2 * time.Second).Milliseconds() {
+		t.Fatalf("uptime = %dms, want 2s from the new timeline's first tick", got.UptimeMS)
+	}
+}
+
+// started_at and the uptime base come from one sample, so a suspend at
+// construction, here between the Elapsed and wall reads, cannot set them
+// apart.
+func TestStatusStartsFromOneSample(t *testing.T) {
+	clock := newFakeClock()
+	base := clock.hostClock()
+	suspended := false
+	controller := newController("test", 1, time.Second, nil, hostClock{Elapsed: base.Elapsed, Running: base.Running, Wall: func() time.Time {
+		if !suspended {
+			suspended = true
+			clock.pass(time.Hour)
+		}
+		return base.Wall()
+	}})
+	controller.clock = base
+	if got := controller.Status(); got.UptimeMS != 0 || !got.StartedAt.Equal(clock.wall) {
+		t.Fatalf("status = %+v, want started_at %s with no uptime", got, clock.wall)
+	}
+}
+
+// Status reads the clock under the controller's lock, so an injected clock
+// need not be safe for concurrent use.
+func TestConcurrentStatusReadsTheClockOneAtATime(t *testing.T) {
+	clock := newFakeClock()
+	base := clock.hostClock()
+	reads := 0
+	controller := newController("test", 1, time.Second, nil, hostClock{Wall: base.Wall, Running: base.Running, Elapsed: func() (time.Duration, bool) {
+		reads++ // Unsynchronized: the race detector reports concurrent calls.
+		return base.Elapsed()
+	}})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				controller.Status()
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func TestCapabilitiesExposeCatalogWithoutRestoringVerification(t *testing.T) {
 	registry, err := capability.Builtins()
 	if err != nil {
