@@ -70,8 +70,9 @@ func (c hostClock) sample() clockSample {
 //
 // A read can take several Elapsed readings before it settles on one. failed
 // records that one of them failed, backward that one was before an earlier
-// one, and lowest and highest are the lowest and highest that succeeded, seen
-// telling whether any did.
+// one, lowest and highest are the lowest and highest that succeeded, seen
+// telling whether any did, and last is the latest that succeeded. highestAt
+// is the wall clock read just after the highest reading.
 // A caller that keeps only the settled reading would otherwise lose what a
 // tick taking the same readings would have noticed.
 type clockRead struct {
@@ -80,6 +81,8 @@ type clockRead struct {
 	ok, paired       bool
 	failed, backward bool
 	lowest, highest  time.Duration
+	last             time.Duration
+	highestAt        time.Time
 	seen             bool
 }
 
@@ -89,23 +92,22 @@ type clockRead struct {
 // pairing as sample does, and keeps track of every Elapsed reading taken.
 func (c hostClock) read() clockRead {
 	var r clockRead
-	var last time.Duration
 	observe := func() (time.Duration, bool) {
 		elapsed, ok := c.elapsed()
 		switch {
 		case !ok:
 			r.failed = true
 			return elapsed, false
-		case r.seen && elapsed < last:
+		case r.seen && elapsed < r.last:
 			r.backward = true
 		}
 		if !r.seen || elapsed < r.lowest {
 			r.lowest = elapsed
 		}
 		if !r.seen || elapsed > r.highest {
-			r.highest = elapsed
+			r.highest, r.highestAt = elapsed, c.Wall()
 		}
-		r.seen, last = true, elapsed
+		r.seen, r.last = true, elapsed
 		return elapsed, true
 	}
 	for range sampleAttempts {
@@ -121,10 +123,15 @@ func (c hostClock) read() clockRead {
 	return r
 }
 
-// readOne is a read of the Elapsed clock alone.
+// readOne is a read of the Elapsed clock alone, with the wall clock read just
+// after it.
 func (c hostClock) readOne() clockRead {
 	elapsed, ok := c.elapsed()
-	return clockRead{elapsed: elapsed, ok: ok, failed: !ok, lowest: elapsed, highest: elapsed, seen: ok}
+	r := clockRead{elapsed: elapsed, ok: ok, failed: !ok, seen: ok}
+	if ok {
+		r.lowest, r.highest, r.last, r.highestAt = elapsed, elapsed, elapsed, c.Wall()
+	}
+	return r
 }
 
 // elapsed reads the Elapsed clock and treats a negative reading as unreadable.

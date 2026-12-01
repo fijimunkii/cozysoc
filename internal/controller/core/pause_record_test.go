@@ -356,6 +356,7 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 			t.Fatalf("health = %+v, want the backward reading marked", got)
 		}
 		controller.clock = steady
+		clock.pass(time.Second) // The new timeline begins once the clock advances.
 		assertBroken(t, controller, before, mustStamp(t, controller))
 	})
 	// A read whose later readings advance past the latest tick still saw the
@@ -451,6 +452,80 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 		controller.RecordTick()
 		clock.pass(time.Second)
 		assertBroken(t, controller, before, mustStamp(t, controller))
+	})
+	// A read that stalls after its highest reading is timed at that reading,
+	// so a ticker reading the same value long afterwards is not taken for
+	// the same instant.
+	t.Run("health read stalls after its reading", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		frozen := clock.elapsed + time.Second
+		first := true
+		steady := controller.clock
+		controller.clock = hostClock{Wall: steady.Wall, Elapsed: func() (time.Duration, bool) {
+			if first {
+				first = false
+				return frozen, true
+			}
+			clock.stepWall(10 * time.Second) // The read stalls; the clock is frozen.
+			return 0, false
+		}}
+		controller.Health()
+		controller.clock = steady
+		clock.elapsed = frozen
+		clock.stepWall(10 * time.Millisecond)
+		controller.RecordTick()
+		clock.pass(time.Second)
+		assertBroken(t, controller, before, mustStamp(t, controller))
+	})
+	// A read that goes back to a reading and stays there: the new timeline
+	// waits for the clock to advance from where it was last seen.
+	t.Run("health read goes back and the clock stays stopped", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		base := clock.elapsed
+		readings := []time.Duration{base + time.Second, base + 10*time.Second, base + 5*time.Second, base + 5*time.Second}
+		steady := controller.clock
+		controller.clock = hostClock{Wall: steady.Wall, Elapsed: func() (time.Duration, bool) {
+			next := readings[0]
+			if len(readings) > 1 {
+				readings = readings[1:]
+			}
+			return next, true
+		}}
+		controller.Health()
+		controller.clock = steady
+		clock.elapsed = base + 5*time.Second
+		if stamp, ok := controller.Stamp(); ok {
+			t.Fatalf("a stamp was given on a clock stopped since the break: %+v", stamp)
+		}
+	})
+	// A reset noticed while recovering from a stop: once the new clock is
+	// seen advancing, measurement starts again; it does not wait for the old
+	// clock's reading.
+	t.Run("clock reset while recovering from a stop", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		clock.stepWall(time.Minute)
+		controller.RecordTick() // Stopped: the timeline breaks at the old reading.
+		clock.elapsed = time.Second
+		controller.RecordTick()
+		clock.elapsed = 3 * time.Second
+		controller.RecordTick()
+		assertBroken(t, controller, before, mustStamp(t, controller))
+	})
+	// A stop seen by a tick before Start is not undone by Start.
+	t.Run("stop seen before Start", func(t *testing.T) {
+		controller, clock := fakeController(time.Hour)
+		controller.RecordTick() // At the construction reading: stopped.
+		controller.Start(t.Context())
+		if stamp, ok := controller.Stamp(); ok {
+			t.Fatalf("Start took up a stopped clock as its baseline: %+v", stamp)
+		}
+		clock.pass(time.Second)
+		mustStamp(t, controller)
 	})
 	// The ticker reading the instant a read just read is one tick.
 	t.Run("ticker reads the instant a read just read", func(t *testing.T) {

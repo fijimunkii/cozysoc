@@ -74,10 +74,10 @@ type Controller struct {
 	// came at about the same time.
 	tickByRead bool
 	readAt     time.Time
-	// broken is set when the timeline broke at the reading brokenAt and no
-	// later reading has begun a new one yet.
-	brokenAt time.Duration
-	broken   bool
+	// broken is set when the timeline broke and no reading has begun a new
+	// one yet. latestSeen is then the latest reading taken since the break.
+	latestSeen time.Duration
+	broken     bool
 	// started makes Start take effect once. A second call would run a second
 	// ticker and re-baseline over ticks already recorded.
 	started bool
@@ -140,12 +140,14 @@ func (c *Controller) Lifetime() string {
 // be compared, so the controller takes a new lifetime, starts the counts that
 // stamps carry again, drops the gaps it kept for Health, whose readings are on
 // the old timeline, and measures again from the next readable tick or read, as
-// at startup. at is the reading that showed the break: the new timeline is
-// measured from a reading after it, so a stopped clock is not taken up again
-// as a baseline while it stays stopped. gapCount keeps counting for Health.
+// at startup. at is the latest reading taken: the new timeline begins at the
+// first reading after the latest one taken before it, so the clock must be
+// seen advancing again, and a stopped clock is not taken up as a baseline
+// while it stays stopped. Measurement counts as begun, so Start does not take
+// a baseline over the break. gapCount keeps counting for Health.
 func (c *Controller) breakTimelineLocked(at time.Duration) {
 	c.lifetime = newLifetime()
-	c.brokenAt, c.broken = at, true
+	c.latestSeen, c.broken, c.measuring = at, true, true
 	c.stampGaps, c.stampPaused = 0, 0
 	c.haveTick, c.haveSince, c.clockFault, c.tickByRead = false, false, true, false
 	c.gaps, c.gapsDropped = nil, false
@@ -224,15 +226,17 @@ func (c *Controller) Start(ctx context.Context) {
 // Elapsed clock: more than gapMultiplier intervals since the latest tick that
 // could be read.
 //
-// A tick whose clock read fails, or whose reading has not advanced past the
-// latest tick, is not a tick. It is never taken to mean that no time passed:
-// the latest tick stays where it was and the fault is kept until a tick can
-// read the clock again. That tick is measured against the latest readable
-// one, so a run of unreadable ticks longer than the threshold is recorded as
-// one gap bounded by the readable ticks either side of it. The controller
-// cannot show that it ran without a suspend during such a run, and does not
-// assume it did. If no tick could ever be read, the first readable one becomes
-// the baseline and nothing before it is recorded.
+// A tick whose clock read fails is not a tick. It is never taken to mean that
+// no time passed: the latest tick stays where it was and the fault is kept
+// until a tick can read the clock again. That tick is measured against the
+// latest readable one, so a run of unreadable ticks longer than the threshold
+// is recorded as one gap bounded by the readable ticks either side of it. The
+// controller cannot show that it ran without a suspend during such a run, and
+// does not assume it did. If no tick could ever be read, the first readable
+// one becomes the baseline and nothing before it is recorded.
+//
+// A tick whose reading has not advanced past the latest tick breaks the
+// timeline instead; see breakTimelineLocked.
 func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -261,8 +265,13 @@ const sameInstant = 100 * time.Millisecond
 //
 // It reports whether the reading was recorded as a tick.
 func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) bool {
-	if !ok || (!c.haveTick && c.broken && elapsed <= c.brokenAt) {
+	if !ok {
 		c.clockFault = true
+		return false
+	}
+	if !c.haveTick && c.broken && elapsed <= c.latestSeen {
+		// Not yet seen advancing since the break.
+		c.latestSeen, c.clockFault = elapsed, true
 		return false
 	}
 	if c.haveTick && elapsed <= c.lastTick {
@@ -309,11 +318,11 @@ func (c *Controller) readTickLocked(now clockRead) {
 		return
 	}
 	if now.backward || (c.haveTick && now.seen && now.lowest < c.lastTick) {
-		c.breakTimelineLocked(now.lowest)
+		c.breakTimelineLocked(now.last)
 		return
 	}
 	if now.seen && (!c.haveTick || now.highest > c.lastTick) && c.recordTickLocked(now.highest, true) {
-		c.tickByRead, c.readAt = true, c.clock.Wall()
+		c.tickByRead, c.readAt = true, now.highestAt
 	}
 	if now.failed {
 		c.clockFault = true
