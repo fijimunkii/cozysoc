@@ -427,6 +427,9 @@ func TestWallClockChangedSince(t *testing.T) {
 		t.Fatal("a record without changes reported one")
 	}
 	hourAgo := ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Ago: time.Hour, Size: -10 * time.Minute}}}
+	// Beyond the size of the change: the margin, and what the wall clock could
+	// have moved unnoticed in the hour since.
+	slack := stepGuardMargin + unnoticedSince(time.Hour, 1)
 	for _, tc := range []struct {
 		name    string
 		wallAge time.Duration
@@ -437,8 +440,8 @@ func TestWallClockChangedSince(t *testing.T) {
 		// Set back ten minutes: a timestamp from before the change can look up
 		// to ten minutes younger than the change.
 		{"stored before, looking younger", 55 * time.Minute, true},
-		{"within the size and margin after it", 50*time.Minute - stepGuardMargin, true},
-		{"stored after the change, clear of its size", 50*time.Minute - stepGuardMargin - time.Nanosecond, false},
+		{"within the size and slack after it", 50*time.Minute - slack, true},
+		{"stored after the change, clear of its size", 50*time.Minute - slack - time.Nanosecond, false},
 		{"stored just now", 0, false},
 		{"stamped after the read", -time.Minute, false},
 	} {
@@ -448,18 +451,91 @@ func TestWallClockChangedSince(t *testing.T) {
 	}
 	// Every change widens the test for every other, including dropped ones.
 	several := ObservationRecord{ReadAt: read, StepsDroppedSize: 5 * time.Minute, Steps: []ObservationStep{{Ago: 3 * time.Hour, Size: time.Minute}, {Ago: time.Hour, Size: -4 * time.Minute}}}
-	if !several.WallClockChangedSince(ago(50*time.Minute-stepGuardMargin)) || several.WallClockChangedSince(ago(50*time.Minute-stepGuardMargin-time.Nanosecond)) {
+	if !several.WallClockChangedSince(ago(50*time.Minute-slack)) || several.WallClockChangedSince(ago(50*time.Minute-slack-time.Nanosecond)) {
 		t.Fatal("the total size of all changes, kept and dropped, did not widen the test")
 	}
 	// A change noticed by the read itself is as recent as any timestamp.
 	if now := (ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Size: time.Second}}}); !now.WallClockChangedSince(read) {
 		t.Fatal("a change noticed at the read did not affect a timestamp stored just before it")
 	}
+	// The wall clock was set back 1.25 seconds and then ran 190 parts per
+	// million slow for 22 hours, each hour's 0.68 seconds within the tolerance.
+	// A timestamp stored three seconds before the change now looks 16 seconds
+	// younger than the change. What can go unnoticed is part of the test.
+	drifted := ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Ago: 22 * time.Hour, Size: -1250 * time.Millisecond}}}
+	if !drifted.WallClockChangedSince(ago(22*time.Hour + 3*time.Second - 1250*time.Millisecond - 15048*time.Millisecond)) {
+		t.Fatal("drift within the tolerance hid a recorded change from a timestamp stored before it")
+	}
 	// Changes too large to add up do not wrap the bound around to nothing.
 	century := 100 * 365 * 24 * time.Hour
 	huge := ObservationRecord{ReadAt: read, StepsDroppedSize: century, Steps: []ObservationStep{{Ago: time.Hour, Size: century}, {Ago: time.Minute, Size: -century}, {Size: century}}}
 	if !huge.WallClockChangedSince(read) || !huge.WallClockChangedSince(ago(time.Second)) {
 		t.Fatal("changes too large to sum were lost")
+	}
+}
+
+// A read of the record is a paired sample. Ticks that then cannot pair the
+// clocks reckon from it, not from an older tick on a clock since changed.
+func TestUnpairedTicksReckonFromAReadOfTheRecord(t *testing.T) {
+	controller, clock := fakeController(time.Second)
+	sleepThenTick(controller, clock, time.Second)
+	clock.pass(time.Second)
+	clock.stepWall(20 * time.Second)
+	if record := mustRecord(t, controller); len(record.Steps) != 1 {
+		t.Fatalf("the read did not notice the change: %+v", record.Steps)
+	}
+
+	restore := unpairedTicks(controller, clock)
+	controller.RecordTick()
+	opened := clock.wall
+	restore()
+	clock.pass(time.Minute)
+	restore = unpairedTicks(controller, clock)
+	controller.RecordTick()
+	closed := clock.wall
+	restore()
+
+	record := mustRecord(t, controller)
+	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(opened) || !record.Gaps[0].EndedAt.Equal(closed) {
+		t.Fatalf("gap = %+v, want it on the clock as changed, %s to %s", record.Gaps, opened, closed)
+	}
+}
+
+// A tick that could not read an advancing clock makes the record unavailable,
+// but a read still takes a good paired sample, and what that shows about the
+// wall clock is kept.
+func TestReadDuringAClockFaultStillNoticesAClockChange(t *testing.T) {
+	controller, clock := fakeController(time.Second)
+	sleepThenTick(controller, clock, time.Second)
+	clock.stepWall(time.Second)
+	controller.RecordTick() // The Elapsed reading has not advanced: a fault.
+	clock.stepWall(-time.Second)
+	clock.pass(100 * time.Millisecond)
+	clock.stepWall(5 * time.Second)
+	clock.pass(400 * time.Millisecond)
+	if _, ok := controller.ObservationRecord(); ok {
+		t.Fatal("a record was reported during a clock fault")
+	}
+	clock.stepWall(-5 * time.Second) // Undone before the next tick.
+	sleepThenTick(controller, clock, 500*time.Millisecond)
+	record := mustRecord(t, controller)
+	if len(record.Steps) != 2 || record.Steps[0].Size != 5*time.Second || record.Steps[1].Size != -5*time.Second {
+		t.Fatalf("steps = %+v, want the change the read saw during the fault, and its reversal", record.Steps)
+	}
+}
+
+// Ticks recorded by hand before Start have already begun measurement. Start
+// then only starts the ticker: a new baseline would leave the time since the
+// latest tick unmeasured inside a record that claims to cover it.
+func TestStartAfterManualTicksKeepsMeasuring(t *testing.T) {
+	controller, clock := fakeController(time.Hour)
+	sleepThenTick(controller, clock, time.Minute)
+	since := mustRecord(t, controller).MeasuredSince
+	clock.pass(4 * time.Hour) // Longer than the threshold of three intervals.
+	controller.Start(t.Context())
+	record := mustRecord(t, controller)
+	if !record.MeasuredSince.Equal(since) || record.Pending == nil || record.Pending.Length != 4*time.Hour {
+		t.Fatalf("record after Start = %+v, want the unticked four hours still measured", record)
 	}
 }
 

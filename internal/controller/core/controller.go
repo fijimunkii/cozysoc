@@ -228,12 +228,14 @@ type ObservationRecord struct {
 //
 // The timestamp's age is taken against ReadAt, the same sample the ages of
 // the changes are measured from, so time that passes before or after this
-// read, including a suspend, does not enter the comparison. That age is off by
-// the size of every change made since the timestamp was stored, so each
-// noticed change is tested against it widened by the total size of all
-// noticed changes, plus a margin. The answer errs towards true: it is also
-// true for a timestamp stored shortly after a change, within the total size
-// of the changes and the margin.
+// read, including a suspend, does not enter the comparison. That age is not
+// exact. It is off by the size of every change made since the timestamp was
+// stored, and by whatever the wall clock moved without being noticed: up to
+// the tolerance for every reference reading held since. So each noticed
+// change is tested against the age widened by the total size of all noticed
+// changes, the most that could have gone unnoticed since that change, and a
+// margin. The answer errs towards true: it is also true for a timestamp stored
+// shortly after a change.
 func (r ObservationRecord) WallClockChangedSince(stored time.Time) bool {
 	bound := r.ReadAt.Sub(stored) // Saturates, as do the additions below.
 	bound = addSaturating(bound, stepGuardMargin)
@@ -241,12 +243,22 @@ func (r ObservationRecord) WallClockChangedSince(stored time.Time) bool {
 	for _, step := range r.Steps {
 		bound = addSaturating(bound, step.Size.Abs())
 	}
-	for _, step := range r.Steps {
-		if step.Ago <= bound {
+	for i, step := range r.Steps {
+		if step.Ago <= addSaturating(bound, unnoticedSince(step.Ago, len(r.Steps)-i)) {
 			return true
 		}
 	}
 	return false
+}
+
+// unnoticedSince bounds how far the wall clock can have moved without a
+// change being recorded over a span of monotonic time in which later changes
+// were recorded: the drift allowance for the span, plus the floor once for
+// every reference reading held in it. A reference is replaced after
+// anchorHold and whenever a change is recorded.
+func unnoticedSince(span time.Duration, later int) time.Duration {
+	references := span/anchorHold + time.Duration(later) + 1
+	return addSaturating(span/clockStepDrift, references*clockStepFloor)
 }
 
 // addSaturating adds a non-negative duration without wrapping.
@@ -377,9 +389,16 @@ func (c *Controller) Start(ctx context.Context) {
 		c.mu.Unlock()
 		return
 	}
-	c.started, c.measuring = true, true
+	c.started = true
 	ticker := time.NewTicker(c.tickInterval)
-	c.baselineLocked()
+	// Measurement normally begins here. If ticks were already recorded by
+	// hand, it began with the first of them and carries on: taking a new
+	// baseline now would leave the time since the latest of them unmeasured
+	// inside a record that claims to cover it.
+	if !c.measuring {
+		c.baselineLocked()
+		c.measuring = true
+	}
 	c.mu.Unlock()
 	go func() {
 		defer ticker.Stop()
@@ -479,12 +498,16 @@ func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
 	defer c.mu.Unlock()
 
 	now := c.clock.sample()
-	if !c.measuring || !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
+	if !c.measuring || !now.ok || (c.haveTick && now.elapsed < c.lastTick) {
 		return ObservationRecord{}, false
 	}
+	// This is a paired sample like a tick's, whatever state the ticks are in:
+	// what it shows about the wall clock is recorded, and later ticks that
+	// cannot pair the clocks reckon from it.
 	wall := now.wall.UTC()
 	c.noticeStepLocked(now.elapsed, wall)
-	if !c.lastTickPlaced || !c.sincePlaced || c.unplaced {
+	c.pairedElapsed, c.pairedWall, c.havePaired = now.elapsed, wall, true
+	if !c.haveTick || c.clockFault || !c.lastTickPlaced || !c.sincePlaced || c.unplaced {
 		return ObservationRecord{}, false
 	}
 	record := ObservationRecord{ReadAt: wall, MeasuredSince: c.sinceWall, DroppedThrough: c.droppedThrough, StepsDroppedSize: c.stepsDroppedSize,
