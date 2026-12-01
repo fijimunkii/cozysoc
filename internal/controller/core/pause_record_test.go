@@ -312,6 +312,11 @@ func TestObservationRecordNoticesWallClockChanges(t *testing.T) {
 		if len(record.Gaps) != 1 || len(record.Steps) != 1 || record.Steps[0].Size != -time.Hour || record.Steps[0].Ago != 0 {
 			t.Fatalf("record = %+v, want the closing tick to notice the change", record)
 		}
+		// The change is recorded with the tolerance it was tested against,
+		// for the 61 seconds since the reading it was compared with.
+		if want := clockStepFloor + 61*time.Second/clockStepDrift; record.Steps[0].Slack != want {
+			t.Fatalf("slack = %s, want %s", record.Steps[0].Slack, want)
+		}
 	})
 	t.Run("smaller than the tolerance", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
@@ -412,7 +417,11 @@ func TestObservationRecordNoticesWallClockChanges(t *testing.T) {
 		}
 		sleepThenTick(controller, clock, time.Second)
 		record := mustRecord(t, controller)
-		if len(record.Steps) != maxClockSteps || record.StepsDroppedSize != 3*time.Minute || record.Steps[len(record.Steps)-1].Ago != 0 {
+		// Each dropped change counts its size and the tolerance it was tested
+		// against: the first against the construction reading two seconds
+		// earlier, the others against the reading one second earlier.
+		dropped := 3*time.Minute + 3*clockStepFloor + 4*time.Second/clockStepDrift
+		if len(record.Steps) != maxClockSteps || record.StepsDroppedSize != dropped || record.Steps[len(record.Steps)-1].Ago != 0 {
 			t.Fatalf("%d steps, dropped size %s", len(record.Steps), record.StepsDroppedSize)
 		}
 	})
@@ -465,6 +474,18 @@ func TestWallClockChangedSince(t *testing.T) {
 	drifted := ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Ago: 22 * time.Hour, Size: -1250 * time.Millisecond}}}
 	if !drifted.WallClockChangedSince(ago(22*time.Hour + 3*time.Second - 1250*time.Millisecond - 15048*time.Millisecond)) {
 		t.Fatal("drift within the tolerance hid a recorded change from a timestamp stored before it")
+	}
+	// A change is measured net of the drift since the reading it was tested
+	// against. After a 72-hour suspend in which the wall clock gained 14
+	// seconds, setting it back 70 seconds is recorded as 56. A timestamp
+	// stored just before the change then looks 14 seconds younger than its
+	// size allows for; the tolerance it was tested against covers that.
+	afterLongSleep := ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Ago: 75 * time.Second, Size: -56 * time.Second, Slack: clockStepFloor + 72*time.Hour/clockStepDrift}}}
+	if !afterLongSleep.WallClockChangedSince(ago(6 * time.Second)) {
+		t.Fatal("drift before a change was noticed hid it from a timestamp stored before it")
+	}
+	if withoutSlack := (ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Ago: 75 * time.Second, Size: -56 * time.Second}}}); withoutSlack.WallClockChangedSince(ago(6 * time.Second)) {
+		t.Fatal("fixture: the change is caught even without its slack")
 	}
 	// Changes too large to add up do not wrap the bound around to nothing.
 	century := 100 * 365 * 24 * time.Hour

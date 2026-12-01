@@ -136,19 +136,25 @@ type gapRecord struct {
 
 // clockStep is one noticed wall-clock change: at is the Elapsed reading of the
 // paired sample that noticed it, and size how far the wall clock had moved
-// beyond the monotonic time since the anchor, positive when set forward.
+// beyond the monotonic time since the anchor, positive when set forward. size
+// is net of whatever the wall clock moved unnoticed while that anchor was
+// held, which is at most slack, the tolerance the change was tested against.
 type clockStep struct {
-	at   time.Duration
-	size time.Duration
+	at    time.Duration
+	size  time.Duration
+	slack time.Duration
 }
 
 // ObservationStep is one noticed wall-clock change. Ago is how long before
 // the read, on the monotonic clock, it was noticed; the change itself happened
 // at or before that. Size is how far the wall clock moved beyond the time that
 // passed since the reading it was compared with, positive when set forward.
+// That is the change net of any drift over the same time, which can have
+// hidden up to Slack of it: the change itself was Size give or take Slack.
 type ObservationStep struct {
-	Ago  time.Duration
-	Size time.Duration
+	Ago   time.Duration
+	Size  time.Duration
+	Slack time.Duration
 }
 
 // ObservationGap is one gap. StartedAt is the wall clock as the last tick
@@ -196,13 +202,15 @@ type ObservationGap struct {
 // latest tick, both from the one sample this read took.
 //
 // Steps are the wall-clock changes the controller noticed, oldest first, and
-// StepsDroppedSize the total size of older ones no longer listed. A change
+// StepsDroppedSize the total size and slack of older ones no longer listed. A change
 // made while the controller is running is noticed at the next paired sample,
 // one made while it was paused at the tick that closes the gap, and one that
 // no tick has seen yet by the read itself, which records it. Changes are
-// measured against a reading held for up to an hour, so they are noticed once
+// measured against a held reading, so they are noticed once
 // they add up to more than the tolerance, half a second plus 200 parts per
-// million of the time since that reading. Smaller changes are not noticed, nor
+// million of the time since that reading. The reading is replaced at the
+// first paired sample at least an hour after it was taken, later if the host
+// was suspended then. Smaller changes are not noticed, nor
 // are changes that cancel out between two consecutive paired samples.
 //
 // ReadAt is the wall clock as this read's own sample read it. Ages in the
@@ -231,17 +239,18 @@ type ObservationRecord struct {
 // read, including a suspend, does not enter the comparison. That age is not
 // exact. It is off by the size of every change made since the timestamp was
 // stored, and by whatever the wall clock moved without being noticed: up to
-// the tolerance for every reference reading held since. So each noticed
-// change is tested against the age widened by the total size of all noticed
-// changes, the most that could have gone unnoticed since that change, and a
-// margin. The answer errs towards true: it is also true for a timestamp stored
+// the tolerance for every reference reading held since, including the one
+// each change was noticed against, whose drift is hidden inside that change's
+// measured size. So each noticed change is tested against the age widened by
+// the total size and slack of all noticed changes, the most that could have
+// gone unnoticed since that change, and a margin. The answer errs towards true: it is also true for a timestamp stored
 // shortly after a change.
 func (r ObservationRecord) WallClockChangedSince(stored time.Time) bool {
 	bound := r.ReadAt.Sub(stored) // Saturates, as do the additions below.
 	bound = addSaturating(bound, stepGuardMargin)
 	bound = addSaturating(bound, r.StepsDroppedSize)
 	for _, step := range r.Steps {
-		bound = addSaturating(bound, step.Size.Abs())
+		bound = addSaturating(bound, addSaturating(step.Size.Abs(), step.Slack))
 	}
 	for i, step := range r.Steps {
 		if step.Ago <= addSaturating(bound, unnoticedSince(step.Ago, len(r.Steps)-i)) {
@@ -358,13 +367,15 @@ func (c *Controller) noticeStepLocked(elapsed time.Duration, wall time.Time) {
 	}
 	span := elapsed - c.anchorElapsed
 	size := wall.Sub(c.anchorWall) - span
-	stepped := size.Abs() > clockStepFloor+span/clockStepDrift
+	tolerance := clockStepFloor + span/clockStepDrift
+	stepped := size.Abs() > tolerance
 	if stepped {
 		if len(c.steps) == maxClockSteps {
-			c.stepsDroppedSize = addSaturating(c.stepsDroppedSize, c.steps[0].size.Abs())
+			dropped := c.steps[0]
+			c.stepsDroppedSize = addSaturating(c.stepsDroppedSize, addSaturating(dropped.size.Abs(), dropped.slack))
 			c.steps = append(c.steps[:0], c.steps[1:]...)
 		}
-		c.steps = append(c.steps, clockStep{at: elapsed, size: size})
+		c.steps = append(c.steps, clockStep{at: elapsed, size: size, slack: tolerance})
 	}
 	if stepped || span >= anchorHold {
 		c.anchorElapsed, c.anchorWall = elapsed, wall
@@ -519,7 +530,7 @@ func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
 		record.Pending = &ObservationGap{StartedAt: c.lastTickWall, EndedAt: wall, Length: pending}
 	}
 	for _, step := range c.steps {
-		record.Steps = append(record.Steps, ObservationStep{Ago: now.elapsed - step.at, Size: step.size})
+		record.Steps = append(record.Steps, ObservationStep{Ago: now.elapsed - step.at, Size: step.size, Slack: step.slack})
 	}
 	return record, true
 }
