@@ -179,6 +179,59 @@ func TestStampsCountGapsTheRecordNoLongerKeeps(t *testing.T) {
 	}
 }
 
+// A health read whose pairing retries span two suspends records each of
+// them, as ticks taking the same readings would, rather than one gap from
+// its first reading to its last.
+func TestHealthReadRecordsEveryReadingItTakes(t *testing.T) {
+	controller, clock := fakeController(time.Second)
+	sleepThenTick(controller, clock, time.Second)
+	before := mustStamp(t, controller)
+	base := clock.elapsed
+	readings := []time.Duration{base + time.Second, base + 9*time.Second, base + 9*time.Second, base + 17*time.Second, base + 17*time.Second, base + 17*time.Second}
+	steady := controller.clock
+	controller.clock = hostClock{Wall: steady.Wall, Running: steady.Running, Elapsed: func() (time.Duration, bool) {
+		next := readings[0]
+		if len(readings) > 1 {
+			readings = readings[1:]
+		}
+		return next, true
+	}}
+	controller.Health()
+	controller.clock = steady
+	clock.elapsed = base + 18*time.Second
+	if gaps, paused := mustBetween(t, before, mustStamp(t, controller)); gaps != 2 || paused != 16*time.Second {
+		t.Fatalf("%d gaps, %s paused, want the two eight-second gaps the read's readings bound", gaps, paused)
+	}
+}
+
+// Two readings of one instant on a coarse clock, close together on the
+// Running clock, are one instant whether a tick or a read took them, and
+// whether at construction, Start or later.
+func TestEqualReadingsCloseTogetherAreOneInstant(t *testing.T) {
+	t.Run("two ticks", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		clock.stall(time.Millisecond)
+		controller.RecordTick()
+		controller.RecordTick()
+		clock.pass(time.Second)
+		if after := mustStamp(t, controller); after.Lifetime != before.Lifetime {
+			t.Fatal("ticks at one instant broke the timeline")
+		}
+	})
+	t.Run("construction and Start", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		clock.stall(time.Millisecond)
+		controller.Start(t.Context())
+		before := mustStamp(t, controller)
+		sleepThenTick(controller, clock, time.Minute)
+		if gaps, _ := mustBetween(t, before, mustStamp(t, controller)); gaps != 1 {
+			t.Fatalf("%d gaps, want the suspend right after Start counted", gaps)
+		}
+	})
+}
+
 // Ticks recorded by hand before Start began measurement already; Start
 // then only starts the ticker: a new baseline would leave the time since the
 // latest tick unmeasured.
@@ -225,7 +278,7 @@ func TestStampsBeginWhereMeasurementDoes(t *testing.T) {
 		for name, back := range map[string]time.Duration{"equal": 0, "backward": time.Second} {
 			t.Run(name, func(t *testing.T) {
 				controller, clock := fakeController(time.Hour)
-				clock.stepWall(30 * time.Second)
+				clock.stall(30 * time.Second)
 				clock.elapsed -= back
 				controller.Start(t.Context())
 				if controller.haveTick || !controller.clockFault {
@@ -305,7 +358,8 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 	t.Run("latest tick could not read an advancing clock", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Second)
-		controller.RecordTick() // Reads the same instant: a clock that stood still.
+		clock.stall(2 * time.Second)
+		controller.RecordTick() // The clock stood still for an interval.
 		if stamp, ok := controller.Stamp(); ok {
 			t.Fatalf("a stamp was given during a clock fault: %+v", stamp)
 		}
@@ -352,9 +406,9 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 			}
 			return next, true
 		}}
-		if got := controller.Health(); got.State != "degraded" {
-			t.Fatalf("health = %+v, want the backward reading marked", got)
-		}
+		// The read saw the clock go back, then advance from there: a new
+		// timeline, taken up within the read.
+		controller.Health()
 		controller.clock = steady
 		clock.pass(time.Second) // The new timeline begins once the clock advances.
 		assertBroken(t, controller, before, mustStamp(t, controller))
@@ -448,7 +502,7 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 		sleepThenTick(controller, clock, time.Second)
 		clock.pass(time.Second)
 		before := mustStamp(t, controller) // A read-tick.
-		clock.stepWall(time.Minute)        // A minute passes; the Elapsed clock is frozen.
+		clock.stall(time.Minute)           // A minute passes; the Elapsed clock is frozen.
 		controller.RecordTick()
 		clock.pass(time.Second)
 		assertBroken(t, controller, before, mustStamp(t, controller))
@@ -468,13 +522,13 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 				first = false
 				return frozen, true
 			}
-			clock.stepWall(10 * time.Second) // The read stalls; the clock is frozen.
+			clock.stall(10 * time.Second) // The read stalls; the clock is frozen.
 			return 0, false
 		}}
 		controller.Health()
 		controller.clock = steady
 		clock.elapsed = frozen
-		clock.stepWall(10 * time.Millisecond)
+		clock.stall(10 * time.Millisecond)
 		controller.RecordTick()
 		clock.pass(time.Second)
 		assertBroken(t, controller, before, mustStamp(t, controller))
@@ -508,7 +562,7 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Second)
 		before := mustStamp(t, controller)
-		clock.stepWall(time.Minute)
+		clock.stall(time.Minute)
 		controller.RecordTick() // Stopped: the timeline breaks at the old reading.
 		clock.elapsed = time.Second
 		controller.RecordTick()
@@ -519,7 +573,8 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 	// A stop seen by a tick before Start is not undone by Start.
 	t.Run("stop seen before Start", func(t *testing.T) {
 		controller, clock := fakeController(time.Hour)
-		controller.RecordTick() // At the construction reading: stopped.
+		clock.stall(time.Second)
+		controller.RecordTick() // At the construction reading a second later: stopped.
 		controller.Start(t.Context())
 		if stamp, ok := controller.Stamp(); ok {
 			t.Fatalf("Start took up a stopped clock as its baseline: %+v", stamp)
@@ -533,7 +588,7 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 		sleepThenTick(controller, clock, time.Second)
 		clock.pass(time.Second)
 		before := mustStamp(t, controller)
-		clock.stepWall(sameInstant)
+		clock.stall(sameInstantBound)
 		controller.RecordTick()
 		if after := mustStamp(t, controller); after.Lifetime != before.Lifetime {
 			t.Fatal("a tick at the instant a read had just read broke the timeline")

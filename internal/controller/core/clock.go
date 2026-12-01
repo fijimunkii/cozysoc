@@ -13,9 +13,15 @@ import "time"
 // reader can never hand another an older reading, and a failed read is
 // reported as failed instead of repeating an earlier value: a caller must not
 // take it to mean that no time passed.
+//
+// Running is a second monotonic clock, used only to tell two equal Elapsed
+// readings taken at one instant from a clock that stopped between them. It
+// need not count suspend and has its own origin; it is never compared with
+// Elapsed. When it is nil, equal readings are always taken as one instant.
 type hostClock struct {
 	Elapsed func() (time.Duration, bool)
 	Wall    func() time.Time
+	Running func() time.Duration
 }
 
 // newSystemClock uses the source this platform was built with for the whole
@@ -23,7 +29,16 @@ type hostClock struct {
 // not share an origin, and a read that fails once must not switch suspend
 // detection off for good.
 func newSystemClock() hostClock {
-	return hostClock{Elapsed: readHostElapsed, Wall: time.Now}
+	origin := time.Now()
+	return hostClock{Elapsed: readHostElapsed, Wall: time.Now, Running: func() time.Duration { return time.Since(origin) }}
+}
+
+// running reads the Running clock, or zero when there is none.
+func (c hostClock) running() time.Duration {
+	if c.Running == nil {
+		return 0
+	}
+	return c.Running()
 }
 
 // sampleSkew bounds how far apart the two clock reads of one sample may be.
@@ -68,47 +83,33 @@ func (c hostClock) sample() clockSample {
 // Elapsed clock could be read, paired is false and wall is zero: the reading
 // can still decide a gap, but nothing can be placed in wall-clock time from it.
 //
-// A read can take several Elapsed readings before it settles on one. failed
-// records that one of them failed, backward that one was before an earlier
-// one, lowest and highest are the lowest and highest that succeeded, seen
-// telling whether any did, and last is the latest that succeeded. highestAt
-// is the wall clock read just after the highest reading.
-// A caller that keeps only the settled reading would otherwise lose what a
-// tick taking the same readings would have noticed.
+// A read can take several Elapsed readings before it settles on one.
+// observations holds every one of them in the order taken, each with the
+// Running clock read just after it, so a caller can record what a tick taking each of
+// them would have noticed rather than only the one the read settled on.
 type clockRead struct {
-	elapsed          time.Duration
-	wall             time.Time
-	ok, paired       bool
-	failed, backward bool
-	lowest, highest  time.Duration
-	last             time.Duration
-	highestAt        time.Time
-	seen             bool
+	elapsed      time.Duration
+	wall         time.Time
+	ok, paired   bool
+	observations []clockObservation
+}
+
+type clockObservation struct {
+	elapsed time.Duration
+	ok      bool
+	at      time.Duration
 }
 
 // read takes a paired sample and, if none can be taken, falls back to a bare
 // Elapsed reading. A tick uses the sample's own Elapsed reading, so its wall
 // time belongs to exactly the reading the gap is decided from. It retries
-// pairing as sample does, and keeps track of every Elapsed reading taken.
+// pairing as sample does.
 func (c hostClock) read() clockRead {
 	var r clockRead
 	observe := func() (time.Duration, bool) {
 		elapsed, ok := c.elapsed()
-		switch {
-		case !ok:
-			r.failed = true
-			return elapsed, false
-		case r.seen && elapsed < r.last:
-			r.backward = true
-		}
-		if !r.seen || elapsed < r.lowest {
-			r.lowest = elapsed
-		}
-		if !r.seen || elapsed > r.highest {
-			r.highest, r.highestAt = elapsed, c.Wall()
-		}
-		r.seen, r.last = true, elapsed
-		return elapsed, true
+		r.observations = append(r.observations, clockObservation{elapsed: elapsed, ok: ok, at: c.running()})
+		return elapsed, ok
 	}
 	for range sampleAttempts {
 		before, beforeOK := observe()
@@ -123,15 +124,10 @@ func (c hostClock) read() clockRead {
 	return r
 }
 
-// readOne is a read of the Elapsed clock alone, with the wall clock read just
-// after it.
+// readOne is a read of the Elapsed clock alone.
 func (c hostClock) readOne() clockRead {
 	elapsed, ok := c.elapsed()
-	r := clockRead{elapsed: elapsed, ok: ok, failed: !ok, seen: ok}
-	if ok {
-		r.lowest, r.highest, r.last, r.highestAt = elapsed, elapsed, elapsed, c.Wall()
-	}
-	return r
+	return clockRead{elapsed: elapsed, ok: ok, observations: []clockObservation{{elapsed: elapsed, ok: ok, at: c.running()}}}
 }
 
 // elapsed reads the Elapsed clock and treats a negative reading as unreadable.

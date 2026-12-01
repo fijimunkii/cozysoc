@@ -40,7 +40,7 @@ type Controller struct {
 	// lifetime identifies one unbroken run of this controller's Elapsed
 	// clock in the stamps it gives. Readings are comparable only between
 	// stamps with the same lifetime. It is chosen at construction and chosen
-	// again whenever the clock is seen going backwards.
+	// again whenever the clock is seen going backwards or stopped.
 	lifetime string
 	// lastTick is the Elapsed-clock reading of the latest tick that could be
 	// read. haveTick is false until one exists.
@@ -67,13 +67,10 @@ type Controller struct {
 	// reading taken at construction is only a provisional baseline: Start
 	// replaces it, so nothing is measured from it.
 	measuring bool
-	// tickByRead is set when the latest tick was recorded by a read rather
-	// than the ticker, and readAt is the wall clock as that read ended. The
-	// ticker's next reading can then equal it on a coarse clock without the
-	// clock having stood still, if the wall clock shows that next reading
-	// came at about the same time.
-	tickByRead bool
-	readAt     time.Time
+	// lastTickAt is the Running clock as read just after lastTick. A later
+	// Elapsed reading equal to lastTick is the same instant read again only
+	// if the Running clock shows it came within sameInstantBound.
+	lastTickAt time.Duration
 	// broken is set when the timeline broke and no reading has begun a new
 	// one yet. latestSeen is then the latest reading taken since the break.
 	latestSeen time.Duration
@@ -97,6 +94,8 @@ func New(version string, configVersion int, tickInterval time.Duration, capabili
 // monotonic reading from an arbitrary origin, reporting whether the read
 // succeeded, and wall the wall clock. It exists so that code outside this
 // package can drive a controller through suspends and clock changes in tests.
+// It has no Running clock, so equal Elapsed readings are always taken as one
+// instant and a stopped clock is never noticed.
 func NewWithClocks(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister, elapsed func() (time.Duration, bool), wall func() time.Time) *Controller {
 	return newController(version, configVersion, tickInterval, capabilities, hostClock{Elapsed: elapsed, Wall: wall})
 }
@@ -126,7 +125,7 @@ func newLifetime() string {
 
 // Lifetime identifies the current unbroken run of this controller's Elapsed
 // clock: from construction, or from the latest time the clock was seen going
-// backwards. A new process has a new lifetime.
+// backwards or stopped. A new process has a new lifetime.
 func (c *Controller) Lifetime() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -149,7 +148,7 @@ func (c *Controller) breakTimelineLocked(at time.Duration) {
 	c.lifetime = newLifetime()
 	c.latestSeen, c.broken, c.measuring = at, true, true
 	c.stampGaps, c.stampPaused = 0, 0
-	c.haveTick, c.haveSince, c.clockFault, c.tickByRead = false, false, true, false
+	c.haveTick, c.haveSince, c.clockFault = false, false, true
 	c.gaps, c.gapsDropped = nil, false
 }
 
@@ -159,22 +158,31 @@ func (c *Controller) breakTimelineLocked(at time.Duration) {
 // it is not measured against a reading taken before this call.
 //
 // The same holds when a baseline exists and this reading has not advanced
-// past it. Time has passed since that reading was taken, so a clock that shows
-// none is not one to measure from; keeping the older reading would count
-// startup time as part of the first interval.
+// past it, unless it is the same instant read again. Time has passed since
+// that reading was taken, so a clock that shows none is not one to measure
+// from; keeping the older reading would count startup time as part of the
+// first interval. The next baseline must then be a reading after this one.
 //
 // A baseline taken after a gap was recorded moves the latest tick forward but
 // leaves where the record begins alone.
 func (c *Controller) baselineLocked() {
 	elapsed, ok := c.clock.elapsed()
+	at := c.clock.running()
+	if ok && c.haveTick && elapsed == c.lastTick && sameInstant(at, c.lastTickAt) {
+		c.clockFault = false
+		return
+	}
 	if !ok || (c.haveTick && elapsed <= c.lastTick) {
 		c.haveTick, c.clockFault = false, true
+		if ok {
+			c.broken, c.latestSeen = true, elapsed
+		}
 		if c.gapCount == 0 {
 			c.haveSince = false
 		}
 		return
 	}
-	c.lastTick, c.haveTick, c.clockFault = elapsed, true, false
+	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault = elapsed, at, true, false
 	if c.gapCount == 0 {
 		c.since, c.haveSince = elapsed, true
 	}
@@ -236,47 +244,51 @@ func (c *Controller) Start(ctx context.Context) {
 // one becomes the baseline and nothing before it is recorded.
 //
 // A tick whose reading has not advanced past the latest tick breaks the
-// timeline instead; see breakTimelineLocked.
+// timeline instead, unless it is the same instant read again; see
+// observeLocked and breakTimelineLocked.
 func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elapsed, ok := c.clock.elapsed()
-	if ok && c.haveTick && c.tickByRead && elapsed == c.lastTick {
-		c.tickByRead = false
-		if since := c.clock.Wall().Sub(c.readAt); since.Abs() <= sameInstant {
-			// The read that recorded the latest tick and this tick read the
-			// same instant: one tick, not a clock that stood still.
-			return
-		}
-	}
-	c.recordTickLocked(elapsed, ok)
+	c.observeLocked(elapsed, ok, c.clock.running())
 }
 
-// sameInstant bounds how far apart on the wall clock a read and the ticker's
-// next tick may be and still have read the Elapsed clock at one instant. The
-// two are compared through Go's own monotonic reading when both carry one, so
-// a wall-clock change does not enter it; otherwise a change can at worst make
-// the controller take a coarse clock for a stopped one.
-const sameInstant = 100 * time.Millisecond
+// sameInstantBound bounds how far apart on the Running clock two equal
+// Elapsed readings may be taken and still be one instant read twice on a
+// coarse clock. Further apart, equal readings come from a clock that stopped.
+// The host clocks resolve far finer.
+const sameInstantBound = 100 * time.Millisecond
 
-// recordTickLocked records that the controller ran at the Elapsed reading. A
-// tick reading before the latest tick, or equal to it, breaks the timeline:
-// two ticks an interval apart do not read one instant of a working clock.
+func sameInstant(a, b time.Duration) bool {
+	return (a - b).Abs() <= sameInstantBound
+}
+
+// observeLocked records one Elapsed reading, taken by a tick or a read, with
+// at the Running clock read just after it. Every reading the controller takes
+// goes through here, in the order taken, so a read that takes several records
+// what a tick taking each of them would.
 //
-// It reports whether the reading was recorded as a tick.
-func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) bool {
-	if !ok {
+// A failed reading marks the fault. A reading equal to the latest tick's is
+// the same instant read again if at shows it came within sameInstantBound,
+// and changes nothing; otherwise the clock stopped. A reading before the
+// latest tick's, or a stop, breaks the timeline. Otherwise the reading is a
+// tick: more than gapMultiplier intervals since the latest tick is a gap.
+// While the timeline is broken, a reading begins the new one only if it is
+// after the latest reading taken since the break.
+func (c *Controller) observeLocked(elapsed time.Duration, ok bool, at time.Duration) {
+	switch {
+	case !ok:
 		c.clockFault = true
-		return false
-	}
-	if !c.haveTick && c.broken && elapsed <= c.latestSeen {
+		return
+	case !c.haveTick && c.broken && elapsed <= c.latestSeen:
 		// Not yet seen advancing since the break.
 		c.latestSeen, c.clockFault = elapsed, true
-		return false
-	}
-	if c.haveTick && elapsed <= c.lastTick {
+		return
+	case c.haveTick && elapsed == c.lastTick && sameInstant(at, c.lastTickAt):
+		return
+	case c.haveTick && elapsed <= c.lastTick:
 		c.breakTimelineLocked(elapsed)
-		return false
+		return
 	}
 	if c.haveTick && elapsed-c.lastTick > c.tickInterval*gapMultiplier {
 		c.gapCount++
@@ -288,44 +300,28 @@ func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) bool {
 		}
 		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: elapsed})
 	}
-	c.lastTick, c.haveTick, c.clockFault, c.measuring = elapsed, true, false, true
-	c.tickByRead, c.broken = false, false
+	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault, c.measuring = elapsed, at, true, false, true
+	c.broken = false
 	if !c.haveSince {
 		// The first readable tick is the baseline.
 		c.since, c.haveSince = elapsed, true
 	}
-	return true
 }
 
-// readTickLocked records a read as a tick. The controller is running while it
-// answers, so a read that finds more than the gap threshold since the latest
-// tick closes the gap, as the ticker's next tick would. Otherwise a read taken
-// just after the host wakes, before the ticker's next tick, would answer
-// without a gap that has already ended, and a caller could not tell that
-// answer from one with nothing to report.
-//
-// A read is also the first readable tick when measurement has begun without
-// one, so a read can establish the baseline as a tick would. A read that took
-// a reading before the latest tick, or before an earlier reading of its own,
-// breaks the timeline as a tick would, and records nothing: its readings span
-// the break. Otherwise the highest reading it took is recorded as a tick,
-// even if a later read in it failed, so a reading the controller has seen is
-// never forgotten. A failed read marks the fault, as a failed tick does. A
-// read whose readings all equal the latest tick's records nothing and is not
-// a fault: a concurrent tick may have read the same instant.
+// readTickLocked records a read's readings as ticks. The controller is running
+// while it answers, so a read that finds more than the gap threshold since the
+// latest tick closes the gap, as the ticker's next tick would. Otherwise a
+// read taken just after the host wakes, before the ticker's next tick, would
+// answer without a gap that has already ended, and a caller could not tell
+// that answer from one with nothing to report. A read is also the first
+// readable tick when measurement has begun without one. Before measurement has
+// begun, a read records nothing.
 func (c *Controller) readTickLocked(now clockRead) {
 	if !c.measuring {
 		return
 	}
-	if now.backward || (c.haveTick && now.seen && now.lowest < c.lastTick) {
-		c.breakTimelineLocked(now.last)
-		return
-	}
-	if now.seen && (!c.haveTick || now.highest > c.lastTick) && c.recordTickLocked(now.highest, true) {
-		c.tickByRead, c.readAt = true, now.highestAt
-	}
-	if now.failed {
-		c.clockFault = true
+	for _, o := range now.observations {
+		c.observeLocked(o.elapsed, o.ok, o.at)
 	}
 }
 

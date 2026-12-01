@@ -16,7 +16,8 @@ import (
 type fakeClock struct {
 	elapsed    time.Duration
 	wall       time.Time
-	unreadable bool // The Elapsed clock cannot be read; time still passes.
+	running    time.Duration // Time the process saw pass, suspends aside.
+	unreadable bool          // The Elapsed clock cannot be read; time still passes.
 }
 
 func newFakeClock() *fakeClock {
@@ -31,16 +32,24 @@ func (f *fakeClock) hostClock() hostClock {
 			}
 			return f.elapsed, true
 		},
-		Wall: func() time.Time { return f.wall },
+		Wall:    func() time.Time { return f.wall },
+		Running: func() time.Duration { return f.running },
 	}
 }
 
 func (f *fakeClock) pass(d time.Duration) {
 	f.elapsed += d
 	f.wall = f.wall.Add(d)
+	f.running += d
 }
 
 func (f *fakeClock) stepWall(d time.Duration) { f.wall = f.wall.Add(d) }
+
+// stall passes d while the Elapsed clock stands still: a clock that stopped.
+func (f *fakeClock) stall(d time.Duration) {
+	f.wall = f.wall.Add(d)
+	f.running += d
+}
 
 func fakeController(tick time.Duration) (*Controller, *fakeClock) {
 	clock := newFakeClock()
@@ -217,7 +226,8 @@ func TestStartTakesEffectOnce(t *testing.T) {
 		controller.Start(ctx)
 		clock.pass(time.Hour)
 		controller.RecordTick()
-		controller.RecordTick() // The clock did not advance: a fault.
+		clock.stall(time.Hour)
+		controller.RecordTick() // The clock did not advance: it stopped.
 		controller.Start(ctx)
 		if got := controller.Health(); got.State != "degraded" || !got.LastTickAt.IsZero() {
 			t.Fatalf("a second Start cleared the clock fault: %+v", got)
@@ -255,7 +265,7 @@ func TestHealthPlacesNoTimesDuringAClockFault(t *testing.T) {
 	// The Elapsed clock stops advancing while the wall clock keeps going.
 	// A tick an interval later at the same reading breaks the timeline, and
 	// reads at that reading do not take it up again.
-	clock.stepWall(time.Hour)
+	clock.stall(time.Hour)
 	controller.RecordTick()
 	got := controller.Health()
 	if got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 1 {
@@ -339,13 +349,19 @@ func TestHealthReadAnswersFromTheSampleItTickedWith(t *testing.T) {
 	}
 }
 
-// A tick reading equal to the latest tick comes from a clock that stood still.
-// It is a fault, not a tick, and it never moves the latest tick.
+// A tick reading equal to the latest tick's an interval later comes from a
+// clock that stood still. It is not a tick, and nothing is measured across it.
+// At one instant, as the Running clock shows, it is the same reading again.
 func TestTickReadingThatDoesNotAdvanceIsAClockFault(t *testing.T) {
 	controller, clock := fakeController(time.Second)
 	clock.pass(time.Second)
 	controller.RecordTick()
+	controller.RecordTick() // The same instant: nothing changes.
+	if got := controller.Health(); got.State != "ok" {
+		t.Fatalf("a reading at the same instant was taken for a stopped clock: %+v", got)
+	}
 
+	clock.stall(time.Second)
 	controller.RecordTick()
 	// Degraded with no times: labels are withheld during a clock fault.
 	if got := controller.Health(); got.State != "degraded" || got.GapCount != 0 || !got.LastTickAt.IsZero() {
