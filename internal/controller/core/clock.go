@@ -47,37 +47,6 @@ const sampleSkew = time.Millisecond
 // sampleAttempts is how often a sample is retried before it is given up.
 const sampleAttempts = 3
 
-// clockSample is one Elapsed reading with the wall time read alongside it.
-// When ok is false no trustworthy pair was taken and neither value may be used.
-type clockSample struct {
-	elapsed time.Duration
-	wall    time.Time
-	ok      bool
-}
-
-// sample reads both clocks as one instant. Labels are derived from the pair,
-// so a suspension between the two reads would misplace every label by its
-// length. The wall read is therefore bracketed by two Elapsed reads, and the
-// pair is accepted only if both succeeded, the second is not before the first
-// and they are at most sampleSkew apart. Equal readings are accepted: on a
-// coarse clock two reads this close can share a tick. After sampleAttempts
-// failures the sample is reported as not ok rather than returned unpaired.
-//
-// The wall reading is stripped of Go's monotonic reading because labels are
-// shifted by durations that include suspended time, which that reading does
-// not count.
-func (c hostClock) sample() clockSample {
-	for range sampleAttempts {
-		before, beforeOK := c.elapsed()
-		wall := c.Wall().Round(0)
-		after, afterOK := c.elapsed()
-		if beforeOK && afterOK && after >= before && after-before <= sampleSkew {
-			return clockSample{elapsed: after, wall: wall, ok: true}
-		}
-	}
-	return clockSample{}
-}
-
 // clockRead is the clock reading of one read. When paired is true it comes
 // from one sample and wall is the wall-clock time of elapsed. When only the
 // Elapsed clock could be read, paired is false and wall is zero: the reading
@@ -107,10 +76,17 @@ func (c hostClock) observeElapsed() clockObservation {
 	return clockObservation{elapsed: elapsed, ok: ok, before: before, after: c.running()}
 }
 
-// read takes a paired sample and, if none can be taken, falls back to a bare
-// Elapsed reading. A tick uses the sample's own Elapsed reading, so its wall
-// time belongs to exactly the reading the gap is decided from. It retries
-// pairing as sample does.
+// read reads both clocks as one instant and, if no such sample can be taken,
+// falls back to a bare Elapsed reading. Labels are derived from the pair, so
+// a suspension between the reads would misplace every label by its length.
+// The wall read is therefore bracketed by two Elapsed reads, and the pair is
+// accepted only if both succeeded, the second is not before the first and
+// they are at most sampleSkew apart. Equal readings are accepted: on a coarse
+// clock two reads this close can share a tick. After sampleAttempts failures
+// the read falls back to one more Elapsed reading, which can still decide a
+// gap but places nothing. The wall reading is stripped of Go's monotonic
+// reading because labels are shifted by durations that include suspended
+// time, which that reading does not count.
 func (c hostClock) read() clockRead {
 	var r clockRead
 	observe := func() (time.Duration, bool) {

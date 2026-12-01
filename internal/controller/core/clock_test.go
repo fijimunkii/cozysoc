@@ -79,8 +79,8 @@ func (s *scriptedClock) hostClock() hostClock {
 // its length, so such a sample is taken again.
 func TestSampleRetriesWhenTheClocksWereReadFarApart(t *testing.T) {
 	script := &scriptedClock{readings: []time.Duration{0, time.Hour, time.Hour, time.Hour + sampleSkew}, wall: time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)}
-	got := script.hostClock().sample()
-	if !got.ok || got.elapsed != time.Hour+sampleSkew || !got.wall.Equal(script.wall.Add(2*time.Hour)) || script.elapsed != 4 || script.walls != 2 {
+	got := script.hostClock().read()
+	if !got.paired || got.elapsed != time.Hour+sampleSkew || !got.wall.Equal(script.wall.Add(2*time.Hour)) || script.elapsed != 4 || script.walls != 2 {
 		t.Fatalf("sample did not retry to a pair within the bound: %+v after %d reads", got, script.elapsed)
 	}
 }
@@ -88,20 +88,24 @@ func TestSampleRetriesWhenTheClocksWereReadFarApart(t *testing.T) {
 func TestSampleIsNotOkUnlessAPairWasTaken(t *testing.T) {
 	wall := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
 	for name, script := range map[string]*scriptedClock{
-		"three attempts further apart than the bound": {readings: []time.Duration{0, time.Hour, time.Hour, 2 * time.Hour, 2 * time.Hour, 3 * time.Hour}},
-		"just over the bound every time":              {readings: []time.Duration{0, sampleSkew + 1, 10, 11 + sampleSkew, 20, 21 + sampleSkew}},
-		"second read before the first":                {readings: []time.Duration{10, 5, 10, 5, 10, 5}},
-		"first read fails":                            {readings: []time.Duration{0, 1, 0, 1, 0, 1}, failed: map[int]bool{0: true, 2: true, 4: true}},
-		"second read fails":                           {readings: []time.Duration{1, 0, 1, 0, 1, 0}, failed: map[int]bool{1: true, 3: true, 5: true}},
+		"three attempts further apart than the bound": {readings: []time.Duration{0, time.Hour, time.Hour, 2 * time.Hour, 2 * time.Hour, 3 * time.Hour, 4 * time.Hour}},
+		"just over the bound every time":              {readings: []time.Duration{0, sampleSkew + 1, 10, 11 + sampleSkew, 20, 21 + sampleSkew, 30}},
+		"second read before the first":                {readings: []time.Duration{10, 5, 10, 5, 10, 5, 10}},
+		"first read fails":                            {readings: []time.Duration{0, 1, 0, 1, 0, 1, 2}, failed: map[int]bool{0: true, 2: true, 4: true}},
+		"second read fails":                           {readings: []time.Duration{1, 0, 1, 0, 1, 0, 2}, failed: map[int]bool{1: true, 3: true, 5: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			script.wall = wall
-			got := script.hostClock().sample()
-			if got.ok || got.elapsed != 0 || !got.wall.IsZero() {
-				t.Fatalf("an unpaired sample was returned as usable: %+v", got)
+			got := script.hostClock().read()
+			if got.paired || !got.wall.IsZero() {
+				t.Fatalf("an unpaired sample was returned as paired: %+v", got)
 			}
-			if script.elapsed != 2*sampleAttempts || script.walls != sampleAttempts {
-				t.Fatalf("sample made %d elapsed and %d wall reads, want %d and %d", script.elapsed, script.walls, 2*sampleAttempts, sampleAttempts)
+			// After the attempts, one bare reading: usable for a gap, not for a label.
+			if last := script.readings[len(script.readings)-1]; !got.ok || got.elapsed != last {
+				t.Fatalf("the fallback reading = %+v, want %s", got, last)
+			}
+			if script.elapsed != 2*sampleAttempts+1 || script.walls != sampleAttempts || len(got.observations) != 2*sampleAttempts+1 {
+				t.Fatalf("read made %d elapsed and %d wall reads and kept %d observations, want %d, %d and %d", script.elapsed, script.walls, len(got.observations), 2*sampleAttempts+1, sampleAttempts, 2*sampleAttempts+1)
 			}
 		})
 	}
@@ -111,19 +115,19 @@ func TestSampleAcceptsEqualReadingsAndRecoversWithinItsAttempts(t *testing.T) {
 	wall := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
 	// A coarse clock can return the same reading for two reads this close.
 	coarse := &scriptedClock{readings: []time.Duration{7, 7}, wall: wall}
-	if got := coarse.hostClock().sample(); !got.ok || got.elapsed != 7 || coarse.elapsed != 2 {
+	if got := coarse.hostClock().read(); !got.paired || got.elapsed != 7 || coarse.elapsed != 2 {
 		t.Fatalf("equal readings were rejected: %+v", got)
 	}
 	// Two bad attempts, then a pair on the last one.
 	late := &scriptedClock{readings: []time.Duration{9, 5, 0, 0, 20, 21}, failed: map[int]bool{2: true}, wall: wall}
-	if got := late.hostClock().sample(); !got.ok || got.elapsed != 21 || !got.wall.Equal(wall.Add(3*time.Hour)) {
+	if got := late.hostClock().read(); !got.paired || got.elapsed != 21 || !got.wall.Equal(wall.Add(3*time.Hour)) {
 		t.Fatalf("a pair on the last attempt was not used: %+v", got)
 	}
 }
 
 func TestSampleStripsGoMonotonicReading(t *testing.T) {
-	got := newSystemClock().sample()
-	if !got.ok || got.wall != got.wall.Round(0) {
+	got := newSystemClock().read()
+	if !got.paired || got.wall != got.wall.Round(0) {
 		t.Fatalf("label base keeps a monotonic reading that does not count suspended time: %+v", got)
 	}
 }
