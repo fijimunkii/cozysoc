@@ -61,18 +61,28 @@ terminal failure, without raw errors or permission to replay the consumed ticket
 
 ## Durable versioned terminal evidence
 
-Version 2 `gateway-run` payloads add an optional `measurement` to the existing
+Version 2 and later `gateway-run` payloads add an optional `measurement` to the existing
 terminal audit. It carries start/completion times, bounded counters, completion
 state and optional `mean_rtt_ns` with explicit units. Scope, interface, target,
 source, profile and selection digest remain on the enclosing event. No nonce,
 packet bytes, session secret, ticket, arbitrary diagnostic or network-wide verdict
 is persisted. Authorization/admission and blocked/indeterminate terminal events
-cannot carry measurements. Version 2 completed events require complete evidence.
+cannot carry measurements. Version 2 and later completed events require complete evidence.
 
-Version 1 payloads remain accepted only without a measurement and retain their
-legacy execution-only interpretation. The outer audit row uses the payload's
-version; no database migration or historical rewrite is needed. Both versions
-use the existing quota, retention and unique per-run/per-phase row identity.
+Version 3 is what the controller writes today. It is version 2 plus an optional
+`controller` stamp on every phase: the writing controller's lifetime, monotonic
+reading, gap count, paused time and gap threshold, as described under
+[health gaps](controller.md#health-gaps). Each event's wall-clock read is bracketed by two stamps: an `authorized` or `admitted` event carries the one before it and a `finished` event the one after, so a suspend around any event's wall-clock read is counted between the run's first and last stamps. If the two stamps are of different lifetimes or more than 100 ms apart (`runstamp.MaxStampBracket`), the event carries no stamp. It is absent when no stamp source is installed or the controller
+refuses one; a version 3 event without it is still valid and claims nothing about
+controller pauses. A present stamp must have exactly its five fields and be valid,
+and consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns, or the read fails.
+
+Version 2 payloads remain accepted with their measurement semantics and never
+carry a stamp. Version 1 payloads remain accepted only without a measurement or
+stamp and retain their legacy execution-only interpretation. The outer audit row
+uses the payload's version; no database migration or historical rewrite is
+needed. All versions use the existing quota, retention and unique
+per-run/per-phase row identity.
 
 The terminal execution state and measurement commit in **one existing SQLite
 audit insert**, not two independently successful writes. An unconfirmed terminal

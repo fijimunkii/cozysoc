@@ -44,7 +44,12 @@ snapshot with a one-second deadline. Reads cannot absorb or roll back audit writ
 Audits retain their existing schema, retention and quota limits. Strict decoding
 rejects oversized payloads, duplicate/unknown/case-varied/null fields, conflicting
 phase identities, invalid times and mismatched row envelopes without returning
-partial evidence or raw diagnostics. A historical query time cannot resurrect
+partial evidence or raw diagnostics. The optional `controller` stamp appears only
+on version 2 events, must have exactly its five fields and be valid, and
+consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns.
+Native retained runs keep each phase's time and stamp for the
+[quality diagnosis](retained-quality-diagnosis.md); the history command and
+browser list do not show them. A historical query time cannot resurrect
 expired records.
 
 Unit and SQLite tests cover HTTP status/expectation distinctions, failed and

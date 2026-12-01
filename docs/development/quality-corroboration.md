@@ -54,6 +54,14 @@ link does not revive pre-change evidence from another target. Once every support
 sample starts after the gap, comparison may resume. Missing records alone never
 create a sleep, offline or network-change claim.
 
+The assessor does not itself see controller pauses. The
+[retained diagnosis](retained-quality-diagnosis.md#controller-continuity) checks the
+saved runs' controller stamps first and calls the assessor only when one controller
+recorded no pause, restart or clock reset between them and its clock agreed with
+the wall clock; otherwise it reports
+`controller-continuity-unknown`, `controller-observation-gap` or
+`controller-clock-changed` without a comparison.
+
 ## Conservative explanations
 
 The result includes selected evidence, the measurement references actually compared,

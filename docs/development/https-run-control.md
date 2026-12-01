@@ -61,7 +61,12 @@ evidence is incomplete history and must never imply success or no traffic.
 Unique `https-run` rows contain a run/phase ID, immutable configuration references,
 observer, normalized stage/request/outcome/status and explicit nanosecond timing.
 They contain no endpoint, TLS name, request target, raw response, ticket or private
-error text. Configuration records separately preserve attribution. Audit rows
+error text. Version 2 events, written today, also carry an optional `controller`
+stamp: the controller's lifetime, monotonic
+reading, gap count, paused time and gap threshold described under
+[health gaps](controller.md#health-gaps). Each event's wall-clock read is bracketed by two stamps: an `authorized` or `admitted` event carries the one before it and a `finished` event the one after, so a suspend around any event's wall-clock read is counted between the run's first and last stamps. If the two stamps are of different lifetimes or more than 100 ms apart (`runstamp.MaxStampBracket`), the event carries no stamp. It is absent when no stamp source is
+installed or the controller refuses one. Version 1 events remain readable and never
+carry a stamp; the outer row version matches the payload. Configuration records separately preserve attribution. Audit rows
 cannot grant authority and create no observations or coverage samples.
 
 Shutdown closes admission, cancels and joins active preflight, execution and

@@ -89,6 +89,7 @@ func (h *controllerAPIHandler) startGatewayRuns(auditor gatewayrun.Auditor) erro
 		Executor:  gatewayrun.NewICMPExecutor(gatewayicmp.NewCandidate()),
 		Auditor:   auditor,
 		Now:       h.now,
+		Stamp:     h.runStamp(),
 	})
 }
 

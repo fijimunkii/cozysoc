@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 	"io"
 	"time"
 	"unicode/utf8"
@@ -26,6 +27,11 @@ type RetainedRun struct {
 	Outcome, Reason                                            string
 	Measurement                                                *Measurement
 	Assessment                                                 HistoricalAssessment
+	// Each retained phase's event time and controller stamp, when it has
+	// them. Consecutive stamped phases of one lifetime agree in phase order; a
+	// change of lifetime between phases is a restart or clock reset.
+	AuthorizedAt, AdmittedAt, TerminalAt              time.Time
+	AuthorizationStamp, AdmissionStamp, TerminalStamp *runstamp.Stamp
 }
 type HistoricalAssessment struct {
 	State, Confidence, Summary, NextStep string
@@ -34,12 +40,18 @@ type HistoricalAssessment struct {
 
 func ValidRunID(id string) bool { return runPattern.MatchString(id) }
 
-// DecodeRetainedEvent requires exact unique fields, including the schema-1
-// normalized Selection/Observer/Reply field names. Unknown versions fail closed.
+// DecodeRetainedEvent requires exact unique fields, including the normalized
+// Selection/Observer/Reply field names and, when present, exactly the five
+// controller stamp fields. Unknown versions fail closed.
 func DecodeRetainedEvent(raw []byte) (Event, error) {
-	fields, err := historyObject(raw, []string{"schema_version", "run_id", "state", "at", "profile", "selection", "observer"}, []string{"outcome", "reason", "measurement"})
+	fields, err := historyObject(raw, []string{"schema_version", "run_id", "state", "at", "profile", "selection", "observer"}, []string{"outcome", "reason", "measurement", "controller"})
 	if err != nil {
 		return Event{}, ErrHistory
+	}
+	if c, ok := fields["controller"]; ok {
+		if _, err := historyObject(c, []string{"lifetime", "elapsed_ns", "gap_count", "paused_ns", "threshold_ns"}, nil); err != nil {
+			return Event{}, ErrHistory
+		}
 	}
 	if _, err = historyObject(fields["selection"], []string{"ID", "ResolverID", "QueryID", "Family", "Transport", "QueryType", "Expect"}, nil); err != nil {
 		return Event{}, ErrHistory
@@ -132,7 +144,12 @@ func DescribeRetainedRun(events []Event, asOf time.Time) (RetainedRun, error) {
 	auth, authorized := phases["authorized"]
 	admit, admitted := phases["admitted"]
 	terminal, finished := phases["finished"]
-	out := RetainedRun{RunID: first.RunID, Profile: first.Profile, SchemaVersion: first.SchemaVersion, Selection: first.Selection, Observer: first.Observer, LastAuditAt: latest.Round(0).UTC(), AuthorizationRetained: authorized, AdmissionRetained: admitted, TerminalRetained: finished, Outcome: "unknown"}
+	if !runstamp.InOrder(auth.Controller, admit.Controller, terminal.Controller) {
+		return RetainedRun{}, ErrHistory
+	}
+	out := RetainedRun{RunID: first.RunID, Profile: first.Profile, SchemaVersion: first.SchemaVersion, Selection: first.Selection, Observer: first.Observer, LastAuditAt: latest.Round(0).UTC(), AuthorizationRetained: authorized, AdmissionRetained: admitted, TerminalRetained: finished, Outcome: "unknown",
+		AuthorizedAt: auth.At, AdmittedAt: admit.At, TerminalAt: terminal.At,
+		AuthorizationStamp: runstamp.Clone(auth.Controller), AdmissionStamp: runstamp.Clone(admit.Controller), TerminalStamp: runstamp.Clone(terminal.Controller)}
 	if finished {
 		out.Outcome, out.Reason = terminal.Outcome, terminal.Reason
 		if terminal.Measurement != nil {

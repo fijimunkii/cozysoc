@@ -19,6 +19,7 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/opnsense"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverroute"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 	"github.com/fijimunkii/cozysoc/internal/controller/secretstore"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
@@ -127,6 +128,15 @@ func newControllerAPIHandler(controller *core.Controller, store controllerStore,
 
 func (h *controllerAPIHandler) Status() api.Status {
 	return h.controller.Status()
+}
+
+// runStamp is the stamp source the run controls mark their audits with: this
+// controller's timeline. Without a controller, audits carry no stamp.
+func (h *controllerAPIHandler) runStamp() runstamp.Source {
+	if h.controller == nil {
+		return nil
+	}
+	return h.controller.Stamp
 }
 
 func (h *controllerAPIHandler) Health() api.Health {

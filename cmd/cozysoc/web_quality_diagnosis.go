@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -14,6 +15,10 @@ import (
 )
 
 type webQualityDiagnosis struct {
+	// SchemaVersion lets the browser refuse a projection from a web process
+	// that predates the controller-continuity check: such a comparison never
+	// checked for a controller pause, and must not be shown as if it had.
+	SchemaVersion int                             `json:"schema_version"`
 	Enrolled      bool                            `json:"enrolled"`
 	ReadAt        time.Time                       `json:"read_at"`
 	Since         time.Time                       `json:"since"`
@@ -26,6 +31,9 @@ type webQualityDiagnosis struct {
 	EvidenceEnd   *time.Time                      `json:"evidence_end,omitempty"`
 	Conclusion    string                          `json:"conclusion"`
 	Confidence    string                          `json:"confidence"`
+	// ControllerGap is about the controller between the selected checks,
+	// never a network result.
+	ControllerGap *api.QualityDiagnosisControllerGap `json:"controller_gap,omitempty"`
 }
 type webDiagnosisRun struct {
 	HTTPS            *webHTTPSHistoryRun           `json:"https,omitempty"`
@@ -69,14 +77,14 @@ func diagnosisTimeCopy(at *time.Time) *time.Time {
 // the retained-history boundary. Native prose is not published.
 func projectWebQualityDiagnosis(v api.QualityDiagnosis) (webQualityDiagnosis, error) {
 	invalid := func() (webQualityDiagnosis, error) { return webQualityDiagnosis{}, errWebDiagnosis }
-	if v.SchemaVersion != 2 || v.Mode != "retained-comparison" || !webHistoryTime(v.ReadAt) || !webHistoryTime(v.Since) || !v.Since.Equal(v.ReadAt.Add(-24*time.Hour)) ||
+	if v.SchemaVersion != qualityDiagnosisSchemaVersion || v.Mode != "retained-comparison" || !webHistoryTime(v.ReadAt) || !webHistoryTime(v.Since) || !v.Since.Equal(v.ReadAt.Add(-24*time.Hour)) ||
 		v.RunLimitPerLayer != 20 || v.ScanLimitPerLayer != 256 || v.MaxCompletionSkewMS != 30000 || v.FreshnessMS != 30000 || v.Selected == nil || len(v.Selected) > 3 || v.Compared == nil || len(v.Compared) > 3 {
 		return invalid()
 	}
 	if v.Enrolled != (v.ScopeID != "") || (!v.Enrolled && (len(v.Selected) > 0 || v.Truncated || v.ScanTruncated)) {
 		return invalid()
 	}
-	out := webQualityDiagnosis{Enrolled: v.Enrolled, ReadAt: v.ReadAt.UTC(), Since: v.Since.UTC(), Truncated: v.Truncated, ScanTruncated: v.ScanTruncated, AssessmentAt: diagnosisTimeCopy(v.AssessmentAt),
+	out := webQualityDiagnosis{SchemaVersion: qualityDiagnosisSchemaVersion, Enrolled: v.Enrolled, ReadAt: v.ReadAt.UTC(), Since: v.Since.UTC(), Truncated: v.Truncated, ScanTruncated: v.ScanTruncated, AssessmentAt: diagnosisTimeCopy(v.AssessmentAt),
 		Selected: []webDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, EvidenceStart: diagnosisTimeCopy(v.EvidenceStart), EvidenceEnd: diagnosisTimeCopy(v.EvidenceEnd), Conclusion: v.Conclusion, Confidence: v.Confidence}
 	selected := map[string]api.QualityDiagnosisRun{}
 	var anchor, start, end time.Time
@@ -184,6 +192,21 @@ func projectWebQualityDiagnosis(v api.QualityDiagnosis) (webQualityDiagnosis, er
 		expected = "history-incomplete"
 	default:
 		expected = qualityDiagnosisPrecondition(v.Selected, anchor)
+		// Continuity is decided from controller stamps this projection does
+		// not receive. It is checked only after the other preconditions pass,
+		// so a continuity conclusion is accepted only where they do.
+		if expected == "" {
+			switch v.Conclusion {
+			case conclusionContinuityUnknown, conclusionObservationGap, conclusionClockChanged:
+				expected = v.Conclusion
+			}
+		}
+	}
+	if (v.ControllerGap != nil) != (expected == conclusionObservationGap) || (v.ControllerGap != nil && !validControllerGap(*v.ControllerGap)) {
+		return invalid()
+	}
+	if g := v.ControllerGap; g != nil {
+		out.ControllerGap = &api.QualityDiagnosisControllerGap{Kind: g.Kind, GapCount: g.GapCount, PausedMS: g.PausedMS}
 	}
 	if expected != "" {
 		if v.Conclusion != expected || v.Confidence != "unknown" || len(v.Compared) != 0 || v.EvidenceStart != nil || v.EvidenceEnd != nil {
@@ -218,6 +241,25 @@ func projectWebQualityDiagnosis(v api.QualityDiagnosis) (webQualityDiagnosis, er
 	}
 	return out, nil
 }
+
+// Bounds on what one controller's stamps can carry: a gap count a JSON number
+// and the browser hold exactly, and paused time within a signed nanosecond
+// reading, rounded up to whole milliseconds.
+const (
+	maxControllerGapCount = 1<<53 - 1
+	maxControllerPausedMS = (math.MaxInt64-1)/int64(time.Millisecond) + 1
+)
+
+func validControllerGap(g api.QualityDiagnosisControllerGap) bool {
+	switch g.Kind {
+	case controllerGapPaused:
+		return g.GapCount >= 1 && g.GapCount <= maxControllerGapCount && g.PausedMS >= 1 && g.PausedMS <= maxControllerPausedMS
+	case controllerGapRestarted:
+		return g.GapCount == 0 && g.PausedMS == 0
+	}
+	return false
+}
+
 func (h *webHandler) handleQualityDiagnosis(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !h.authenticated(r) {

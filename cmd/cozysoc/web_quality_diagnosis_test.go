@@ -111,10 +111,15 @@ func TestWebDiagnosisProjectionMinimizesAndOwnsInterpretation(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(out)
-	for _, forbidden := range []string{"private-", "scope_id", "summary", "next_step", "limitations", "schema_version", "mode"} {
+	for _, forbidden := range []string{"private-", "scope_id", "summary", "next_step", "limitations", "mode"} {
 		if strings.Contains(string(raw), forbidden) {
 			t.Fatalf("leaked %s", forbidden)
 		}
+	}
+	// The projection carries its own version, so a browser can refuse one
+	// from a web process that does not check controller continuity.
+	if out.SchemaVersion != qualityDiagnosisSchemaVersion || !strings.Contains(string(raw), `"schema_version":3`) {
+		t.Fatalf("projection schema version = %d in %s", out.SchemaVersion, raw)
 	}
 	original := *out.AssessmentAt
 	*v.AssessmentAt = v.ReadAt
@@ -126,7 +131,7 @@ func TestWebDiagnosisProjectionMinimizesAndOwnsInterpretation(t *testing.T) {
 }
 func TestWebDiagnosisRejectsContradictoryContext(t *testing.T) {
 	for name, edit := range map[string]func(*api.QualityDiagnosis){
-		"schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 3 }, "mode": func(v *api.QualityDiagnosis) { v.Mode = "current" },
+		"schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 2 }, "newer schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 4 }, "mode": func(v *api.QualityDiagnosis) { v.Mode = "current" },
 		"window": func(v *api.QualityDiagnosis) { v.Since = v.ReadAt }, "limits": func(v *api.QualityDiagnosis) { v.RunLimitPerLayer = 21 }, "skew": func(v *api.QualityDiagnosis) { v.MaxCompletionSkewMS = 31000 },
 		"arrays": func(v *api.QualityDiagnosis) { v.Compared = nil }, "enrollment": func(v *api.QualityDiagnosis) { v.Enrolled = false },
 		"anchor": func(v *api.QualityDiagnosis) { v.AssessmentAt = &v.ReadAt }, "missing anchor": func(v *api.QualityDiagnosis) { v.AssessmentAt = nil },

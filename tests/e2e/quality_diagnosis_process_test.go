@@ -17,6 +17,7 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/httpsrun"
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverrun"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -47,21 +48,26 @@ func TestQualityDiagnosisProcessUsesRetainedEvidenceWithoutExecution(t *testing.
 		s.Close()
 		t.Fatal(err)
 	}
-	g := gatewayrun.Event{SchemaVersion: 2, RunID: strings.Repeat("a", 32), ScopeID: scope.ID, Profile: gatewayrun.Profile, SelectionDigest: strings.Repeat("c", 64), InterfaceName: "fixture0", InterfaceIndex: 7, Source: "192.168.50.23", Target: "192.168.50.1", At: now}
-	d := resolverrun.Event{SchemaVersion: 1, RunID: strings.Repeat("b", 32), Profile: resolverrun.Profile, At: end,
+	// The synthetic audits carry stamps from one controller lifetime that
+	// recorded a gap before them and none between them, so they are compared.
+	stamp := func(at time.Time) *runstamp.Stamp {
+		return &runstamp.Stamp{Lifetime: strings.Repeat("ab", 16), ElapsedNS: int64(time.Hour + at.Sub(now)), GapCount: 1, PausedNS: int64(time.Minute), ThresholdNS: int64(6 * time.Second)}
+	}
+	g := gatewayrun.Event{SchemaVersion: gatewayrun.EventSchemaVersion, Controller: stamp(now), RunID: strings.Repeat("a", 32), ScopeID: scope.ID, Profile: gatewayrun.Profile, SelectionDigest: strings.Repeat("c", 64), InterfaceName: "fixture0", InterfaceIndex: 7, Source: "192.168.50.23", Target: "192.168.50.1", At: now}
+	d := resolverrun.Event{SchemaVersion: resolverrun.EventSchemaVersion, Controller: stamp(end), RunID: strings.Repeat("b", 32), Profile: resolverrun.Profile, At: end,
 		Selection: nq.ResolverSelection{ID: "selection.test", ResolverID: "resolver.test", QueryID: "query.test", Family: nq.FamilyIPv4, Transport: nq.DNSUDP, QueryType: nq.DNSQueryAAAA, Expect: nq.DNSExpectNXDOMAIN},
 		Observer:  nq.Observer{ScopeID: scope.ID, SensorID: "resolver-audit", InterfaceName: "fixture0", InterfaceIndex: 7}}
-	https := httpsrun.Event{SchemaVersion: 1, RunID: strings.Repeat("c", 32), Profile: httpsrun.Profile, At: end, Observer: d.Observer,
+	https := httpsrun.Event{SchemaVersion: httpsrun.EventSchemaVersion, Controller: stamp(end), RunID: strings.Repeat("c", 32), Profile: httpsrun.Profile, At: end, Observer: d.Observer,
 		Selection: nq.HTTPSSelection{ID: "selection.https", EndpointID: "endpoint.test", RequestID: "request.test", Family: nq.FamilyIPv4, Method: "HEAD", ExpectedStatus: 503}}
 	for _, phase := range []string{"authorized", "admitted", "finished"} {
 		g.State, d.State, https.State = phase, phase, phase
 		if phase == "finished" {
-			https.At, https.Outcome = dend, "completed"
+			https.At, https.Outcome, https.Controller = dend, "completed", stamp(dend)
 			https.Measurement = &httpsrun.Measurement{StartedAt: end, CompletedAt: dend, Exchange: nq.HTTPSResponseReceived, Request: nq.HTTPSRequestAccepted, Stage: nq.HTTPSRequest, StatusCode: 503, ResponseTimeNanoseconds: &zero}
-			g.At = end
+			g.At, g.Controller = end, stamp(end)
 			g.Outcome = "completed"
 			g.Measurement = &gatewayrun.Measurement{StartedAt: now, CompletedAt: &end, SendCalls: 3, AcceptedRequests: 3, Timeouts: 3, Complete: true}
-			d.At = dend
+			d.At, d.Controller = dend, stamp(dend)
 			d.Outcome = "completed"
 			d.Measurement = &resolverrun.Measurement{StartedAt: end, CompletedAt: dend, Exchange: nq.DNSResponseReceived, Request: nq.DNSRequestAccepted, Reply: &nq.DNSReply{RCode: 3}, ResponseTimeNanoseconds: &zero}
 		}
@@ -90,6 +96,9 @@ func TestQualityDiagnosisProcessUsesRetainedEvidenceWithoutExecution(t *testing.
 	second := runCLIJSONArgs[api.QualityDiagnosis](t, binary, "network-quality-diagnosis", "--state-dir", dir)
 	if first.Mode != "retained-comparison" || first.Conclusion != "icmp-misses-with-responses" || first.Confidence != "limited" || len(first.Compared) != 3 || first.AssessmentAt == nil || !first.AssessmentAt.Equal(dend) || first.EvidenceStart == nil || !first.EvidenceStart.Equal(now) || len(first.Selected) != 3 || first.Selected[1].Selection.Expect != "nxdomain" {
 		t.Fatalf("changed historical diagnosis: %+v", first)
+	}
+	if first.SchemaVersion != 3 || first.ControllerGap != nil {
+		t.Fatalf("diagnosis schema or controller gap: %+v", first)
 	}
 	if first.Selected[2].HTTPS.Measurement.StatusCode != 503 || first.Selected[2].HTTPS.Assessment.ExpectationMatched == nil || !*first.Selected[2].HTTPS.Assessment.ExpectationMatched {
 		t.Fatal("lost HTTPS expectation")

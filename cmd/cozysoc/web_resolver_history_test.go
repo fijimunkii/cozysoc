@@ -10,6 +10,7 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -140,7 +141,7 @@ func TestWebResolverProjectionValidatesAndOwnsEvidence(t *testing.T) {
 		"future":           func(v *api.ResolverHistory) { v.Runs[0].LastAuditAt = v.AsOf.Add(time.Second) },
 		"old":              func(v *api.ResolverHistory) { v.Runs[0].LastAuditAt = v.Since.Add(-time.Second) },
 		"missing terminal": func(v *api.ResolverHistory) { v.Runs[0].TerminalRetained = false },
-		"unknown version":  func(v *api.ResolverHistory) { v.Runs[0].AuditSchemaVersion = 2 },
+		"unknown version":  func(v *api.ResolverHistory) { v.Runs[0].AuditSchemaVersion = resolverrun.EventSchemaVersion + 1 },
 		"completed absent": func(v *api.ResolverHistory) { v.Runs[0].Measurement = nil },
 		"blocked sample": func(v *api.ResolverHistory) {
 			v.Runs[0].Outcome = "blocked"
@@ -160,6 +161,18 @@ func TestWebResolverProjectionValidatesAndOwnsEvidence(t *testing.T) {
 				t.Fatal("accepted invalid history")
 			}
 		})
+	}
+}
+func TestWebResolverProjectionAcceptsStampedAuditVersion(t *testing.T) {
+	native := resolverHistoryWebFixture(t)
+	legacy, err := projectWebResolverHistory(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native.Runs[0].AuditSchemaVersion = resolverrun.EventSchemaVersion
+	stamped, err := projectWebResolverHistory(native)
+	if err != nil || !reflect.DeepEqual(stamped, legacy) {
+		t.Fatalf("stamped audit version projected differently: %+v %v", stamped, err)
 	}
 }
 func TestWebResolverProjectionPreservesNegativeAndMissingEvidence(t *testing.T) {

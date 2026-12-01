@@ -1,6 +1,12 @@
 import { parseHTTPSHistory, type HTTPSHistoryRun } from "./https-history";
 import type { ResolverHistoryRun, ResolverOutcome } from "./resolver-history";
-export type DiagnosisConclusion = "external-check-issue-with-responses" | "not-enrolled" | "history-incomplete" | "insufficient-evidence" | "latest-run-unmeasured" | "observation-context-mismatch" | "observations-too-far-apart" | "dns-query-issue-with-responses" | "icmp-misses-with-responses" | "problems-across-selected-layers" | "selected-checks-matched" | "mixed-or-limited-evidence";
+export type DiagnosisConclusion = "external-check-issue-with-responses" | "not-enrolled" | "history-incomplete" | "insufficient-evidence" | "latest-run-unmeasured" | "observation-context-mismatch" | "observations-too-far-apart" | "dns-query-issue-with-responses" | "icmp-misses-with-responses" | "problems-across-selected-layers" | "selected-checks-matched" | "mixed-or-limited-evidence" | "controller-continuity-unknown" | "controller-observation-gap" | "controller-clock-changed";
+// What the selected runs' controller stamps say about the controller between
+// them, never a network result. A pause counts its recorded gaps and the time
+// inside them, rounded up to whole milliseconds; a restart, or a reset of the
+// controller's clock, counts nothing. An explicit zero count is rejected, as
+// the controller's own decoder rejects it.
+export type DiagnosisControllerGap = { kind: "paused"; gap_count: number; paused_ms: number } | { kind: "restarted" };
 export interface DiagnosisReference { kind: "gateway" | "resolver" | "https"; run_id: string }
 export interface DiagnosisRun extends DiagnosisReference {
  https?: HTTPSHistoryRun;
@@ -9,9 +15,10 @@ export interface DiagnosisRun extends DiagnosisReference {
   started_at?: string; completed_at?: string; selection?: ResolverHistoryRun["selection"];
 }
 export interface QualityDiagnosis {
+  schema_version: 3;
   enrolled: boolean; read_at: string; since: string; truncated: boolean; scan_truncated: boolean; assessment_at?: string;
   selected: DiagnosisRun[]; compared: DiagnosisReference[]; evidence_start?: string; evidence_end?: string;
-  conclusion: DiagnosisConclusion; confidence: "unknown" | "limited";
+  conclusion: DiagnosisConclusion; confidence: "unknown" | "limited"; controller_gap?: DiagnosisControllerGap;
 }
 export type QualityDiagnosisLoader = (signal: AbortSignal) => Promise<QualityDiagnosis>;
 function invalid(): never { throw new Error("Historical diagnosis is invalid."); }
@@ -47,9 +54,12 @@ function runReference(raw: unknown): DiagnosisReference {
   return { kind: choice(v.kind, ["gateway", "resolver", "https"]), run_id: v.run_id };
 }
 export function parseQualityDiagnosis(raw: unknown): QualityDiagnosis {
-  const v = object(raw, ["enrolled", "read_at", "since", "truncated", "scan_truncated", "selected", "compared", "conclusion", "confidence"], ["assessment_at", "evidence_start", "evidence_end"]);
-  const out: QualityDiagnosis = { enrolled: bool(v.enrolled), read_at: timestamp(v.read_at), since: timestamp(v.since), truncated: bool(v.truncated), scan_truncated: bool(v.scan_truncated), selected: [], compared: [],
-    conclusion: choice(v.conclusion, ["not-enrolled", "history-incomplete", "insufficient-evidence", "latest-run-unmeasured", "observation-context-mismatch", "observations-too-far-apart", "dns-query-issue-with-responses", "icmp-misses-with-responses", "problems-across-selected-layers", "selected-checks-matched", "mixed-or-limited-evidence", "external-check-issue-with-responses"]), confidence: choice(v.confidence, ["unknown", "limited"]) };
+  // A projection without schema version 3 comes from a web process that does
+  // not check controller continuity, so its comparisons are refused.
+  const v = object(raw, ["schema_version", "enrolled", "read_at", "since", "truncated", "scan_truncated", "selected", "compared", "conclusion", "confidence"], ["assessment_at", "evidence_start", "evidence_end", "controller_gap"]);
+  if (v.schema_version !== 3) return invalid();
+  const out: QualityDiagnosis = { schema_version: 3, enrolled: bool(v.enrolled), read_at: timestamp(v.read_at), since: timestamp(v.since), truncated: bool(v.truncated), scan_truncated: bool(v.scan_truncated), selected: [], compared: [],
+    conclusion: choice(v.conclusion, ["not-enrolled", "history-incomplete", "insufficient-evidence", "latest-run-unmeasured", "observation-context-mismatch", "observations-too-far-apart", "dns-query-issue-with-responses", "icmp-misses-with-responses", "problems-across-selected-layers", "selected-checks-matched", "mixed-or-limited-evidence", "external-check-issue-with-responses", "controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"]), confidence: choice(v.confidence, ["unknown", "limited"]) };
   for (const key of ["assessment_at", "evidence_start", "evidence_end"] as const) if (Object.hasOwn(v, key)) out[key] = timestamp(v[key]);
   if (nanos(out.read_at) - nanos(out.since) !== 86400000000000n || !Array.isArray(v.selected) || v.selected.length > 3 || !Array.isArray(v.compared) || v.compared.length > 3 ||
     (!out.enrolled && (v.selected.length > 0 || out.truncated || out.scan_truncated))) return invalid();
@@ -99,6 +109,13 @@ export function parseQualityDiagnosis(raw: unknown): QualityDiagnosis {
   else if (out.selected.some((r) => r.interface_name !== first.interface_name || r.interface_index !== first.interface_index || family(r) !== family(first))) expected = "observation-context-mismatch";
   else if (nanos(anchor!) - nanos(start!) > 86400000000000n) expected = "observations-too-far-apart";
   else if (out.selected.some((r) => nanos(anchor!) - nanos(r.completed_at!) >= 30000000000n)) expected = "insufficient-evidence";
+  // Continuity is decided from controller stamps the browser never receives,
+  // and only once every other precondition has passed.
+  else if (["controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"].includes(out.conclusion)) expected = out.conclusion;
+  // An explicit null is absent, as the controller's own decoder reads it.
+  const gapPresent = Object.hasOwn(v, "controller_gap") && v.controller_gap !== null;
+  if (gapPresent !== (expected === "controller-observation-gap")) return invalid();
+  if (gapPresent) out.controller_gap = controllerGap(v.controller_gap);
   if (expected !== undefined) {
     if (out.conclusion !== expected || out.confidence !== "unknown" || v.compared.length !== 0 || out.evidence_start !== undefined || out.evidence_end !== undefined) return invalid();
   } else {
@@ -113,6 +130,17 @@ export function parseQualityDiagnosis(raw: unknown): QualityDiagnosis {
     }
   }
   return out;
+}
+
+// Bounds match the controller: a gap count the browser holds exactly and
+// paused time within a signed nanosecond reading, in whole milliseconds.
+const maxGapCount = Number.MAX_SAFE_INTEGER, maxPausedMS = 9223372036855;
+function controllerGap(raw: unknown): DiagnosisControllerGap {
+  const g = object(raw, ["kind"], ["gap_count", "paused_ms"]);
+  if (choice(g.kind, ["paused", "restarted"]) === "restarted") return Object.hasOwn(g, "gap_count") || Object.hasOwn(g, "paused_ms") ? invalid() : { kind: "restarted" };
+  if (!Object.hasOwn(g, "gap_count") || !Object.hasOwn(g, "paused_ms")) return invalid();
+  const gap = { kind: "paused" as const, gap_count: integer(g.gap_count, maxGapCount), paused_ms: integer(g.paused_ms, maxPausedMS) };
+  return gap.gap_count >= 1 && gap.paused_ms >= 1 ? gap : invalid();
 }
 
 export const loadQualityDiagnosisFromWeb: QualityDiagnosisLoader = async (signal) => {

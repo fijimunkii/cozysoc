@@ -92,7 +92,7 @@ func (h *controllerAPIHandler) startResolverRuns(auditor resolverrun.Auditor) er
 	if _, ok := h.store.(resolverConfigurationReader); !ok {
 		return resolverrun.ErrUnavailable
 	}
-	return h.resolverRuns.install(resolverrun.Dependencies{Preflight: h.preflightResolverRun, Executor: resolverudp.NewCandidate(), Auditor: auditor, Now: h.now})
+	return h.resolverRuns.install(resolverrun.Dependencies{Preflight: h.preflightResolverRun, Executor: resolverudp.NewCandidate(), Auditor: auditor, Now: h.now, Stamp: h.runStamp()})
 }
 
 type resolverConfigurationReader interface {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -12,7 +13,39 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverrun"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
+)
+
+const (
+	qualityDiagnosisSchemaVersion = 3
+	// qualityCompletionSkew is how far apart the selected samples may complete
+	// on the wall clock: each within this of the latest audit.
+	qualityCompletionSkew = 30 * time.Second
+	// stampWallTolerance is how far the wall clock and the controller's own
+	// clock may disagree about the time between two stamped events of the
+	// selected runs before their saved times are taken not to be comparable.
+	// Each event reads the wall clock next to its stamp, so the two normally
+	// agree to well within this; it absorbs clock resolution, slewing and
+	// scheduling between the two readings.
+	//
+	// The run controls bracket each event's wall-clock read with two stamps at
+	// most runstamp.MaxStampBracket apart, and leave the event unstamped when
+	// they are further apart, which makes the diagnosis unknown. The delay
+	// between an event's stamp and its wall-clock read is therefore at most
+	// that bracket, in either direction. Two events can each be off by it the
+	// opposite way, so a wall-clock change of up to about stampWallTolerance +
+	// 2 * runstamp.MaxStampBracket (1.2 s) can go unnoticed, and larger changes
+	// are caught. That is small against the 30-second comparison window.
+	stampWallTolerance = time.Second
+
+	conclusionContinuityUnknown = "controller-continuity-unknown"
+	conclusionObservationGap    = "controller-observation-gap"
+	conclusionClockChanged      = "controller-clock-changed"
+	controllerGapPaused         = "paused"
+	controllerGapRestarted      = "restarted"
+
+	qualityContinuityLimitation = "The controller recorded no pause, restart or clock reset between the earliest and latest stamped records of the compared checks. Pauses are recorded when more than six seconds pass between the controller's health ticks, so a shorter interruption may not be, and this says nothing about time outside the checks."
 )
 
 type qualityHistoryReader interface {
@@ -28,14 +61,14 @@ func (h *controllerAPIHandler) QualityDiagnosis(ctx context.Context) (api.Qualit
 	if !webHistoryTime(readAt) || !webHistoryTime(since) {
 		return api.QualityDiagnosis{}, storage.ErrQualityHistory
 	}
-	out := api.QualityDiagnosis{SchemaVersion: 2, Mode: "retained-comparison", ReadAt: readAt, Since: since, RunLimitPerLayer: storage.MaxGatewayHistoryRuns, ScanLimitPerLayer: storage.MaxGatewayHistoryScan,
-		MaxCompletionSkewMS: 30000, FreshnessMS: 30000, Selected: []api.QualityDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, Conclusion: "not-enrolled", Confidence: "unknown",
+	out := api.QualityDiagnosis{SchemaVersion: qualityDiagnosisSchemaVersion, Mode: "retained-comparison", ReadAt: readAt, Since: since, RunLimitPerLayer: storage.MaxGatewayHistoryRuns, ScanLimitPerLayer: storage.MaxGatewayHistoryScan,
+		MaxCompletionSkewMS: int(qualityCompletionSkew / time.Millisecond), FreshnessMS: 30000, Selected: []api.QualityDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, Conclusion: "not-enrolled", Confidence: "unknown",
 		Summary: "No enrolled network was selected for this historical comparison.", NextStep: "Review network enrollment. Enrollment does not enable monitoring or authorize active checks.",
 		Limitations: []string{
 			"This compares retained evidence from this controller's local audit store, not current connectivity. Reading sends no probes, collects no OS metadata and restores no approval.",
 			"Only the latest retained gateway, resolver and HTTPS runs in the enrolled scope are selected. Missing, incomplete or newer unknown results never revive older successes.",
 			"Read time is separate from the historical assessment anchor. Original sample times and execution outcomes are retained; completion is not proof of successful connectivity or resolution.",
-			"A shared local store supplies the observation-device reference. Stored interface metadata cannot prove an unchanged route or network. These run audits do not provide a complete controller-lifetime or binding-change timeline.",
+			"A shared local store supplies the observation-device reference. Stored interface metadata cannot prove an unchanged route or network. Run audits carry the controller's stamp, which shows pauses and restarts between saved checks only; they do not provide a binding-change timeline.",
 			"The ICMP target's gateway role is unverified. DNS errors are replies, not packet loss. No local-link measurement is supplied by this adapter; HTTPS describes only the selected endpoint and request, and no internet, security or coverage verdict is made.",
 		}}
 	binding, _, err := h.enrolledGatewayBinding(ctx)
@@ -218,6 +251,37 @@ func diagnoseRetainedQuality(out api.QualityDiagnosis, page storage.QualityHisto
 		}
 		return unknown(code, summaries[code], "Inspect the original samples, observation context and execution outcomes. Any new check requires separate native approval; older successes cannot replace newer unknowns.")
 	}
+	var stamped []stampedRun
+	if g != nil {
+		stamped = append(stamped, stampedRun{{g.AuthorizedAt, g.AuthorizationStamp}, {g.AdmittedAt, g.AdmissionStamp}, {g.TerminalAt, g.TerminalStamp}})
+	}
+	if d != nil {
+		stamped = append(stamped, stampedRun{{d.AuthorizedAt, d.AuthorizationStamp}, {d.AdmittedAt, d.AdmissionStamp}, {d.TerminalAt, d.TerminalStamp}})
+	}
+	if h != nil {
+		stamped = append(stamped, stampedRun{{h.AuthorizedAt, h.AuthorizationStamp}, {h.AdmittedAt, h.AdmissionStamp}, {h.TerminalAt, h.TerminalStamp}})
+	}
+	continuity, err := diagnoseControllerContinuity(stamped)
+	if err != nil {
+		return invalid()
+	}
+	switch continuity.conclusion {
+	case conclusionContinuityUnknown:
+		return unknown(continuity.conclusion, "These saved checks cannot show whether the controller recorded a gap in its health checks, restarted or had its clock reset between them.",
+			"Run the checks again so the controller can stamp them. Any new check requires separate native approval; older successes cannot replace newer unknowns.")
+	case conclusionObservationGap:
+		out.ControllerGap = continuity.gap
+		if continuity.gap.Kind == controllerGapRestarted {
+			return unknown(continuity.conclusion, "The controller restarted, or its clock was reset, between these checks, so they were not observed in one continuous controller run.",
+				"Run the checks again close together. Any new check requires separate native approval; a restart or clock reset is not a network result.")
+		}
+		return unknown(continuity.conclusion, "The controller recorded a gap in its regular health checks while these checks were taken, so they are not comparable. The computer may have slept, or the controller was held up or could not read its clock; the missing time is not network loss.",
+			"Run the checks again. Any new check requires separate native approval; a gap in the controller's health checks is not a network result.")
+	case conclusionClockChanged:
+		return unknown(continuity.conclusion, "The saved times of these checks disagree with the controller's own clock by more than a second. The computer's clock may have been changed, or the controller stalled while saving them, so they are not compared.",
+			"Run the checks again. Any new check requires separate native approval; a timing mismatch is not a network result.")
+	}
+	out.Limitations = append(out.Limitations, qualityContinuityLimitation)
 	first := out.Selected[0]
 	family := diagnosisRunFamily(first)
 	observer := nq.Observer{ScopeID: out.ScopeID, SensorID: "gateway-run-audit", InterfaceName: first.InterfaceName, InterfaceIndex: first.InterfaceIndex}
@@ -227,7 +291,7 @@ func diagnoseRetainedQuality(out api.QualityDiagnosis, page storage.QualityHisto
 			start = *r.StartedAt
 		}
 	}
-	in := nq.CorroborationInput{NetworkDeviceID: "local-controller-audits", ResolverDeviceID: "local-controller-audits", Family: nq.AddressFamily(family), MaxCompletionSkew: 30 * time.Second,
+	in := nq.CorroborationInput{NetworkDeviceID: "local-controller-audits", ResolverDeviceID: "local-controller-audits", Family: nq.AddressFamily(family), MaxCompletionSkew: qualityCompletionSkew,
 		Network:   nq.Snapshot{Observer: observer, AsOf: anchor, WindowStart: start, Freshness: 30 * time.Second},
 		Resolvers: nq.ResolverSnapshot{Observer: observer, AsOf: anchor, WindowStart: start, Freshness: 30 * time.Second}}
 	if g != nil {
@@ -329,9 +393,116 @@ func qualityDiagnosisPrecondition(selected []api.QualityDiagnosisRun, anchor tim
 		}
 	}
 	for _, r := range selected {
-		if anchor.Sub(*r.CompletedAt) >= 30*time.Second {
+		if anchor.Sub(*r.CompletedAt) >= qualityCompletionSkew {
 			return "insufficient-evidence"
 		}
 	}
 	return ""
+}
+
+type controllerContinuity struct {
+	conclusion string // empty when the selected runs were observed continuously
+	gap        *api.QualityDiagnosisControllerGap
+}
+
+// stampedEvent is one retained phase's wall-clock event time and its
+// controller stamp, when it has one.
+type stampedEvent struct {
+	at    time.Time
+	stamp *runstamp.Stamp
+}
+
+// stampedRun is one selected run's authorization, admission and terminal
+// events.
+type stampedRun [3]stampedEvent
+
+// diagnoseControllerContinuity decides from the selected runs' controller
+// stamps whether one controller ran without a recorded pause from the
+// earliest stamp to the latest, and then whether the wall clock that timed the
+// runs kept pace with the controller's own clock throughout. An error means
+// the stamps contradict each other or a stamped event has no usable time.
+func diagnoseControllerContinuity(selected []stampedRun) (controllerContinuity, error) {
+	var events []stampedEvent
+	for _, r := range selected {
+		if r[1].stamp == nil || r[2].stamp == nil {
+			return controllerContinuity{conclusion: conclusionContinuityUnknown}, nil
+		}
+		for _, e := range r {
+			if e.stamp == nil {
+				continue
+			}
+			if !webHistoryTime(e.at) {
+				return controllerContinuity{}, runstamp.ErrInvalid
+			}
+			events = append(events, e)
+		}
+	}
+	if len(events) == 0 {
+		return controllerContinuity{conclusion: conclusionContinuityUnknown}, nil
+	}
+	for _, e := range events {
+		if e.stamp.Validate() != nil {
+			return controllerContinuity{}, runstamp.ErrInvalid
+		}
+		// A run's own phases may span a restart or clock reset too.
+		if e.stamp.Lifetime != events[0].stamp.Lifetime {
+			return controllerContinuity{conclusion: conclusionObservationGap, gap: &api.QualityDiagnosisControllerGap{Kind: controllerGapRestarted}}, nil
+		}
+	}
+	// One controller's stamps form one consistent timeline in reading order,
+	// whichever run wrote them. Equal readings are ordered by count, so two
+	// readings of one instant with different counts are a contradiction.
+	ordered := make([]runstamp.Stamp, 0, len(events))
+	for _, e := range events {
+		ordered = append(ordered, *e.stamp)
+	}
+	slices.SortFunc(ordered, func(a, b runstamp.Stamp) int {
+		if a.ElapsedNS != b.ElapsedNS {
+			return cmp.Compare(a.ElapsedNS, b.ElapsedNS)
+		}
+		return cmp.Compare(a.GapCount, b.GapCount)
+	})
+	for i := 1; i < len(ordered); i++ {
+		if _, _, ok := runstamp.Between(ordered[i-1], ordered[i]); !ok {
+			return controllerContinuity{}, runstamp.ErrInvalid
+		}
+	}
+	// The span runs from the earliest stamp, normally an authorization, to the
+	// latest, a terminal record. The run controls give an authorized or
+	// admitted event the stamp taken before its wall-clock read and a finished
+	// event the one taken after, so a suspend just outside an event's bracket
+	// closes at a stamp inside this span and is counted here, before the
+	// wall-clock check below can mistake it for a clock change. A stall inside
+	// a bracket longer than runstamp.MaxStampBracket leaves the event unstamped.
+	first, last := ordered[0], ordered[len(ordered)-1]
+	gaps, paused, ok := runstamp.Between(first, last)
+	if !ok {
+		return controllerContinuity{}, runstamp.ErrInvalid
+	}
+	if gaps > 0 {
+		// Round up, so that any paused time is reported as at least 1 ms.
+		ms := paused / int64(time.Millisecond)
+		if paused%int64(time.Millisecond) != 0 {
+			ms++
+		}
+		return controllerContinuity{conclusion: conclusionObservationGap, gap: &api.QualityDiagnosisControllerGap{Kind: controllerGapPaused, GapCount: gaps, PausedMS: ms}}, nil
+	}
+	// The controller ran throughout, so its clock and the wall clock should
+	// have advanced together between any two stamped events, within one run
+	// or across runs. The wall-clock policy compared the runs' saved times; a
+	// wall clock set back or forward between any two events makes them not
+	// comparable. The run controls lock only on a rollback they see and on an
+	// overlong run, so a forward step inside one run is caught only here.
+	for i := range events {
+		for j := i + 1; j < len(events); j++ {
+			a, b := events[i], events[j]
+			wall := b.at.Sub(a.at)
+			elapsed := time.Duration(b.stamp.ElapsedNS - a.stamp.ElapsedNS)
+			// Compare without subtracting the two, which could overflow.
+			if elapsed > wall+stampWallTolerance || elapsed < wall-stampWallTolerance {
+				return controllerContinuity{conclusion: conclusionClockChanged}, nil
+			}
+		}
+	}
+	return controllerContinuity{}, nil
 }
