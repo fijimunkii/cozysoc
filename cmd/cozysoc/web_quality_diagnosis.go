@@ -15,6 +15,10 @@ import (
 )
 
 type webQualityDiagnosis struct {
+	// SchemaVersion lets the browser refuse a projection from a web process
+	// that predates the controller-continuity check: such a comparison never
+	// checked for a controller pause, and must not be shown as if it had.
+	SchemaVersion int                             `json:"schema_version"`
 	Enrolled      bool                            `json:"enrolled"`
 	ReadAt        time.Time                       `json:"read_at"`
 	Since         time.Time                       `json:"since"`
@@ -80,7 +84,7 @@ func projectWebQualityDiagnosis(v api.QualityDiagnosis) (webQualityDiagnosis, er
 	if v.Enrolled != (v.ScopeID != "") || (!v.Enrolled && (len(v.Selected) > 0 || v.Truncated || v.ScanTruncated)) {
 		return invalid()
 	}
-	out := webQualityDiagnosis{Enrolled: v.Enrolled, ReadAt: v.ReadAt.UTC(), Since: v.Since.UTC(), Truncated: v.Truncated, ScanTruncated: v.ScanTruncated, AssessmentAt: diagnosisTimeCopy(v.AssessmentAt),
+	out := webQualityDiagnosis{SchemaVersion: qualityDiagnosisSchemaVersion, Enrolled: v.Enrolled, ReadAt: v.ReadAt.UTC(), Since: v.Since.UTC(), Truncated: v.Truncated, ScanTruncated: v.ScanTruncated, AssessmentAt: diagnosisTimeCopy(v.AssessmentAt),
 		Selected: []webDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, EvidenceStart: diagnosisTimeCopy(v.EvidenceStart), EvidenceEnd: diagnosisTimeCopy(v.EvidenceEnd), Conclusion: v.Conclusion, Confidence: v.Confidence}
 	selected := map[string]api.QualityDiagnosisRun{}
 	var anchor, start, end time.Time

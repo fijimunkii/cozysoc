@@ -89,11 +89,13 @@ evidence, without resolving DNS, following redirects or reading response bodies.
 
 ## Controller continuity
 
-A check is comparable with another only if the controller was running throughout:
+A check is comparable with another only if the controller recorded no pause between them:
 a host sleep or a stalled controller during the checks leaves time in which nothing
 was observed, and that missing time must not read as ICMP loss, a DNS failure or a
 match. The gateway, resolver and HTTPS run audits written today carry the writing
-controller's stamp on every phase (see [health gaps](controller.md#health-gaps)):
+controller's stamp on each phase, unless the controller refused one or the two
+stamps around the phase's wall-clock read were more than 100 ms apart (see
+[health gaps](controller.md#health-gaps)):
 its random lifetime, its suspend-aware monotonic reading, the number of health
 gaps it had recorded, the time inside them and its gap threshold. A lifetime is one
 unbroken run of the monotonic clock: it is new with every process and again
@@ -137,7 +139,7 @@ and a recorded sample. The diagnosis then checks, in order:
    the read, and the event is saved without a stamp; a selected run whose
    admission or terminal record lacks one makes the result
    `controller-continuity-unknown`.
-4. Otherwise the controller ran throughout, so the wall clock and its own clock
+4. Otherwise the controller recorded no gap between the checks, so the wall clock and its own clock
    should have advanced together. For every pair of stamped events of the
    selected runs, `authorized`, `admitted` and `finished`, within one run and
    across runs, the difference of their wall-clock event times is compared with
@@ -204,7 +206,9 @@ The route accepts no query or body, uses a bounded controller request and return
 `Cache-Control: no-store`. The browser performs no background/focus polling and
 cancels reads on timeout or departure. Demo mode never requests live diagnosis.
 
-The minimized projection includes original timestamps, selected run references,
+The minimized projection carries its own `schema_version`, 3, and the browser refuses
+a projection without it: one from an older web process never checked controller
+continuity, so its comparisons must not be shown as if it had. It includes original timestamps, selected run references,
 interface context, execution outcomes, DNS and HTTPS expectations, comparison references
 and unknown/limited confidence. It excludes scope identifiers, native prose,
 private destinations/query names and approval material. Go and TypeScript validate

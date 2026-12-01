@@ -29,6 +29,13 @@ describe("historical diagnosis boundary", () => {
     const v = diagnosisFixture();
     for (const raw of [null, { ...v, summary: "private" }, { ...v, assessment_at: null }, { ...v, selected: null }, { ...v, conclusion: "internet-up" }, { ...v, confidence: "high" }, { ...v, selected: [{ ...v.selected[0], selection: null }] }]) expect(() => parseQualityDiagnosis(raw)).toThrow();
   });
+  it("refuses a projection from a web process that does not check controller continuity", () => {
+    for (const version of [undefined, 2, 4, "3"]) {
+      const v = diagnosisFixture() as unknown as Record<string, unknown>;
+      if (version === undefined) delete v.schema_version; else v.schema_version = version;
+      expect(() => parseQualityDiagnosis(v)).toThrow();
+    }
+  });
   it("accepts each controller continuity conclusion and owns the controller gap", () => {
     for (const conclusion of ["controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"] satisfies DiagnosisConclusion[]) {
       const raw = diagnosisFixture(conclusion), out = parseQualityDiagnosis(raw);

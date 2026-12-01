@@ -15,6 +15,7 @@ export interface DiagnosisRun extends DiagnosisReference {
   started_at?: string; completed_at?: string; selection?: ResolverHistoryRun["selection"];
 }
 export interface QualityDiagnosis {
+  schema_version: 3;
   enrolled: boolean; read_at: string; since: string; truncated: boolean; scan_truncated: boolean; assessment_at?: string;
   selected: DiagnosisRun[]; compared: DiagnosisReference[]; evidence_start?: string; evidence_end?: string;
   conclusion: DiagnosisConclusion; confidence: "unknown" | "limited"; controller_gap?: DiagnosisControllerGap;
@@ -53,8 +54,11 @@ function runReference(raw: unknown): DiagnosisReference {
   return { kind: choice(v.kind, ["gateway", "resolver", "https"]), run_id: v.run_id };
 }
 export function parseQualityDiagnosis(raw: unknown): QualityDiagnosis {
-  const v = object(raw, ["enrolled", "read_at", "since", "truncated", "scan_truncated", "selected", "compared", "conclusion", "confidence"], ["assessment_at", "evidence_start", "evidence_end", "controller_gap"]);
-  const out: QualityDiagnosis = { enrolled: bool(v.enrolled), read_at: timestamp(v.read_at), since: timestamp(v.since), truncated: bool(v.truncated), scan_truncated: bool(v.scan_truncated), selected: [], compared: [],
+  // A projection without schema version 3 comes from a web process that does
+  // not check controller continuity, so its comparisons are refused.
+  const v = object(raw, ["schema_version", "enrolled", "read_at", "since", "truncated", "scan_truncated", "selected", "compared", "conclusion", "confidence"], ["assessment_at", "evidence_start", "evidence_end", "controller_gap"]);
+  if (v.schema_version !== 3) return invalid();
+  const out: QualityDiagnosis = { schema_version: 3, enrolled: bool(v.enrolled), read_at: timestamp(v.read_at), since: timestamp(v.since), truncated: bool(v.truncated), scan_truncated: bool(v.scan_truncated), selected: [], compared: [],
     conclusion: choice(v.conclusion, ["not-enrolled", "history-incomplete", "insufficient-evidence", "latest-run-unmeasured", "observation-context-mismatch", "observations-too-far-apart", "dns-query-issue-with-responses", "icmp-misses-with-responses", "problems-across-selected-layers", "selected-checks-matched", "mixed-or-limited-evidence", "external-check-issue-with-responses", "controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"]), confidence: choice(v.confidence, ["unknown", "limited"]) };
   for (const key of ["assessment_at", "evidence_start", "evidence_end"] as const) if (Object.hasOwn(v, key)) out[key] = timestamp(v[key]);
   if (nanos(out.read_at) - nanos(out.since) !== 86400000000000n || !Array.isArray(v.selected) || v.selected.length > 3 || !Array.isArray(v.compared) || v.compared.length > 3 ||

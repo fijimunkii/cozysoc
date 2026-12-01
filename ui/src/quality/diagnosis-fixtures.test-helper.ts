@@ -1,7 +1,7 @@
 import { httpsHistoryFixture } from "./https-history-fixtures.test-helper";
 import type { DiagnosisConclusion, QualityDiagnosis } from "./quality-diagnosis";
 export function diagnosisFixture(conclusion: DiagnosisConclusion = "selected-checks-matched"): QualityDiagnosis {
-  const out: QualityDiagnosis = { enrolled: true, read_at: "2026-09-12T12:00:00Z", since: "2026-09-11T12:00:00Z", truncated: false, scan_truncated: false,
+  const out: QualityDiagnosis = { schema_version: 3, enrolled: true, read_at: "2026-09-12T12:00:00Z", since: "2026-09-11T12:00:00Z", truncated: false, scan_truncated: false,
     assessment_at: "2026-09-12T11:59:59Z", evidence_start: "2026-09-12T11:59:55Z", evidence_end: "2026-09-12T11:59:59Z", conclusion, confidence: "limited",
     selected: [{ kind: "gateway", run_id: "a".repeat(32), interface_name: "en0", interface_index: 7, last_audit_at: "2026-09-12T11:59:58Z", execution_outcome: "completed", sample_status: "recorded", started_at: "2026-09-12T11:59:55Z", completed_at: "2026-09-12T11:59:58Z" },
       { kind: "resolver", run_id: "b".repeat(32), interface_name: "en0", interface_index: 7, last_audit_at: "2026-09-12T11:59:59Z", execution_outcome: "completed", sample_status: "recorded", started_at: "2026-09-12T11:59:58Z", completed_at: "2026-09-12T11:59:59Z", selection: { id: "selection.test", resolver_id: "resolver.test", query_id: "query.test", family: "ipv4", transport: "udp", query_type: "AAAA", expect: "nxdomain" } }],
