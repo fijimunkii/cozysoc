@@ -86,8 +86,11 @@ type Health struct {
 	// LastPause groups the most recent gap with the gaps recorded shortly
 	// before it. It is present exactly when LastGapAt is.
 	LastPause *HealthPause `json:"last_pause,omitempty"`
-	// RecordedSince is when this process started measuring gaps. Earlier
-	// pauses and time the controller was not running are not recorded.
+	// RecordedSince is when the controller started measuring gaps on its
+	// current timeline: at startup, or again after it saw its monotonic clock
+	// go backwards or stop. Earlier pauses, time the controller was not
+	// running, and time across such a break are not recorded. GapCount still
+	// counts gaps from before a break.
 	RecordedSince *time.Time `json:"recorded_since,omitempty"`
 }
 

@@ -253,6 +253,8 @@ func TestHealthPlacesNoTimesDuringAClockFault(t *testing.T) {
 	}
 
 	// The Elapsed clock stops advancing while the wall clock keeps going.
+	// A tick an interval later at the same reading breaks the timeline, and
+	// reads at that reading do not take it up again.
 	clock.stepWall(time.Hour)
 	controller.RecordTick()
 	got := controller.Health()
@@ -260,9 +262,11 @@ func TestHealthPlacesNoTimesDuringAClockFault(t *testing.T) {
 		t.Fatalf("health during a frozen clock = %+v", got)
 	}
 
+	// Once it advances, measurement starts again from there; the gap kept
+	// from the old timeline is dropped, and still counted.
 	clock.pass(2 * time.Second)
 	controller.RecordTick()
-	if got := controller.Health(); got.State != "ok" || got.LastTickAt.IsZero() || got.LastGapAt == nil || got.GapCount != 1 {
+	if got := controller.Health(); got.State != "ok" || !got.LastTickAt.Equal(clock.wall) || got.LastGapAt != nil || got.GapCount != 1 || !got.RecordedSince.Equal(clock.wall) {
 		t.Fatalf("health after the clock advances again = %+v", got)
 	}
 }

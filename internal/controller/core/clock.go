@@ -70,7 +70,8 @@ func (c hostClock) sample() clockSample {
 //
 // A read can take several Elapsed readings before it settles on one. failed
 // records that one of them failed, backward that one was before an earlier
-// one, and lowest is the lowest that succeeded, seen telling whether any did.
+// one, and lowest and highest are the lowest and highest that succeeded, seen
+// telling whether any did.
 // A caller that keeps only the settled reading would otherwise lose what a
 // tick taking the same readings would have noticed.
 type clockRead struct {
@@ -78,7 +79,7 @@ type clockRead struct {
 	wall             time.Time
 	ok, paired       bool
 	failed, backward bool
-	lowest           time.Duration
+	lowest, highest  time.Duration
 	seen             bool
 }
 
@@ -101,6 +102,9 @@ func (c hostClock) read() clockRead {
 		if !r.seen || elapsed < r.lowest {
 			r.lowest = elapsed
 		}
+		if !r.seen || elapsed > r.highest {
+			r.highest = elapsed
+		}
 		r.seen, last = true, elapsed
 		return elapsed, true
 	}
@@ -120,7 +124,7 @@ func (c hostClock) read() clockRead {
 // readOne is a read of the Elapsed clock alone.
 func (c hostClock) readOne() clockRead {
 	elapsed, ok := c.elapsed()
-	return clockRead{elapsed: elapsed, ok: ok, failed: !ok, lowest: elapsed, seen: ok}
+	return clockRead{elapsed: elapsed, ok: ok, failed: !ok, lowest: elapsed, highest: elapsed, seen: ok}
 }
 
 // elapsed reads the Elapsed clock and treats a negative reading as unreadable.

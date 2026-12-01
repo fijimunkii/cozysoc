@@ -49,9 +49,12 @@ type Controller struct {
 	// clockFault is set when the most recent tick, or the baseline, could not
 	// read an advancing Elapsed clock. It clears at the next tick that can.
 	clockFault bool
-	// gapCount counts every gap, and pausedTotal adds up the time inside them.
+	// gapCount counts every gap for Health. stampGaps and stampPaused count
+	// the gaps of the current lifetime and add up the time inside them, for
+	// stamps.
 	gapCount    uint64
-	pausedTotal time.Duration
+	stampGaps   uint64
+	stampPaused time.Duration
 	// gaps holds the most recent gaps, oldest first, at most maxGapRecords.
 	// gapsDropped is set once an older gap has been dropped to keep the bound.
 	gaps        []gapRecord
@@ -65,9 +68,16 @@ type Controller struct {
 	// replaces it, so nothing is measured from it.
 	measuring bool
 	// tickByRead is set when the latest tick was recorded by a read rather
-	// than the ticker. The ticker's next reading can then equal it on a coarse
-	// clock without the clock having stood still.
+	// than the ticker, and readAt is the wall clock as that read ended. The
+	// ticker's next reading can then equal it on a coarse clock without the
+	// clock having stood still, if the wall clock shows that next reading
+	// came at about the same time.
 	tickByRead bool
+	readAt     time.Time
+	// broken is set when the timeline broke at the reading brokenAt and no
+	// later reading has begun a new one yet.
+	brokenAt time.Duration
+	broken   bool
 	// started makes Start take effect once. A second call would run a second
 	// ticker and re-baseline over ticks already recorded.
 	started bool
@@ -123,15 +133,20 @@ func (c *Controller) Lifetime() string {
 	return c.lifetime
 }
 
-// breakTimelineLocked handles a reading before the latest tick. Readings
-// taken before and after it are not on one timeline: the clock was reset or
-// is faulty, and the time between them is unknown. Stamps on either side must
-// not be compared, so the controller takes a new lifetime, drops the gaps it
-// kept for Health, whose readings are on the old timeline, and measures again
-// from the next readable tick or read, as at startup. gapCount and pausedTotal
-// keep counting: their differences are only ever taken within one lifetime.
-func (c *Controller) breakTimelineLocked() {
+// breakTimelineLocked handles a reading before the latest tick, or a tick
+// that finds the clock where the latest tick left it. Readings taken before
+// and after it are not on one timeline: the clock was reset, stopped, or is
+// faulty, and the time between them is unknown. Stamps on either side must not
+// be compared, so the controller takes a new lifetime, starts the counts that
+// stamps carry again, drops the gaps it kept for Health, whose readings are on
+// the old timeline, and measures again from the next readable tick or read, as
+// at startup. at is the reading that showed the break: the new timeline is
+// measured from a reading after it, so a stopped clock is not taken up again
+// as a baseline while it stays stopped. gapCount keeps counting for Health.
+func (c *Controller) breakTimelineLocked(at time.Duration) {
 	c.lifetime = newLifetime()
+	c.brokenAt, c.broken = at, true
+	c.stampGaps, c.stampPaused = 0, 0
 	c.haveTick, c.haveSince, c.clockFault, c.tickByRead = false, false, true, false
 	c.gaps, c.gapsDropped = nil, false
 }
@@ -222,28 +237,42 @@ func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elapsed, ok := c.clock.elapsed()
+	if ok && c.haveTick && c.tickByRead && elapsed == c.lastTick {
+		c.tickByRead = false
+		if since := c.clock.Wall().Sub(c.readAt); since.Abs() <= sameInstant {
+			// The read that recorded the latest tick and this tick read the
+			// same instant: one tick, not a clock that stood still.
+			return
+		}
+	}
 	c.recordTickLocked(elapsed, ok)
 }
 
-// recordTickLocked records that the controller ran at the Elapsed reading.
-func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) {
-	if ok && c.haveTick && c.tickByRead && elapsed == c.lastTick {
-		// The read that recorded the latest tick and this tick read the same
-		// instant. That is one tick, not a clock that stood still.
-		c.tickByRead = false
-		return
-	}
-	if ok && c.haveTick && elapsed < c.lastTick {
-		c.breakTimelineLocked()
-		return
-	}
-	if !ok || (c.haveTick && elapsed == c.lastTick) {
+// sameInstant bounds how far apart on the wall clock a read and the ticker's
+// next tick may be and still have read the Elapsed clock at one instant. The
+// two are compared through Go's own monotonic reading when both carry one, so
+// a wall-clock change does not enter it; otherwise a change can at worst make
+// the controller take a coarse clock for a stopped one.
+const sameInstant = 100 * time.Millisecond
+
+// recordTickLocked records that the controller ran at the Elapsed reading. A
+// tick reading before the latest tick, or equal to it, breaks the timeline:
+// two ticks an interval apart do not read one instant of a working clock.
+//
+// It reports whether the reading was recorded as a tick.
+func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) bool {
+	if !ok || (!c.haveTick && c.broken && elapsed <= c.brokenAt) {
 		c.clockFault = true
-		return
+		return false
+	}
+	if c.haveTick && elapsed <= c.lastTick {
+		c.breakTimelineLocked(elapsed)
+		return false
 	}
 	if c.haveTick && elapsed-c.lastTick > c.tickInterval*gapMultiplier {
 		c.gapCount++
-		c.pausedTotal += elapsed - c.lastTick
+		c.stampGaps++
+		c.stampPaused += elapsed - c.lastTick
 		if len(c.gaps) == maxGapRecords {
 			c.gaps = append(c.gaps[:0], c.gaps[1:]...)
 			c.gapsDropped = true
@@ -251,11 +280,12 @@ func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) {
 		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: elapsed})
 	}
 	c.lastTick, c.haveTick, c.clockFault, c.measuring = elapsed, true, false, true
-	c.tickByRead = false
+	c.tickByRead, c.broken = false, false
 	if !c.haveSince {
 		// The first readable tick is the baseline.
 		c.since, c.haveSince = elapsed, true
 	}
+	return true
 }
 
 // readTickLocked records a read as a tick. The controller is running while it
@@ -269,24 +299,24 @@ func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) {
 // one, so a read can establish the baseline as a tick would. A read that took
 // a reading before the latest tick, or before an earlier reading of its own,
 // breaks the timeline as a tick would, and records nothing: its readings span
-// the break. One whose clock read failed marks the fault, as a failed tick
-// does, before its final reading is recorded. A read whose clock settles on
-// the latest tick's reading records nothing and is not a fault: a concurrent
-// tick may have read the same instant.
+// the break. Otherwise the highest reading it took is recorded as a tick,
+// even if a later read in it failed, so a reading the controller has seen is
+// never forgotten. A failed read marks the fault, as a failed tick does. A
+// read whose readings all equal the latest tick's records nothing and is not
+// a fault: a concurrent tick may have read the same instant.
 func (c *Controller) readTickLocked(now clockRead) {
 	if !c.measuring {
 		return
 	}
 	if now.backward || (c.haveTick && now.seen && now.lowest < c.lastTick) {
-		c.breakTimelineLocked()
+		c.breakTimelineLocked(now.lowest)
 		return
+	}
+	if now.seen && (!c.haveTick || now.highest > c.lastTick) && c.recordTickLocked(now.highest, true) {
+		c.tickByRead, c.readAt = true, c.clock.Wall()
 	}
 	if now.failed {
 		c.clockFault = true
-	}
-	if now.ok && (!c.haveTick || now.elapsed > c.lastTick) {
-		c.recordTickLocked(now.elapsed, true)
-		c.tickByRead = true
 	}
 }
 
@@ -312,7 +342,7 @@ func (c *Controller) Stamp() (runstamp.Stamp, bool) {
 	if !c.measuring || !now.ok || !c.haveTick || c.clockFault || elapsed < c.lastTick {
 		return runstamp.Stamp{}, false
 	}
-	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.gapCount, PausedNS: int64(c.pausedTotal), ThresholdNS: int64(c.tickInterval * gapMultiplier)}, true
+	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.stampGaps, PausedNS: int64(c.stampPaused), ThresholdNS: int64(c.tickInterval * gapMultiplier)}, true
 }
 
 func (c *Controller) Status() api.Status {
