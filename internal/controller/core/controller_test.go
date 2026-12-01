@@ -474,9 +474,16 @@ func TestUnreadableClockAcrossTicksThenRecovery(t *testing.T) {
 		if got := controller.Health(); got.State != "degraded" || got.GapCount != 1 || !got.LastTickAt.IsZero() || got.LastGapAt != nil {
 			t.Fatalf("health without a clock reported ok or placed times: %+v", got)
 		}
+		// A failed read is a fault, as a failed tick is: back at the latest
+		// tick's reading the clock has not shown it advances again.
 		clock.unreadable = false
-		if got := controller.Health(); got.State != "ok" || got.GapCount != 1 || !got.LastGapAt.Equal(clock.wall) {
-			t.Fatalf("a failed health read left the controller degraded: %+v", got)
+		if got := controller.Health(); got.State != "degraded" || got.GapCount != 1 {
+			t.Fatalf("a failed health read was forgotten at the latest tick's reading: %+v", got)
+		}
+		gapEnd := clock.wall
+		clock.pass(time.Second)
+		if got := controller.Health(); got.State != "ok" || got.GapCount != 1 || !got.LastGapAt.Equal(gapEnd) {
+			t.Fatalf("health did not recover once the clock advanced: %+v", got)
 		}
 	})
 }

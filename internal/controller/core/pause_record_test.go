@@ -327,6 +327,55 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 			t.Fatal("a stamp was refused once the clock advanced again")
 		}
 	})
+	// A health read that retries its pairing must not lose a backward
+	// reading from a failed attempt, nor a failed read: a tick taking the
+	// same readings would have marked the fault.
+	t.Run("health read sees the clock go back while pairing", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		readings := []time.Duration{clock.elapsed, clock.elapsed - time.Second, clock.elapsed, clock.elapsed}
+		steady := controller.clock
+		controller.clock = hostClock{Wall: steady.Wall, Elapsed: func() (time.Duration, bool) {
+			next := readings[0]
+			if len(readings) > 1 {
+				readings = readings[1:]
+			}
+			return next, true
+		}}
+		if got := controller.Health(); got.State != "degraded" {
+			t.Fatalf("health = %+v, want the backward reading marked", got)
+		}
+		controller.clock = steady
+		if stamp, ok := controller.Stamp(); ok {
+			t.Fatalf("a stamp was given at %s after the clock went back to it: %+v, earlier %+v", clock.elapsed, stamp, before)
+		}
+	})
+	t.Run("health read cannot read the clock", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		mustStamp(t, controller)
+		clock.unreadable = true
+		controller.Health()
+		clock.unreadable = false
+		if stamp, ok := controller.Stamp(); ok {
+			t.Fatalf("a stamp was given at the latest tick's reading after a failed read: %+v", stamp)
+		}
+		clock.pass(time.Second)
+		mustStamp(t, controller)
+	})
+	t.Run("stamp cannot read the clock", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		clock.unreadable = true
+		if _, ok := controller.Stamp(); ok {
+			t.Fatal("a stamp was given without a clock reading")
+		}
+		clock.unreadable = false
+		if _, ok := controller.Stamp(); ok {
+			t.Fatal("a stamp was given at the latest tick's reading after a failed stamp")
+		}
+	})
 	t.Run("negative reading", func(t *testing.T) {
 		clock := newFakeClock()
 		clock.elapsed = -9 * time.Second
@@ -437,6 +486,11 @@ func TestRecordedSinceIsTheBaselineInUse(t *testing.T) {
 	t.Run("start re-baselines", func(t *testing.T) {
 		controller, clock := fakeController(time.Hour)
 		clock.pass(time.Minute)
+		// The construction reading is not yet a baseline anything is
+		// measured from, so it is not reported as one.
+		if got := controller.Health(); got.State != "degraded" || got.RecordedSince != nil || !got.LastTickAt.IsZero() {
+			t.Fatalf("health before Start = %+v", got)
+		}
 		controller.Start(t.Context())
 		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
 			t.Fatalf("recorded_since = %v, want the start baseline %s", got.RecordedSince, clock.wall)

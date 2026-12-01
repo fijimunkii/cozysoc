@@ -63,26 +63,64 @@ func (c hostClock) sample() clockSample {
 	return clockSample{}
 }
 
-// clockRead is the clock reading of one tick or baseline. When paired is true
-// it comes from one sample and wall is the wall-clock time of elapsed. When
-// only the Elapsed clock could be read, paired is false and wall is zero: the
-// reading can still decide a gap, but nothing can be placed in wall-clock
-// time from it.
+// clockRead is the clock reading of one read. When paired is true it comes
+// from one sample and wall is the wall-clock time of elapsed. When only the
+// Elapsed clock could be read, paired is false and wall is zero: the reading
+// can still decide a gap, but nothing can be placed in wall-clock time from it.
+//
+// A read can take several Elapsed readings before it settles on one. disturbed
+// records that one of them failed or was before an earlier one, and lowest is
+// the lowest that succeeded, seen telling whether any did. A caller that keeps
+// only the settled reading would otherwise lose a fault a tick taking the same
+// readings would have marked.
 type clockRead struct {
 	elapsed    time.Duration
 	wall       time.Time
 	ok, paired bool
+	disturbed  bool
+	lowest     time.Duration
+	seen       bool
 }
 
 // read takes a paired sample and, if none can be taken, falls back to a bare
 // Elapsed reading. A tick uses the sample's own Elapsed reading, so its wall
-// time belongs to exactly the reading the gap is decided from.
+// time belongs to exactly the reading the gap is decided from. It retries
+// pairing as sample does, and keeps track of every Elapsed reading taken.
 func (c hostClock) read() clockRead {
-	if s := c.sample(); s.ok {
-		return clockRead{elapsed: s.elapsed, wall: s.wall.UTC(), ok: true, paired: true}
+	var r clockRead
+	var last time.Duration
+	observe := func() (time.Duration, bool) {
+		elapsed, ok := c.elapsed()
+		switch {
+		case !ok:
+			r.disturbed = true
+			return elapsed, false
+		case r.seen && elapsed < last:
+			r.disturbed = true
+		}
+		if !r.seen || elapsed < r.lowest {
+			r.lowest = elapsed
+		}
+		r.seen, last = true, elapsed
+		return elapsed, true
 	}
+	for range sampleAttempts {
+		before, beforeOK := observe()
+		wall := c.Wall().Round(0)
+		after, afterOK := observe()
+		if beforeOK && afterOK && after >= before && after-before <= sampleSkew {
+			r.elapsed, r.wall, r.ok, r.paired = after, wall.UTC(), true, true
+			return r
+		}
+	}
+	r.elapsed, r.ok = observe()
+	return r
+}
+
+// readOne is a read of the Elapsed clock alone.
+func (c hostClock) readOne() clockRead {
 	elapsed, ok := c.elapsed()
-	return clockRead{elapsed: elapsed, ok: ok}
+	return clockRead{elapsed: elapsed, ok: ok, disturbed: !ok, lowest: elapsed, seen: ok}
 }
 
 // elapsed reads the Elapsed clock and treats a negative reading as unreadable.

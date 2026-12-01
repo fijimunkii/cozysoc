@@ -242,25 +242,26 @@ func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) {
 // tick closes the gap, as the ticker's next tick would. Otherwise a read taken
 // just after the host wakes, before the ticker's next tick, would answer
 // without a gap that has already ended, and a caller could not tell that
-// answer from one with nothing to report. A read whose clock has not advanced
-// records nothing and is not a fault: a concurrent tick may have read the same
-// instant.
+// answer from one with nothing to report.
 //
 // A read is also the first readable tick when measurement has begun without
-// one, so a read can establish the baseline as a tick would. A read that finds
-// the clock before the latest tick marks the fault as a tick would, so a clock
-// that steps back and then returns to the latest tick's reading is not taken
-// for one that held still.
-func (c *Controller) readTickLocked(elapsed time.Duration, ok bool) {
-	if !c.measuring || !ok {
+// one, so a read can establish the baseline as a tick would. And a read marks
+// the fault wherever a tick taking the same readings would: when one of them
+// failed, or went backwards, or was before the latest tick. A clock that steps
+// back and then returns to the latest tick's reading is then not taken for one
+// that held still. A read whose clock settles on the latest tick's reading
+// without any of that records nothing and is not a fault: a concurrent tick
+// may have read the same instant.
+func (c *Controller) readTickLocked(now clockRead) {
+	if !c.measuring {
 		return
 	}
-	switch {
-	case !c.haveTick || elapsed > c.lastTick:
-		c.recordTickLocked(elapsed, true)
-		c.tickByRead = true
-	case elapsed < c.lastTick:
+	if now.disturbed || (c.haveTick && now.seen && now.lowest < c.lastTick) {
 		c.clockFault = true
+	}
+	if now.ok && (!c.haveTick || now.elapsed > c.lastTick) {
+		c.recordTickLocked(now.elapsed, true)
+		c.tickByRead = true
 	}
 }
 
@@ -280,9 +281,10 @@ func (c *Controller) Stamp() (runstamp.Stamp, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	elapsed, ok := c.clock.elapsed()
-	c.readTickLocked(elapsed, ok)
-	if !c.measuring || !ok || !c.haveTick || c.clockFault || elapsed < c.lastTick {
+	now := c.clock.readOne()
+	c.readTickLocked(now)
+	elapsed := now.elapsed
+	if !c.measuring || !now.ok || !c.haveTick || c.clockFault || elapsed < c.lastTick {
 		return runstamp.Stamp{}, false
 	}
 	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.gapCount, PausedNS: int64(c.pausedTotal)}, true
@@ -303,9 +305,10 @@ func (c *Controller) Status() api.Status {
 	}
 }
 
-// Health reports "ok" only when the clocks could be sampled as a pair, the
-// latest tick could read the clock, and no more than gapMultiplier intervals
-// have passed since it. Otherwise the state is "degraded".
+// Health reports "ok" only when measurement has begun, the clocks could be
+// sampled as a pair, the latest tick could read an advancing clock, and no
+// more than gapMultiplier intervals have passed since it. Otherwise the state
+// is "degraded".
 //
 // Times are labels: the wall time of the sample shifted by the Elapsed time
 // since the reading they label. They are present only when a paired sample was
@@ -321,10 +324,10 @@ func (c *Controller) Health() api.Health {
 	// the answer is labelled at, so nothing the read does can make its own
 	// answer stale.
 	now := c.clock.read()
-	c.readTickLocked(now.elapsed, now.ok)
+	c.readTickLocked(now)
 
 	health := api.Health{State: "degraded", GapCount: c.gapCount}
-	if !now.paired || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
+	if !c.measuring || !now.paired || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
 		return health
 	}
 	label := func(reading time.Duration) time.Time { return now.wall.Add(reading - now.elapsed).UTC() }
