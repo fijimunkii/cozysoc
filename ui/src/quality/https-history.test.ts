@@ -12,6 +12,20 @@ describe("https history boundary", () => {
     expect(parseHTTPSHistory(fixture("redirect-response")).runs[0]?.expectation_matched).toBe(false);
     const expected = fixture("redirect-response"); expected.runs[0]!.selection.expected_status = 301; expected.runs[0]!.expectation_matched = true;
     expect(parseHTTPSHistory(expected)).toEqual(expected);
+    // The controller classifies only 301, 302, 303, 307 and 308 as redirects.
+    // Every status the parser admits must carry the controller's label and
+    // be rejected under the other one.
+    const redirects = [301, 302, 303, 307, 308];
+    for (let status = 200; status <= 599; status++) {
+      const label = redirects.includes(status) ? "redirect-response" : "status-response", other = redirects.includes(status) ? "status-response" : "redirect-response";
+      const run = fixture(label); run.runs[0]!.measurement!.status_code = status; run.runs[0]!.expectation_matched = status === run.runs[0]!.selection.expected_status;
+      expect(parseHTTPSHistory(run), `HTTP ${status}`).toEqual(run);
+      const mislabelled = fixture(other); mislabelled.runs[0]!.measurement!.status_code = status; mislabelled.runs[0]!.expectation_matched = status === mislabelled.runs[0]!.selection.expected_status;
+      expect(() => parseHTTPSHistory(mislabelled), `HTTP ${status} as ${other}`).toThrow();
+    }
+    // A 304 that was expected is a match, not a redirect.
+    const notModified = fixture("status-response"); notModified.runs[0]!.measurement!.status_code = 304; notModified.runs[0]!.selection.expected_status = 304; notModified.runs[0]!.expectation_matched = true;
+    expect(parseHTTPSHistory(notModified)).toEqual(notModified);
     const empty = fixture(); empty.enrolled = false; empty.runs = []; expect(parseHTTPSHistory(empty)).toEqual(empty);
     const failed = fixture(); failed.runs[0]!.outcome = "failed"; expect(parseHTTPSHistory(failed)).toEqual(failed);
   });
