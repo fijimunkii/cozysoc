@@ -33,8 +33,15 @@ const (
 	clockStepDrift = 5000
 )
 
-// stepGuardMargin allows for the time between a caller reading the wall clock
-// and then reading the observation record.
+// anchorHold is how long one paired reading stays the reference that later
+// readings are compared with. Comparing each reading only with the one before
+// it would let a run of changes, each within the tolerance, add up unnoticed;
+// against a held reference they are noticed once they add up to more than the
+// tolerance for the time since it.
+const anchorHold = time.Hour
+
+// stepGuardMargin widens the test for whether a stored timestamp predates a
+// wall-clock change, for the imprecision of the timestamps compared.
 const stepGuardMargin = 10 * time.Second
 
 // pauseJoinWindow groups gaps for people: gaps separated by no more than this
@@ -64,9 +71,14 @@ type Controller struct {
 	// only the Elapsed clock. lastTickPlaced is false when it is neither.
 	lastTickWall   time.Time
 	lastTickPlaced bool
-	// The anchor is the latest paired reading of both clocks. Every later
-	// paired reading is checked against it, so a wall-clock change is noticed
-	// at the first paired reading after it.
+	// The latest paired reading of both clocks. A tick that can read only
+	// the Elapsed clock is placed by reckoning from it.
+	pairedElapsed time.Duration
+	pairedWall    time.Time
+	havePaired    bool
+	// The anchor is the paired reading that later paired readings are
+	// compared with to notice a wall-clock change. It is replaced when a
+	// change is noticed, and after anchorHold.
 	anchorElapsed time.Duration
 	anchorWall    time.Time
 	haveAnchor    bool
@@ -133,7 +145,7 @@ type clockStep struct {
 // ObservationStep is one noticed wall-clock change. Ago is how long before
 // the read, on the monotonic clock, it was noticed; the change itself happened
 // at or before that. Size is how far the wall clock moved beyond the time that
-// passed, positive when set forward.
+// passed since the reading it was compared with, positive when set forward.
 type ObservationStep struct {
 	Ago  time.Duration
 	Size time.Duration
@@ -185,15 +197,22 @@ type ObservationGap struct {
 //
 // Steps are the wall-clock changes the controller noticed, oldest first, and
 // StepsDroppedSize the total size of older ones no longer listed. A change
-// made while the controller is running is noticed at the next paired sample;
-// one made while it was paused, at the tick that closes the gap. A change
-// smaller than the tolerance, half a second plus 200 parts per million of the
-// time since the previous paired sample, is not noticed.
+// made while the controller is running is noticed at the next paired sample,
+// one made while it was paused at the tick that closes the gap, and one that
+// no tick has seen yet by the read itself, which records it. Changes are
+// measured against a reading held for up to an hour, so they are noticed once
+// they add up to more than the tolerance, half a second plus 200 parts per
+// million of the time since that reading. Smaller changes are not noticed, nor
+// are changes that cancel out between two consecutive paired samples.
+//
+// ReadAt is the wall clock as this read's own sample read it. Ages in the
+// record are as of that sample.
 //
 // Unlike the times in Health, these are not re-derived from the current wall
 // clock, so a wall-clock change after a gap does not move it relative to
 // timestamps stored near it.
 type ObservationRecord struct {
+	ReadAt           time.Time
 	MeasuredSince    time.Time
 	DroppedThrough   time.Time
 	Gaps             []ObservationGap // Closed gaps, in the order they happened.
@@ -203,31 +222,51 @@ type ObservationRecord struct {
 }
 
 // WallClockChangedSince reports whether the wall clock may have been changed
-// since a timestamp that is wallAge old by the wall clock was stored. Such a
-// timestamp cannot be compared with timestamps stored after the change, or
-// with the gaps in this record.
+// since the timestamp stored was taken from it. Such a timestamp cannot be
+// compared with timestamps stored after the change, or with the gaps in this
+// record.
 //
-// A stored timestamp's age by the wall clock is off by the size of every
-// change made since it was stored, so each noticed change is tested against
-// that age widened by the total size of all noticed changes, plus a margin for
-// the time between the caller's own clock read and this record's. The answer
-// errs towards true: it is also true for a timestamp stored shortly after a
-// change, within the total size of the changes.
-func (r ObservationRecord) WallClockChangedSince(wallAge time.Duration) bool {
-	total := r.StepsDroppedSize
+// The timestamp's age is taken against ReadAt, the same sample the ages of
+// the changes are measured from, so time that passes before or after this
+// read, including a suspend, does not enter the comparison. That age is off by
+// the size of every change made since the timestamp was stored, so each
+// noticed change is tested against it widened by the total size of all
+// noticed changes, plus a margin. The answer errs towards true: it is also
+// true for a timestamp stored shortly after a change, within the total size
+// of the changes and the margin.
+func (r ObservationRecord) WallClockChangedSince(stored time.Time) bool {
+	bound := r.ReadAt.Sub(stored) // Saturates, as do the additions below.
+	bound = addSaturating(bound, stepGuardMargin)
+	bound = addSaturating(bound, r.StepsDroppedSize)
 	for _, step := range r.Steps {
-		total += step.Size.Abs()
+		bound = addSaturating(bound, step.Size.Abs())
 	}
 	for _, step := range r.Steps {
-		if step.Ago <= wallAge+total+stepGuardMargin {
+		if step.Ago <= bound {
 			return true
 		}
 	}
 	return false
 }
 
+// addSaturating adds a non-negative duration without wrapping.
+func addSaturating(a, b time.Duration) time.Duration {
+	if sum := a + b; sum >= a {
+		return sum
+	}
+	return 1<<63 - 1
+}
+
 func New(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister) *Controller {
 	return newController(version, configVersion, tickInterval, capabilities, newSystemClock())
+}
+
+// NewWithClocks is New with the clocks supplied by the caller: elapsed is a
+// monotonic reading from an arbitrary origin, reporting whether the read
+// succeeded, and wall the wall clock. It exists so that code outside this
+// package can drive a controller through suspends and clock changes in tests.
+func NewWithClocks(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister, elapsed func() (time.Duration, bool), wall func() time.Time) *Controller {
+	return newController(version, configVersion, tickInterval, capabilities, hostClock{Elapsed: elapsed, Wall: wall})
 }
 
 func newController(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister, clock hostClock) *Controller {
@@ -256,6 +295,11 @@ func newController(version string, configVersion int, tickInterval time.Duration
 // A baseline taken after a gap was recorded moves the latest tick forward but
 // leaves where the record begins alone.
 func (c *Controller) baselineLocked() {
+	// Measurement begins here, and so does what the record knows about the
+	// wall clock: nothing noticed against a reading from before this call is
+	// carried over.
+	c.havePaired, c.haveAnchor = false, false
+	c.steps, c.stepsDroppedSize = nil, 0
 	now := c.clock.read()
 	if !now.ok || (c.haveTick && now.elapsed <= c.lastTick) {
 		c.haveTick, c.clockFault = false, true
@@ -273,39 +317,46 @@ func (c *Controller) baselineLocked() {
 }
 
 // placeLocked gives a tick's reading its wall-clock time. A paired sample
-// supplies its own, is checked against the anchor for a wall-clock change, and
-// becomes the anchor. A reading without one is reckoned from the anchor by the
-// monotonic time since: if the wall clock was changed in between, the next
-// paired sample, or the next read of the record, notices it against the same
-// anchor. With no anchor the reading cannot be placed.
+// supplies its own and is checked for a wall-clock change. A reading without
+// one is reckoned from the latest paired sample by the monotonic time since:
+// if the wall clock was changed in between, the next paired sample, or the
+// next read of the record, notices it. With no paired sample the reading
+// cannot be placed.
 func (c *Controller) placeLocked(now clockRead) (time.Time, bool) {
 	if !now.paired {
-		if c.haveAnchor && now.elapsed >= c.anchorElapsed {
-			return c.anchorWall.Add(now.elapsed - c.anchorElapsed), true
+		if c.havePaired && now.elapsed >= c.pairedElapsed {
+			return c.pairedWall.Add(now.elapsed - c.pairedElapsed), true
 		}
 		return time.Time{}, false
 	}
-	if size, stepped := c.stepSinceAnchorLocked(now.elapsed, now.wall); stepped {
-		if len(c.steps) == maxClockSteps {
-			c.stepsDroppedSize += c.steps[0].size.Abs()
-			c.steps = append(c.steps[:0], c.steps[1:]...)
-		}
-		c.steps = append(c.steps, clockStep{at: now.elapsed, size: size})
-	}
-	c.anchorElapsed, c.anchorWall, c.haveAnchor = now.elapsed, now.wall, true
+	c.noticeStepLocked(now.elapsed, now.wall)
+	c.pairedElapsed, c.pairedWall, c.havePaired = now.elapsed, now.wall, true
 	return now.wall, true
 }
 
-// stepSinceAnchorLocked compares a paired reading with the anchor: how far the
-// wall clock moved beyond the monotonic time between them, and whether that
-// is more than drift explains.
-func (c *Controller) stepSinceAnchorLocked(elapsed time.Duration, wall time.Time) (time.Duration, bool) {
+// noticeStepLocked compares a paired reading with the anchor and records a
+// wall-clock change when the wall clock moved by more or less than the
+// monotonic time between them, beyond what drift explains. The reading
+// becomes the anchor when there is none, when a change was recorded, or once
+// the anchor has been held for anchorHold.
+func (c *Controller) noticeStepLocked(elapsed time.Duration, wall time.Time) {
 	if !c.haveAnchor || elapsed < c.anchorElapsed {
-		return 0, false
+		c.anchorElapsed, c.anchorWall, c.haveAnchor = elapsed, wall, true
+		return
 	}
 	span := elapsed - c.anchorElapsed
 	size := wall.Sub(c.anchorWall) - span
-	return size, size.Abs() > clockStepFloor+span/clockStepDrift
+	stepped := size.Abs() > clockStepFloor+span/clockStepDrift
+	if stepped {
+		if len(c.steps) == maxClockSteps {
+			c.stepsDroppedSize = addSaturating(c.stepsDroppedSize, c.steps[0].size.Abs())
+			c.steps = append(c.steps[:0], c.steps[1:]...)
+		}
+		c.steps = append(c.steps, clockStep{at: elapsed, size: size})
+	}
+	if stepped || span >= anchorHold {
+		c.anchorElapsed, c.anchorWall = elapsed, wall
+	}
 }
 
 func (c *Controller) Version() string {
@@ -421,28 +472,31 @@ func (c *Controller) RecordTick() {
 // A gap is normally recorded by the first tick after it. A read that arrives
 // before that tick reports it as Pending, so a reader cannot miss a gap that
 // has already ended. In the same way a wall-clock change is normally noticed
-// by the next paired tick, and a read that arrives first notices it itself.
+// by the next paired tick; a read that arrives first notices and records it
+// itself, so a later tick cannot lose it if the clock has moved back by then.
 func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	now := c.clock.sample()
-	if !c.measuring || !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick || !c.lastTickPlaced || !c.sincePlaced || c.unplaced {
+	if !c.measuring || !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
 		return ObservationRecord{}, false
 	}
-	record := ObservationRecord{MeasuredSince: c.sinceWall, DroppedThrough: c.droppedThrough, StepsDroppedSize: c.stepsDroppedSize,
-		Gaps: make([]ObservationGap, 0, len(c.gaps)), Steps: make([]ObservationStep, 0, len(c.steps)+1)}
+	wall := now.wall.UTC()
+	c.noticeStepLocked(now.elapsed, wall)
+	if !c.lastTickPlaced || !c.sincePlaced || c.unplaced {
+		return ObservationRecord{}, false
+	}
+	record := ObservationRecord{ReadAt: wall, MeasuredSince: c.sinceWall, DroppedThrough: c.droppedThrough, StepsDroppedSize: c.stepsDroppedSize,
+		Gaps: make([]ObservationGap, 0, len(c.gaps)), Steps: make([]ObservationStep, 0, len(c.steps))}
 	for _, gap := range c.gaps {
 		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: gap.startWall, EndedAt: gap.endWall, Length: gap.end - gap.start})
 	}
 	if pending := now.elapsed - c.lastTick; pending > c.tickInterval*gapMultiplier {
-		record.Pending = &ObservationGap{StartedAt: c.lastTickWall, EndedAt: now.wall.UTC(), Length: pending}
+		record.Pending = &ObservationGap{StartedAt: c.lastTickWall, EndedAt: wall, Length: pending}
 	}
 	for _, step := range c.steps {
 		record.Steps = append(record.Steps, ObservationStep{Ago: now.elapsed - step.at, Size: step.size})
-	}
-	if size, stepped := c.stepSinceAnchorLocked(now.elapsed, now.wall.UTC()); stepped {
-		record.Steps = append(record.Steps, ObservationStep{Size: size})
 	}
 	return record, true
 }

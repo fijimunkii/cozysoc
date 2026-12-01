@@ -276,32 +276,29 @@ func TestTickWithoutAPairedSampleIsPlacedFromTheLatestPairedReading(t *testing.T
 	if len(record.Steps) != 1 || record.Steps[0].Size != time.Hour || record.Steps[0].Ago != 0 {
 		t.Fatalf("steps = %+v, want the read to notice a change of one hour", record.Steps)
 	}
+	// The read recorded it, so the paired tick that follows does not count
+	// it a second time.
 	sleepThenTick(controller, clock, time.Second)
-	record = mustRecord(t, controller)
-	if len(record.Steps) != 1 || record.Steps[0].Size != time.Hour || record.Steps[0].Ago != 0 {
-		t.Fatalf("steps = %+v, want the paired tick to have recorded the change", record.Steps)
-	}
 	sleepThenTick(controller, clock, time.Second)
-	if record = mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Ago != time.Second {
-		t.Fatalf("steps = %+v, want the one change, now a second old", record.Steps)
+	if record = mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Size != time.Hour || record.Steps[0].Ago != 2*time.Second {
+		t.Fatalf("steps = %+v, want the one change, noticed two seconds ago", record.Steps)
 	}
 }
 
 func TestObservationRecordNoticesWallClockChanges(t *testing.T) {
-	for name, size := range map[string]time.Duration{"forward": time.Hour, "backward": -time.Hour, "just over the tolerance": clockStepFloor + time.Second/clockStepDrift + time.Nanosecond} {
+	for name, size := range map[string]time.Duration{"forward": time.Hour, "backward": -time.Hour, "just over the tolerance": clockStepFloor + 2*time.Second/clockStepDrift + time.Nanosecond} {
 		t.Run(name+" while running", func(t *testing.T) {
 			controller, clock := fakeController(time.Second)
 			sleepThenTick(controller, clock, time.Second)
 			clock.stepWall(size)
-			// A read before the next tick notices the change and records nothing.
-			if record := mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Size != size || record.Steps[0].Ago != 0 || controller.steps != nil {
-				t.Fatalf("read before the tick: steps %+v, recorded %+v", record.Steps, controller.steps)
-			}
 			sleepThenTick(controller, clock, time.Second)
 			sleepThenTick(controller, clock, 2*time.Second)
 			record := mustRecord(t, controller)
 			if len(record.Steps) != 1 || record.Steps[0].Size != size || record.Steps[0].Ago != 2*time.Second || len(record.Gaps) != 0 {
 				t.Fatalf("record = %+v, want one change of %s noticed two seconds ago and no gap", record, size)
+			}
+			if !record.ReadAt.Equal(clock.wall) {
+				t.Fatalf("read at %s, want the wall clock at the read %s", record.ReadAt, clock.wall)
 			}
 		})
 	}
@@ -325,6 +322,64 @@ func TestObservationRecordNoticesWallClockChanges(t *testing.T) {
 		sleepThenTick(controller, clock, time.Second)
 		if record := mustRecord(t, controller); len(record.Steps) != 0 {
 			t.Fatalf("a change within the tolerance was reported: %+v", record.Steps)
+		}
+	})
+	// A read is a paired sample like a tick. What it notices is recorded, so
+	// the clock moving back before the next tick cannot lose it.
+	t.Run("noticed by a read, then undone before the next tick", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		clock.stepWall(20 * time.Second)
+		if record := mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Size != 20*time.Second || record.Steps[0].Ago != 0 {
+			t.Fatalf("read before the tick: %+v", record.Steps)
+		}
+		clock.stepWall(-20 * time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		record := mustRecord(t, controller)
+		if len(record.Steps) != 2 || record.Steps[0].Size != 20*time.Second || record.Steps[0].Ago != time.Second || record.Steps[1].Size != -20*time.Second || record.Steps[1].Ago != 0 {
+			t.Fatalf("steps = %+v, want the change the read noticed and its reversal", record.Steps)
+		}
+	})
+	// Each change is within the tolerance for one tick interval. Against a
+	// reading held across them they are noticed once they add up.
+	t.Run("small changes that add up", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		var noticed time.Duration
+		for range 60 {
+			clock.stepWall(-clockStepFloor)
+			sleepThenTick(controller, clock, time.Second)
+		}
+		record := mustRecord(t, controller)
+		for _, step := range record.Steps {
+			noticed += step.Size
+		}
+		if len(record.Steps) == 0 || noticed != -60*clockStepFloor {
+			t.Fatalf("%d steps adding up to %s, want every one of the sixty changes accounted for", len(record.Steps), noticed)
+		}
+	})
+	// The reference is replaced after an hour, so ordinary drift does not add
+	// up into a change.
+	t.Run("drift over many hours", func(t *testing.T) {
+		controller, clock := fakeController(time.Minute)
+		sleepThenTick(controller, clock, time.Minute)
+		for range 12 * 60 {
+			clock.pass(time.Minute)
+			clock.stepWall(6 * time.Millisecond) // 100 parts per million.
+			controller.RecordTick()
+		}
+		if record := mustRecord(t, controller); len(record.Steps) != 0 || len(record.Gaps) != 0 {
+			t.Fatalf("twelve hours of drift at 100 ppm: %+v", record.Steps)
+		}
+	})
+	// What the record knows about the wall clock begins with measurement.
+	t.Run("before measurement begins", func(t *testing.T) {
+		controller, clock := fakeController(time.Hour)
+		clock.pass(time.Second)
+		clock.stepWall(time.Hour) // During startup, between construction and Start.
+		controller.Start(t.Context())
+		if record := mustRecord(t, controller); len(record.Steps) != 0 || !record.MeasuredSince.Equal(clock.wall) {
+			t.Fatalf("a change from before Start was carried into the record: %+v", record)
 		}
 	})
 	// The monotonic clock is not disciplined, so across a long suspend the two
@@ -366,11 +421,12 @@ func TestObservationRecordNoticesWallClockChanges(t *testing.T) {
 // A stored timestamp's age by the wall clock is off by every change made
 // since it was stored, so the answer errs towards true by the total size.
 func TestWallClockChangedSince(t *testing.T) {
-	none := ObservationRecord{}
-	if none.WallClockChangedSince(24 * time.Hour) {
+	read := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	ago := func(d time.Duration) time.Time { return read.Add(-d) }
+	if none := (ObservationRecord{ReadAt: read}); none.WallClockChangedSince(ago(24 * time.Hour)) {
 		t.Fatal("a record without changes reported one")
 	}
-	hourAgo := ObservationRecord{Steps: []ObservationStep{{Ago: time.Hour, Size: -10 * time.Minute}}}
+	hourAgo := ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Ago: time.Hour, Size: -10 * time.Minute}}}
 	for _, tc := range []struct {
 		name    string
 		wallAge time.Duration
@@ -384,19 +440,26 @@ func TestWallClockChangedSince(t *testing.T) {
 		{"within the size and margin after it", 50*time.Minute - stepGuardMargin, true},
 		{"stored after the change, clear of its size", 50*time.Minute - stepGuardMargin - time.Nanosecond, false},
 		{"stored just now", 0, false},
+		{"stamped after the read", -time.Minute, false},
 	} {
-		if got := hourAgo.WallClockChangedSince(tc.wallAge); got != tc.want {
+		if got := hourAgo.WallClockChangedSince(ago(tc.wallAge)); got != tc.want {
 			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
 		}
 	}
 	// Every change widens the test for every other, including dropped ones.
-	several := ObservationRecord{StepsDroppedSize: 5 * time.Minute, Steps: []ObservationStep{{Ago: 3 * time.Hour, Size: time.Minute}, {Ago: time.Hour, Size: -4 * time.Minute}}}
-	if !several.WallClockChangedSince(50*time.Minute-stepGuardMargin) || several.WallClockChangedSince(50*time.Minute-stepGuardMargin-time.Nanosecond) {
+	several := ObservationRecord{ReadAt: read, StepsDroppedSize: 5 * time.Minute, Steps: []ObservationStep{{Ago: 3 * time.Hour, Size: time.Minute}, {Ago: time.Hour, Size: -4 * time.Minute}}}
+	if !several.WallClockChangedSince(ago(50*time.Minute-stepGuardMargin)) || several.WallClockChangedSince(ago(50*time.Minute-stepGuardMargin-time.Nanosecond)) {
 		t.Fatal("the total size of all changes, kept and dropped, did not widen the test")
 	}
 	// A change noticed by the read itself is as recent as any timestamp.
-	if now := (ObservationRecord{Steps: []ObservationStep{{Size: time.Second}}}); !now.WallClockChangedSince(0) {
+	if now := (ObservationRecord{ReadAt: read, Steps: []ObservationStep{{Size: time.Second}}}); !now.WallClockChangedSince(read) {
 		t.Fatal("a change noticed at the read did not affect a timestamp stored just before it")
+	}
+	// Changes too large to add up do not wrap the bound around to nothing.
+	century := 100 * 365 * 24 * time.Hour
+	huge := ObservationRecord{ReadAt: read, StepsDroppedSize: century, Steps: []ObservationStep{{Ago: time.Hour, Size: century}, {Ago: time.Minute, Size: -century}, {Size: century}}}
+	if !huge.WallClockChangedSince(read) || !huge.WallClockChangedSince(ago(time.Second)) {
+		t.Fatal("changes too large to sum were lost")
 	}
 }
 
