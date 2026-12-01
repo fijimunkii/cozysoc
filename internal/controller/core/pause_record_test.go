@@ -237,64 +237,185 @@ func unpairedTicks(controller *Controller, clock *fakeClock) (restore func()) {
 	return func() { controller.clock = paired }
 }
 
-// A gap whose closing tick could not pair the clocks cannot be placed in
-// wall-clock time, and a later sample cannot place it either: the wall clock
-// may have changed in between. The record is unavailable from then on.
-func TestGapRecordedWithoutAPairedSampleMakesTheRecordUnavailable(t *testing.T) {
+// A tick that can read only the Elapsed clock is placed by reckoning from the
+// latest paired reading. If the wall clock was changed in between, the next
+// paired reading notices it against that same reading, and so does a read of
+// the record that arrives first.
+func TestTickWithoutAPairedSampleIsPlacedFromTheLatestPairedReading(t *testing.T) {
 	controller, clock := fakeController(time.Second)
 	sleepThenTick(controller, clock, time.Second)
+	before := clock.wall
 	clock.pass(time.Minute)
 
 	restore := unpairedTicks(controller, clock)
 	controller.RecordTick()
 	restore()
-	if got := controller.Health(); got.GapCount != 1 || got.State != "ok" || got.LastPause == nil {
-		t.Fatalf("health did not record the gap: %+v", got)
-	}
-	if record, ok := controller.ObservationRecord(); ok {
-		t.Fatalf("a gap without a wall-clock label was reported: %+v", record)
+	closed := clock.wall // The fake clock moved a few milliseconds during the unpaired reads.
+	record := mustRecord(t, controller)
+	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(before) || !record.Gaps[0].EndedAt.Equal(closed) || record.Gaps[0].Length != closed.Sub(before) || len(record.Steps) != 0 {
+		t.Fatalf("record = %+v, want one gap from %s to %s and no clock change", record, before, closed)
 	}
 
-	// The wall clock changes before any later sample. Nothing recovers the
-	// label, so nothing reports a guessed one.
+	// The same, but the wall clock was set forward during the gap. The
+	// unpaired closing tick cannot see that, so its end is reckoned on the old
+	// clock; a read notices the change itself, and the next paired tick
+	// records it.
+	clock.pass(time.Second)
+	controller.RecordTick()
+	opened := clock.wall
+	clock.pass(time.Minute)
 	clock.stepWall(time.Hour)
-	for range 3 {
-		sleepThenTick(controller, clock, time.Second)
-	}
-	sleepThenTick(controller, clock, time.Minute)
-	if record, ok := controller.ObservationRecord(); ok {
-		t.Fatalf("the record came back with a gap it cannot place: %+v", record)
-	}
-	if got := controller.Health(); got.GapCount != 2 || got.State != "ok" {
-		t.Fatalf("health stopped counting gaps: %+v", got)
-	}
-}
-
-// The tick before a gap is one of its two wall-clock readings. If it could not
-// pair the clocks, the gap cannot be placed from that side.
-func TestGapAfterAnUnpairedTickMakesTheRecordUnavailable(t *testing.T) {
-	controller, clock := fakeController(time.Second)
-	sleepThenTick(controller, clock, time.Second)
-
-	restore := unpairedTicks(controller, clock)
-	controller.RecordTick() // An ordinary tick, but without a wall time.
-	restore()
-	if _, ok := controller.ObservationRecord(); ok {
-		t.Fatal("a record was reported whose latest tick has no wall time: a pending gap could not be placed")
-	}
-
-	sleepThenTick(controller, clock, time.Second)
-	if record := mustRecord(t, controller); len(record.Gaps) != 0 {
-		t.Fatalf("the record did not return after a paired tick: %+v", record)
-	}
-
 	restore = unpairedTicks(controller, clock)
 	controller.RecordTick()
 	restore()
-	sleepThenTick(controller, clock, time.Minute) // A gap that starts at the unpaired tick.
+	reckoned := clock.wall.Add(-time.Hour)
+	record = mustRecord(t, controller)
+	if len(record.Gaps) != 2 || !record.Gaps[1].StartedAt.Equal(opened) || !record.Gaps[1].EndedAt.Equal(reckoned) {
+		t.Fatalf("gap = %+v, want it reckoned on the old clock from %s to %s", record.Gaps, opened, reckoned)
+	}
+	if len(record.Steps) != 1 || record.Steps[0].Size != time.Hour || record.Steps[0].Ago != 0 {
+		t.Fatalf("steps = %+v, want the read to notice a change of one hour", record.Steps)
+	}
 	sleepThenTick(controller, clock, time.Second)
+	record = mustRecord(t, controller)
+	if len(record.Steps) != 1 || record.Steps[0].Size != time.Hour || record.Steps[0].Ago != 0 {
+		t.Fatalf("steps = %+v, want the paired tick to have recorded the change", record.Steps)
+	}
+	sleepThenTick(controller, clock, time.Second)
+	if record = mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Ago != time.Second {
+		t.Fatalf("steps = %+v, want the one change, now a second old", record.Steps)
+	}
+}
+
+func TestObservationRecordNoticesWallClockChanges(t *testing.T) {
+	for name, size := range map[string]time.Duration{"forward": time.Hour, "backward": -time.Hour, "just over the tolerance": clockStepFloor + time.Second/clockStepDrift + time.Nanosecond} {
+		t.Run(name+" while running", func(t *testing.T) {
+			controller, clock := fakeController(time.Second)
+			sleepThenTick(controller, clock, time.Second)
+			clock.stepWall(size)
+			// A read before the next tick notices the change and records nothing.
+			if record := mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Size != size || record.Steps[0].Ago != 0 || controller.steps != nil {
+				t.Fatalf("read before the tick: steps %+v, recorded %+v", record.Steps, controller.steps)
+			}
+			sleepThenTick(controller, clock, time.Second)
+			sleepThenTick(controller, clock, 2*time.Second)
+			record := mustRecord(t, controller)
+			if len(record.Steps) != 1 || record.Steps[0].Size != size || record.Steps[0].Ago != 2*time.Second || len(record.Gaps) != 0 {
+				t.Fatalf("record = %+v, want one change of %s noticed two seconds ago and no gap", record, size)
+			}
+		})
+	}
+	t.Run("during a gap", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		clock.pass(time.Minute)
+		clock.stepWall(-time.Hour)
+		controller.RecordTick()
+		record := mustRecord(t, controller)
+		if len(record.Gaps) != 1 || len(record.Steps) != 1 || record.Steps[0].Size != -time.Hour || record.Steps[0].Ago != 0 {
+			t.Fatalf("record = %+v, want the closing tick to notice the change", record)
+		}
+	})
+	t.Run("smaller than the tolerance", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		clock.stepWall(clockStepFloor)
+		sleepThenTick(controller, clock, time.Second)
+		clock.stepWall(-clockStepFloor)
+		sleepThenTick(controller, clock, time.Second)
+		if record := mustRecord(t, controller); len(record.Steps) != 0 {
+			t.Fatalf("a change within the tolerance was reported: %+v", record.Steps)
+		}
+	})
+	// The monotonic clock is not disciplined, so across a long suspend the two
+	// clocks part by more than they could in a tick interval.
+	t.Run("drift across a long gap", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		clock.pass(8 * time.Hour)
+		clock.stepWall(5 * time.Second) // 174 parts per million.
+		controller.RecordTick()
+		if record := mustRecord(t, controller); len(record.Gaps) != 1 || len(record.Steps) != 0 {
+			t.Fatalf("drift across a long gap was reported as a change: %+v", record)
+		}
+		clock.pass(8 * time.Hour)
+		clock.stepWall(7 * time.Second) // 243 parts per million.
+		controller.RecordTick()
+		if record := mustRecord(t, controller); len(record.Steps) != 1 || record.Steps[0].Size != 7*time.Second {
+			t.Fatalf("a change beyond drift went unnoticed: %+v", record.Steps)
+		}
+	})
+	t.Run("keeps the most recent and the size of the rest", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		for i := range maxClockSteps + 3 {
+			sleepThenTick(controller, clock, time.Second)
+			size := time.Minute
+			if i%2 == 1 {
+				size = -time.Minute
+			}
+			clock.stepWall(size)
+		}
+		sleepThenTick(controller, clock, time.Second)
+		record := mustRecord(t, controller)
+		if len(record.Steps) != maxClockSteps || record.StepsDroppedSize != 3*time.Minute || record.Steps[len(record.Steps)-1].Ago != 0 {
+			t.Fatalf("%d steps, dropped size %s", len(record.Steps), record.StepsDroppedSize)
+		}
+	})
+}
+
+// A stored timestamp's age by the wall clock is off by every change made
+// since it was stored, so the answer errs towards true by the total size.
+func TestWallClockChangedSince(t *testing.T) {
+	none := ObservationRecord{}
+	if none.WallClockChangedSince(24 * time.Hour) {
+		t.Fatal("a record without changes reported one")
+	}
+	hourAgo := ObservationRecord{Steps: []ObservationStep{{Ago: time.Hour, Size: -10 * time.Minute}}}
+	for _, tc := range []struct {
+		name    string
+		wallAge time.Duration
+		want    bool
+	}{
+		{"stored two hours ago", 2 * time.Hour, true},
+		{"stored just before the change", time.Hour + time.Second, true},
+		// Set back ten minutes: a timestamp from before the change can look up
+		// to ten minutes younger than the change.
+		{"stored before, looking younger", 55 * time.Minute, true},
+		{"within the size and margin after it", 50*time.Minute - stepGuardMargin, true},
+		{"stored after the change, clear of its size", 50*time.Minute - stepGuardMargin - time.Nanosecond, false},
+		{"stored just now", 0, false},
+	} {
+		if got := hourAgo.WallClockChangedSince(tc.wallAge); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
+	}
+	// Every change widens the test for every other, including dropped ones.
+	several := ObservationRecord{StepsDroppedSize: 5 * time.Minute, Steps: []ObservationStep{{Ago: 3 * time.Hour, Size: time.Minute}, {Ago: time.Hour, Size: -4 * time.Minute}}}
+	if !several.WallClockChangedSince(50*time.Minute-stepGuardMargin) || several.WallClockChangedSince(50*time.Minute-stepGuardMargin-time.Nanosecond) {
+		t.Fatal("the total size of all changes, kept and dropped, did not widen the test")
+	}
+	// A change noticed by the read itself is as recent as any timestamp.
+	if now := (ObservationRecord{Steps: []ObservationStep{{Size: time.Second}}}); !now.WallClockChangedSince(0) {
+		t.Fatal("a change noticed at the read did not affect a timestamp stored just before it")
+	}
+}
+
+// With no paired reading at all, nothing can be reckoned.
+func TestTickWithoutAnyPairedReadingCannotBePlaced(t *testing.T) {
+	clock := newFakeClock()
+	paired := clock.hostClock()
+	controller := newController("test", 1, time.Hour, nil, hostClock{Wall: paired.Wall, Elapsed: func() (time.Duration, bool) {
+		clock.pass(2 * sampleSkew)
+		return clock.elapsed, true
+	}})
+	controller.Start(t.Context())
+	controller.RecordTick()
+	controller.clock = paired
 	if record, ok := controller.ObservationRecord(); ok {
-		t.Fatalf("a gap was reported whose start has no wall time: %+v", record)
+		t.Fatalf("a record was reported with no paired reading to place it by: %+v", record)
+	}
+	if got := controller.Health(); got.State != "ok" || got.LastTickAt.IsZero() {
+		t.Fatalf("health = %+v, want it unaffected", got)
 	}
 }
 
