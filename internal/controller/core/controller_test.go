@@ -289,9 +289,9 @@ func TestHealthDegradesExactlyPastTheThresholdBeforeATick(t *testing.T) {
 	}
 }
 
-// A health read is a tick. An interruption shorter than the threshold that a
-// read falls after is then never recorded as a gap, so a read cannot answer
-// "no gap" for a period the next tick would record as one.
+// A health read is a tick, so time is measured from the latest tick or read:
+// an interval of no more than the threshold since a read is not a gap, and a
+// read cannot answer "no gap" for a period the next tick would record as one.
 func TestHealthReadIsATick(t *testing.T) {
 	controller, clock := fakeController(2 * time.Second)
 	clock.pass(2 * time.Second)
@@ -305,7 +305,7 @@ func TestHealthReadIsATick(t *testing.T) {
 	if got := controller.Health(); got.GapCount != 0 {
 		t.Fatalf("a gap appeared for a period a read had already answered for: %+v", got)
 	}
-	// A read whose clock has not advanced, or has gone back, is not a fault.
+	// A read at the same instant as the latest tick is not a fault.
 	controller.Health()
 	if got := controller.Health(); got.State != "ok" {
 		t.Fatalf("a repeated read at one instant faulted: %+v", got)
@@ -335,30 +335,46 @@ func TestHealthReadAnswersFromTheSampleItTickedWith(t *testing.T) {
 	}
 }
 
-// A reading that has not advanced past the latest tick comes from a clock that
-// stood still or went backward. It is a fault, not a tick, and it never moves
-// the latest tick.
+// A tick reading equal to the latest tick comes from a clock that stood still.
+// It is a fault, not a tick, and it never moves the latest tick.
 func TestTickReadingThatDoesNotAdvanceIsAClockFault(t *testing.T) {
-	for name, back := range map[string]time.Duration{"same reading": 0, "earlier reading": 5 * time.Second} {
-		t.Run(name, func(t *testing.T) {
-			controller, clock := fakeController(time.Second)
-			clock.pass(time.Second)
-			controller.RecordTick()
+	controller, clock := fakeController(time.Second)
+	clock.pass(time.Second)
+	controller.RecordTick()
 
-			clock.elapsed -= back
-			controller.RecordTick()
-			clock.elapsed += back
-			// Degraded with no times: labels are withheld during a clock fault.
-			if got := controller.Health(); got.State != "degraded" || got.GapCount != 0 || !got.LastTickAt.IsZero() {
-				t.Fatalf("a reading that did not advance was accepted as a tick: %+v", got)
-			}
+	controller.RecordTick()
+	// Degraded with no times: labels are withheld during a clock fault.
+	if got := controller.Health(); got.State != "degraded" || got.GapCount != 0 || !got.LastTickAt.IsZero() {
+		t.Fatalf("a reading that did not advance was accepted as a tick: %+v", got)
+	}
 
-			clock.pass(3 * time.Second)
-			controller.RecordTick()
-			if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(clock.wall) {
-				t.Fatalf("the next readable tick did not clear the fault cleanly: %+v", got)
-			}
-		})
+	clock.pass(3 * time.Second)
+	controller.RecordTick()
+	if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(clock.wall) {
+		t.Fatalf("the next readable tick did not clear the fault cleanly: %+v", got)
+	}
+}
+
+// A tick reading before the latest tick comes from a clock that was reset or
+// is faulty. Readings either side are not on one timeline: the controller
+// takes a new lifetime and measures again from the next readable reading, so
+// nothing is measured across the break.
+func TestTickReadingBeforeTheLatestTickBreaksTheTimeline(t *testing.T) {
+	controller, clock := fakeController(time.Second)
+	sleepThenTick(controller, clock, time.Second)
+	sleepThenTick(controller, clock, time.Minute) // A gap on the old timeline.
+	old := controller.Lifetime()
+
+	clock.elapsed -= 5 * time.Second
+	controller.RecordTick()
+	if controller.Lifetime() == old {
+		t.Fatal("the lifetime survived a backward reading")
+	}
+	clock.pass(30 * time.Second) // Unmeasured: no baseline yet on the new timeline.
+	controller.RecordTick()
+	got := controller.Health()
+	if got.State != "ok" || got.GapCount != 1 || got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
+		t.Fatalf("health after the break = %+v, want measurement again from %s", got, clock.wall)
 	}
 }
 
@@ -521,16 +537,11 @@ func TestHealthWithoutAUsableSamplePlacesNoTimes(t *testing.T) {
 		if got := controller.Health(); got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 1 {
 			t.Fatalf("a sample before the latest tick produced a state or a label: %+v", got)
 		}
-		// Back at the latest tick's reading the clock has not shown it is
-		// advancing again, so the fault the read found stays.
+		// The read broke the timeline: the next read measures again from
+		// itself, and the gap kept from the old timeline is dropped.
 		clock.elapsed += time.Minute
-		if got := controller.Health(); got.State != "degraded" || got.GapCount != 1 {
-			t.Fatalf("a clock back at the latest tick's reading cleared the fault: %+v", got)
-		}
-		gapEnd := clock.wall
-		clock.pass(time.Second)
-		if got := controller.Health(); got.State != "ok" || !got.LastTickAt.Equal(clock.wall) || !got.LastGapAt.Equal(gapEnd) {
-			t.Fatalf("health did not recover with the clock: %+v", got)
+		if got := controller.Health(); got.State != "ok" || got.GapCount != 1 || got.LastGapAt != nil || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
+			t.Fatalf("health after the clock went back: %+v", got)
 		}
 	})
 }

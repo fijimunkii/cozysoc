@@ -137,6 +137,22 @@ func TestStampsTakeNoPartFromTheWallClock(t *testing.T) {
 	}
 }
 
+// assertBroken checks that after is of a new lifetime that cannot be
+// compared with before, and that Health dropped the gaps it kept from the old
+// timeline and measures again from the break.
+func assertBroken(t *testing.T, controller *Controller, before, after runstamp.Stamp) {
+	t.Helper()
+	if after.Lifetime == before.Lifetime || after.Lifetime != controller.Lifetime() {
+		t.Fatalf("stamps %+v and %+v share a lifetime across a clock break", before, after)
+	}
+	if _, _, ok := runstamp.Between(before, after); ok {
+		t.Fatalf("stamps %+v and %+v compare across a clock break", before, after)
+	}
+	if got := controller.Health(); got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince == nil {
+		t.Fatalf("health after a clock break = %+v", got)
+	}
+}
+
 // unpairedReads makes every pair of clock reads too far apart to be one
 // sample while the Elapsed clock itself stays readable.
 func unpairedReads(controller *Controller, clock *fakeClock) (restore func()) {
@@ -289,9 +305,7 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 	t.Run("latest tick could not read an advancing clock", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Second)
-		clock.elapsed -= time.Millisecond
-		controller.RecordTick() // Reads backwards: a fault.
-		clock.elapsed += time.Millisecond
+		controller.RecordTick() // Reads the same instant: a clock that stood still.
 		if stamp, ok := controller.Stamp(); ok {
 			t.Fatalf("a stamp was given during a clock fault: %+v", stamp)
 		}
@@ -311,21 +325,16 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 	t.Run("reading is before the latest tick", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Hour)
+		before := mustStamp(t, controller)
 		clock.elapsed -= time.Minute
 		if _, ok := controller.Stamp(); ok {
 			t.Fatal("a stamp was given from a reading before the latest tick")
 		}
-		// Back at the latest tick's reading, after a read that went
-		// backwards: the clock has not shown it advances again.
+		// The clock went backwards: readings either side of that are not on
+		// one timeline, so later stamps are of a new lifetime.
 		clock.elapsed += time.Minute
-		controller.RecordTick()
-		if _, ok := controller.Stamp(); ok {
-			t.Fatal("a stamp was given after the clock stepped back and returned")
-		}
-		clock.pass(time.Second)
-		if _, ok := controller.Stamp(); !ok {
-			t.Fatal("a stamp was refused once the clock advanced again")
-		}
+		after := mustStamp(t, controller)
+		assertBroken(t, controller, before, after)
 	})
 	// A health read that retries its pairing must not lose a backward
 	// reading from a failed attempt, nor a failed read: a tick taking the
@@ -347,9 +356,42 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 			t.Fatalf("health = %+v, want the backward reading marked", got)
 		}
 		controller.clock = steady
-		if stamp, ok := controller.Stamp(); ok {
-			t.Fatalf("a stamp was given at %s after the clock went back to it: %+v, earlier %+v", clock.elapsed, stamp, before)
-		}
+		assertBroken(t, controller, before, mustStamp(t, controller))
+	})
+	// A read whose later readings advance past the latest tick still saw the
+	// clock go back first, and must not record its final reading as a tick.
+	t.Run("health read goes back but ends past the latest tick", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		base := clock.elapsed
+		readings := []time.Duration{base + 10*time.Second, base + time.Second, base + time.Second, base + time.Second}
+		steady := controller.clock
+		controller.clock = hostClock{Wall: steady.Wall, Elapsed: func() (time.Duration, bool) {
+			next := readings[0]
+			if len(readings) > 1 {
+				readings = readings[1:]
+			}
+			return next, true
+		}}
+		controller.Health()
+		controller.clock = steady
+		clock.elapsed = base + time.Second
+		assertBroken(t, controller, before, mustStamp(t, controller))
+	})
+	// A tick that finds the clock reset, then a suspend that carries it past
+	// the latest tick again: the stamps either side must not compare as no
+	// time passing.
+	t.Run("clock reset then carried past the latest tick", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		base := clock.elapsed
+		clock.elapsed = time.Second
+		controller.RecordTick()
+		clock.elapsed = base + time.Second
+		controller.RecordTick()
+		assertBroken(t, controller, before, mustStamp(t, controller))
 	})
 	t.Run("health read cannot read the clock", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)

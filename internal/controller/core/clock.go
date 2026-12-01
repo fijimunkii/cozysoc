@@ -68,18 +68,18 @@ func (c hostClock) sample() clockSample {
 // Elapsed clock could be read, paired is false and wall is zero: the reading
 // can still decide a gap, but nothing can be placed in wall-clock time from it.
 //
-// A read can take several Elapsed readings before it settles on one. disturbed
-// records that one of them failed or was before an earlier one, and lowest is
-// the lowest that succeeded, seen telling whether any did. A caller that keeps
-// only the settled reading would otherwise lose a fault a tick taking the same
-// readings would have marked.
+// A read can take several Elapsed readings before it settles on one. failed
+// records that one of them failed, backward that one was before an earlier
+// one, and lowest is the lowest that succeeded, seen telling whether any did.
+// A caller that keeps only the settled reading would otherwise lose what a
+// tick taking the same readings would have noticed.
 type clockRead struct {
-	elapsed    time.Duration
-	wall       time.Time
-	ok, paired bool
-	disturbed  bool
-	lowest     time.Duration
-	seen       bool
+	elapsed          time.Duration
+	wall             time.Time
+	ok, paired       bool
+	failed, backward bool
+	lowest           time.Duration
+	seen             bool
 }
 
 // read takes a paired sample and, if none can be taken, falls back to a bare
@@ -93,10 +93,10 @@ func (c hostClock) read() clockRead {
 		elapsed, ok := c.elapsed()
 		switch {
 		case !ok:
-			r.disturbed = true
+			r.failed = true
 			return elapsed, false
 		case r.seen && elapsed < last:
-			r.disturbed = true
+			r.backward = true
 		}
 		if !r.seen || elapsed < r.lowest {
 			r.lowest = elapsed
@@ -120,7 +120,7 @@ func (c hostClock) read() clockRead {
 // readOne is a read of the Elapsed clock alone.
 func (c hostClock) readOne() clockRead {
 	elapsed, ok := c.elapsed()
-	return clockRead{elapsed: elapsed, ok: ok, disturbed: !ok, lowest: elapsed, seen: ok}
+	return clockRead{elapsed: elapsed, ok: ok, failed: !ok, lowest: elapsed, seen: ok}
 }
 
 // elapsed reads the Elapsed clock and treats a negative reading as unreadable.
