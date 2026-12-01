@@ -494,7 +494,13 @@ func TestConcurrentHealthAndTicksOnTheSystemClock(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if got := controller.Health(); got.GapCount != 0 || got.LastTickAt.IsZero() {
+	// Ticks from several goroutines can read the same clock value back to
+	// back, and a reading that has not advanced is a clock fault by design that
+	// clears at the next advancing tick. Let the clock advance and tick once
+	// more, then check the settled state.
+	time.Sleep(time.Millisecond)
+	controller.RecordTick()
+	if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || got.LastTickAt.IsZero() {
 		t.Fatalf("health after concurrent ticks: %+v", got)
 	}
 }
