@@ -59,8 +59,8 @@ ends at final-header receipt: it includes connect/TLS time without charging late
 route validation as network latency. This is end-to-end elapsed time, including
 local binding checks before receipt, not pure network RTT. The duration is the
 difference of the Go monotonic readings behind the connect-start and
-final-header wall times, so a wall-clock step during the check does not change
-it; like the [resolver sender](resolver-udp-sender.md), it is clamped to the
+final-header wall times, so a wall-clock step during the check does not lengthen
+it beyond the monotonic duration; like the [resolver sender](resolver-udp-sender.md), it is clamped to the
 wall interval between those two times, so a wall clock that runs slow or goes back
 can shorten it but never lengthen it. Go's monotonic clock does not advance while
 macOS sleeps, so a suspend during the check is not counted in the response time;
