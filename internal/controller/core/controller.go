@@ -116,6 +116,10 @@ type Controller struct {
 	// in wall-clock time: no paired reading existed on one side of it, or the
 	// record had no placed beginning.
 	unplaced bool
+	// tickByRead is set when the latest tick was recorded by a Health read
+	// rather than the ticker. The ticker's next reading can then equal it on a
+	// coarse clock without the clock having stood still.
+	tickByRead bool
 	// started makes Start take effect once. A second call would run a second
 	// ticker and re-baseline over ticks already recorded.
 	started bool
@@ -440,8 +444,17 @@ func (c *Controller) Start(ctx context.Context) {
 func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.recordTickLocked(c.clock.read())
+}
 
-	now := c.clock.read()
+// recordTickLocked records that the controller ran at the reading now.
+func (c *Controller) recordTickLocked(now clockRead) {
+	if now.ok && c.haveTick && c.tickByRead && now.elapsed == c.lastTick {
+		// The read that recorded the latest tick and this tick read the same
+		// instant. That is one tick, not a clock that stood still.
+		c.tickByRead = false
+		return
+	}
 	if !now.ok || (c.haveTick && now.elapsed <= c.lastTick) {
 		c.clockFault = true
 		return
@@ -474,6 +487,7 @@ func (c *Controller) RecordTick() {
 	}
 	first := !c.haveTick
 	c.lastTick, c.haveTick, c.clockFault, c.measuring = now.elapsed, true, false, true
+	c.tickByRead = false
 	c.lastTickWall, c.lastTickPlaced = wall, placed
 	if c.gapCount > 0 {
 		return
@@ -561,8 +575,21 @@ func (c *Controller) Status() api.Status {
 // During a clock fault, or when the clocks cannot be read or paired, the times
 // are omitted rather than derived from a clock known to be unreliable.
 func (c *Controller) Health() api.Health {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	// The controller is running while it answers, so a read is a tick: one
+	// that finds more than the gap threshold since the latest tick closes the
+	// gap, as the ticker's next tick would. Otherwise a read taken just after
+	// the host wakes, before the ticker's next tick, would answer without a
+	// gap that has already ended, or without one the next tick would then
+	// record, and a caller could not tell that answer from one with nothing to
+	// report. A read whose clock has not advanced records nothing and is not a
+	// fault: a concurrent tick may have read the same instant.
+	if now := c.clock.read(); c.measuring && c.haveTick && now.ok && now.elapsed > c.lastTick {
+		c.recordTickLocked(now)
+		c.tickByRead = true
+	}
 
 	health := api.Health{State: "degraded", GapCount: c.gapCount}
 	// Sampled under the lock, so no later tick can precede this instant.

@@ -84,13 +84,16 @@ func TestHostSuspendIsAGapWhateverTheWallClockDoes(t *testing.T) {
 
 			clock.pass(time.Hour)
 			clock.stepWall(correction)
-			if got := controller.Health(); got.State != "degraded" || got.GapCount != 0 {
-				t.Fatalf("a resumed controller looked healthy before its next tick: %+v", got)
-			}
-			controller.RecordTick()
+			// The controller is running when it answers, so a read before the
+			// next tick closes the gap itself.
 			got := controller.Health()
 			if got.State != "ok" || got.GapCount != 1 || !got.LastGapAt.Equal(clock.wall) {
 				t.Fatalf("suspend was hidden or misdated: %+v at %s", got, clock.wall)
+			}
+			// The next tick reads the same instant: one tick, not a fault.
+			controller.RecordTick()
+			if got := controller.Health(); got.State != "ok" || got.GapCount != 1 {
+				t.Fatalf("the tick after a read that closed the gap: %+v", got)
 			}
 		})
 	}
@@ -122,12 +125,14 @@ func TestGapLabelsFollowTheCurrentWallClock(t *testing.T) {
 	controller, clock := fakeController(time.Second)
 	clock.pass(time.Hour)
 	controller.RecordTick()
-	clock.pass(10 * time.Second)
+	clock.pass(2 * time.Second) // Within the threshold, so reads record nothing.
 
 	for _, step := range []time.Duration{0, -2 * time.Hour, 5 * time.Hour} {
 		clock.stepWall(step)
 		got := controller.Health()
-		if !got.LastGapAt.Equal(clock.wall.Add(-10*time.Second)) || !got.LastTickAt.Equal(clock.wall.Add(-10*time.Second)) || got.LastGapAt.After(clock.wall) {
+		// The first read is itself a tick; later reads at the same instant
+		// add nothing. Both labels move with the wall clock.
+		if !got.LastGapAt.Equal(clock.wall.Add(-2*time.Second)) || !got.LastTickAt.Equal(clock.wall) || got.LastGapAt.After(clock.wall) {
 			t.Fatalf("after a %s step the gap label left the current timeline: %+v at %s", step, got, clock.wall)
 		}
 		if got.LastGapAt.Location() != time.UTC {
@@ -266,19 +271,44 @@ func TestHealthDegradesExactlyPastTheThresholdBeforeATick(t *testing.T) {
 	controller, clock := fakeController(time.Second)
 	clock.pass(time.Second)
 	controller.RecordTick()
-	latest := clock.wall
 
+	// A read is a tick, so the threshold is measured from the latest tick or
+	// read. Exactly the threshold is not a gap.
 	clock.pass(3 * time.Second)
-	if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(latest) {
-		t.Fatalf("exactly the threshold since the latest tick is not stale: %+v", got)
+	if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(clock.wall) {
+		t.Fatalf("exactly the threshold since the latest tick became a gap: %+v", got)
 	}
-	clock.pass(time.Nanosecond)
-	if got := controller.Health(); got.State != "degraded" || got.GapCount != 0 || !got.LastTickAt.Equal(latest) || got.LastGapAt != nil {
-		t.Fatalf("one nanosecond past the threshold was still ok, or a read recorded the gap: %+v", got)
+	// One nanosecond past it is, and the read closes it.
+	clock.pass(3*time.Second + time.Nanosecond)
+	if got := controller.Health(); got.State != "ok" || got.GapCount != 1 || !got.LastGapAt.Equal(clock.wall) {
+		t.Fatalf("one nanosecond past the threshold, a read did not close the gap: %+v", got)
 	}
 	controller.RecordTick()
-	if got := controller.Health(); got.State != "ok" || got.GapCount != 1 || !got.LastGapAt.Equal(clock.wall) {
-		t.Fatalf("the tick after the stale interval did not record it: %+v", got)
+	if got := controller.Health(); got.State != "ok" || got.GapCount != 1 {
+		t.Fatalf("the tick at the read's instant counted again or faulted: %+v", got)
+	}
+}
+
+// A health read is a tick. An interruption shorter than the threshold that a
+// read falls after is then never recorded as a gap, so a read cannot answer
+// "no gap" for a period the next tick would record as one.
+func TestHealthReadIsATick(t *testing.T) {
+	controller, clock := fakeController(2 * time.Second)
+	clock.pass(2 * time.Second)
+	controller.RecordTick()
+	clock.pass(5500 * time.Millisecond) // A 5-second suspend, then a read.
+	if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(clock.wall) {
+		t.Fatalf("read after a short suspend: %+v", got)
+	}
+	clock.pass(1500 * time.Millisecond) // The ticker's next tick, 7 s after its previous one.
+	controller.RecordTick()
+	if got := controller.Health(); got.GapCount != 0 {
+		t.Fatalf("a gap appeared for a period a read had already answered for: %+v", got)
+	}
+	// A read whose clock has not advanced, or has gone back, is not a fault.
+	controller.Health()
+	if got := controller.Health(); got.State != "ok" {
+		t.Fatalf("a repeated read at one instant faulted: %+v", got)
 	}
 }
 
@@ -325,16 +355,16 @@ func TestUnreadableClockAcrossTicksThenRecovery(t *testing.T) {
 			t.Fatalf("health claimed more than it could read: %+v", got)
 		}
 
-		// Readable again, but the latest tick could not read it: still degraded.
+		// Readable again: a read is a tick, so it ends the fault.
 		clock.unreadable = false
-		if got := controller.Health(); got.State != "degraded" || got.GapCount != 0 || !got.LastTickAt.IsZero() {
-			t.Fatalf("health was ok, or placed a time, before any tick read the clock again: %+v", got)
+		if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(clock.wall) {
+			t.Fatalf("a read that could read the clock did not end the fault: %+v", got)
 		}
 
 		clock.pass(time.Second)
 		controller.RecordTick()
 		if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || !got.LastTickAt.Equal(clock.wall) {
-			t.Fatalf("two seconds across one unreadable tick became a gap: %+v", got)
+			t.Fatalf("a second after the read became a gap: %+v", got)
 		}
 	})
 
@@ -408,10 +438,6 @@ func TestUnreadableClockAcrossTicksThenRecovery(t *testing.T) {
 		}
 		// From here a suspend is detected as usual.
 		clock.pass(100 * time.Hour)
-		if got := controller.Health(); got.State != "degraded" {
-			t.Fatalf("suspend detection stayed off after a failed first read: %+v", got)
-		}
-		controller.RecordTick()
 		if got := controller.Health(); got.State != "ok" || got.GapCount != 1 {
 			t.Fatalf("suspend after a failed first read was not recorded: %+v", got)
 		}
@@ -447,7 +473,9 @@ func TestHealthWithoutAUsableSamplePlacesNoTimes(t *testing.T) {
 			return clock.elapsed, true
 		}}
 		got := controller.Health()
-		if got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 0 {
+		// The read's own clock readings show hours passing, so it closes a gap;
+		// it still cannot place any time.
+		if got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince != nil {
 			t.Fatalf("health used an unpaired sample: %+v", got)
 		}
 		raw, err := json.Marshal(got)

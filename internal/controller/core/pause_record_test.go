@@ -138,10 +138,11 @@ func TestObservationRecordReportsAGapWhoseTickHasNotRunYetAsPending(t *testing.T
 	if record.Pending.EndedAt.Location() != time.UTC {
 		t.Fatalf("pending end is not UTC: %s", record.Pending.EndedAt)
 	}
-	if health := controller.Health(); health.GapCount != 0 || health.LastPause != nil {
-		t.Fatalf("a read recorded the pending gap: %+v", health)
+	// A health read closes it, as the next tick would; that tick, reading the
+	// same instant, adds nothing.
+	if health := controller.Health(); health.GapCount != 1 || health.LastPause == nil {
+		t.Fatalf("a health read did not close the pending gap: %+v", health)
 	}
-
 	controller.RecordTick()
 	record = mustRecord(t, controller)
 	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(before) || !record.Gaps[0].EndedAt.Equal(clock.wall) || record.Gaps[0].Length != 3*time.Second+time.Nanosecond || record.Pending != nil {
@@ -652,12 +653,14 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 		if _, ok := controller.ObservationRecord(); ok {
 			t.Fatal("a read placed the beginning; only a tick may")
 		}
+		// A health read is a tick; this one is the first to pair the clocks.
+		firstPaired := clock.wall
 		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(baseline) {
 			t.Fatalf("recorded_since = %v, want the baseline %s", got.RecordedSince, baseline)
 		}
 		sleepThenTick(controller, clock, time.Second)
-		if record := mustRecord(t, controller); !record.MeasuredSince.Equal(clock.wall) {
-			t.Fatalf("record begins at %s, want the first paired tick %s", record.MeasuredSince, clock.wall)
+		if record := mustRecord(t, controller); !record.MeasuredSince.Equal(firstPaired) {
+			t.Fatalf("record begins at %s, want the first paired tick %s", record.MeasuredSince, firstPaired)
 		}
 		// Health reported the baseline before that tick and must not move it.
 		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(baseline) {
