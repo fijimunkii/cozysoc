@@ -94,7 +94,8 @@ a host sleep or a stalled controller during the checks leaves time in which noth
 was observed, and that missing time must not read as ICMP loss, a DNS failure or a
 match. The gateway, resolver and HTTPS run audits written today carry the writing
 controller's stamp on each phase, unless the controller refused one or the two
-stamps around the phase's wall-clock read were more than 100 ms apart (see
+stamps around the phase's wall-clock read were more than 100 ms apart or of
+different lifetimes (see
 [health gaps](controller.md#health-gaps)):
 its random lifetime, its suspend-aware monotonic reading, the number of health
 gaps it had recorded, the time inside them and its gap threshold. A lifetime is one
@@ -112,7 +113,7 @@ and a recorded sample. The diagnosis then checks, in order:
    version 2 or earlier, resolver and HTTPS version 1) and phases whose stamp the
    controller refused have none. Without them the result is
    `controller-continuity-unknown`: these saved checks cannot show whether the
-   controller paused, restarted or had its clock reset between them, and the next step is to run the
+   controller recorded a gap in its health checks, restarted or had its clock reset between them, and the next step is to run the
    checks again. Authorization stamps are optional.
 2. If the stamps of the selected runs do not all share one lifetime, the controller
    restarted, or its monotonic clock was reset or stopped, between the checks, and
@@ -125,9 +126,10 @@ and a recorded sample. The diagnosis then checks, in order:
    paused time longer than elapsed time, gaps that could not each be longer than
    the threshold, different thresholds, or two readings of one instant with
    different counts) make the history corrupt, and the read fails without a partial
-   result. If the controller recorded any gap between `first` and `last`, it paused
-   (host sleep or a stalled process) while the checks were taken, so they are not
-   comparable and the missing time is not network loss:
+   result. If the controller recorded any gap between `first` and `last`, the checks
+   are not comparable, and the missing time is not network loss. The record does
+   not say why: the computer may have slept, or the controller was held up or
+   could not read its clock (`kind` `paused` names the record, not a cause):
    `controller-observation-gap` with `kind` `paused`, `gap_count` gaps and
    `paused_ms`, the time inside them rounded up to whole milliseconds. The run
    controls read each event's wall time between two stamps and keep the one

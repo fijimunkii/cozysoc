@@ -267,7 +267,7 @@ func diagnoseRetainedQuality(out api.QualityDiagnosis, page storage.QualityHisto
 	}
 	switch continuity.conclusion {
 	case conclusionContinuityUnknown:
-		return unknown(continuity.conclusion, "These saved checks cannot show whether the controller paused, restarted or had its clock reset between them.",
+		return unknown(continuity.conclusion, "These saved checks cannot show whether the controller recorded a gap in its health checks, restarted or had its clock reset between them.",
 			"Run the checks again so the controller can stamp them. Any new check requires separate native approval; older successes cannot replace newer unknowns.")
 	case conclusionObservationGap:
 		out.ControllerGap = continuity.gap
@@ -275,8 +275,8 @@ func diagnoseRetainedQuality(out api.QualityDiagnosis, page storage.QualityHisto
 			return unknown(continuity.conclusion, "The controller restarted, or its clock was reset, between these checks, so they were not observed in one continuous controller run.",
 				"Run the checks again close together. Any new check requires separate native approval; a restart or clock reset is not a network result.")
 		}
-		return unknown(continuity.conclusion, "The controller paused (host sleep or a stalled process) while these checks were taken, so they are not comparable. The missing time is not network loss.",
-			"Run the checks again while the computer stays awake. Any new check requires separate native approval; a controller pause is not a network result.")
+		return unknown(continuity.conclusion, "The controller recorded a gap in its regular health checks while these checks were taken, so they are not comparable. The computer may have slept, or the controller was held up or could not read its clock; the missing time is not network loss.",
+			"Run the checks again. Any new check requires separate native approval; a gap in the controller's health checks is not a network result.")
 	case conclusionClockChanged:
 		return unknown(continuity.conclusion, "The saved times of these checks disagree with the controller's own clock by more than a second. The computer's clock may have been changed, or the controller stalled while saving them, so they are not compared.",
 			"Run the checks again. Any new check requires separate native approval; a timing mismatch is not a network result.")

@@ -31,14 +31,14 @@ it("explains controller pauses, restarts and clock changes without a network ver
     expect(screen.queryByText("Used in this comparison", { exact: false })).toBeNull();
     expect(screen.queryByText(/recorded no pause, restart or clock reset/)).toBeNull();
     expect(document.body.textContent).not.toMatch(/stamps show/);
-    if (conclusion === "controller-observation-gap") expect(screen.getByRole("note").textContent).toBe("The controller paused 3 times (12 min) while these checks were taken.");
+    if (conclusion === "controller-observation-gap") expect(screen.getByRole("note").textContent).toBe("The controller recorded 3 gaps in its health checks, about 12 min in all, while these checks were taken.");
     else expect(screen.queryByRole("note")).toBeNull();
     cleanup();
   }
   for (const [gap, text] of [
-    [{ kind: "paused", gap_count: 1, paused_ms: 7500 }, "The controller paused once (8 s) while these checks were taken."],
-    [{ kind: "paused", gap_count: 2, paused_ms: 400 }, "The controller paused 2 times (400 ms) while these checks were taken."],
-    [{ kind: "paused", gap_count: 9, paused_ms: 5400000 }, "The controller paused 9 times (1 h 30 min) while these checks were taken."],
+    [{ kind: "paused", gap_count: 1, paused_ms: 7500 }, "The controller recorded no health check for about 8 s while these checks were taken."],
+    [{ kind: "paused", gap_count: 2, paused_ms: 400 }, "The controller recorded 2 gaps in its health checks, about 400 ms in all, while these checks were taken."],
+    [{ kind: "paused", gap_count: 9, paused_ms: 5400000 }, "The controller recorded 9 gaps in its health checks, about 1 h 30 min in all, while these checks were taken."],
     [{ kind: "restarted" }, "The controller restarted, or its clock was reset, between these checks, so they were not observed in one continuous controller run."],
   ] satisfies [NonNullable<QualityDiagnosis["controller_gap"]>, string][]) {
     const data = diagnosisFixture("controller-observation-gap"); data.controller_gap = gap;
