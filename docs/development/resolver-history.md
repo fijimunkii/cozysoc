@@ -63,9 +63,14 @@ separate `mode=ro`, single-connection history pool. The pinned writer is unchang
 SQL bounds materialized envelope fields and resolver payloads (4096 bytes), avoids
 loading unrelated payloads, and uses the existing timestamp/primary-key indexes.
 Exact JSON decoding rejects duplicate, case-variant, unknown, null and unsupported
-schema fields, including nested selection, observer and reply records. Envelope
+schema fields, including nested selection, observer and reply records, and the
+optional `controller` stamp, which must have exactly its five fields, be valid and
+appear only on version 2 events. Envelope
 identity, actor, schema and timestamps must agree with decoded events; all retained
-siblings must agree on configuration/observer and phase ordering. Corruption never
+siblings must agree on configuration/observer and phase ordering, and, for their stamps,
+consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns. Native retained runs keep each phase's
+time and stamp for the [quality diagnosis](retained-quality-diagnosis.md); the history
+command and browser list do not show them. Corruption never
 returns partial success or repeats raw persisted data in API errors.
 
 Tests cover DNS distinctions, stable history across read times/restart, defensive

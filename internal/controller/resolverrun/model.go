@@ -12,6 +12,7 @@ import (
 
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverplan"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 )
 
 var (
@@ -28,7 +29,7 @@ var (
 
 const (
 	Profile            = resolverplan.Profile
-	EventSchemaVersion = 1
+	EventSchemaVersion = 2
 	RunInterval        = time.Minute
 	OperationTimeout   = 5 * time.Second
 	AuditTimeout       = time.Second
@@ -96,10 +97,19 @@ type Event struct {
 	Selection     nq.ResolverSelection `json:"selection"`
 	Observer      nq.Observer          `json:"observer"`
 	Measurement   *Measurement         `json:"measurement,omitempty"`
+	// Controller marks where the event falls on the writing controller's
+	// timeline. Version 2 events carry it whenever the controller vouched for
+	// one; version 1 events never do.
+	Controller *runstamp.Stamp `json:"controller,omitempty"`
 }
 
 func ValidateEvent(e Event) error {
-	if e.SchemaVersion != EventSchemaVersion || !runPattern.MatchString(e.RunID) || e.Profile != Profile || !validTime(e.At) || e.Selection.Transport != nq.DNSUDP {
+	if e.SchemaVersion < 1 || e.SchemaVersion > EventSchemaVersion || !runPattern.MatchString(e.RunID) || e.Profile != Profile || !validTime(e.At) || e.Selection.Transport != nq.DNSUDP {
+		return ErrAudit
+	}
+	// Only version 2 records a controller stamp. A version 1 event claiming one
+	// was not written by a controller that stamped its records.
+	if e.Controller != nil && (e.SchemaVersion < 2 || e.Controller.Validate() != nil) {
 		return ErrAudit
 	}
 	snapshot := nq.ResolverSnapshot{Observer: e.Observer, Selections: []nq.ResolverSelection{e.Selection}, AsOf: e.At, WindowStart: e.At, Freshness: time.Second}

@@ -48,6 +48,86 @@ func TestValidate(t *testing.T) {
 	}
 }
 
+func TestTakeReturnsOnlyVouchedValidCopies(t *testing.T) {
+	want := stamp(10, 1, 7)
+	got := Take(func() (Stamp, bool) { return want, true })
+	if got == nil || *got != want {
+		t.Fatalf("Take = %+v", got)
+	}
+	for name, src := range map[string]Source{
+		"nil":     nil,
+		"refused": func() (Stamp, bool) { return want, false },
+		"invalid": func() (Stamp, bool) { return Stamp{Lifetime: lifetime, ElapsedNS: -1}, true },
+		"panic":   func() (Stamp, bool) { panic("source failed") },
+	} {
+		if s := Take(src); s != nil {
+			t.Errorf("%s: Take = %+v", name, s)
+		}
+	}
+	c := Clone(got)
+	c.ElapsedNS = 99
+	if got.ElapsedNS != 10 || Clone(nil) != nil {
+		t.Fatal("Clone aliases its input")
+	}
+}
+
+func TestBracketed(t *testing.T) {
+	before := stamp(1000, 1, 7)
+	for name, tc := range map[string]struct {
+		after Stamp
+		want  bool
+	}{
+		"same reading":  {before, true},
+		"at the bound":  {stamp(1000+int64(MaxStampBracket), 1, 7), true},
+		"beyond":        {stamp(1000+int64(MaxStampBracket)+1, 1, 7), false},
+		"backwards":     {stamp(999, 1, 7), false},
+		"new lifetime":  {Stamp{Lifetime: strings.Repeat("cd", 16), ElapsedNS: 1, ThresholdNS: threshold}, false},
+		"fewer gaps":    {stamp(1001, 0, 0), false},
+		"invalid after": {Stamp{Lifetime: lifetime, ElapsedNS: -1, ThresholdNS: threshold}, false},
+	} {
+		after := tc.after
+		if got := Bracketed(&before, &after); got != tc.want {
+			t.Errorf("%s: Bracketed = %v", name, got)
+		}
+	}
+	if Bracketed(nil, &before) || Bracketed(&before, nil) {
+		t.Fatal("a missing stamp brackets nothing")
+	}
+}
+
+func TestInOrder(t *testing.T) {
+	sa, sb, so := stamp(100, 0, 0), stamp(200, 1, 50), stamp(300, 0, 0)
+	so.Lifetime = strings.Repeat("cd", 16)
+	a, b, other := &sa, &sb, &so
+	sc := stamp(250, 1, 50)
+	sc.ThresholdNS++
+	otherThreshold := &sc
+	for name, stamps := range map[string][]*Stamp{
+		"none":        {nil, nil, nil},
+		"one":         {nil, a, nil},
+		"in order":    {a, b, b},
+		"skip absent": {a, nil, b},
+		// A restart or clock reset starts a new lifetime, whose counts start
+		// again; only stamps of one lifetime are compared.
+		"new lifetime":         {b, other},
+		"new lifetime skipped": {a, nil, other},
+	} {
+		if !InOrder(stamps...) {
+			t.Errorf("%s: rejected", name)
+		}
+	}
+	for name, stamps := range map[string][]*Stamp{
+		"backwards":         {b, a},
+		"lifetime returns":  {a, other, b},
+		"another threshold": {b, otherThreshold},
+		"invalid":           {{Lifetime: lifetime, ElapsedNS: -1, ThresholdNS: threshold}},
+	} {
+		if InOrder(stamps...) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestBetween(t *testing.T) {
 	earlier := stamp(100, 2, 14)
 	later := stamp(200, 5, 50)

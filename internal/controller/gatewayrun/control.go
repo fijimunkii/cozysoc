@@ -12,17 +12,20 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/gatewayicmp"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 )
 
 // Dependencies are compiled controller collaborators, never caller-supplied
 // configuration. Construct exactly one Control per controller lifetime. Now is a
 // test seam; production defaults to time.Now, retaining its monotonic component.
-// Missing collaborators deliberately leave the control unavailable.
+// Missing collaborators deliberately leave the control unavailable. Stamp is
+// optional: without it, or when it refuses, events carry no controller stamp.
 type Dependencies struct {
 	Preflight Preflight
 	Executor  Executor
 	Auditor   Auditor
 	Now       func() time.Time
+	Stamp     runstamp.Source
 }
 type pendingReview struct {
 	ticket    Ticket
@@ -329,14 +332,37 @@ func (c *Control) Run(ctx context.Context, ticket Ticket, consent bool) (Result,
 }
 
 func (c *Control) record(ctx context.Context, p pendingReview, state, outcome, reason string, sample *gatewayicmp.Sample) error {
+	// The stamp an event carries is chosen so that any suspend around its
+	// wall-clock read falls inside the run's stamped span: an authorized or
+	// admitted event carries a stamp taken before its time is read, so a
+	// suspend after it closes at a later phase's stamp; a finished event
+	// carries one taken after, so a suspend before it closes at the terminal
+	// stamp itself. Either way the gap is counted between the run's first and
+	// last stamps, and reads as a pause rather than as a wall-clock change.
+	//
+	// The read is bracketed by two stamps. An authorized or admitted event
+	// carries the one before it and a finished event the one after. If the
+	// two are of different lifetimes or more than runstamp.MaxStampBracket
+	// apart, the controller stalled or was suspended around the read for an
+	// unknown part of that time without necessarily recording a gap, so the
+	// event carries no stamp rather than one that misplaces its time.
+	before := runstamp.Take(c.deps.Stamp)
 	now, err := c.clock()
 	if err != nil {
 		return err
 	} // Do not invent an event time after clock failure.
+	after := runstamp.Take(c.deps.Stamp)
+	var stamp *runstamp.Stamp
+	if runstamp.Bracketed(before, after) {
+		stamp = before
+		if state == "finished" {
+			stamp = after
+		}
+	}
 	s := p.selection
 	event := Event{SchemaVersion: EventSchemaVersion, Measurement: auditMeasurement(sample), RunID: p.runID, State: state, Outcome: outcome, Reason: reason, At: now.Round(0).UTC(), Profile: Profile,
 		SelectionDigest: selectionDigest(s), ScopeID: s.Plan.Binding.ScopeID, InterfaceName: s.Plan.Binding.InterfaceName,
-		InterfaceIndex: s.Plan.Binding.InterfaceIndex, Target: s.Plan.Target.String(), Source: s.Source.String()}
+		InterfaceIndex: s.Plan.Binding.InterfaceIndex, Target: s.Plan.Target.String(), Source: s.Source.String(), Controller: stamp}
 	if err := safeAudit(c.deps.Auditor, ctx, event); err != nil || ctx.Err() != nil {
 		c.mu.Lock()
 		defer c.mu.Unlock()

@@ -85,7 +85,7 @@ func (h *controllerAPIHandler) startHTTPSRuns(auditor httpsrun.Auditor) error {
 	if _, ok := h.store.(httpsConfigurationReader); !ok {
 		return httpsrun.ErrUnavailable
 	}
-	return h.httpsRuns.install(httpsrun.Dependencies{Preflight: h.preflightHTTPSRun, Executor: httpstcp.NewCandidate(), Auditor: auditor, Now: h.now})
+	return h.httpsRuns.install(httpsrun.Dependencies{Preflight: h.preflightHTTPSRun, Executor: httpstcp.NewCandidate(), Auditor: auditor, Now: h.now, Stamp: h.runStamp()})
 }
 
 func (h *controllerAPIHandler) preflightHTTPSRun(ctx context.Context, id string) (httpsrun.Selection, error) {

@@ -7,6 +7,7 @@ package runstamp
 import (
 	"errors"
 	"regexp"
+	"time"
 )
 
 // Stamp is persisted inside audit payloads. Its values are read back from
@@ -64,6 +65,89 @@ func possible(gaps uint64, paused, threshold int64) bool {
 	// Each gap is at least threshold+1. Divide rather than multiply, so a
 	// large count cannot overflow.
 	return uint64(paused)/uint64(threshold+1) >= gaps
+}
+
+// Take asks src for a stamp and returns a copy only when one is vouched for and
+// valid. A nil source, a refusal, an invalid stamp or a panic in the source all
+// return nil: the record is then written without a stamp, which claims nothing
+// about controller pauses, rather than with one that cannot be trusted.
+func Take(src Source) (stamp *Stamp) {
+	if src == nil {
+		return nil
+	}
+	defer func() {
+		if recover() != nil {
+			stamp = nil
+		}
+	}()
+	s, ok := src()
+	if !ok || s.Validate() != nil {
+		return nil
+	}
+	return &s
+}
+
+// MaxStampBracket bounds how far apart, on the controller's clock, the two
+// stamps around one record's wall-clock read may be. A wider bracket means the
+// controller stalled or was suspended around that read for longer than the
+// stamps could account for without a recorded gap, so neither stamp can say
+// when the wall clock was read.
+const MaxStampBracket = 100 * time.Millisecond
+
+// Bracketed reports whether before and after, taken either side of one
+// wall-clock read, place that read on the controller's timeline: both are
+// present and valid, of one lifetime, consistent with each other, and at most
+// MaxStampBracket apart.
+func Bracketed(before, after *Stamp) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	if _, _, ok := Between(*before, *after); !ok {
+		return false
+	}
+	return time.Duration(after.ElapsedNS-before.ElapsedNS) <= MaxStampBracket
+}
+
+// Clone returns an independent copy of s, or nil.
+func Clone(s *Stamp) *Stamp {
+	if s == nil {
+		return nil
+	}
+	c := *s
+	return &c
+}
+
+// InOrder reports whether the stamps present among stamps, taken in the order
+// given, can be one controller's readings in that order. Each must be valid.
+// Consecutive stamps of one lifetime must agree with each other. The lifetime
+// may change between stamps, since a restart or clock reset starts a new one,
+// but a lifetime once left never returns. Absent stamps are skipped: they say
+// nothing either way.
+func InOrder(stamps ...*Stamp) bool {
+	var previous *Stamp
+	left := map[string]bool{}
+	for _, s := range stamps {
+		if s == nil {
+			continue
+		}
+		if s.Validate() != nil {
+			return false
+		}
+		if previous != nil {
+			if previous.Lifetime == s.Lifetime {
+				if _, _, ok := Between(*previous, *s); !ok {
+					return false
+				}
+			} else {
+				left[previous.Lifetime] = true
+				if left[s.Lifetime] {
+					return false
+				}
+			}
+		}
+		previous = s
+	}
+	return true
 }
 
 // Between is what two valid stamps of one lifetime say about the time from

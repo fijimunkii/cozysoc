@@ -16,6 +16,7 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/gatewayicmp"
 	"github.com/fijimunkii/cozysoc/internal/controller/networkquality"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 )
 
 var (
@@ -32,7 +33,7 @@ var (
 
 const (
 	Profile            = "gateway-icmp-v1"
-	EventSchemaVersion = 2
+	EventSchemaVersion = 3
 	RunInterval        = time.Minute
 	OperationTimeout   = 5 * time.Second
 	AuditTimeout       = time.Second
@@ -100,6 +101,10 @@ type Event struct {
 	InterfaceIndex  int          `json:"interface_index"`
 	Target          string       `json:"target"`
 	Source          string       `json:"source"`
+	// Controller marks where the event falls on the writing controller's
+	// timeline. Version 3 events carry it whenever the controller vouched for
+	// one; earlier versions never do.
+	Controller *runstamp.Stamp `json:"controller,omitempty"`
 }
 
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9._:-]{0,127}$`)
@@ -115,7 +120,7 @@ func validTime(t time.Time) bool {
 // ValidateEvent bounds the persistent payload and excludes arbitrary diagnostics,
 // credentials, review tickets, raw packets, and network-wide success claims.
 func ValidateEvent(e Event) error {
-	if (e.SchemaVersion != 1 && e.SchemaVersion != EventSchemaVersion) || !hexID.MatchString(e.RunID) || !hexDigest.MatchString(e.SelectionDigest) ||
+	if e.SchemaVersion < 1 || e.SchemaVersion > EventSchemaVersion || !hexID.MatchString(e.RunID) || !hexDigest.MatchString(e.SelectionDigest) ||
 		e.Profile != Profile || !validTime(e.At) || !idPattern.MatchString(e.ScopeID) ||
 		!interfacePattern.MatchString(e.InterfaceName) || e.InterfaceIndex < 1 || e.InterfaceIndex > 2147483647 ||
 		networkquality.ValidateGatewayPreviewTarget(e.Target) != nil || networkquality.ValidateGatewayPreviewTarget(e.Source) != nil || e.Source == e.Target {
@@ -125,13 +130,18 @@ func ValidateEvent(e Event) error {
 	if e.SchemaVersion == 1 && e.Measurement != nil {
 		return ErrAudit
 	}
+	// Only version 3 records a controller stamp. An older event claiming one was
+	// not written by a controller that stamped its records.
+	if e.Controller != nil && (e.SchemaVersion < 3 || e.Controller.Validate() != nil) {
+		return ErrAudit
+	}
 	if e.Measurement != nil {
 		if e.State != "finished" || (e.Outcome != "completed" && e.Outcome != "failed" && e.Outcome != "canceled") ||
 			validateMeasurement(*e.Measurement, e.At) != nil || (e.Outcome == "failed" && e.Measurement.Complete) {
 			return ErrAudit
 		}
 	}
-	if e.SchemaVersion == EventSchemaVersion && e.State == "finished" && e.Outcome == "completed" &&
+	if e.SchemaVersion >= 2 && e.State == "finished" && e.Outcome == "completed" &&
 		(e.Measurement == nil || !e.Measurement.Complete) {
 		return ErrAudit
 	}
@@ -155,7 +165,7 @@ func ValidateEvent(e Event) error {
 				return nil
 			}
 		case "failed":
-			if e.Reason == "execution-error" || (e.SchemaVersion == EventSchemaVersion && e.Reason == "measurement-invalid" && e.Measurement == nil) {
+			if e.Reason == "execution-error" || (e.SchemaVersion >= 2 && e.Reason == "measurement-invalid" && e.Measurement == nil) {
 				return nil
 			}
 		case "indeterminate":

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +131,19 @@ func TestWebHistoryProjectionMinimizesAndCopies(t *testing.T) {
 	}
 }
 
+func TestWebHistoryProjectsStampedAuditVersion(t *testing.T) {
+	native := historyWebFixture(t)
+	legacy, err := projectWebGatewayHistory(native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native.Runs[0].AuditSchemaVersion = gatewayrun.EventSchemaVersion
+	stamped, err := projectWebGatewayHistory(native)
+	if err != nil || !reflect.DeepEqual(stamped, legacy) {
+		t.Fatalf("stamped audit version projected differently: %+v %v", stamped, err)
+	}
+}
+
 func TestWebHistoryRejectsContradictions(t *testing.T) {
 	for name, edit := range map[string]func(*api.GatewayHistory){
 		"schema":              func(v *api.GatewayHistory) { v.SchemaVersion = 2 },
@@ -152,6 +166,7 @@ func TestWebHistoryRejectsContradictions(t *testing.T) {
 		"outside window":      func(v *api.GatewayHistory) { v.Runs[0].LastAuditAt = v.Since.Add(-time.Second) },
 		"missing terminal":    func(v *api.GatewayHistory) { v.Runs[0].TerminalRetained = false },
 		"legacy sample":       func(v *api.GatewayHistory) { v.Runs[0].AuditSchemaVersion = 1 },
+		"unknown version":     func(v *api.GatewayHistory) { v.Runs[0].AuditSchemaVersion = gatewayrun.EventSchemaVersion + 1 },
 		"outcome":             func(v *api.GatewayHistory) { v.Runs[0].Outcome = "internet-up" },
 		"blocked sample":      func(v *api.GatewayHistory) { v.Runs[0].Outcome = "blocked" },
 		"failed complete":     func(v *api.GatewayHistory) { v.Runs[0].Outcome = "failed" },

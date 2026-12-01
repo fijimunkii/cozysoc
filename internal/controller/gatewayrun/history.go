@@ -7,6 +7,8 @@ import (
 	"io"
 	"time"
 	"unicode/utf8"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 )
 
 const MaxRetainedEventBytes = 4096
@@ -24,6 +26,11 @@ type RetainedRun struct {
 	Outcome, Reason                                            string
 	Measurement                                                *Measurement
 	Assessment                                                 HistoricalAssessment
+	// Each retained phase's event time and controller stamp, when it has
+	// them. Consecutive stamped phases of one lifetime agree in phase order; a
+	// change of lifetime between phases is a restart or clock reset.
+	AuthorizedAt, AdmittedAt, TerminalAt              time.Time
+	AuthorizationStamp, AdmissionStamp, TerminalStamp *runstamp.Stamp
 }
 
 // HistoricalAssessment describes only the retained sample at its original time.
@@ -40,9 +47,14 @@ func ValidRunID(id string) bool { return hexID.MatchString(id) }
 func DecodeRetainedEvent(raw []byte) (Event, error) {
 	fields, err := historyObject(raw,
 		[]string{"schema_version", "run_id", "state", "at", "profile", "selection_digest", "scope_id", "interface_name", "interface_index", "target", "source"},
-		[]string{"outcome", "reason", "measurement"})
+		[]string{"outcome", "reason", "measurement", "controller"})
 	if err != nil {
 		return Event{}, ErrHistory
+	}
+	if c, ok := fields["controller"]; ok {
+		if _, err := historyObject(c, []string{"lifetime", "elapsed_ns", "gap_count", "paused_ns", "threshold_ns"}, nil); err != nil {
+			return Event{}, ErrHistory
+		}
 	}
 	if m, ok := fields["measurement"]; ok {
 		if _, err := historyObject(m, []string{"started_at", "send_calls", "accepted_requests", "replies", "timeouts", "complete"}, []string{"completed_at", "mean_rtt_ns"}); err != nil {
@@ -124,18 +136,23 @@ func DescribeRetainedRun(events []Event, asOf time.Time) (RetainedRun, error) {
 			previous = e.At
 		}
 	}
-	_, authorized := phases["authorized"]
+	authorization, authorized := phases["authorized"]
 	admission, admitted := phases["admitted"]
 	terminal, finished := phases["finished"]
+	if !runstamp.InOrder(authorization.Controller, admission.Controller, terminal.Controller) {
+		return RetainedRun{}, ErrHistory
+	}
 	out := RetainedRun{RunID: first.RunID, ScopeID: first.ScopeID, Profile: first.Profile,
 		SchemaVersion: first.SchemaVersion, InterfaceName: first.InterfaceName, InterfaceIndex: first.InterfaceIndex,
 		Target: first.Target, Source: first.Source, LastAuditAt: latest.Round(0).UTC(),
-		AuthorizationRetained: authorized, AdmissionRetained: admitted, TerminalRetained: finished, Outcome: "unknown"}
+		AuthorizationRetained: authorized, AdmissionRetained: admitted, TerminalRetained: finished, Outcome: "unknown",
+		AuthorizedAt: authorization.At, AdmittedAt: admission.At, TerminalAt: terminal.At,
+		AuthorizationStamp: runstamp.Clone(authorization.Controller), AdmissionStamp: runstamp.Clone(admission.Controller), TerminalStamp: runstamp.Clone(terminal.Controller)}
 	if finished {
 		out.Outcome, out.Reason = terminal.Outcome, terminal.Reason
 		if terminal.Measurement != nil {
 			m := *terminal.Measurement
-			if (admitted && m.StartedAt.Before(admission.At)) || (authorized && m.StartedAt.Before(phases["authorized"].At)) {
+			if (admitted && m.StartedAt.Before(admission.At)) || (authorized && m.StartedAt.Before(authorization.At)) {
 				return RetainedRun{}, ErrHistory
 			}
 			if m.CompletedAt != nil {

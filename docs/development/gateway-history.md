@@ -69,7 +69,11 @@ can therefore be retained without fabricating an absent lifecycle phase.
 
 Persisted envelopes and payloads must agree on ID, schema version, actor and
 original audit time. Exact unique schema fields, provenance/digest consistency,
-phase order and measurement chronology are validated. Unsupported, oversized,
+phase order and measurement chronology are validated. A version 3 event's optional
+`controller` stamp must have exactly its five fields and be valid, and consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns; older versions
+cannot carry one. Native retained runs keep each phase's time and stamp for the
+[quality diagnosis](retained-quality-diagnosis.md); the history command and
+browser list do not show them. Unsupported, oversized,
 ambiguous or contradictory records fail the read without returning a partial
 success or copying raw database/payload diagnostics. This is validation of stored
 evidence, not cryptographic tamper evidence against a same-user database editor.

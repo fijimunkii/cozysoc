@@ -93,7 +93,7 @@ func projectWebGatewayHistory(native api.GatewayHistory) (webGatewayHistory, err
 	seen := make(map[string]bool)
 	for _, r := range native.Runs {
 		if !gatewayrun.ValidRunID(r.RunID) || seen[r.RunID] || r.Profile != gatewayrun.Profile || r.GatewayRoleVerified ||
-			(r.AuditSchemaVersion != 1 && r.AuditSchemaVersion != 2) ||
+			r.AuditSchemaVersion < 1 || r.AuditSchemaVersion > gatewayrun.EventSchemaVersion ||
 			!qualityWebInterfacePattern.MatchString(r.InterfaceName) || r.InterfaceIndex < 1 || r.InterfaceIndex > 2147483647 ||
 			networkquality.ValidateGatewayPreviewTarget(r.Target) != nil || networkquality.ValidateGatewayPreviewTarget(r.Source) != nil || r.Source == r.Target ||
 			!webHistoryTime(r.LastAuditAt) || r.LastAuditAt.Before(*native.Since) || r.LastAuditAt.After(native.AsOf) ||
