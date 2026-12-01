@@ -29,6 +29,7 @@ func TestValidate(t *testing.T) {
 		{Lifetime: lifetime, ElapsedNS: 10, GapCount: 1},
 		{Lifetime: lifetime, ElapsedNS: 10, PausedNS: 1},
 		{Lifetime: lifetime, ElapsedNS: 10, GapCount: maxGapCount + 1, PausedNS: 1},
+		{Lifetime: lifetime, ElapsedNS: 10, GapCount: 3, PausedNS: 2},
 	}
 	for _, s := range invalid {
 		if err := s.Validate(); err == nil {
@@ -47,13 +48,14 @@ func TestBetween(t *testing.T) {
 		t.Fatalf("Between a stamp and itself = %d, %d, %v", gaps, paused, ok)
 	}
 	contradictions := map[string]Stamp{
-		"another lifetime":           {Lifetime: strings.Repeat("cd", 16), ElapsedNS: 200, GapCount: 5, PausedNS: 120},
-		"earlier reading":            {Lifetime: lifetime, ElapsedNS: 99, GapCount: 2, PausedNS: 50},
-		"fewer gaps":                 {Lifetime: lifetime, ElapsedNS: 200, GapCount: 1, PausedNS: 120},
-		"less paused":                {Lifetime: lifetime, ElapsedNS: 200, GapCount: 5, PausedNS: 49},
-		"paused longer than elapsed": {Lifetime: lifetime, ElapsedNS: 200, GapCount: 5, PausedNS: 151},
-		"gaps without paused time":   {Lifetime: lifetime, ElapsedNS: 200, GapCount: 3, PausedNS: 50},
-		"paused time without gaps":   {Lifetime: lifetime, ElapsedNS: 200, GapCount: 2, PausedNS: 60},
+		"another lifetime":              {Lifetime: strings.Repeat("cd", 16), ElapsedNS: 200, GapCount: 5, PausedNS: 120},
+		"earlier reading":               {Lifetime: lifetime, ElapsedNS: 99, GapCount: 2, PausedNS: 50},
+		"fewer gaps":                    {Lifetime: lifetime, ElapsedNS: 200, GapCount: 1, PausedNS: 120},
+		"less paused":                   {Lifetime: lifetime, ElapsedNS: 200, GapCount: 5, PausedNS: 49},
+		"paused longer than elapsed":    {Lifetime: lifetime, ElapsedNS: 200, GapCount: 5, PausedNS: 151},
+		"gaps without paused time":      {Lifetime: lifetime, ElapsedNS: 200, GapCount: 3, PausedNS: 50},
+		"paused time without gaps":      {Lifetime: lifetime, ElapsedNS: 200, GapCount: 2, PausedNS: 60},
+		"gaps with no paused time each": {Lifetime: lifetime, ElapsedNS: 200, GapCount: 4, PausedNS: 51},
 	}
 	for name, s := range contradictions {
 		if _, _, ok := Between(earlier, s); ok {

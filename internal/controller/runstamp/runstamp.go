@@ -41,7 +41,7 @@ var lifetimePattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 const maxGapCount = 1<<53 - 1
 
 func (s Stamp) Validate() error {
-	if !lifetimePattern.MatchString(s.Lifetime) || s.ElapsedNS < 0 || s.PausedNS < 0 || s.PausedNS > s.ElapsedNS || s.GapCount > maxGapCount || (s.GapCount == 0) != (s.PausedNS == 0) {
+	if !lifetimePattern.MatchString(s.Lifetime) || s.ElapsedNS < 0 || s.PausedNS < 0 || s.PausedNS > s.ElapsedNS || s.GapCount > maxGapCount || uint64(s.PausedNS) < s.GapCount || (s.GapCount == 0) != (s.PausedNS == 0) {
 		return ErrInvalid
 	}
 	return nil
@@ -49,14 +49,17 @@ func (s Stamp) Validate() error {
 
 // Between is what two valid stamps of one lifetime say about the time from
 // earlier to later. It returns false when they are of different lifetimes or
-// contradict each other: a later reading with fewer gaps, less paused time, or
-// more paused time than elapsed time.
+// contradict each other: a later reading with fewer gaps, less paused time,
+// more paused time than elapsed time, or gaps with less than a nanosecond of
+// paused time each. Stamps carry no tick interval, so Between cannot check
+// that each gap was longer than the controller's threshold; a pair that
+// passes is consistent, not proven genuine.
 func Between(earlier, later Stamp) (gaps uint64, pausedNS int64, ok bool) {
 	if earlier.Lifetime != later.Lifetime || later.ElapsedNS < earlier.ElapsedNS || later.GapCount < earlier.GapCount || later.PausedNS < earlier.PausedNS {
 		return 0, 0, false
 	}
 	gaps, pausedNS = later.GapCount-earlier.GapCount, later.PausedNS-earlier.PausedNS
-	if pausedNS > later.ElapsedNS-earlier.ElapsedNS || (gaps == 0) != (pausedNS == 0) {
+	if pausedNS > later.ElapsedNS-earlier.ElapsedNS || uint64(pausedNS) < gaps || (gaps == 0) != (pausedNS == 0) {
 		return 0, 0, false
 	}
 	return gaps, pausedNS, true

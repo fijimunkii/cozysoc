@@ -131,7 +131,7 @@ func (c *Controller) Lifetime() string {
 // A baseline taken after a gap was recorded moves the latest tick forward but
 // leaves where the record begins alone.
 func (c *Controller) baselineLocked() {
-	elapsed, ok := c.clock.Elapsed()
+	elapsed, ok := c.clock.elapsed()
 	if !ok || (c.haveTick && elapsed <= c.lastTick) {
 		c.haveTick, c.clockFault = false, true
 		if c.gapCount == 0 {
@@ -203,7 +203,7 @@ func (c *Controller) Start(ctx context.Context) {
 func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	elapsed, ok := c.clock.Elapsed()
+	elapsed, ok := c.clock.elapsed()
 	c.recordTickLocked(elapsed, ok)
 }
 
@@ -245,10 +245,22 @@ func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) {
 // answer from one with nothing to report. A read whose clock has not advanced
 // records nothing and is not a fault: a concurrent tick may have read the same
 // instant.
+//
+// A read is also the first readable tick when measurement has begun without
+// one, so a read can establish the baseline as a tick would. A read that finds
+// the clock before the latest tick marks the fault as a tick would, so a clock
+// that steps back and then returns to the latest tick's reading is not taken
+// for one that held still.
 func (c *Controller) readTickLocked(elapsed time.Duration, ok bool) {
-	if c.measuring && c.haveTick && ok && elapsed > c.lastTick {
+	if !c.measuring || !ok {
+		return
+	}
+	switch {
+	case !c.haveTick || elapsed > c.lastTick:
 		c.recordTickLocked(elapsed, true)
 		c.tickByRead = true
+	case elapsed < c.lastTick:
+		c.clockFault = true
 	}
 }
 
@@ -268,9 +280,9 @@ func (c *Controller) Stamp() (runstamp.Stamp, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	elapsed, ok := c.clock.Elapsed()
+	elapsed, ok := c.clock.elapsed()
 	c.readTickLocked(elapsed, ok)
-	if !c.measuring || !ok || !c.haveTick || c.clockFault || elapsed < c.lastTick || elapsed < 0 {
+	if !c.measuring || !ok || !c.haveTick || c.clockFault || elapsed < c.lastTick {
 		return runstamp.Stamp{}, false
 	}
 	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.gapCount, PausedNS: int64(c.pausedTotal)}, true

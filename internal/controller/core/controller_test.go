@@ -514,8 +514,15 @@ func TestHealthWithoutAUsableSamplePlacesNoTimes(t *testing.T) {
 		if got := controller.Health(); got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 1 {
 			t.Fatalf("a sample before the latest tick produced a state or a label: %+v", got)
 		}
+		// Back at the latest tick's reading the clock has not shown it is
+		// advancing again, so the fault the read found stays.
 		clock.elapsed += time.Minute
-		if got := controller.Health(); got.State != "ok" || got.LastTickAt.After(clock.wall) || !got.LastGapAt.Equal(clock.wall) {
+		if got := controller.Health(); got.State != "degraded" || got.GapCount != 1 {
+			t.Fatalf("a clock back at the latest tick's reading cleared the fault: %+v", got)
+		}
+		gapEnd := clock.wall
+		clock.pass(time.Second)
+		if got := controller.Health(); got.State != "ok" || !got.LastTickAt.Equal(clock.wall) || !got.LastGapAt.Equal(gapEnd) {
 			t.Fatalf("health did not recover with the clock: %+v", got)
 		}
 	})

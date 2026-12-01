@@ -188,12 +188,18 @@ func TestStampsBeginWhereMeasurementDoes(t *testing.T) {
 		controller.Start(t.Context())
 		clock.pass(time.Minute) // A suspend here is not measured.
 		clock.unreadable = false
-		if _, ok := controller.Stamp(); ok {
-			t.Fatal("a stamp was given before measurement began")
+		// The first readable read is the baseline, as the first readable tick
+		// would be, so a suspend right after it is measured.
+		first := mustStamp(t, controller)
+		if first.GapCount != 0 {
+			t.Fatalf("stamp = %+v, want no gap before the baseline", first)
 		}
-		controller.RecordTick()
-		if stamp := mustStamp(t, controller); stamp.GapCount != 0 {
-			t.Fatalf("stamp = %+v, want no gap", stamp)
+		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
+			t.Fatalf("recorded_since = %v, want the first readable read %s", got.RecordedSince, clock.wall)
+		}
+		sleepThenTick(controller, clock, 4*time.Hour) // Past the threshold of three hour-long intervals.
+		if gaps, paused := mustBetween(t, first, mustStamp(t, controller)); gaps != 1 || paused != 4*time.Hour {
+			t.Fatalf("after the baseline: %d gaps, %s paused", gaps, paused)
 		}
 	})
 	// The Elapsed clock shows no time since construction although time has
@@ -206,11 +212,8 @@ func TestStampsBeginWhereMeasurementDoes(t *testing.T) {
 				clock.stepWall(30 * time.Second)
 				clock.elapsed -= back
 				controller.Start(t.Context())
-				if got := controller.Health(); got.State != "degraded" || got.RecordedSince != nil {
-					t.Fatalf("health after a start that could not measure = %+v", got)
-				}
-				if _, ok := controller.Stamp(); ok {
-					t.Fatal("a stamp was given from the construction reading")
+				if controller.haveTick || !controller.clockFault {
+					t.Fatal("Start kept the construction reading as the baseline")
 				}
 				clock.elapsed += back
 				clock.pass(2 * time.Second)
@@ -311,6 +314,31 @@ func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
 		clock.elapsed -= time.Minute
 		if _, ok := controller.Stamp(); ok {
 			t.Fatal("a stamp was given from a reading before the latest tick")
+		}
+		// Back at the latest tick's reading, after a read that went
+		// backwards: the clock has not shown it advances again.
+		clock.elapsed += time.Minute
+		controller.RecordTick()
+		if _, ok := controller.Stamp(); ok {
+			t.Fatal("a stamp was given after the clock stepped back and returned")
+		}
+		clock.pass(time.Second)
+		if _, ok := controller.Stamp(); !ok {
+			t.Fatal("a stamp was refused once the clock advanced again")
+		}
+	})
+	t.Run("negative reading", func(t *testing.T) {
+		clock := newFakeClock()
+		clock.elapsed = -9 * time.Second
+		controller := newController("test", 1, time.Second, nil, clock.hostClock())
+		controller.Start(t.Context())
+		clock.pass(8 * time.Second)
+		if stamp, ok := controller.Stamp(); ok {
+			t.Fatalf("a stamp was given from a negative reading: %+v", stamp)
+		}
+		clock.pass(2 * time.Second)
+		if stamp := mustStamp(t, controller); stamp.GapCount != 0 {
+			t.Fatalf("stamp = %+v, want nothing counted from negative readings", stamp)
 		}
 	})
 }

@@ -53,9 +53,9 @@ type clockSample struct {
 // not count.
 func (c hostClock) sample() clockSample {
 	for range sampleAttempts {
-		before, beforeOK := c.Elapsed()
+		before, beforeOK := c.elapsed()
 		wall := c.Wall().Round(0)
-		after, afterOK := c.Elapsed()
+		after, afterOK := c.elapsed()
 		if beforeOK && afterOK && after >= before && after-before <= sampleSkew {
 			return clockSample{elapsed: after, wall: wall, ok: true}
 		}
@@ -81,6 +81,15 @@ func (c hostClock) read() clockRead {
 	if s := c.sample(); s.ok {
 		return clockRead{elapsed: s.elapsed, wall: s.wall.UTC(), ok: true, paired: true}
 	}
-	elapsed, ok := c.Elapsed()
+	elapsed, ok := c.elapsed()
 	return clockRead{elapsed: elapsed, ok: ok}
+}
+
+// elapsed reads the Elapsed clock and treats a negative reading as unreadable.
+// The host clocks count up from boot, so a negative one is not a reading of
+// them, and keeping readings non-negative means no difference between two of
+// them, and no sum of such differences, can overflow.
+func (c hostClock) elapsed() (time.Duration, bool) {
+	elapsed, ok := c.Elapsed()
+	return elapsed, ok && elapsed >= 0
 }
