@@ -49,12 +49,10 @@ type Controller struct {
 	// clockFault is set when the most recent tick, or the baseline, could not
 	// read an advancing Elapsed clock. It clears at the next tick that can.
 	clockFault bool
-	// gapCount counts every gap for Health. stampGaps and stampPaused count
-	// the gaps of the current lifetime and add up the time inside them, for
-	// stamps.
+	// gapCount counts the gaps of the current lifetime, and pausedTotal adds
+	// up the time inside them. Both start again when the timeline breaks.
 	gapCount    uint64
-	stampGaps   uint64
-	stampPaused time.Duration
+	pausedTotal time.Duration
 	// gaps holds the most recent gaps, oldest first, at most maxGapRecords.
 	// gapsDropped is set once an older gap has been dropped to keep the bound.
 	gaps        []gapRecord
@@ -144,11 +142,12 @@ func (c *Controller) Lifetime() string {
 // first reading after the latest one taken before it, so the clock must be
 // seen advancing again, and a stopped clock is not taken up as a baseline
 // while it stays stopped. Measurement counts as begun, so Start does not take
-// a baseline over the break. gapCount keeps counting for Health.
+// a baseline over the break. Health starts again with it: the gap count,
+// the kept gaps and recorded_since all belong to one timeline.
 func (c *Controller) breakTimelineLocked(at time.Duration) {
 	c.lifetime = newLifetime()
 	c.latestSeen, c.broken, c.measuring = at, true, true
-	c.stampGaps, c.stampPaused = 0, 0
+	c.gapCount, c.pausedTotal = 0, 0
 	c.haveTick, c.haveSince, c.clockFault = false, false, true
 	c.gaps, c.gapsDropped = nil, false
 }
@@ -301,8 +300,7 @@ func (c *Controller) observeLocked(o clockObservation) {
 	}
 	if c.haveTick && elapsed-c.lastTick > c.tickInterval*gapMultiplier {
 		c.gapCount++
-		c.stampGaps++
-		c.stampPaused += elapsed - c.lastTick
+		c.pausedTotal += elapsed - c.lastTick
 		if len(c.gaps) == maxGapRecords {
 			c.gaps = append(c.gaps[:0], c.gaps[1:]...)
 			c.gapsDropped = true
@@ -356,7 +354,7 @@ func (c *Controller) Stamp() (runstamp.Stamp, bool) {
 	if !c.measuring || !now.ok || !c.haveTick || c.clockFault || elapsed < c.lastTick {
 		return runstamp.Stamp{}, false
 	}
-	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.stampGaps, PausedNS: int64(c.stampPaused), ThresholdNS: int64(c.tickInterval * gapMultiplier)}, true
+	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.gapCount, PausedNS: int64(c.pausedTotal), ThresholdNS: int64(c.tickInterval * gapMultiplier)}, true
 }
 
 func (c *Controller) Status() api.Status {

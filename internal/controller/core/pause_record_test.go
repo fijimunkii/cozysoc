@@ -148,8 +148,8 @@ func assertBroken(t *testing.T, controller *Controller, before, after runstamp.S
 	if _, _, ok := runstamp.Between(before, after); ok {
 		t.Fatalf("stamps %+v and %+v compare across a clock break", before, after)
 	}
-	if got := controller.Health(); got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince == nil {
-		t.Fatalf("health after a clock break = %+v", got)
+	if got := controller.Health(); got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince == nil || got.GapCount != uint64(after.GapCount) {
+		t.Fatalf("health after a clock break = %+v, want the record of the new timeline only", got)
 	}
 }
 

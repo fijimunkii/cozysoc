@@ -89,8 +89,8 @@ type Health struct {
 	// RecordedSince is when the controller started measuring gaps on its
 	// current timeline: at startup, or again after it saw its monotonic clock
 	// go backwards or stop. Earlier pauses, time the controller was not
-	// running, and time across such a break are not recorded. GapCount still
-	// counts gaps from before a break.
+	// running, and time across such a break are not recorded. GapCount counts
+	// the gaps since RecordedSince.
 	RecordedSince *time.Time `json:"recorded_since,omitempty"`
 }
 

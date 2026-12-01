@@ -268,15 +268,15 @@ func TestHealthPlacesNoTimesDuringAClockFault(t *testing.T) {
 	clock.stall(time.Hour)
 	controller.RecordTick()
 	got := controller.Health()
-	if got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 1 {
+	if got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 0 {
 		t.Fatalf("health during a frozen clock = %+v", got)
 	}
 
-	// Once it advances, measurement starts again from there; the gap kept
-	// from the old timeline is dropped, and still counted.
+	// Once it advances, measurement starts again from there, with the record
+	// of the old timeline dropped.
 	clock.pass(2 * time.Second)
 	controller.RecordTick()
-	if got := controller.Health(); got.State != "ok" || !got.LastTickAt.Equal(clock.wall) || got.LastGapAt != nil || got.GapCount != 1 || !got.RecordedSince.Equal(clock.wall) {
+	if got := controller.Health(); got.State != "ok" || !got.LastTickAt.Equal(clock.wall) || got.LastGapAt != nil || got.GapCount != 0 || !got.RecordedSince.Equal(clock.wall) {
 		t.Fatalf("health after the clock advances again = %+v", got)
 	}
 }
@@ -393,7 +393,7 @@ func TestTickReadingBeforeTheLatestTickBreaksTheTimeline(t *testing.T) {
 	clock.pass(30 * time.Second) // Unmeasured: no baseline yet on the new timeline.
 	controller.RecordTick()
 	got := controller.Health()
-	if got.State != "ok" || got.GapCount != 1 || got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
+	if got.State != "ok" || got.GapCount != 0 || got.LastGapAt != nil || got.LastPause != nil || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
 		t.Fatalf("health after the break = %+v, want measurement again from %s", got, clock.wall)
 	}
 }
@@ -554,13 +554,13 @@ func TestHealthWithoutAUsableSamplePlacesNoTimes(t *testing.T) {
 		clock.pass(time.Hour)
 		controller.RecordTick()
 		clock.elapsed -= time.Minute // The clock went backward after the tick.
-		if got := controller.Health(); got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 1 {
+		if got := controller.Health(); got.State != "degraded" || !got.LastTickAt.IsZero() || got.LastGapAt != nil || got.GapCount != 0 {
 			t.Fatalf("a sample before the latest tick produced a state or a label: %+v", got)
 		}
 		// The read broke the timeline: the next read measures again from
-		// itself, and the gap kept from the old timeline is dropped.
+		// itself, with the record of the old timeline dropped.
 		clock.elapsed += time.Minute
-		if got := controller.Health(); got.State != "ok" || got.GapCount != 1 || got.LastGapAt != nil || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
+		if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || got.LastGapAt != nil || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
 			t.Fatalf("health after the clock went back: %+v", got)
 		}
 	})
