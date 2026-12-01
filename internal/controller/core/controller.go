@@ -19,6 +19,9 @@ const gapMultiplier = 3
 // from. Older gaps are dropped; gapCount and pausedTotal still count them.
 const maxGapRecords = 1024
 
+// MaxKeptGaps is how many of the most recent gaps Health groups pauses from.
+const MaxKeptGaps = maxGapRecords
+
 // pauseJoinWindow groups gaps for people: gaps separated by no more than this
 // much running time are reported as one pause. A sleeping host wakes briefly
 // for maintenance and sleeps again, so one sleep is recorded as several gaps.

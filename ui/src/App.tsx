@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import "./connection.css";
 import { ActivityPage } from "./activity/ActivityPage";
@@ -15,6 +15,7 @@ import { demoActivityRaw } from "./demo/activity";
 import { demoDevicesRaw } from "./demo/devices";
 import { demoCapabilitiesRaw, demoStatusRaw } from "./demo/tools";
 import { OverviewPage } from "./OverviewPage";
+import { ObservationPauseNotice } from "./pauses/ObservationPauseNotice";
 import { ArrivalFindingsPage } from "./findings/ArrivalFindingsPage";
 import { QualityDiagnosisPanel } from "./quality/QualityDiagnosisPanel";
 import { loadQualityDiagnosisFromWeb, type QualityDiagnosisLoader } from "./quality/quality-diagnosis";
@@ -104,10 +105,24 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
 export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
-  const [view, setView] = useState<DataView>({ mode: "loading" });
+  const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
+  // The view as last set, ahead of rendering. Every change goes through
+  // setView, which updates this at once, so the page's own handlers read the
+  // view a read has just published even before it is rendered.
+  const currentView = useRef<DataView>(view);
+  const setView = useCallback((next: DataView | ((current: DataView) => DataView)) => {
+    const value = typeof next === "function" ? next(currentView.current) : next;
+    currentView.current = value;
+    setRenderedView(value);
+  }, []);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef<Page>(page);
-  const refreshInFlight = useRef(false);
+  // The read in flight, if any. interrupted means the page was hidden or shown
+  // while it ran: its result is then discarded and it is read again.
+  const loadInFlight = useRef<{ interrupted: boolean } | null>(null);
+  // A read has been asked for and has not started yet. The page does not ask
+  // for another meanwhile, so its own refreshes never run two reads at once.
+  const loadQueued = useRef(false);
   const lastSuccessfulRead = useRef<number | null>(null);
   const defaultMutationClient = useMemo(() => createWebSetupClient(), []);
   const liveSetupClient = setupClient ?? defaultMutationClient;
@@ -129,35 +144,48 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
 
   useEffect(() => {
     let cancelled = false;
-    refreshInFlight.current = true;
+    const load = { interrupted: false };
+    loadInFlight.current = load;
+    loadQueued.current = false;
     setView((current) => current.mode === "live" || current.mode === "stale" ? current : { mode: "loading" });
     void Promise.resolve().then(loadData)
       .then((data) => {
-        if (!cancelled) {
-          lastSuccessfulRead.current = Date.now();
-          setView({ mode: "live", data });
-        }
+        if (cancelled || load.interrupted) return;
+        lastSuccessfulRead.current = Date.now();
+        setView({ mode: "live", data });
       })
       .catch(() => {
-        if (!cancelled) {
-          const message = "Live Cozy SOC data is unavailable. Retry the read or reopen the authenticated local URL if the session expired.";
-          setView((current) => current.mode === "live"
-            ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message }
-            : current.mode === "stale"
-              ? { ...current, message }
-              : { mode: "unavailable", message });
-        }
+        if (cancelled || load.interrupted) return;
+        const message = "Live Cozy SOC data is unavailable. Retry the read or reopen the authenticated local URL if the session expired.";
+        setView((current) => current.mode === "live"
+          ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message }
+          : current.mode === "stale"
+            ? { ...current, message }
+            : { mode: "unavailable", message });
       })
-      .finally(() => { if (!cancelled) refreshInFlight.current = false; });
+      .finally(() => {
+        if (cancelled) return;
+        loadInFlight.current = null;
+        // An interrupted read published nothing. Now that it has settled,
+        // exactly one fresh read replaces it; the two never run together.
+        if (load.interrupted) {
+          loadQueued.current = true;
+          setAttempt((value) => value + 1);
+        }
+      });
     return () => { cancelled = true; };
   }, [attempt, loadData]);
 
+  // The page's own refreshes start a read only when none is in flight or
+  // already asked for, so they never run two reads at once.
+  const refreshIfIdle = useCallback(() => {
+    if (loadInFlight.current !== null || loadQueued.current) return;
+    loadQueued.current = true;
+    setAttempt((value) => value + 1);
+  }, []);
+
   useEffect(() => {
     if (view.mode !== "live" && view.mode !== "stale") return;
-    const refreshIfIdle = () => {
-      if (refreshInFlight.current) return;
-      setAttempt((value) => value + 1);
-    };
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       if (lastSuccessfulRead.current !== null && Date.now() - lastSuccessfulRead.current > delayedRefreshMS) {
@@ -167,21 +195,40 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       }
       refreshIfIdle();
     }, liveRefreshIntervalMS);
+    return () => window.clearInterval(timer);
+  }, [view.mode, refreshIfIdle, setView]);
+
+  // One visibility handler for the life of the page, the same in every mode.
+  // It reads the view as last set, not as last rendered: a read that has just
+  // published a live view, before the page has rendered it, is handled like
+  // any live view. A handler installed per mode would miss that window, and a
+  // first read made in a background tab across a sleep could then go live
+  // with what it read before the sleep.
+  useEffect(() => {
     const onVisibilityChange = () => {
-      if (document.visibilityState !== "visible") return;
+      // A read in flight while the page is hidden or shown again may hold parts
+      // taken before the computer slept, such as a pause record with no gap in
+      // it. It is marked here, in the handler itself, so that it cannot make
+      // the view live however soon it settles. No second read starts beside
+      // it: on first load that would spend the one-time session token twice.
+      const load = loadInFlight.current;
+      if (load !== null) load.interrupted = true;
+      const mode = currentView.current.mode;
+      if (document.visibilityState !== "visible" || (mode !== "live" && mode !== "stale")) return;
       setView((current) => current.mode === "live"
         ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message: "This tab was away. Refreshing local evidence." }
         : current);
       refreshIfIdle();
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-    };
-  }, [view.mode]);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [refreshIfIdle, setView]);
 
-  const retryLive = () => setAttempt((value) => value + 1);
+  // A read the user asks for starts at once and supersedes one in flight.
+  const retryLive = () => {
+    loadQueued.current = true;
+    setAttempt((value) => value + 1);
+  };
   const activeData = view.mode === "live" || view.mode === "demo" ? view.data : undefined;
   const copy = pageCopy[page];
 
@@ -212,6 +259,10 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {view.mode === "unavailable" ? <section className="product-card empty-product-state"><h2>Live data is unavailable</h2><p>Retry the local connection or explicitly enter the synthetic demo. Demo data is never substituted automatically.</p></section> : null}
         {view.mode === "stale" ? <section className="product-card empty-product-state"><h2>Waiting for fresh evidence</h2><p>Current presence and coverage are hidden until the local controller responds. Retry the live read above.</p></section> : null}
 
+        {/* Mounted on these pages in every mode, so its status region is already
+            present when a live pause read fails on first load or on recovery.
+            Only a live view passes it a pause record. */}
+        {page === "overview" || page === "coverage" ? <ObservationPauseNotice pauses={view.mode === "live" ? view.data.pauses : undefined} /> : null}
         {activeData && page === "overview" ? (
           <>
             {view.mode === "live" ? <SetupPanel data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
