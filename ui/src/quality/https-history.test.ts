@@ -12,6 +12,19 @@ describe("https history boundary", () => {
     expect(parseHTTPSHistory(fixture("redirect-response")).runs[0]?.expectation_matched).toBe(false);
     const expected = fixture("redirect-response"); expected.runs[0]!.selection.expected_status = 301; expected.runs[0]!.expectation_matched = true;
     expect(parseHTTPSHistory(expected)).toEqual(expected);
+    // The controller classifies only 301, 302, 303, 307 and 308 as redirects.
+    for (const status of [300, 304, 305, 306, 399]) {
+      const other = fixture("status-response"); other.runs[0]!.measurement!.status_code = status; other.runs[0]!.expectation_matched = false;
+      expect(parseHTTPSHistory(other), `HTTP ${status}`).toEqual(other);
+      const mislabelled = fixture("redirect-response"); mislabelled.runs[0]!.measurement!.status_code = status;
+      expect(() => parseHTTPSHistory(mislabelled), `HTTP ${status} as a redirect`).toThrow();
+    }
+    for (const status of [301, 302, 303, 307, 308]) {
+      const redirect = fixture("redirect-response"); redirect.runs[0]!.measurement!.status_code = status; redirect.runs[0]!.expectation_matched = false;
+      expect(parseHTTPSHistory(redirect), `HTTP ${status}`).toEqual(redirect);
+      const mislabelled = fixture("status-response"); mislabelled.runs[0]!.measurement!.status_code = status; mislabelled.runs[0]!.expectation_matched = false;
+      expect(() => parseHTTPSHistory(mislabelled), `HTTP ${status} as a status`).toThrow();
+    }
     const empty = fixture(); empty.enrolled = false; empty.runs = []; expect(parseHTTPSHistory(empty)).toEqual(empty);
     const failed = fixture(); failed.runs[0]!.outcome = "failed"; expect(parseHTTPSHistory(failed)).toEqual(failed);
   });

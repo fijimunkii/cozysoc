@@ -100,7 +100,9 @@ export function parseHTTPSHistory(raw: unknown): HTTPSHistory {
       if (!["completed", "failed", "canceled"].includes(run.outcome)) return invalid();
       if (run.outcome === "completed" && m.exchange !== "response-received" && m.exchange !== "timeout") return invalid();
       if (m.exchange === "response-received") {
-        const expected = m.status_code! >= 300 && m.status_code! <= 399 ? "redirect-response" : "status-response";
+        // The controller reports a redirect only for the statuses that redirect
+        // a request. Other 3xx answers, such as 304, are status responses.
+        const expected = [301, 302, 303, 307, 308].includes(m.status_code!) ? "redirect-response" : "status-response";
         if (evidence !== expected) return invalid();
       } else {
         const states = { "connect-error": "connection-failure", "tls-error": "tls-failure", "protocol-error": "protocol-failure", timeout: "timeout", "transport-error": "transport-failure", incomplete: "incomplete", "not-measured": "not-measured" };
