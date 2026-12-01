@@ -103,14 +103,15 @@ func (c *Candidate) Execute(ctx context.Context, s httpsroute.Selection) (r http
 	if err := c.verifyRoute(ctx, s); err != nil {
 		return r, safeError(err)
 	}
-	connectStarted := time.Now().Round(0).UTC()
+	connectMark := time.Now()
+	connectStarted := connectMark.Round(0).UTC()
 	// Keep the connect start even when the TLS exchange replaces r. Completion
 	// includes final attribution checks; response receipt stays at the header.
 	defer func() {
-		r.StartedAt = connectStarted
+		r.StartedAt, r.StartedMark = connectStarted, connectMark
 		r.CompletedAt = time.Now().Round(0).UTC()
 		if r.Exchange != nq.HTTPSResponseReceived {
-			r.ResponseReceivedAt = time.Time{}
+			r.ResponseReceivedAt, r.ResponseReceivedMark = time.Time{}, time.Time{}
 		}
 	}()
 	r.Stage = nq.HTTPSConnect

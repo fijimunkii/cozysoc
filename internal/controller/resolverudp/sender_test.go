@@ -53,7 +53,7 @@ func fixture(t testing.TB) (*Sender, *fakeSocket, resolverrun.Request, *time.Tim
 	}
 	r := resolverrun.Request{Selection: resolverrun.Selection{Plan: p, RouteObservedAt: now, RouteFreshUntil: now.Add(30 * time.Second)}, MeasurementID: strings.Repeat("a", 32)}
 	f := &fakeSocket{attempt: true, readErr: errWouldBlock}
-	s := &Sender{now: func() time.Time { return now }, random: strings.NewReader("\x12\x34\x56\x78"), wait: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }, open: func(_ context.Context, _ resolverrun.Request, port uint16) (socket, error) {
+	s := &Sender{now: func() time.Time { return now }, mark: sameReading, random: strings.NewReader("\x12\x34\x56\x78"), wait: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }, open: func(_ context.Context, _ resolverrun.Request, port uint16) (socket, error) {
 		f.port = port
 		return f, nil
 	}}
@@ -280,5 +280,41 @@ func TestRealClockResponseEvidenceRemainsConsistent(t *testing.T) {
 		if e := nq.ValidateResolverSnapshot(nq.ResolverSnapshot{Observer: m.Observer, Selections: []nq.ResolverSelection{m.Selection}, AsOf: time.Now(), WindowStart: m.StartedAt, Freshness: time.Second, Measurements: []nq.ResolverMeasurement{m}}); e != nil {
 			t.Fatalf("response timing inconsistent: elapsed=%s response=%s: %v", m.CompletedAt.Sub(m.StartedAt), *m.ResponseTime, e)
 		}
+	}
+}
+
+func TestWallClockStepDoesNotChangeResponseTime(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		step    time.Duration // Wall-clock change while waiting for the reply.
+		elapsed time.Duration // Monotonic time the reply took.
+	}{
+		{name: "forward step", step: 1500 * time.Millisecond, elapsed: 3 * time.Millisecond},
+		{name: "slewing wall", step: 990 * time.Millisecond, elapsed: time.Second},
+		{name: "stall before the monotonic read", step: 20 * time.Millisecond, elapsed: 30 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, r, now := fixture(t)
+			// The fake wall clock stands still until the reply, when it moves by
+			// step while the monotonic clock moves by elapsed.
+			start, base := *now, time.Now()
+			s.mark = func(t time.Time) time.Time {
+				if t.Equal(start) {
+					return base
+				}
+				return base.Add(tc.elapsed)
+			}
+			f.receiveFunc = func() (datagram, error) {
+				*now = now.Add(tc.step)
+				return reply(f, r), nil
+			}
+			m, e := s.ExecuteResolver(deadline(t), r)
+			if e != nil || m.ResponseTime == nil || *m.ResponseTime != min(tc.elapsed, tc.step) || m.CompletedAt.Sub(m.StartedAt) != tc.step {
+				t.Fatalf("response time followed the wall clock: %+v %v", m, e)
+			}
+			if e := nq.ValidateResolverSnapshot(nq.ResolverSnapshot{Observer: m.Observer, Selections: []nq.ResolverSelection{m.Selection}, AsOf: m.CompletedAt, WindowStart: m.StartedAt, Freshness: time.Second, Measurements: []nq.ResolverMeasurement{m}}); e != nil {
+				t.Fatal(e)
+			}
+		})
 	}
 }

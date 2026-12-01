@@ -32,8 +32,9 @@ func TestMeasurementLatencyIncludesConnectButExcludesPostResponseReview(t *testi
 	}
 	var received time.Time
 	c.exchange = func(context.Context, httpsplan.Plan, net.Conn) (httpsexchange.Result, error) {
-		received = time.Now().Round(0).UTC()
-		return httpsexchange.Result{Stage: nq.HTTPSRequest, Request: nq.HTTPSRequestAccepted, Exchange: nq.HTTPSResponseReceived, StatusCode: 503, ResponseReceivedAt: received}, nil
+		mark := time.Now()
+		received = mark.Round(0).UTC()
+		return httpsexchange.Result{Stage: nq.HTTPSRequest, Request: nq.HTTPSRequestAccepted, Exchange: nq.HTTPSResponseReceived, StatusCode: 503, ResponseReceivedAt: received, ResponseReceivedMark: mark}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -42,7 +43,7 @@ func TestMeasurementLatencyIncludesConnectButExcludesPostResponseReview(t *testi
 	if err != nil || m.ID != id || m.Selection != selected.Plan.Disclosure().Configuration.Selection || m.Observer != selected.Plan.Disclosure().Binding.Observer || m.StatusCode != 503 || m.ResponseTime == nil {
 		t.Fatal(m, err)
 	}
-	if *m.ResponseTime != received.Sub(m.StartedAt) || *m.ResponseTime < 10*time.Millisecond || m.CompletedAt.Sub(received) < 25*time.Millisecond {
+	if wall := received.Sub(m.StartedAt); *m.ResponseTime > wall || wall-*m.ResponseTime > 20*time.Millisecond || *m.ResponseTime < 10*time.Millisecond || m.CompletedAt.Sub(received) < 25*time.Millisecond {
 		t.Fatal("latency omitted connect or included final revalidation", m)
 	}
 	raw := fmt.Sprintf("%+v", m)
@@ -82,7 +83,8 @@ func TestMeasurementFailuresRemainStageSpecific(t *testing.T) {
 				default:
 					r.Exchange = nq.HTTPSResponseReceived
 					r.StatusCode = 204
-					r.ResponseReceivedAt = time.Now().UTC()
+					r.ResponseReceivedMark = time.Now()
+					r.ResponseReceivedAt = r.ResponseReceivedMark.Round(0).UTC()
 					c.inspect = inspectorFunc(func(context.Context, httpsroute.Enrollment, httpsplan.Configuration) (httpsroute.Selection, error) {
 						return httpsroute.Selection{}, httpsroute.ErrMismatch
 					})
@@ -118,13 +120,16 @@ func TestInvalidMeasurementIdentityDoesNotEnterCandidate(t *testing.T) {
 	}
 }
 func TestResponseTimingCannotBeInvented(t *testing.T) {
-	for _, mode := range []string{"missing", "before-connect", "future"} {
+	for _, mode := range []string{"missing", "missing-mark", "before-connect", "future"} {
 		t.Run(mode, func(t *testing.T) {
 			c := NewCandidate()
 			c.inspect = freshInspector()
 			c.open = func(context.Context, httpsroute.Selection) (net.Conn, error) { return &stubConn{}, nil }
 			c.exchange = func(context.Context, httpsplan.Plan, net.Conn) (httpsexchange.Result, error) {
 				at := time.Time{}
+				if mode == "missing-mark" {
+					at = time.Now().Round(0).UTC()
+				}
 				if mode == "before-connect" {
 					at = time.Now().Add(-time.Hour)
 				}
@@ -158,5 +163,33 @@ func TestOriginalRouteExpiryCapsConnectionDeadline(t *testing.T) {
 	defer cancel()
 	if _, err := c.Execute(ctx, s); err != ErrUnavailable {
 		t.Fatal(err)
+	}
+}
+
+func TestWallClockStepDoesNotChangeHTTPSResponseTime(t *testing.T) {
+	const step = 40 * time.Millisecond // Wall time that passed without monotonic time.
+	c := NewCandidate()
+	c.inspect = freshInspector()
+	c.open = func(context.Context, httpsroute.Selection) (net.Conn, error) {
+		time.Sleep(50 * time.Millisecond)
+		return &stubConn{}, nil
+	}
+	var received time.Time
+	c.exchange = func(context.Context, httpsplan.Plan, net.Conn) (httpsexchange.Result, error) {
+		now := time.Now()
+		received = now.Round(0).UTC()
+		// The wall clock reads step ahead of the monotonic clock at the header.
+		return httpsexchange.Result{Stage: nq.HTTPSRequest, Request: nq.HTTPSRequestAccepted, Exchange: nq.HTTPSResponseReceived, StatusCode: 204, ResponseReceivedAt: received, ResponseReceivedMark: now.Add(-step)}, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	m, err := c.ExecuteHTTPS(ctx, Request{MeasurementID: strings.Repeat("a", 32), Selection: fixture(t)})
+	if err != nil || m.ResponseTime == nil {
+		t.Fatal(m, err)
+	}
+	// Darwin's coarser or slewing wall clock can make either interval a little
+	// longer; the saved time must still leave out most of the step.
+	if lag := received.Sub(m.StartedAt) - *m.ResponseTime; lag < step*3/4 || lag > step+20*time.Millisecond {
+		t.Fatalf("response time followed the wall clock: wall %s, saved %s", received.Sub(m.StartedAt), *m.ResponseTime)
 	}
 }
