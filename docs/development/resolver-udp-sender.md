@@ -48,11 +48,17 @@ rechecks. Route loss, cancellation, uncertainty and receive-budget exhaustion
 remain distinct incomplete outcomes.
 
 Matched timing includes the send call and is recorded at arrival, before final
-route verification. Response duration uses the same wall-clock timestamp pair as
-the stored interval; the monotonic clock separately bounds the wait. This avoids
-mixing a finer monotonic counter with coarser wall timestamps (which can also
-produce a legitimate measured zero). A later verification failure suppresses the
-reply. Socket
+route verification. Response duration is the difference of Go monotonic readings
+taken just after the send and arrival wall-clock reads, so a wall-clock step
+during the exchange does not change it. It must fit inside the stored wall
+interval: a monotonic duration longer than that interval by at most 1 ms
+(`networkquality.MaxWallLag`, which covers the coarser Darwin wall clock and NTP
+slewing) is clamped to it, and a longer excess, meaning the wall clock went back
+or ran slow, fails with a clock error. A measured zero remains legitimate. Go's
+monotonic clock does not advance while macOS sleeps, so a suspend during the
+exchange is not counted in the duration; the stamps on the run record a suspend
+longer than the controller's gap threshold. A later verification failure
+suppresses the reply. Socket
 cleanup failure can retain already validated evidence while failing the run.
 The run controller preserves incomplete cleanup after review expiry without
 allowing a completed reply/timeout outside the original approval window. No DNS

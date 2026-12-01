@@ -57,7 +57,13 @@ Final-header receipt is captured by the TLS/HTTP exchange before parsing and fin
 route revalidation. Completion includes the attribution checks, but response time
 ends at final-header receipt: it includes connect/TLS time without charging later
 route validation as network latency. This is end-to-end elapsed time, including
-local binding checks before receipt, not pure network RTT. Missing, reversed or out-of-window response
+local binding checks before receipt, not pure network RTT. The duration is the
+difference of the Go monotonic readings behind the connect-start and
+final-header wall times, so a wall-clock step during the check does not change
+it; it must fit inside the wall interval between those two times, within the
+same 1 ms allowance as the [resolver sender](resolver-udp-sender.md), and fails
+otherwise. Go's monotonic clock does not advance while macOS sleeps, so a
+suspend during the check is not counted. Missing, reversed or out-of-window response
 timestamps fail instead of producing an invented duration. Binding loss clears
 status and response timing. Connect, TLS, partial-request, protocol and timeout
 failures retain their distinct stage/request state with no response latency.

@@ -53,6 +53,9 @@ type Sender struct {
 	lookup func(context.Context, resolverrun.Request) (resolverrun.Selection, error)
 	open   func(context.Context, resolverrun.Request, uint16) (socket, error)
 	now    func() time.Time
+	// mark is read just after the send and arrival wall reads. Its monotonic
+	// readings time the response, so a wall-clock step does not change it.
+	mark   func() time.Time
 	wait   func(context.Context, time.Duration) error
 	random io.Reader
 }
@@ -62,7 +65,7 @@ var _ resolverrun.Executor = (*Sender)(nil)
 // NewCandidate creates no socket and sends nothing. Construct one per controller.
 func NewCandidate() *Sender {
 	lookup, open := platform()
-	return &Sender{lookup: lookup, open: open, now: time.Now, wait: waitContext, random: rand.Reader}
+	return &Sender{lookup: lookup, open: open, now: time.Now, mark: time.Now, wait: waitContext, random: rand.Reader}
 }
 func validTime(t time.Time) bool { return !t.IsZero() && time.Unix(0, t.UnixNano()).Equal(t) }
 func contextError(ctx context.Context) error {
@@ -109,7 +112,7 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 	if _, ok := ctx.Deadline(); !ok {
 		return m, ErrBinding
 	}
-	if s == nil || s.lookup == nil || s.open == nil || s.now == nil || s.wait == nil || s.random == nil {
+	if s == nil || s.lookup == nil || s.open == nil || s.now == nil || s.mark == nil || s.wait == nil || s.random == nil {
 		return m, ErrUnavailable
 	}
 	if !s.busy.CompareAndSwap(false, true) {
@@ -203,6 +206,7 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 	if e != nil {
 		return m, e
 	}
+	sentMark := s.mark()
 	m.StartedAt = sentAt.Round(0).UTC()
 	attempted, sendErr := conn.send(ctx, query.Bytes())
 	if attempted {
@@ -251,6 +255,7 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 		if e != nil {
 			return m, e
 		}
+		nowMark := s.mark()
 		if errors.Is(readErr, errWouldBlock) {
 			if e := s.wait(ctx, min(10*time.Millisecond, max(0, until.Sub(now)))); e != nil {
 				return m, safeError(e)
@@ -272,7 +277,7 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 		if e != nil {
 			continue
 		}
-		arrived := now
+		arrived, arrivedMark := now, nowMark
 		if e := checkRoute(); e != nil {
 			return m, e
 		}
@@ -282,11 +287,10 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 		if _, e := clock(); e != nil {
 			return m, e
 		}
-		// Store timing in the same clock domain as the evidence timestamps. Darwin
-		// wall timestamps can be coarser than the monotonic counter; mixing them
-		// can put an RTT outside its own recorded interval by a fraction of a µs.
-		duration := arrived.Round(0).Sub(sentAt.Round(0))
-		if duration < 0 || duration >= d.Budget.ExchangeTimeout {
+		// Time the response on the monotonic clock so a wall-clock step does not
+		// change it. It must still fit the recorded wall interval.
+		duration, ok := nq.MonotonicSpan(sentMark, arrivedMark, sentAt.Round(0), arrived.Round(0))
+		if !ok || duration >= d.Budget.ExchangeTimeout {
 			return m, ErrClock
 		}
 		m.Exchange = nq.DNSResponseReceived

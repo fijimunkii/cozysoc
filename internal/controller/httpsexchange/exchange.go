@@ -34,13 +34,17 @@ type Result struct {
 	// ResponseReceivedAt is captured at final header receipt, before parsing and
 	// later route validation. Zero means no attributable final response.
 	StartedAt, CompletedAt, ResponseReceivedAt time.Time
-	Stage                                      nq.HTTPSStage
-	Exchange                                   nq.HTTPSExchange
-	Request                                    nq.HTTPSRequestState
-	StatusCode                                 int
-	TransportReadBytes, TransportWriteBytes    int
-	TransportReadCalls, TransportWriteCalls    int
-	ResponseHeaderBytes                        int
+	// StartedMark and ResponseReceivedMark are the time.Now() readings behind
+	// StartedAt and ResponseReceivedAt, kept with their monotonic readings so the
+	// response time ignores wall-clock steps. They are never persisted.
+	StartedMark, ResponseReceivedMark       time.Time
+	Stage                                   nq.HTTPSStage
+	Exchange                                nq.HTTPSExchange
+	Request                                 nq.HTTPSRequestState
+	StatusCode                              int
+	TransportReadBytes, TransportWriteBytes int
+	TransportReadCalls, TransportWriteCalls int
+	ResponseHeaderBytes                     int
 }
 
 // Exchange takes ownership of conn, closing it on every path. The caller must
@@ -87,7 +91,8 @@ func exchange(ctx context.Context, plan httpsplan.Plan, conn net.Conn, roots *x5
 		result.TransportReadCalls = wire.readCalls
 		result.TransportWriteCalls = wire.writeCalls
 	}()
-	result.StartedAt = time.Now().Round(0).UTC()
+	result.StartedMark = time.Now()
+	result.StartedAt = result.StartedMark.Round(0).UTC()
 	defer func() { result.CompletedAt = time.Now().Round(0).UTC() }()
 	result.Stage = nq.HTTPSTLS
 	result.Exchange = nq.HTTPSIncomplete
@@ -165,7 +170,8 @@ func exchange(ctx context.Context, plan httpsplan.Plan, conn net.Conn, roots *x5
 			}
 			return fail(err, fallback)
 		}
-		receivedAt := time.Now().Round(0).UTC()
+		receivedMark := time.Now()
+		receivedAt := receivedMark.Round(0).UTC()
 		response, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(header)), &http.Request{Method: d.Configuration.Selection.Method})
 		if err != nil {
 			return fail(err, ErrProtocol)
@@ -183,7 +189,7 @@ func exchange(ctx context.Context, plan httpsplan.Plan, conn net.Conn, roots *x5
 		if !time.Now().Before(deadline) {
 			return fail(context.DeadlineExceeded, ErrTransport)
 		}
-		result.ResponseReceivedAt = receivedAt
+		result.ResponseReceivedAt, result.ResponseReceivedMark = receivedAt, receivedMark
 		result.StatusCode = response.StatusCode
 		result.Exchange = nq.HTTPSResponseReceived
 		return result, nil

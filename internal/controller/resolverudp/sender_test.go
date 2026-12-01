@@ -53,7 +53,7 @@ func fixture(t testing.TB) (*Sender, *fakeSocket, resolverrun.Request, *time.Tim
 	}
 	r := resolverrun.Request{Selection: resolverrun.Selection{Plan: p, RouteObservedAt: now, RouteFreshUntil: now.Add(30 * time.Second)}, MeasurementID: strings.Repeat("a", 32)}
 	f := &fakeSocket{attempt: true, readErr: errWouldBlock}
-	s := &Sender{now: func() time.Time { return now }, random: strings.NewReader("\x12\x34\x56\x78"), wait: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }, open: func(_ context.Context, _ resolverrun.Request, port uint16) (socket, error) {
+	s := &Sender{now: func() time.Time { return now }, mark: func() time.Time { return now }, random: strings.NewReader("\x12\x34\x56\x78"), wait: func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }, open: func(_ context.Context, _ resolverrun.Request, port uint16) (socket, error) {
 		f.port = port
 		return f, nil
 	}}
@@ -251,7 +251,7 @@ func TestUnavailableEntropyAndMissingDeadline(t *testing.T) {
 func TestRealClockResponseEvidenceRemainsConsistent(t *testing.T) {
 	for n := 0; n < 1000; n++ {
 		s, f, r, _ := fixture(t)
-		s.now = time.Now
+		s.now, s.mark = time.Now, time.Now
 		d := r.Selection.Plan.Disclosure()
 		now := time.Now()
 		p, e := resolverplan.New(d.Binding, d.Configuration, now)
@@ -280,5 +280,41 @@ func TestRealClockResponseEvidenceRemainsConsistent(t *testing.T) {
 		if e := nq.ValidateResolverSnapshot(nq.ResolverSnapshot{Observer: m.Observer, Selections: []nq.ResolverSelection{m.Selection}, AsOf: time.Now(), WindowStart: m.StartedAt, Freshness: time.Second, Measurements: []nq.ResolverMeasurement{m}}); e != nil {
 			t.Fatalf("response timing inconsistent: elapsed=%s response=%s: %v", m.CompletedAt.Sub(m.StartedAt), *m.ResponseTime, e)
 		}
+	}
+}
+
+func TestWallClockStepDoesNotChangeResponseTime(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		step    time.Duration // Wall-clock change while waiting for the reply.
+		elapsed time.Duration // Monotonic time the reply took.
+		wantErr error
+	}{
+		{name: "forward step", step: 1500 * time.Millisecond, elapsed: 3 * time.Millisecond},
+		{name: "wall runs behind", step: time.Millisecond, elapsed: 5 * time.Millisecond, wantErr: ErrClock},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, r, now := fixture(t)
+			base, offset := time.Now(), time.Duration(0)
+			s.mark = func() time.Time { return base.Add(offset) }
+			f.receiveFunc = func() (datagram, error) {
+				*now = now.Add(tc.step)
+				offset += tc.elapsed
+				return reply(f, r), nil
+			}
+			m, e := s.ExecuteResolver(deadline(t), r)
+			if tc.wantErr != nil {
+				if e != tc.wantErr || m.ResponseTime != nil || m.Reply != nil {
+					t.Fatalf("accepted a response longer than its wall interval: %+v %v", m, e)
+				}
+				return
+			}
+			if e != nil || m.ResponseTime == nil || *m.ResponseTime != tc.elapsed || m.CompletedAt.Sub(m.StartedAt) != tc.step {
+				t.Fatalf("response time followed the wall clock: %+v %v", m, e)
+			}
+			if e := nq.ValidateResolverSnapshot(nq.ResolverSnapshot{Observer: m.Observer, Selections: []nq.ResolverSelection{m.Selection}, AsOf: m.CompletedAt, WindowStart: m.StartedAt, Freshness: time.Second, Measurements: []nq.ResolverMeasurement{m}}); e != nil {
+				t.Fatal(e)
+			}
+		})
 	}
 }
