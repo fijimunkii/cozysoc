@@ -187,7 +187,8 @@ func TestWallClockStepDoesNotChangeHTTPSResponseTime(t *testing.T) {
 	if err != nil || m.ResponseTime == nil {
 		t.Fatal(m, err)
 	}
-	if lag := received.Sub(m.StartedAt) - *m.ResponseTime; lag < step || lag > step+nq.MaxWallLag {
+	// Darwin's coarser wall clock can make either interval a little longer.
+	if lag := received.Sub(m.StartedAt) - *m.ResponseTime; lag < step-nq.MaxWallLag || lag > step+nq.MaxWallLag {
 		t.Fatalf("response time followed the wall clock: wall %s, saved %s", received.Sub(m.StartedAt), *m.ResponseTime)
 	}
 }

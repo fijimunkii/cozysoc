@@ -162,10 +162,11 @@ and a recorded sample. The diagnosis then checks, in order:
    opposite directions, so a wall-clock change of up to about the tolerance plus
    twice the bracket, about 1.2 seconds, can go unnoticed; larger changes are
    caught. A wall-clock change that is undone within a single check, between
-   the stamped events around it, is not seen by this check at all. It does not
-   alter a DNS or HTTPS response time, which is timed on Go's monotonic clock
-   (see [the resolver sender](resolver-udp-sender.md) and
-   [HTTPS TCP](https-native-tcp.md)); only the saved wall-clock times move.
+   the stamped events around it, is not seen by this check at all. A step
+   forward does not alter a DNS or HTTPS response time, which is timed on Go's
+   monotonic clock (see [the resolver sender](resolver-udp-sender.md) and
+   [HTTPS TCP](https-native-tcp.md)); a step back can shorten it by at most
+   1 ms plus 1% of it, and a larger one fails the check.
 5. Otherwise the comparison proceeds, and its limitations add that the controller
    recorded no pause, restart or clock reset between the earliest and latest
    stamped records of the compared checks. Pauses are recorded when more than six seconds
