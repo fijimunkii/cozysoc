@@ -23,21 +23,20 @@ func mustRecord(t *testing.T, controller *Controller) ObservationRecord {
 
 func TestObservationRecordBoundsEachGapByItsTicks(t *testing.T) {
 	controller, clock := fakeController(time.Second)
-	born := clock.wall
+	sleepThenTick(controller, clock, time.Second)
 
 	record := mustRecord(t, controller)
-	if !record.MeasuredSince.Equal(born) || !record.DroppedThrough.IsZero() || len(record.Gaps) != 0 {
-		t.Fatalf("a new controller reported %+v", record)
+	if record.MeasuredSince.IsZero() || !record.DroppedThrough.IsZero() || len(record.Gaps) != 0 || record.Pending != nil {
+		t.Fatalf("a controller without a gap reported %+v", record)
 	}
 
-	sleepThenTick(controller, clock, time.Second)
 	before := clock.wall
 	sleepThenTick(controller, clock, 10*time.Minute)
 	after := clock.wall
 	sleepThenTick(controller, clock, time.Second)
 
 	record = mustRecord(t, controller)
-	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(before) || !record.Gaps[0].EndedAt.Equal(after) || record.Gaps[0].Length != 10*time.Minute || record.Pending != 0 {
+	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(before) || !record.Gaps[0].EndedAt.Equal(after) || record.Gaps[0].Length != 10*time.Minute || record.Pending != nil {
 		t.Fatalf("gap bounds = %+v, want ten minutes from %s to %s", record, before, after)
 	}
 	if record.Gaps[0].EndedAt.Location() != time.UTC || record.Gaps[0].StartedAt.Location() != time.UTC || record.MeasuredSince.Location() != time.UTC {
@@ -46,6 +45,21 @@ func TestObservationRecordBoundsEachGapByItsTicks(t *testing.T) {
 	record.Gaps[0].EndedAt = time.Time{}
 	if again := mustRecord(t, controller); again.Gaps[0].EndedAt.IsZero() {
 		t.Fatal("the record shares its gaps with the caller")
+	}
+}
+
+// A reading taken at construction is a provisional baseline that Start
+// replaces. Nothing is measured from it, so nothing is reported from it: a
+// delay before Start must not appear as a gap that Start then discards.
+func TestObservationRecordIsUnavailableBeforeMeasurementBegins(t *testing.T) {
+	controller, clock := fakeController(time.Hour)
+	clock.pass(8 * time.Second)
+	if record, ok := controller.ObservationRecord(); ok {
+		t.Fatalf("a record was reported before Start: %+v", record)
+	}
+	controller.Start(t.Context())
+	if record := mustRecord(t, controller); !record.MeasuredSince.Equal(clock.wall) || len(record.Gaps) != 0 || record.Pending != nil {
+		t.Fatalf("record after Start = %+v, want it to begin at %s with no gap", record, clock.wall)
 	}
 }
 
@@ -107,15 +121,22 @@ func TestObservationRecordReportsAGapWhoseTickHasNotRunYetAsPending(t *testing.T
 	before := clock.wall
 
 	clock.pass(3 * time.Second)
-	if record := mustRecord(t, controller); len(record.Gaps) != 0 || record.Pending != 0 || !record.PendingSince.IsZero() {
+	if record := mustRecord(t, controller); len(record.Gaps) != 0 || record.Pending != nil {
 		t.Fatalf("an interval of exactly the threshold was reported as a gap: %+v", record)
 	}
 	clock.pass(time.Nanosecond)
-	// The wall clock changing before the read must not move where the gap began.
-	clock.stepWall(time.Hour)
+	// The wall clock changes while the gap is open. Its opening reading stays
+	// on the old clock; its length and its end come from this read's one
+	// sample, so the two placements are from "before" for the length and for
+	// the length up to the read on the new clock.
+	clock.stepWall(-time.Hour)
 	record := mustRecord(t, controller)
-	if len(record.Gaps) != 0 || record.Pending != 3*time.Second+time.Nanosecond || !record.PendingSince.Equal(before) {
-		t.Fatalf("pending gap = %+v, want 3s+1ns since %s", record, before)
+	want := ObservationGap{StartedAt: before, EndedAt: clock.wall, Length: 3*time.Second + time.Nanosecond}
+	if len(record.Gaps) != 0 || record.Pending == nil || !record.Pending.StartedAt.Equal(want.StartedAt) || !record.Pending.EndedAt.Equal(want.EndedAt) || record.Pending.Length != want.Length {
+		t.Fatalf("pending gap = %+v, want %+v", record.Pending, want)
+	}
+	if record.Pending.EndedAt.Location() != time.UTC {
+		t.Fatalf("pending end is not UTC: %s", record.Pending.EndedAt)
 	}
 	if health := controller.Health(); health.GapCount != 0 || health.LastPause != nil {
 		t.Fatalf("a read recorded the pending gap: %+v", health)
@@ -123,7 +144,7 @@ func TestObservationRecordReportsAGapWhoseTickHasNotRunYetAsPending(t *testing.T
 
 	controller.RecordTick()
 	record = mustRecord(t, controller)
-	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(before) || !record.Gaps[0].EndedAt.Equal(clock.wall) || record.Gaps[0].Length != 3*time.Second+time.Nanosecond || record.Pending != 0 {
+	if len(record.Gaps) != 1 || !record.Gaps[0].StartedAt.Equal(before) || !record.Gaps[0].EndedAt.Equal(clock.wall) || record.Gaps[0].Length != 3*time.Second+time.Nanosecond || record.Pending != nil {
 		t.Fatalf("recorded gap = %+v", record)
 	}
 }
@@ -147,8 +168,8 @@ func TestObservationRecordKeepsTheMostRecentGapsAndSaysWhatItDropped(t *testing.
 	// does not displace one.
 	clock.pass(time.Minute)
 	record = mustRecord(t, controller)
-	if len(record.Gaps) != MaxObservationGaps || record.Pending != time.Minute || !record.DroppedThrough.IsZero() || !record.Gaps[0].StartedAt.Equal(starts[0]) {
-		t.Fatalf("a pending gap displaced a recorded one: %d gaps, first %s, pending %s, dropped through %s", len(record.Gaps), record.Gaps[0].StartedAt, record.Pending, record.DroppedThrough)
+	if len(record.Gaps) != MaxObservationGaps || record.Pending == nil || record.Pending.Length != time.Minute || !record.DroppedThrough.IsZero() || !record.Gaps[0].StartedAt.Equal(starts[0]) {
+		t.Fatalf("a pending gap displaced a recorded one: %d gaps, first %s, pending %+v, dropped through %s", len(record.Gaps), record.Gaps[0].StartedAt, record.Pending, record.DroppedThrough)
 	}
 
 	controller.RecordTick()
@@ -292,7 +313,8 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 	t.Run("clock unreadable until the first tick", func(t *testing.T) {
 		clock := newFakeClock()
 		clock.unreadable = true
-		controller := newController("test", 1, time.Second, nil, clock.hostClock())
+		// An hour-long interval: only the test ticks.
+		controller := newController("test", 1, time.Hour, nil, clock.hostClock())
 		controller.Start(t.Context())
 		clock.pass(time.Minute) // A suspend here is not measured.
 		if _, ok := controller.ObservationRecord(); ok {
@@ -304,13 +326,44 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 			t.Fatalf("record = %+v, want it to begin at the first readable tick, %s", record, clock.wall)
 		}
 	})
-	t.Run("baseline without a wall time moves to the first paired tick", func(t *testing.T) {
+	// The Elapsed clock shows no time since construction although time has
+	// passed. Measuring from the construction reading would count startup as
+	// part of the first interval.
+	t.Run("start reading has not advanced", func(t *testing.T) {
+		for name, back := range map[string]time.Duration{"equal": 0, "backward": time.Second} {
+			t.Run(name, func(t *testing.T) {
+				controller, clock := fakeController(time.Hour)
+				clock.stepWall(30 * time.Second)
+				clock.elapsed -= back
+				controller.Start(t.Context())
+				if got := controller.Health(); got.State != "degraded" || got.RecordedSince != nil {
+					t.Fatalf("health after a start that could not measure = %+v", got)
+				}
+				if _, ok := controller.ObservationRecord(); ok {
+					t.Fatal("a record was reported from the construction reading")
+				}
+				clock.elapsed += back
+				clock.pass(2 * time.Second)
+				controller.RecordTick()
+				record := mustRecord(t, controller)
+				if !record.MeasuredSince.Equal(clock.wall) || len(record.Gaps) != 0 || record.Pending != nil {
+					t.Fatalf("record = %+v, want it to begin at the first advancing tick %s with no startup gap", record, clock.wall)
+				}
+				if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
+					t.Fatalf("health = %+v, want no gap and the same beginning", got)
+				}
+			})
+		}
+	})
+	t.Run("baseline without a wall time: the record begins at the first paired tick", func(t *testing.T) {
 		clock := newFakeClock()
 		paired := clock.hostClock()
-		controller := newController("test", 1, time.Second, nil, hostClock{Wall: paired.Wall, Elapsed: func() (time.Duration, bool) {
+		controller := newController("test", 1, time.Hour, nil, hostClock{Wall: paired.Wall, Elapsed: func() (time.Duration, bool) {
 			clock.pass(2 * sampleSkew)
 			return clock.elapsed, true
 		}})
+		controller.Start(t.Context())
+		baseline := clock.wall // The Start baseline: readable, but without a wall time.
 		if _, ok := controller.ObservationRecord(); ok {
 			t.Fatal("a record was reported whose beginning has no wall time")
 		}
@@ -318,12 +371,16 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 		if _, ok := controller.ObservationRecord(); ok {
 			t.Fatal("a read placed the beginning; only a tick may")
 		}
+		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(baseline) {
+			t.Fatalf("recorded_since = %v, want the baseline %s", got.RecordedSince, baseline)
+		}
 		sleepThenTick(controller, clock, time.Second)
 		if record := mustRecord(t, controller); !record.MeasuredSince.Equal(clock.wall) {
 			t.Fatalf("record begins at %s, want the first paired tick %s", record.MeasuredSince, clock.wall)
 		}
-		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
-			t.Fatalf("recorded_since = %v, want the same beginning %s", got.RecordedSince, clock.wall)
+		// Health reported the baseline before that tick and must not move it.
+		if got := controller.Health(); got.RecordedSince == nil || !got.RecordedSince.Equal(baseline) {
+			t.Fatalf("recorded_since moved to %v, want it to stay at the baseline %s", got.RecordedSince, baseline)
 		}
 	})
 	t.Run("gap before the beginning could be placed", func(t *testing.T) {
