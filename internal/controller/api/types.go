@@ -74,13 +74,38 @@ type Status struct {
 	Transport           string    `json:"transport"`
 }
 
+// Health reports the controller's own health ticker. Every time in it is a
+// label computed at the read from the wall clock as it is then, so the fields
+// of one read are consistent with each other. All of them are omitted when the
+// controller could not read its clocks well enough to place them.
 type Health struct {
-	State string `json:"state"`
-	// LastTickAt and LastGapAt are omitted when the controller could not read
-	// its clocks well enough to place them.
+	State      string     `json:"state"`
 	LastTickAt time.Time  `json:"last_tick_at,omitzero"`
 	GapCount   uint64     `json:"gap_count"`
 	LastGapAt  *time.Time `json:"last_gap_at,omitempty"`
+	// LastPause groups the most recent gap with the gaps recorded shortly
+	// before it. It is present exactly when LastGapAt is.
+	LastPause *HealthPause `json:"last_pause,omitempty"`
+	// RecordedSince is when the controller started measuring gaps on its
+	// current timeline: at startup, or again after it saw its monotonic clock
+	// go backwards or stop. Earlier pauses, time the controller was not
+	// running, and time across such a break are not recorded. GapCount counts
+	// the gaps since RecordedSince.
+	RecordedSince *time.Time `json:"recorded_since,omitempty"`
+}
+
+// HealthPause is a run of gaps separated by no more than five minutes of
+// running time, reported as one pause. StartedAt is the last tick before its
+// first gap and EndedAt the first tick after its last gap. PausedMS is the
+// time inside the gaps and excludes the running time between them. Truncated
+// means the run reaches the oldest gap still kept after older ones were
+// dropped, so the pause may have started earlier and included more gaps.
+type HealthPause struct {
+	StartedAt time.Time `json:"started_at"`
+	EndedAt   time.Time `json:"ended_at"`
+	GapCount  uint64    `json:"gap_count"`
+	PausedMS  int64     `json:"paused_ms"`
+	Truncated bool      `json:"truncated,omitempty"`
 }
 
 type StorageRetention struct {
