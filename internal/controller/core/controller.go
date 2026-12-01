@@ -586,15 +586,16 @@ func (c *Controller) Health() api.Health {
 	// record, and a caller could not tell that answer from one with nothing to
 	// report. A read whose clock has not advanced records nothing and is not a
 	// fault: a concurrent tick may have read the same instant.
-	if now := c.clock.read(); c.measuring && c.haveTick && now.ok && now.elapsed > c.lastTick {
+	// One sample serves both as the tick and as the instant the answer is
+	// labelled at, so nothing the read does can make its own answer stale.
+	now := c.clock.read()
+	if c.measuring && c.haveTick && now.ok && now.elapsed > c.lastTick {
 		c.recordTickLocked(now)
 		c.tickByRead = true
 	}
 
 	health := api.Health{State: "degraded", GapCount: c.gapCount}
-	// Sampled under the lock, so no later tick can precede this instant.
-	now := c.clock.sample()
-	if !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
+	if !now.paired || !c.haveTick || c.clockFault || now.elapsed < c.lastTick {
 		return health
 	}
 	label := func(reading time.Duration) time.Time { return now.wall.Add(reading - now.elapsed).UTC() }

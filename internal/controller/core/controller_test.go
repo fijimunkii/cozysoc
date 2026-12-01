@@ -312,6 +312,29 @@ func TestHealthReadIsATick(t *testing.T) {
 	}
 }
 
+// A read takes one sample for both its tick and its answer. Time passing after
+// that sample, such as a suspend while the read holds the lock, cannot make its
+// own answer stale.
+func TestHealthReadAnswersFromTheSampleItTickedWith(t *testing.T) {
+	controller, clock := fakeController(2 * time.Second)
+	clock.pass(2 * time.Second)
+	controller.RecordTick()
+	clock.pass(time.Minute) // Asleep; the read is the first thing after waking.
+	calls := 0
+	base := clock.hostClock()
+	controller.clock = hostClock{Wall: base.Wall, Elapsed: func() (time.Duration, bool) {
+		calls++
+		if calls == 3 { // Any read after the first paired sample.
+			clock.pass(time.Hour)
+		}
+		return base.Elapsed()
+	}}
+	got := controller.Health()
+	if got.State != "ok" || got.GapCount != 1 || got.LastPause == nil {
+		t.Fatalf("health = %+v, want the gap closed and an ok answer from the same sample", got)
+	}
+}
+
 // A reading that has not advanced past the latest tick comes from a clock that
 // stood still or went backward. It is a fault, not a tick, and it never moves
 // the latest tick.
