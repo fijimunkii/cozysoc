@@ -18,13 +18,16 @@ func httpsDiagnosisFixture(t *testing.T) (*controllerAPIHandler, *diagnosisStore
 	d := s.page.Resolver.Runs[0]
 	end := d.LastAuditAt.Add(time.Second)
 	zero := int64(0)
-	e := httpsrun.Event{SchemaVersion: 1, RunID: strings.Repeat("c", 32), Profile: httpsrun.Profile, State: "finished", Outcome: "completed", At: end,
+	e := httpsrun.Event{SchemaVersion: httpsrun.EventSchemaVersion, Controller: diagnosisStamp(end), RunID: strings.Repeat("c", 32), Profile: httpsrun.Profile, State: "finished", Outcome: "completed", At: end,
 		Observer: d.Observer, Selection: nq.HTTPSSelection{ID: "selection.https", EndpointID: "endpoint.test", RequestID: "request.test", Family: nq.FamilyIPv4, Method: "HEAD", ExpectedStatus: 503},
 		Measurement: &httpsrun.Measurement{StartedAt: d.LastAuditAt, CompletedAt: end, Exchange: nq.HTTPSResponseReceived, Request: nq.HTTPSRequestAccepted, Stage: nq.HTTPSRequest, StatusCode: 503, ResponseTimeNanoseconds: &zero}}
 	r, err := httpsrun.DescribeRetainedRun([]httpsrun.Event{e}, h.now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Earlier phases are not in this one-event history; give the run the
+	// stamps they would have had.
+	httpsPhases(&r).set(d.LastAuditAt, d.LastAuditAt, end)
 	s.page.HTTPS.Runs = []httpsrun.RetainedRun{r}
 	return h, s
 }
@@ -32,7 +35,7 @@ func httpsDiagnosisFixture(t *testing.T) (*controllerAPIHandler, *diagnosisStore
 func refreshHTTPSDiagnosisFixture(t *testing.T, h *controllerAPIHandler, s *diagnosisStoreStub) {
 	t.Helper()
 	r := s.page.HTTPS.Runs[0]
-	e := httpsrun.Event{SchemaVersion: r.SchemaVersion, RunID: r.RunID, Profile: r.Profile, State: "finished", Outcome: r.Outcome, Reason: r.Reason, At: r.LastAuditAt, Observer: r.Observer, Selection: r.Selection, Measurement: r.Measurement}
+	e := httpsrun.Event{SchemaVersion: r.SchemaVersion, RunID: r.RunID, Profile: r.Profile, State: "finished", Outcome: r.Outcome, Reason: r.Reason, At: r.LastAuditAt, Observer: r.Observer, Selection: r.Selection, Measurement: r.Measurement, Controller: r.TerminalStamp}
 	if !r.TerminalRetained {
 		e.State, e.Outcome, e.Reason, e.Measurement = "authorized", "", "", nil
 	}
@@ -40,6 +43,8 @@ func refreshHTTPSDiagnosisFixture(t *testing.T, h *controllerAPIHandler, s *diag
 	if err != nil {
 		t.Fatal(err)
 	}
+	updated.AuthorizationStamp, updated.AdmissionStamp, updated.TerminalStamp = r.AuthorizationStamp, r.AdmissionStamp, r.TerminalStamp
+	updated.AuthorizedAt, updated.AdmittedAt = r.AuthorizedAt, r.AdmittedAt
 	s.page.HTTPS.Runs[0] = updated
 }
 
@@ -81,7 +86,7 @@ func TestHTTPSDiagnosisComparesAvailableLayersAndOriginalExpectations(t *testing
 			}
 			refreshHTTPSDiagnosisFixture(t, h, s)
 			first, err := h.QualityDiagnosis(context.Background())
-			if err != nil || first.Conclusion != want || len(first.Compared) != count || first.SchemaVersion != 2 {
+			if err != nil || first.Conclusion != want || len(first.Compared) != count || first.SchemaVersion != qualityDiagnosisSchemaVersion {
 				t.Fatalf("%+v %v", first, err)
 			}
 			projected, err := projectWebQualityDiagnosis(first)
@@ -196,7 +201,7 @@ func TestWebHTTPSDiagnosisRejectsTamperingAndOwnsEvidence(t *testing.T) {
 			case "external-contradiction":
 				v.Conclusion = "external-check-issue-with-responses"
 			case "schema":
-				v.SchemaVersion = 1
+				v.SchemaVersion = 2
 			}
 			if _, err := projectWebQualityDiagnosis(v); err == nil {
 				t.Fatal("accepted inconsistent HTTPS diagnosis")

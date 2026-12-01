@@ -29,6 +29,65 @@ describe("historical diagnosis boundary", () => {
     const v = diagnosisFixture();
     for (const raw of [null, { ...v, summary: "private" }, { ...v, assessment_at: null }, { ...v, selected: null }, { ...v, conclusion: "internet-up" }, { ...v, confidence: "high" }, { ...v, selected: [{ ...v.selected[0], selection: null }] }]) expect(() => parseQualityDiagnosis(raw)).toThrow();
   });
+  it("accepts each controller continuity conclusion and owns the controller gap", () => {
+    for (const conclusion of ["controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"] satisfies DiagnosisConclusion[]) {
+      const raw = diagnosisFixture(conclusion), out = parseQualityDiagnosis(raw);
+      expect(out).toEqual(raw);
+      expect(out.controller_gap !== undefined).toBe(conclusion === "controller-observation-gap");
+      if (out.controller_gap) expect(out.controller_gap).not.toBe(raw.controller_gap);
+    }
+    const restarted = diagnosisFixture("controller-observation-gap"); restarted.controller_gap = { kind: "restarted" };
+    expect(parseQualityDiagnosis(restarted)).toEqual(restarted);
+    const largest = diagnosisFixture("controller-observation-gap"); largest.controller_gap = { kind: "paused", gap_count: Number.MAX_SAFE_INTEGER, paused_ms: 9223372036855 };
+    expect(parseQualityDiagnosis(largest)).toEqual(largest);
+  });
+  const gapEdits: Record<string, (v: Record<string, unknown>) => void> = {
+    "missing gap": v => { delete v.controller_gap; },
+    "null gap": v => { v.controller_gap = null; },
+    "unknown kind": v => { v.controller_gap = { kind: "slept", gap_count: 1, paused_ms: 1 }; },
+    "paused without count": v => { v.controller_gap = { kind: "paused", paused_ms: 1 }; },
+    "paused without time": v => { v.controller_gap = { kind: "paused", gap_count: 1 }; },
+    "zero gaps": v => { v.controller_gap = { kind: "paused", gap_count: 0, paused_ms: 1 }; },
+    "zero time": v => { v.controller_gap = { kind: "paused", gap_count: 1, paused_ms: 0 }; },
+    "fractional time": v => { v.controller_gap = { kind: "paused", gap_count: 1, paused_ms: 1.5 }; },
+    "unsafe count": v => { v.controller_gap = { kind: "paused", gap_count: Number.MAX_SAFE_INTEGER + 1, paused_ms: 1 }; },
+    "too much time": v => { v.controller_gap = { kind: "paused", gap_count: 1, paused_ms: 9223372036856 }; },
+    "restart with count": v => { v.controller_gap = { kind: "restarted", gap_count: 1 }; },
+    "restart with explicit zero count": v => { v.controller_gap = { kind: "restarted", gap_count: 0 }; },
+    "restart with explicit zero time": v => { v.controller_gap = { kind: "restarted", paused_ms: 0 }; },
+    "restart with null count": v => { v.controller_gap = { kind: "restarted", gap_count: null }; },
+    "extra field": v => { v.controller_gap = { kind: "paused", gap_count: 1, paused_ms: 1, started_at: "2026-09-12T11:59:56Z" }; },
+    "gap on clock change": v => { v.conclusion = "controller-clock-changed"; },
+    "gap on unknown continuity": v => { v.conclusion = "controller-continuity-unknown"; },
+    "limited confidence": v => { v.confidence = "limited"; },
+    "compared runs": v => { v.compared = [{ kind: "gateway", run_id: "a".repeat(32) }]; },
+    "evidence window": v => { v.evidence_start = "2026-09-12T11:59:55Z"; v.evidence_end = "2026-09-12T11:59:59Z"; },
+    "history incomplete": v => { v.truncated = true; },
+    "precondition failed": v => { (v.selected as unknown[]).pop(); },
+  };
+  for (const [name, edit] of Object.entries(gapEdits)) it(`rejects controller gap ${name}`, () => {
+    const v = diagnosisFixture("controller-observation-gap") as unknown as Record<string, unknown>; edit(v); expect(() => parseQualityDiagnosis(v)).toThrow();
+  });
+  it("reads a repeated controller gap field by its last value, as the controller does", () => {
+    const raw = JSON.stringify(diagnosisFixture("controller-observation-gap")).replace('"gap_count":3', '"gap_count":0,"gap_count":3');
+    expect(raw).toContain('"gap_count":0,"gap_count":3');
+    expect(parseQualityDiagnosis(JSON.parse(raw) as unknown)).toEqual(diagnosisFixture("controller-observation-gap"));
+    const invalid = JSON.stringify(diagnosisFixture("controller-observation-gap")).replace('"gap_count":3', '"gap_count":3,"gap_count":0');
+    expect(() => parseQualityDiagnosis(JSON.parse(invalid) as unknown)).toThrow();
+  });
+  it("reads an explicit null controller gap as absent", () => {
+    for (const conclusion of ["selected-checks-matched", "controller-continuity-unknown", "latest-run-unmeasured"] satisfies DiagnosisConclusion[]) {
+      const v = { ...diagnosisFixture(conclusion), controller_gap: null };
+      const out = parseQualityDiagnosis(v);
+      expect(Object.hasOwn(out, "controller_gap")).toBe(false); expect(out).toEqual(diagnosisFixture(conclusion));
+    }
+  });
+  it("rejects a controller gap beside a comparison or another unknown", () => {
+    for (const conclusion of ["selected-checks-matched", "latest-run-unmeasured", "controller-continuity-unknown"] satisfies DiagnosisConclusion[]) {
+      const v = diagnosisFixture(conclusion); v.controller_gap = { kind: "restarted" }; expect(() => parseQualityDiagnosis(v)).toThrow();
+    }
+    const stale = diagnosisFixture("latest-run-unmeasured"); stale.conclusion = "controller-clock-changed"; expect(() => parseQualityDiagnosis(stale)).toThrow();
+  });
   it("keeps the thirty-second boundary unknown", () => {
     const v = diagnosisFixture(); const g = v.selected[0]!; g.started_at = "2026-09-12T11:59:26Z"; g.completed_at = "2026-09-12T11:59:29Z";
     v.conclusion = "insufficient-evidence"; v.confidence = "unknown"; v.compared = []; delete v.evidence_start; delete v.evidence_end;

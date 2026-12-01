@@ -10,10 +10,52 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/gatewayrun"
+	"github.com/fijimunkii/cozysoc/internal/controller/httpsrun"
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverrun"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
+
+var (
+	diagnosisLifetime = strings.Repeat("ab", 16)
+	diagnosisEpoch    = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+)
+
+// diagnosisThreshold is the controller's gap threshold: three two-second ticks.
+const diagnosisThreshold = int64(6 * time.Second)
+
+// phaseFields points at one retained run's phase times and stamps, so tests
+// can place a run's phases on the wall clock and the controller's clock.
+type phaseFields struct {
+	at    [3]*time.Time
+	stamp [3]**runstamp.Stamp
+}
+
+func gatewayPhases(r *gatewayrun.RetainedRun) phaseFields {
+	return phaseFields{[3]*time.Time{&r.AuthorizedAt, &r.AdmittedAt, &r.TerminalAt}, [3]**runstamp.Stamp{&r.AuthorizationStamp, &r.AdmissionStamp, &r.TerminalStamp}}
+}
+func resolverPhases(r *resolverrun.RetainedRun) phaseFields {
+	return phaseFields{[3]*time.Time{&r.AuthorizedAt, &r.AdmittedAt, &r.TerminalAt}, [3]**runstamp.Stamp{&r.AuthorizationStamp, &r.AdmissionStamp, &r.TerminalStamp}}
+}
+func httpsPhases(r *httpsrun.RetainedRun) phaseFields {
+	return phaseFields{[3]*time.Time{&r.AuthorizedAt, &r.AdmittedAt, &r.TerminalAt}, [3]**runstamp.Stamp{&r.AuthorizationStamp, &r.AdmissionStamp, &r.TerminalStamp}}
+}
+
+// set places the authorization, admission and terminal events at those wall
+// times, each stamped by a controller whose clock agrees with the wall clock.
+func (p phaseFields) set(auth, admit, terminal time.Time) {
+	for i, at := range []time.Time{auth, admit, terminal} {
+		*p.at[i], *p.stamp[i] = at, diagnosisStamp(at)
+	}
+}
+
+// diagnosisStamp is the stamp one controller, whose monotonic clock kept pace
+// with the wall clock from diagnosisEpoch, took at the wall time at. It had
+// recorded two gaps before the fixture's runs.
+func diagnosisStamp(at time.Time) *runstamp.Stamp {
+	return &runstamp.Stamp{Lifetime: diagnosisLifetime, ElapsedNS: int64(at.Sub(diagnosisEpoch)), GapCount: 2, PausedNS: int64(10 * time.Minute), ThresholdNS: diagnosisThreshold}
+}
 
 type diagnosisStoreStub struct {
 	*fakeDeviceStore
@@ -39,12 +81,14 @@ func diagnosisFixture(t *testing.T) (*controllerAPIHandler, *diagnosisStoreStub)
 	end := h.now().Add(-time.Minute)
 	start := end.Add(-3 * time.Second)
 	zero := int64(0)
-	g := gatewayrun.RetainedRun{RunID: strings.Repeat("a", 32), ScopeID: "scope.home", Profile: gatewayrun.Profile, SchemaVersion: 2, InterfaceName: "en0", InterfaceIndex: 7, Target: "192.168.50.1", Source: "192.168.50.23", LastAuditAt: end, AuthorizationRetained: true, AdmissionRetained: true, TerminalRetained: true, Outcome: "completed",
+	g := gatewayrun.RetainedRun{RunID: strings.Repeat("a", 32), ScopeID: "scope.home", Profile: gatewayrun.Profile, SchemaVersion: gatewayrun.EventSchemaVersion, InterfaceName: "en0", InterfaceIndex: 7, Target: "192.168.50.1", Source: "192.168.50.23", LastAuditAt: end, AuthorizationRetained: true, AdmissionRetained: true, TerminalRetained: true, Outcome: "completed",
 		Measurement: &gatewayrun.Measurement{StartedAt: start, CompletedAt: &end, SendCalls: 3, AcceptedRequests: 3, Replies: 3, Complete: true, MeanRTTNanoseconds: &zero}}
 	dend := end.Add(time.Second)
-	d := resolverrun.RetainedRun{RunID: strings.Repeat("b", 32), Profile: resolverrun.Profile, SchemaVersion: 1, Observer: nq.Observer{ScopeID: "scope.home", SensorID: "resolver-audit", InterfaceName: "en0", InterfaceIndex: 7}, LastAuditAt: dend, AuthorizationRetained: true, AdmissionRetained: true, TerminalRetained: true, Outcome: "completed",
+	d := resolverrun.RetainedRun{RunID: strings.Repeat("b", 32), Profile: resolverrun.Profile, SchemaVersion: resolverrun.EventSchemaVersion, Observer: nq.Observer{ScopeID: "scope.home", SensorID: "resolver-audit", InterfaceName: "en0", InterfaceIndex: 7}, LastAuditAt: dend, AuthorizationRetained: true, AdmissionRetained: true, TerminalRetained: true, Outcome: "completed",
 		Selection:   nq.ResolverSelection{ID: "selection.test", ResolverID: "resolver.test", QueryID: "query.test", Family: nq.FamilyIPv4, Transport: nq.DNSUDP, QueryType: nq.DNSQueryAAAA, Expect: nq.DNSExpectNXDOMAIN},
 		Measurement: &resolverrun.Measurement{StartedAt: end, CompletedAt: dend, Exchange: nq.DNSResponseReceived, Request: nq.DNSRequestAccepted, Reply: &nq.DNSReply{RCode: 3}, ResponseTimeNanoseconds: &zero}}
+	gatewayPhases(&g).set(start, start, end)
+	resolverPhases(&d).set(end, end, dend)
 	store := &diagnosisStoreStub{fakeDeviceStore: base, page: storage.QualityHistoryWithHTTPSPage{QualityHistoryPage: storage.QualityHistoryPage{Gateway: storage.GatewayHistoryPage{Runs: []gatewayrun.RetainedRun{g}}, Resolver: storage.ResolverHistoryPage{Runs: []resolverrun.RetainedRun{d}}}}}
 	h.store = store
 	return h, store

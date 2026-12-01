@@ -6,7 +6,7 @@ export function diagnosisFixture(conclusion: DiagnosisConclusion = "selected-che
     selected: [{ kind: "gateway", run_id: "a".repeat(32), interface_name: "en0", interface_index: 7, last_audit_at: "2026-09-12T11:59:58Z", execution_outcome: "completed", sample_status: "recorded", started_at: "2026-09-12T11:59:55Z", completed_at: "2026-09-12T11:59:58Z" },
       { kind: "resolver", run_id: "b".repeat(32), interface_name: "en0", interface_index: 7, last_audit_at: "2026-09-12T11:59:59Z", execution_outcome: "completed", sample_status: "recorded", started_at: "2026-09-12T11:59:58Z", completed_at: "2026-09-12T11:59:59Z", selection: { id: "selection.test", resolver_id: "resolver.test", query_id: "query.test", family: "ipv4", transport: "udp", query_type: "AAAA", expect: "nxdomain" } }],
     compared: [{ kind: "gateway", run_id: "a".repeat(32) }, { kind: "resolver", run_id: "b".repeat(32) }] };
-  if (["not-enrolled", "history-incomplete", "insufficient-evidence", "latest-run-unmeasured", "observation-context-mismatch", "observations-too-far-apart"].includes(conclusion)) {
+  if (["not-enrolled", "history-incomplete", "insufficient-evidence", "latest-run-unmeasured", "observation-context-mismatch", "observations-too-far-apart", "controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"].includes(conclusion)) {
     out.confidence = "unknown"; out.compared = []; delete out.evidence_start; delete out.evidence_end;
     switch (conclusion) {
       case "not-enrolled": out.enrolled = false; out.selected = []; delete out.assessment_at; break;
@@ -14,6 +14,7 @@ export function diagnosisFixture(conclusion: DiagnosisConclusion = "selected-che
       case "history-incomplete": out.scan_truncated = true; break;
       case "latest-run-unmeasured": { const g = out.selected[0]!; g.sample_status = "missing-terminal"; g.execution_outcome = "unknown"; delete g.started_at; delete g.completed_at; break; }
       case "observation-context-mismatch": out.selected[1]!.selection!.family = "ipv6"; break;
+      case "controller-observation-gap": out.controller_gap = { kind: "paused", gap_count: 3, paused_ms: 720000 }; break;
       case "observations-too-far-apart": out.selected[0]!.started_at = "2026-09-11T11:59:55Z"; out.selected[0]!.completed_at = "2026-09-11T11:59:58Z"; break;
     }
   }

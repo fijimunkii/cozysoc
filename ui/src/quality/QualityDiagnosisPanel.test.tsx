@@ -24,6 +24,36 @@ it("shows unknowns, context mismatches and cross-layer problems distinctly", asy
     if (conclusion === "latest-run-unmeasured") expect(screen.getByText(/An older success has not been substituted/)).toBeTruthy(); cleanup();
   }
 });
+it("explains controller pauses, restarts and clock changes without a network verdict", async () => {
+  for (const [conclusion, title] of [["controller-continuity-unknown", "Controller continuity is unknown"], ["controller-observation-gap", "The controller was not observing throughout these checks"], ["controller-clock-changed", "Saved times disagree with the controller's clock"]] satisfies [DiagnosisConclusion, string][]) {
+    render(<QualityDiagnosisPanel mode="live" load={async () => diagnosisFixture(conclusion)} />); await read();
+    expect(screen.getByText(title)).toBeTruthy(); expect(screen.getByText("Unknown — no supported comparison")).toBeTruthy();
+    expect(screen.queryByText("Used in this comparison", { exact: false })).toBeNull();
+    expect(screen.queryByText(/recorded no pause, restart or clock reset/)).toBeNull();
+    expect(document.body.textContent).not.toMatch(/stamps show/);
+    if (conclusion === "controller-observation-gap") expect(screen.getByRole("note").textContent).toBe("The controller paused 3 times (12 min) while these checks were taken.");
+    else expect(screen.queryByRole("note")).toBeNull();
+    cleanup();
+  }
+  for (const [gap, text] of [
+    [{ kind: "paused", gap_count: 1, paused_ms: 7500 }, "The controller paused once (8 s) while these checks were taken."],
+    [{ kind: "paused", gap_count: 2, paused_ms: 400 }, "The controller paused 2 times (400 ms) while these checks were taken."],
+    [{ kind: "paused", gap_count: 9, paused_ms: 5400000 }, "The controller paused 9 times (1 h 30 min) while these checks were taken."],
+    [{ kind: "restarted" }, "The controller restarted, or its clock was reset, between these checks, so they were not observed in one continuous controller run."],
+  ] satisfies [NonNullable<QualityDiagnosis["controller_gap"]>, string][]) {
+    const data = diagnosisFixture("controller-observation-gap"); data.controller_gap = gap;
+    render(<QualityDiagnosisPanel mode="live" load={async () => data} />); await read();
+    expect(screen.getByRole("note").textContent).toBe(text); cleanup();
+  }
+});
+it("states what the controller's stamps showed only for a comparison", async () => {
+  render(<QualityDiagnosisPanel mode="live" load={async () => diagnosisFixture()} />); await read();
+  expect(screen.getByText("The controller recorded no pause, restart or clock reset between the earliest and latest stamped records of the compared checks. Pauses are recorded when more than six seconds pass between the controller's health ticks, so a shorter interruption may not be. Nothing is known about other times.")).toBeTruthy(); cleanup();
+  for (const conclusion of ["latest-run-unmeasured", "controller-continuity-unknown"] satisfies DiagnosisConclusion[]) {
+    render(<QualityDiagnosisPanel mode="live" load={async () => diagnosisFixture(conclusion)} />); await read();
+    expect(screen.queryByText(/recorded no pause, restart or clock reset/)).toBeNull(); cleanup();
+  }
+});
 it("contains errors and retries only the read", async () => {
   const load = vi.fn().mockRejectedValueOnce(new Error("private-secret")).mockResolvedValue(diagnosisFixture());
   render(<QualityDiagnosisPanel mode="live" load={load} />); await read(); expect(screen.getByRole("alert")).toBeTruthy(); expect(screen.queryByText(/private-secret/)).toBeNull();

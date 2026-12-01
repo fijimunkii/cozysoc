@@ -1,6 +1,11 @@
 package api
 
-import "time"
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"time"
+)
 
 const MethodQualityDiagnosis = "network-quality.diagnosis"
 
@@ -29,7 +34,89 @@ type QualityDiagnosis struct {
 	Summary             string                      `json:"summary"`
 	NextStep            string                      `json:"next_step"`
 	Limitations         []string                    `json:"limitations"`
+	// ControllerGap is present exactly when Conclusion is
+	// "controller-observation-gap".
+	ControllerGap *QualityDiagnosisControllerGap `json:"controller_gap,omitempty"`
 }
+
+// QualityDiagnosisControllerGap is what the selected runs' controller stamps
+// say about the controller between the earliest stamp of any phase and the
+// latest terminal stamp of those runs. It is about the controller, never the network.
+//
+// Kind "paused": the stamps share one controller lifetime and that controller
+// recorded GapCount health gaps (each at least 1) in that span, with PausedMS
+// of time inside them, rounded up to a whole millisecond (at least 1). Kind
+// "restarted": the stamps come from more than one controller lifetime, because
+// the controller restarted or saw its monotonic clock go backwards or stop, so
+// nothing is known about the time between them; both counts are absent.
+type QualityDiagnosisControllerGap struct {
+	Kind     string `json:"kind"`
+	GapCount uint64 `json:"gap_count,omitempty"`
+	PausedMS int64  `json:"paused_ms,omitempty"`
+}
+
+var errControllerGap = errors.New("controller gap is malformed")
+
+// UnmarshalJSON decodes exactly the encoded shape: a kind, and counts only
+// when they are positive. A repeated field takes its last value, as
+// encoding/json and the browser's JSON.parse do, and the final values are
+// validated. An explicit zero or null count, an unknown field, or a missing
+// kind is rejected, as the browser rejects them, rather than being read as an
+// absent count. A null controller_gap itself
+// never reaches this decoder and is absent, as the browser also reads it.
+func (g *QualityDiagnosisControllerGap) UnmarshalJSON(raw []byte) error {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return errControllerGap
+	}
+	// Keep the last value of each field, then decode and validate those.
+	fields := map[string]json.RawMessage{}
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return errControllerGap
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return errControllerGap
+		}
+		fields[name] = value
+	}
+	if token, err := d.Token(); err != nil || token != json.Delim('}') {
+		return errControllerGap
+	}
+	var out QualityDiagnosisControllerGap
+	for name, value := range fields {
+		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return errControllerGap
+		}
+		var err error
+		switch name {
+		case "kind":
+			err = json.Unmarshal(value, &out.Kind)
+		case "gap_count":
+			if err = json.Unmarshal(value, &out.GapCount); err == nil && out.GapCount == 0 {
+				err = errControllerGap
+			}
+		case "paused_ms":
+			if err = json.Unmarshal(value, &out.PausedMS); err == nil && out.PausedMS == 0 {
+				err = errControllerGap
+			}
+		default:
+			err = errControllerGap
+		}
+		if err != nil {
+			return errControllerGap
+		}
+	}
+	if _, ok := fields["kind"]; !ok {
+		return errControllerGap
+	}
+	*g = out
+	return nil
+}
+
 type QualityDiagnosisReference struct {
 	Kind  string `json:"kind"`
 	RunID string `json:"run_id"`

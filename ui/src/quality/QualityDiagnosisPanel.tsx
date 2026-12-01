@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadQualityDiagnosisFromWeb, type QualityDiagnosis, type QualityDiagnosisLoader, type DiagnosisConclusion, type DiagnosisRun } from "./quality-diagnosis";
+import { loadQualityDiagnosisFromWeb, type QualityDiagnosis, type QualityDiagnosisLoader, type DiagnosisConclusion, type DiagnosisControllerGap, type DiagnosisRun } from "./quality-diagnosis";
 import "./local-quality.css";
 import "./gateway-history.css";
 type View = { kind: "idle" | "loading" | "error" } | { kind: "history"; data: QualityDiagnosis };
@@ -15,6 +15,9 @@ const copy: Record<DiagnosisConclusion, { title: string; explanation: string; ne
   "problems-across-selected-layers": { title: "Several selected checks recorded problems", explanation: "Checks in multiple layers recorded problems nearby in time. They may share dependencies; this does not establish an internet outage or a common cause.", next: "Inspect each original result and the observing interface before collecting any separately approved follow-up." },
   "selected-checks-matched": { title: "Selected checks met their expectations", explanation: "The compared samples met their selected expectations during this historical window. An expected negative DNS reply can be a match.", next: "Keep this conclusion limited to these checks and times. It does not prove current connectivity, general internet availability, security or coverage." },
   "external-check-issue-with-responses": { title: "HTTPS problem alongside other replies", explanation: "The selected HTTPS check failed or differed from its expected status while another layer recorded responses nearby in time. HTTP error statuses are still responses.", next: "Review the recorded stage, status and expectation. This does not diagnose an ISP outage or captive portal, and it does not authorize a retry." },
+  "controller-continuity-unknown": { title: "Controller continuity is unknown", explanation: "These saved checks cannot show whether the controller paused, restarted or had its clock reset between them, for example because they were saved before the controller stamped its records. Cozy SOC makes no comparison.", next: "Run the checks again so the controller can stamp them. A new check needs a separate one-shot review and approval." },
+  "controller-observation-gap": { title: "The controller was not observing throughout these checks", explanation: "The controller paused, restarted or had its clock reset while these checks were taken, so they are not comparable. Missing time is not network loss.", next: "Run the checks again while the computer stays awake. A controller pause, restart or clock reset is not a network result, and a new check needs a separate one-shot review and approval." },
+  "controller-clock-changed": { title: "Saved times disagree with the controller's clock", explanation: "The saved times of these checks disagree with the controller's own clock by more than a second. The computer's clock may have been changed, or the controller stalled while saving them, so they are not compared. Cozy SOC makes no comparison. This says nothing about the network.", next: "Run the checks again. A new check needs a separate one-shot review and approval." },
   "mixed-or-limited-evidence": { title: "Evidence remains limited", explanation: "The selected checks can be compared, but their results do not support a wider explanation. A DNS reply may be truncated, a referral or unclassified.", next: "Inspect the individual observations before choosing a separately authorized follow-up." },
 };
 export function QualityDiagnosisPanel({ mode, load = loadQualityDiagnosisFromWeb }: { mode: "live" | "demo"; load?: QualityDiagnosisLoader }) {
@@ -72,6 +75,7 @@ function DiagnosisDetails({ data }: { data: QualityDiagnosis }) {
   const text = copy[data.conclusion];
   return <>
     <h3>{text.title}</h3><p>{text.explanation}</p>
+    {data.controller_gap ? <p role="note">{controllerGapText(data.controller_gap)}</p> : null}
     <p><strong>Next step:</strong> {text.next}</p>
     <dl className="local-quality-facts">
       <div><dt>Confidence</dt><dd>{data.confidence === "limited" ? "Limited to the selected historical checks" : "Unknown — no supported comparison"}</dd></div>
@@ -80,6 +84,7 @@ function DiagnosisDetails({ data }: { data: QualityDiagnosis }) {
       {data.evidence_start && data.evidence_end ? <div><dt>Compared evidence window</dt><dd><HistoryTime value={data.evidence_start} /> to <HistoryTime value={data.evidence_end} /></dd></div> : null}
     </dl>
     <p>History window: <HistoryTime value={data.since} /> to <HistoryTime value={data.read_at} />. Each layer's history read is limited to 20 runs and 256 audit records. Samples must remain within the fixed 30-second comparison policy at the original comparison time.</p>
+    {data.confidence === "limited" ? <p>The controller recorded no pause, restart or clock reset between the earliest and latest stamped records of the compared checks. Pauses are recorded when more than six seconds pass between the controller's health ticks, so a shorter interruption may not be. Nothing is known about other times.</p> : null}
     {data.truncated || data.scan_truncated ? <p role="note" className="gateway-history-warning">Comparison withheld: {data.truncated ? "a run limit was reached. " : ""}{data.scan_truncated ? "an audit read limit was reached. " : ""}More retained evidence may exist.</p> : null}
     {data.selected.length ? <ul className="gateway-history-list">{data.selected.map((run) => <li key={`${run.kind}-${run.run_id}`}><RunDetails run={run} compared={data.compared.some((ref) => ref.kind === run.kind && ref.run_id === run.run_id)} /></li>)}</ul> : null}
     <p>Refreshing reads stored evidence. It never replaces the original sample times or repeats a query.</p>
@@ -109,5 +114,21 @@ function RunDetails({ run, compared }: { run: DiagnosisRun; compared: boolean })
     {run.https ? <p>An HTTP request marked not-sent does not rule out connection or TLS traffic. The check followed no redirects and read no response body.</p> : null}
     <p>The reference identifies a saved run. It does not approve a retry; missing records do not prove that no traffic was sent.</p>
   </details>;
+}
+// The counts come from the controller's own record and describe the
+// controller, not the network.
+function controllerGapText(gap: DiagnosisControllerGap): string {
+  if (gap.kind === "restarted") return "The controller restarted, or its clock was reset, between these checks, so they were not observed in one continuous controller run.";
+  const times = gap.gap_count === 1 ? "once" : `${gap.gap_count} times`;
+  return `The controller paused ${times} (${pausedDuration(gap.paused_ms)}) while these checks were taken.`;
+}
+function pausedDuration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 function HistoryTime({ value }: { value: string }) { return <time dateTime={value}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value))}</time>; }
