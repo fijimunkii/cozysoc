@@ -68,8 +68,9 @@ type Controller struct {
 	// replaces it, so nothing is measured from it.
 	measuring bool
 	// lastTickAt is the Running clock as read just after lastTick. A later
-	// Elapsed reading equal to lastTick is the same instant read again only
-	// if the Running clock shows it came within sameInstantBound.
+	// Elapsed reading equal to lastTick is the same instant read again unless
+	// the Running clock read just before it is more than sameInstantBound
+	// past lastTickAt.
 	lastTickAt time.Duration
 	// broken is set when the timeline broke and no reading has begun a new
 	// one yet. latestSeen is then the latest reading taken since the break.
@@ -166,9 +167,9 @@ func (c *Controller) breakTimelineLocked(at time.Duration) {
 // A baseline taken after a gap was recorded moves the latest tick forward but
 // leaves where the record begins alone.
 func (c *Controller) baselineLocked() {
-	elapsed, ok := c.clock.elapsed()
-	at := c.clock.running()
-	if ok && c.haveTick && elapsed == c.lastTick && sameInstant(at, c.lastTickAt) {
+	o := c.clock.observeElapsed()
+	elapsed, ok := o.elapsed, o.ok
+	if ok && c.haveTick && elapsed == c.lastTick && sameInstant(o, c.lastTickAt) {
 		c.clockFault = false
 		return
 	}
@@ -176,13 +177,14 @@ func (c *Controller) baselineLocked() {
 		c.haveTick, c.clockFault = false, true
 		if ok {
 			c.broken, c.latestSeen = true, elapsed
+			c.lifetime = newLifetime()
 		}
 		if c.gapCount == 0 {
 			c.haveSince = false
 		}
 		return
 	}
-	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault = elapsed, at, true, false
+	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault = elapsed, o.after, true, false
 	if c.gapCount == 0 {
 		c.since, c.haveSince = elapsed, true
 	}
@@ -249,8 +251,7 @@ func (c *Controller) Start(ctx context.Context) {
 func (c *Controller) RecordTick() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	elapsed, ok := c.clock.elapsed()
-	c.observeLocked(elapsed, ok, c.clock.running())
+	c.observeLocked(c.clock.observeElapsed())
 }
 
 // sameInstantBound bounds how far apart on the Running clock two equal
@@ -259,12 +260,17 @@ func (c *Controller) RecordTick() {
 // The host clocks resolve far finer.
 const sameInstantBound = 100 * time.Millisecond
 
-func sameInstant(a, b time.Duration) bool {
-	return (a - b).Abs() <= sameInstantBound
+// sameInstant reports whether o may have been read within sameInstantBound
+// of an earlier reading whose Running clock read just after it was
+// earlierAfter. The Running clock read just before o bounds the separation
+// from below, so a stall between a reading and its Running reads can only
+// make a stopped clock pass for one instant, never the reverse.
+func sameInstant(o clockObservation, earlierAfter time.Duration) bool {
+	return o.before-earlierAfter <= sameInstantBound
 }
 
 // observeLocked records one Elapsed reading, taken by a tick or a read, with
-// at the Running clock read just after it. Every reading the controller takes
+// the Running clock read either side of it. Every reading the controller takes
 // goes through here, in the order taken, so a read that takes several records
 // what a tick taking each of them would.
 //
@@ -275,7 +281,8 @@ func sameInstant(a, b time.Duration) bool {
 // tick: more than gapMultiplier intervals since the latest tick is a gap.
 // While the timeline is broken, a reading begins the new one only if it is
 // after the latest reading taken since the break.
-func (c *Controller) observeLocked(elapsed time.Duration, ok bool, at time.Duration) {
+func (c *Controller) observeLocked(o clockObservation) {
+	elapsed, ok := o.elapsed, o.ok
 	switch {
 	case !ok:
 		c.clockFault = true
@@ -284,7 +291,9 @@ func (c *Controller) observeLocked(elapsed time.Duration, ok bool, at time.Durat
 		// Not yet seen advancing since the break.
 		c.latestSeen, c.clockFault = elapsed, true
 		return
-	case c.haveTick && elapsed == c.lastTick && sameInstant(at, c.lastTickAt):
+	case c.haveTick && elapsed == c.lastTick && sameInstant(o, c.lastTickAt):
+		// One instant read again: a tick, but nothing new to record.
+		c.measuring = true
 		return
 	case c.haveTick && elapsed <= c.lastTick:
 		c.breakTimelineLocked(elapsed)
@@ -300,7 +309,7 @@ func (c *Controller) observeLocked(elapsed time.Duration, ok bool, at time.Durat
 		}
 		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: elapsed})
 	}
-	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault, c.measuring = elapsed, at, true, false, true
+	c.lastTick, c.lastTickAt, c.haveTick, c.clockFault, c.measuring = elapsed, o.after, true, false, true
 	c.broken = false
 	if !c.haveSince {
 		// The first readable tick is the baseline.
@@ -321,7 +330,7 @@ func (c *Controller) readTickLocked(now clockRead) {
 		return
 	}
 	for _, o := range now.observations {
-		c.observeLocked(o.elapsed, o.ok, o.at)
+		c.observeLocked(o)
 	}
 }
 

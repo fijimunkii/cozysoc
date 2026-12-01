@@ -220,6 +220,38 @@ func TestEqualReadingsCloseTogetherAreOneInstant(t *testing.T) {
 			t.Fatal("ticks at one instant broke the timeline")
 		}
 	})
+	// A stall between the Elapsed reading and the Running read after it
+	// must not make one instant look like a stopped clock.
+	t.Run("stall after the reading", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		sleepThenTick(controller, clock, time.Second)
+		before := mustStamp(t, controller)
+		steady := controller.clock
+		calls := 0
+		controller.clock = hostClock{Wall: steady.Wall, Elapsed: steady.Elapsed, Running: func() time.Duration {
+			calls++
+			if calls == 2 { // The Running read just after the Elapsed reading.
+				clock.running += 8 * time.Second
+			}
+			return clock.running
+		}}
+		controller.RecordTick()
+		controller.clock = steady
+		clock.pass(time.Second)
+		if after := mustStamp(t, controller); after.Lifetime != before.Lifetime {
+			t.Fatal("a stall after an equal reading broke the timeline")
+		}
+	})
+	t.Run("first manual tick at the construction instant", func(t *testing.T) {
+		controller, clock := fakeController(time.Second)
+		controller.RecordTick()
+		clock.pass(time.Second)
+		before := mustStamp(t, controller)
+		sleepThenTick(controller, clock, 8*time.Second)
+		if gaps, _ := mustBetween(t, before, mustStamp(t, controller)); gaps != 1 {
+			t.Fatalf("%d gaps after a first tick at the construction instant", gaps)
+		}
+	})
 	t.Run("construction and Start", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		clock.stall(time.Millisecond)
@@ -278,11 +310,15 @@ func TestStampsBeginWhereMeasurementDoes(t *testing.T) {
 		for name, back := range map[string]time.Duration{"equal": 0, "backward": time.Second} {
 			t.Run(name, func(t *testing.T) {
 				controller, clock := fakeController(time.Hour)
+				constructed := controller.Lifetime()
 				clock.stall(30 * time.Second)
 				clock.elapsed -= back
 				controller.Start(t.Context())
 				if controller.haveTick || !controller.clockFault {
 					t.Fatal("Start kept the construction reading as the baseline")
+				}
+				if back > 0 && controller.Lifetime() == constructed {
+					t.Fatal("Start kept the lifetime across a clock that went backwards")
 				}
 				clock.elapsed += back
 				clock.pass(2 * time.Second)

@@ -85,7 +85,7 @@ func (c hostClock) sample() clockSample {
 //
 // A read can take several Elapsed readings before it settles on one.
 // observations holds every one of them in the order taken, each with the
-// Running clock read just after it, so a caller can record what a tick taking each of
+// Running clock read just before and just after it, so a caller can record what a tick taking each of
 // them would have noticed rather than only the one the read settled on.
 type clockRead struct {
 	elapsed      time.Duration
@@ -95,9 +95,16 @@ type clockRead struct {
 }
 
 type clockObservation struct {
-	elapsed time.Duration
-	ok      bool
-	at      time.Duration
+	elapsed       time.Duration
+	ok            bool
+	before, after time.Duration // The Running clock either side of the reading.
+}
+
+// observeElapsed takes one Elapsed reading bracketed by Running readings.
+func (c hostClock) observeElapsed() clockObservation {
+	before := c.running()
+	elapsed, ok := c.elapsed()
+	return clockObservation{elapsed: elapsed, ok: ok, before: before, after: c.running()}
 }
 
 // read takes a paired sample and, if none can be taken, falls back to a bare
@@ -107,9 +114,9 @@ type clockObservation struct {
 func (c hostClock) read() clockRead {
 	var r clockRead
 	observe := func() (time.Duration, bool) {
-		elapsed, ok := c.elapsed()
-		r.observations = append(r.observations, clockObservation{elapsed: elapsed, ok: ok, at: c.running()})
-		return elapsed, ok
+		o := c.observeElapsed()
+		r.observations = append(r.observations, o)
+		return o.elapsed, o.ok
 	}
 	for range sampleAttempts {
 		before, beforeOK := observe()
@@ -126,8 +133,8 @@ func (c hostClock) read() clockRead {
 
 // readOne is a read of the Elapsed clock alone.
 func (c hostClock) readOne() clockRead {
-	elapsed, ok := c.elapsed()
-	return clockRead{elapsed: elapsed, ok: ok, observations: []clockObservation{{elapsed: elapsed, ok: ok, at: c.running()}}}
+	o := c.observeElapsed()
+	return clockRead{elapsed: o.elapsed, ok: o.ok, observations: []clockObservation{o}}
 }
 
 // elapsed reads the Elapsed clock and treats a negative reading as unreadable.
