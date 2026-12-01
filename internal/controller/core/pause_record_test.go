@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 )
 
 // sleep passes d on both clocks without a tick, then ticks.
@@ -12,83 +14,124 @@ func sleepThenTick(controller *Controller, clock *fakeClock, d time.Duration) {
 	controller.RecordTick()
 }
 
-func mustRecord(t *testing.T, controller *Controller) ObservationRecord {
+func mustStamp(t *testing.T, controller *Controller) runstamp.Stamp {
 	t.Helper()
-	record, ok := controller.ObservationRecord()
+	stamp, ok := controller.Stamp()
 	if !ok {
-		t.Fatal("the observation record was not available")
+		t.Fatal("the controller gave no stamp")
 	}
-	return record
+	if err := stamp.Validate(); err != nil {
+		t.Fatalf("the controller gave an invalid stamp %+v", stamp)
+	}
+	return stamp
 }
 
-func TestObservationRecordBoundsEachGapByItsTicks(t *testing.T) {
+func mustBetween(t *testing.T, earlier, later runstamp.Stamp) (uint64, time.Duration) {
+	t.Helper()
+	gaps, paused, ok := runstamp.Between(earlier, later)
+	if !ok {
+		t.Fatalf("stamps %+v and %+v are not comparable", earlier, later)
+	}
+	return gaps, time.Duration(paused)
+}
+
+func TestStampsCountTheGapsBetweenThem(t *testing.T) {
 	controller, clock := fakeController(time.Second)
-	born := clock.elapsed
 	sleepThenTick(controller, clock, time.Second)
+	sleepThenTick(controller, clock, time.Minute) // Before the first stamp: not between.
 
-	record := mustRecord(t, controller)
-	if record.Lifetime != controller.Lifetime() || record.MeasuredSince != born || record.ReadAt != clock.elapsed || record.Dropped || len(record.Gaps) != 0 {
-		t.Fatalf("a controller without a gap reported %+v", record)
+	first := mustStamp(t, controller)
+	if first.Lifetime != controller.Lifetime() || first.ElapsedNS != int64(clock.elapsed) || first.GapCount != 1 || first.PausedNS != int64(time.Minute) {
+		t.Fatalf("first stamp = %+v", first)
 	}
-
-	before := clock.elapsed
+	sleepThenTick(controller, clock, time.Second)
 	sleepThenTick(controller, clock, 10*time.Minute)
-	after := clock.elapsed
 	sleepThenTick(controller, clock, time.Second)
-
-	record = mustRecord(t, controller)
-	if len(record.Gaps) != 1 || record.Gaps[0] != (ObservationGap{Start: before, End: after}) {
-		t.Fatalf("gap bounds = %+v, want %s to %s", record.Gaps, before, after)
+	sleepThenTick(controller, clock, 7*time.Second)
+	sleepThenTick(controller, clock, 3*time.Second) // Exactly the threshold: not a gap.
+	second := mustStamp(t, controller)
+	if gaps, paused := mustBetween(t, first, second); gaps != 2 || paused != 10*time.Minute+7*time.Second {
+		t.Fatalf("between the stamps: %d gaps, %s paused", gaps, paused)
 	}
-	record.Gaps[0].End = 0
-	if again := mustRecord(t, controller); again.Gaps[0].End != after {
-		t.Fatal("the record shares its gaps with the caller")
+	if gaps, paused := mustBetween(t, second, mustStamp(t, controller)); gaps != 0 || paused != 0 {
+		t.Fatalf("between two stamps with no gap: %d gaps, %s paused", gaps, paused)
 	}
 }
 
 func TestEachControllerHasItsOwnLifetime(t *testing.T) {
-	first, _ := fakeController(time.Second)
-	second, _ := fakeController(time.Second)
-	if len(first.Lifetime()) != 32 || first.Lifetime() == second.Lifetime() || first.Lifetime() != first.Lifetime() {
+	first, firstClock := fakeController(time.Second)
+	second, secondClock := fakeController(time.Second)
+	if len(first.Lifetime()) != 32 || first.Lifetime() == second.Lifetime() {
 		t.Fatalf("lifetimes %q and %q", first.Lifetime(), second.Lifetime())
+	}
+	sleepThenTick(first, firstClock, time.Second)
+	sleepThenTick(second, secondClock, time.Second)
+	if _, _, ok := runstamp.Between(mustStamp(t, first), mustStamp(t, second)); ok {
+		t.Fatal("stamps of two controllers were compared")
+	}
+}
+
+// A stamp is a tick: a gap that has ended but whose closing tick has not run
+// yet is closed and counted at the stamp, and the tick that follows at the
+// same instant adds nothing. Work stamped just after a wake is therefore after
+// the gap, not inside it.
+func TestStampClosesAGapThatHasEnded(t *testing.T) {
+	controller, clock := fakeController(time.Second)
+	sleepThenTick(controller, clock, time.Second)
+	before := mustStamp(t, controller)
+
+	clock.pass(3 * time.Second)
+	if stamp := mustStamp(t, controller); stamp.GapCount != 0 {
+		t.Fatalf("an interval of exactly the threshold was counted as a gap: %+v", stamp)
+	}
+	clock.pass(3*time.Second + time.Nanosecond)
+	after := mustStamp(t, controller)
+	if gaps, paused := mustBetween(t, before, after); gaps != 1 || paused != 3*time.Second+time.Nanosecond {
+		t.Fatalf("the stamp after a wake counted %d gaps, %s paused", gaps, paused)
+	}
+	controller.RecordTick()
+	if gaps, _ := mustBetween(t, after, mustStamp(t, controller)); gaps != 0 {
+		t.Fatal("the tick at the stamp's instant added a gap")
+	}
+	if health := controller.Health(); health.State != "ok" || health.GapCount != 1 {
+		t.Fatalf("health after the stamp closed the gap = %+v", health)
 	}
 }
 
 // A reading taken at construction is a provisional baseline that Start
-// replaces. Nothing is measured from it, so nothing is reported from it: a
-// delay before Start must not appear as a gap that Start then discards.
-func TestObservationRecordIsUnavailableBeforeMeasurementBegins(t *testing.T) {
+// replaces. Nothing is measured from it, so no stamp vouches for it: a delay
+// before Start must not be counted as gap-free.
+func TestStampIsRefusedBeforeMeasurementBegins(t *testing.T) {
 	controller, clock := fakeController(time.Hour)
 	clock.pass(8 * time.Second)
-	if record, ok := controller.ObservationRecord(); ok {
-		t.Fatalf("a record was reported before Start: %+v", record)
+	if stamp, ok := controller.Stamp(); ok {
+		t.Fatalf("a stamp was given before Start: %+v", stamp)
 	}
 	controller.Start(t.Context())
-	if record := mustRecord(t, controller); record.MeasuredSince != clock.elapsed || len(record.Gaps) != 0 {
-		t.Fatalf("record after Start = %+v, want it to begin at %s with no gap", record, clock.elapsed)
+	if stamp := mustStamp(t, controller); stamp.GapCount != 0 || stamp.ElapsedNS != int64(clock.elapsed) {
+		t.Fatalf("stamp after Start = %+v, want no gap", stamp)
 	}
 }
 
-// The record is on the Elapsed clock only. Changing the wall clock during a
-// gap or after it moves nothing in it, and it needs no paired sample.
-func TestObservationRecordTakesNoPartFromTheWallClock(t *testing.T) {
+// Stamps are on the Elapsed clock only. Changing the wall clock during a gap
+// or after it changes nothing in them, and they need no paired sample.
+func TestStampsTakeNoPartFromTheWallClock(t *testing.T) {
 	for name, step := range map[string]time.Duration{"backward": -2 * time.Hour, "forward": 2 * time.Hour} {
 		t.Run(name, func(t *testing.T) {
 			controller, clock := fakeController(time.Second)
 			sleepThenTick(controller, clock, time.Second)
-			before := clock.elapsed
+			before := mustStamp(t, controller)
 			clock.pass(time.Minute)
 			clock.stepWall(step)
 			controller.RecordTick()
-			after := clock.elapsed
 			clock.stepWall(-step)
 			sleepThenTick(controller, clock, time.Second)
 
 			restore := unpairedReads(controller, clock)
-			record := mustRecord(t, controller)
+			after := mustStamp(t, controller)
 			restore()
-			if len(record.Gaps) != 1 || record.Gaps[0] != (ObservationGap{Start: before, End: after}) {
-				t.Fatalf("gaps = %+v, want one minute from %s", record.Gaps, before)
+			if gaps, paused := mustBetween(t, before, after); gaps != 1 || paused != time.Minute {
+				t.Fatalf("%d gaps, %s paused, want one minute", gaps, paused)
 			}
 		})
 	}
@@ -105,125 +148,38 @@ func unpairedReads(controller *Controller, clock *fakeClock) (restore func()) {
 	return func() { controller.clock = paired }
 }
 
-// A read is a tick: a gap that has ended but whose closing tick has not run
-// yet is closed by the read, and the tick that follows at the same instant
-// adds nothing.
-func TestObservationRecordReadClosesAGapThatHasEnded(t *testing.T) {
+// Dropping old gaps from the record Health groups pauses from does not drop
+// them from the counts stamps carry.
+func TestStampsCountGapsTheRecordNoLongerKeeps(t *testing.T) {
 	controller, clock := fakeController(time.Second)
 	sleepThenTick(controller, clock, time.Second)
-
-	clock.pass(3 * time.Second)
-	if record := mustRecord(t, controller); len(record.Gaps) != 0 {
-		t.Fatalf("an interval of exactly the threshold was reported as a gap: %+v", record)
-	}
-	before := clock.elapsed
-	clock.pass(3*time.Second + time.Nanosecond)
-	record := mustRecord(t, controller)
-	if len(record.Gaps) != 1 || record.Gaps[0] != (ObservationGap{Start: before, End: clock.elapsed}) || record.ReadAt != clock.elapsed {
-		t.Fatalf("record = %+v, want the read to close the gap at %s", record, clock.elapsed)
-	}
-	controller.RecordTick()
-	if record := mustRecord(t, controller); len(record.Gaps) != 1 {
-		t.Fatalf("the tick at the read's instant added a gap: %+v", record)
-	}
-	if health := controller.Health(); health.State != "ok" || health.GapCount != 1 {
-		t.Fatalf("health after the read closed the gap = %+v", health)
-	}
-}
-
-func TestObservationRecordKeepsTheMostRecentGapsAndSaysWhatItDropped(t *testing.T) {
-	controller, clock := fakeController(time.Second)
-	born := clock.elapsed
-	var starts, ends []time.Duration
-	for range maxGapRecords {
+	before := mustStamp(t, controller)
+	for range maxGapRecords + 3 {
 		sleepThenTick(controller, clock, time.Second)
-		starts = append(starts, clock.elapsed)
 		sleepThenTick(controller, clock, time.Minute)
-		ends = append(ends, clock.elapsed)
 	}
-	record := mustRecord(t, controller)
-	if len(record.Gaps) != maxGapRecords || record.Dropped || record.Gaps[0].Start != starts[0] {
-		t.Fatalf("a full record: %d gaps, dropped %v", len(record.Gaps), record.Dropped)
-	}
-
-	sleepThenTick(controller, clock, time.Minute)
-	record = mustRecord(t, controller)
-	if len(record.Gaps) != MaxObservationGaps || record.Gaps[0].Start != starts[1] || !record.Dropped || record.DroppedThrough != ends[0] || record.MeasuredSince != born {
-		t.Fatalf("after dropping the oldest gap: %d gaps, first %s, dropped through %s", len(record.Gaps), record.Gaps[0].Start, record.DroppedThrough)
-	}
-	sleepThenTick(controller, clock, time.Minute)
-	if record := mustRecord(t, controller); record.DroppedThrough != ends[1] {
-		t.Fatalf("dropped through %s, want the newest dropped gap's end %s", record.DroppedThrough, ends[1])
-	}
-	if health := controller.Health(); health.GapCount != maxGapRecords+2 {
-		t.Fatalf("gap_count = %d, want every gap counted", health.GapCount)
-	}
-}
-
-func TestStampIsAReadOfTheRecordsClock(t *testing.T) {
-	controller, clock := fakeController(time.Second)
-	sleepThenTick(controller, clock, time.Second)
-	before := clock.elapsed
-
-	// Work stamped just after a wake, before the ticker's next tick: the
-	// stamp closes the gap, so the gap ends at the stamp and not after it.
-	clock.pass(time.Hour)
-	clock.stepWall(-time.Hour)
-	stamp, ok := controller.Stamp()
-	if !ok || stamp != (Stamp{Lifetime: controller.Lifetime(), Elapsed: clock.elapsed}) {
-		t.Fatalf("stamp = %+v, %v", stamp, ok)
-	}
-	record := mustRecord(t, controller)
-	if len(record.Gaps) != 1 || record.Gaps[0] != (ObservationGap{Start: before, End: stamp.Elapsed}) {
-		t.Fatalf("gaps = %+v, want one closed at the stamp", record.Gaps)
-	}
-
-	// A stamp needs only the Elapsed clock.
-	restore := unpairedReads(controller, clock)
-	if _, ok := controller.Stamp(); !ok {
-		t.Fatal("a stamp needed a paired sample")
-	}
-	restore()
-
-	clock.unreadable = true
-	if stamp, ok := controller.Stamp(); ok {
-		t.Fatalf("a stamp was taken from an unreadable clock: %+v", stamp)
-	}
-	clock.unreadable = false
-	clock.elapsed -= time.Minute
-	if stamp, ok := controller.Stamp(); ok {
-		t.Fatalf("a stamp was taken from a reading before the latest tick: %+v", stamp)
+	if gaps, paused := mustBetween(t, before, mustStamp(t, controller)); gaps != maxGapRecords+3 || paused != (maxGapRecords+3)*time.Minute {
+		t.Fatalf("%d gaps, %s paused", gaps, paused)
 	}
 }
 
 // Ticks recorded by hand before Start began measurement already; Start
 // then only starts the ticker: a new baseline would leave the time since the
-// latest tick unmeasured inside a record that claims to cover it.
+// latest tick unmeasured.
 func TestStartAfterManualTicksKeepsMeasuring(t *testing.T) {
 	controller, clock := fakeController(time.Hour)
 	sleepThenTick(controller, clock, time.Minute)
-	since := mustRecord(t, controller).MeasuredSince
-	latest := clock.elapsed
+	before := mustStamp(t, controller)
 	clock.pass(4 * time.Hour) // Longer than the threshold of three intervals.
 	controller.Start(t.Context())
-	record := mustRecord(t, controller)
-	if record.MeasuredSince != since || len(record.Gaps) != 1 || record.Gaps[0] != (ObservationGap{Start: latest, End: clock.elapsed}) {
-		t.Fatalf("record after Start = %+v, want the unticked four hours still measured", record)
+	if gaps, paused := mustBetween(t, before, mustStamp(t, controller)); gaps != 1 || paused != 4*time.Hour {
+		t.Fatalf("after Start: %d gaps, %s paused, want the unticked four hours", gaps, paused)
 	}
 }
 
-// The record begins where gaps are measured from, not where the process was
-// constructed. Time between the two is not measured and must not look
-// gap-free.
-func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
-	t.Run("start re-baselines", func(t *testing.T) {
-		controller, clock := fakeController(time.Hour)
-		clock.pass(time.Minute) // Startup work, or a suspend, before Start.
-		controller.Start(t.Context())
-		if record := mustRecord(t, controller); record.MeasuredSince != clock.elapsed || len(record.Gaps) != 0 {
-			t.Fatalf("record = %+v, want it to begin at Start, %s", record, clock.elapsed)
-		}
-	})
+// Stamps begin where gaps are measured from, not where the process was
+// constructed.
+func TestStampsBeginWhereMeasurementDoes(t *testing.T) {
 	t.Run("clock unreadable until the first tick", func(t *testing.T) {
 		clock := newFakeClock()
 		clock.unreadable = true
@@ -232,12 +188,12 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 		controller.Start(t.Context())
 		clock.pass(time.Minute) // A suspend here is not measured.
 		clock.unreadable = false
-		if _, ok := controller.ObservationRecord(); ok {
-			t.Fatal("a record was reported before measurement began")
+		if _, ok := controller.Stamp(); ok {
+			t.Fatal("a stamp was given before measurement began")
 		}
 		controller.RecordTick()
-		if record := mustRecord(t, controller); record.MeasuredSince != clock.elapsed || len(record.Gaps) != 0 {
-			t.Fatalf("record = %+v, want it to begin at the first readable tick, %s", record, clock.elapsed)
+		if stamp := mustStamp(t, controller); stamp.GapCount != 0 {
+			t.Fatalf("stamp = %+v, want no gap", stamp)
 		}
 	})
 	// The Elapsed clock shows no time since construction although time has
@@ -253,15 +209,14 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 				if got := controller.Health(); got.State != "degraded" || got.RecordedSince != nil {
 					t.Fatalf("health after a start that could not measure = %+v", got)
 				}
-				if _, ok := controller.ObservationRecord(); ok {
-					t.Fatal("a record was reported from the construction reading")
+				if _, ok := controller.Stamp(); ok {
+					t.Fatal("a stamp was given from the construction reading")
 				}
 				clock.elapsed += back
 				clock.pass(2 * time.Second)
 				controller.RecordTick()
-				record := mustRecord(t, controller)
-				if record.MeasuredSince != clock.elapsed || len(record.Gaps) != 0 {
-					t.Fatalf("record = %+v, want it to begin at the first advancing tick %s with no startup gap", record, clock.elapsed)
+				if stamp := mustStamp(t, controller); stamp.GapCount != 0 {
+					t.Fatalf("stamp = %+v, want no startup gap", stamp)
 				}
 				if got := controller.Health(); got.State != "ok" || got.GapCount != 0 || got.RecordedSince == nil || !got.RecordedSince.Equal(clock.wall) {
 					t.Fatalf("health = %+v, want no gap and the same beginning", got)
@@ -271,8 +226,8 @@ func TestObservationRecordBeginsWhereMeasurementDoes(t *testing.T) {
 	})
 }
 
-// Reads and stamps run while ticks insert and drop gaps.
-func TestObservationRecordIsConsistentWhileGapsAreInsertedAndDropped(t *testing.T) {
+// Stamps taken while ticks insert and drop gaps agree with each other.
+func TestStampsAreConsistentWhileGapsAreRecorded(t *testing.T) {
 	clock := newFakeClock()
 	var clockMu sync.Mutex
 	base := clock.hostClock()
@@ -280,6 +235,7 @@ func TestObservationRecordIsConsistentWhileGapsAreInsertedAndDropped(t *testing.
 		Elapsed: func() (time.Duration, bool) { clockMu.Lock(); defer clockMu.Unlock(); return base.Elapsed() },
 		Wall:    func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return base.Wall() },
 	})
+	clock.pass(time.Second)
 	controller.RecordTick()
 	done := make(chan struct{})
 	var wg sync.WaitGroup
@@ -287,25 +243,28 @@ func TestObservationRecordIsConsistentWhileGapsAreInsertedAndDropped(t *testing.
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			previous, ok := controller.Stamp()
+			if !ok {
+				t.Error("no first stamp")
+				return
+			}
 			for {
 				select {
 				case <-done:
 					return
 				default:
 				}
-				if record, ok := controller.ObservationRecord(); ok {
-					if len(record.Gaps) > MaxObservationGaps {
-						t.Errorf("record holds %d gaps", len(record.Gaps))
-						return
-					}
-					for i, gap := range record.Gaps {
-						if gap.End-gap.Start != time.Minute || gap.End > record.ReadAt || (i > 0 && gap.Start < record.Gaps[i-1].End) || (record.Dropped && gap.Start < record.DroppedThrough) {
-							t.Errorf("gap read inconsistently: %+v in %+v", gap, record)
-							return
-						}
-					}
+				stamp, ok := controller.Stamp()
+				if !ok {
+					t.Error("a stamp was refused while the clock was readable")
+					return
 				}
-				controller.Stamp()
+				// Every gap is one minute long.
+				if gaps, paused, ok := runstamp.Between(previous, stamp); !ok || stamp.Validate() != nil || time.Duration(paused) != time.Duration(gaps)*time.Minute {
+					t.Errorf("stamps disagree: %+v then %+v", previous, stamp)
+					return
+				}
+				previous = stamp
 				controller.Health()
 			}
 		}()
@@ -321,48 +280,37 @@ func TestObservationRecordIsConsistentWhileGapsAreInsertedAndDropped(t *testing.
 	if got := controller.Health(); got.GapCount != maxGapRecords+200 {
 		t.Fatalf("gap_count = %d", got.GapCount)
 	}
-	if record := mustRecord(t, controller); len(record.Gaps) != maxGapRecords || !record.Dropped {
-		t.Fatalf("record after the run: %d gaps, dropped %v", len(record.Gaps), record.Dropped)
-	}
 }
 
-func TestObservationRecordIsUnknownWhenTheClockCannotVouchForIt(t *testing.T) {
-	t.Run("latest tick could not read the clock", func(t *testing.T) {
+func TestStampIsRefusedWhenTheClockCannotVouchForIt(t *testing.T) {
+	t.Run("latest tick could not read an advancing clock", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Second)
-		clock.elapsed -= time.Millisecond // A tick that reads backwards is a fault.
-		controller.RecordTick()
-		if _, ok := controller.ObservationRecord(); ok {
-			t.Fatal("a record was reported during a clock fault")
+		clock.elapsed -= time.Millisecond
+		controller.RecordTick() // Reads backwards: a fault.
+		clock.elapsed += time.Millisecond
+		if stamp, ok := controller.Stamp(); ok {
+			t.Fatalf("a stamp was given during a clock fault: %+v", stamp)
 		}
-		sleepThenTick(controller, clock, time.Second)
-		if _, ok := controller.ObservationRecord(); !ok {
-			t.Fatal("the record did not return with the clock")
+		clock.pass(time.Second)
+		if _, ok := controller.Stamp(); !ok {
+			t.Fatal("a stamp that could read an advancing clock was refused")
 		}
 	})
-	t.Run("clock unreadable at the read", func(t *testing.T) {
+	t.Run("clock unreadable at the stamp", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Second)
 		clock.unreadable = true
-		if _, ok := controller.ObservationRecord(); ok {
-			t.Fatal("a record was reported without a clock reading")
-		}
-	})
-	t.Run("no tick yet", func(t *testing.T) {
-		clock := newFakeClock()
-		clock.unreadable = true
-		controller := newController("test", 1, time.Second, nil, clock.hostClock())
-		clock.unreadable = false
-		if _, ok := controller.ObservationRecord(); ok {
-			t.Fatal("a record was reported before any baseline")
+		if _, ok := controller.Stamp(); ok {
+			t.Fatal("a stamp was given without a clock reading")
 		}
 	})
 	t.Run("reading is before the latest tick", func(t *testing.T) {
 		controller, clock := fakeController(time.Second)
 		sleepThenTick(controller, clock, time.Hour)
 		clock.elapsed -= time.Minute
-		if _, ok := controller.ObservationRecord(); ok {
-			t.Fatal("a record was reported from a reading before the latest tick")
+		if _, ok := controller.Stamp(); ok {
+			t.Fatal("a stamp was given from a reading before the latest tick")
 		}
 	})
 }

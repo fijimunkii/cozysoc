@@ -10,17 +10,14 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/capability"
+	"github.com/fijimunkii/cozysoc/internal/controller/runstamp"
 )
 
 const gapMultiplier = 3
 
-// maxGapRecords bounds the in-memory gap record. Older gaps are dropped, and
-// the record then cannot answer for anything before the end of the newest
-// dropped gap.
+// maxGapRecords bounds the in-memory gap record that Health groups pauses
+// from. Older gaps are dropped; gapCount and pausedTotal still count them.
 const maxGapRecords = 1024
-
-// MaxObservationGaps is the most gaps an ObservationRecord can hold.
-const MaxObservationGaps = maxGapRecords
 
 // pauseJoinWindow groups gaps for people: gaps separated by no more than this
 // much running time are reported as one pause. A sleeping host wakes briefly
@@ -38,8 +35,8 @@ type Controller struct {
 	tickInterval  time.Duration
 	capabilities  capabilityLister
 	clock         hostClock
-	// lifetime identifies this controller. Elapsed-clock readings are
-	// comparable only between readings with the same lifetime.
+	// lifetime identifies this controller in the stamps it gives. Elapsed-clock
+	// readings are comparable only between stamps with the same lifetime.
 	lifetime string
 
 	mu sync.RWMutex
@@ -50,13 +47,13 @@ type Controller struct {
 	// clockFault is set when the most recent tick, or the baseline, could not
 	// read an advancing Elapsed clock. It clears at the next tick that can.
 	clockFault bool
-	gapCount   uint64
+	// gapCount counts every gap, and pausedTotal adds up the time inside them.
+	gapCount    uint64
+	pausedTotal time.Duration
 	// gaps holds the most recent gaps, oldest first, at most maxGapRecords.
-	// gapsDropped is set once an older gap has been dropped to keep the bound,
-	// and droppedThrough is then the end of the newest dropped gap.
-	gaps           []gapRecord
-	gapsDropped    bool
-	droppedThrough time.Duration
+	// gapsDropped is set once an older gap has been dropped to keep the bound.
+	gaps        []gapRecord
+	gapsDropped bool
 	// since is the Elapsed-clock reading from which gaps are measured. It does
 	// not move once a tick has been recorded.
 	since     time.Duration
@@ -78,40 +75,6 @@ type Controller struct {
 // the first tick after it.
 type gapRecord struct {
 	start, end time.Duration
-}
-
-// ObservationGap is one gap: Start is the Elapsed-clock reading of the last
-// tick before it, End that of the first tick after it.
-type ObservationGap struct {
-	Start, End time.Duration
-}
-
-// ObservationRecord is this controller's gap record as of one read, on the
-// Elapsed clock of the controller identified by Lifetime. It is held in memory
-// and lost when the process exits. Its readings are comparable with a Stamp
-// of the same lifetime and with nothing else: the Elapsed clock has an
-// arbitrary origin and starts again with the host.
-//
-// The record covers the time from MeasuredSince to ReadAt. Every gap of more
-// than the threshold between two readable ticks in that time is listed, except
-// that once older gaps were dropped to keep the bound, Dropped is set and the
-// record cannot answer for anything before DroppedThrough. The read is itself
-// a tick, so a gap that had ended before the read, without the ticker's next
-// tick having run yet, is closed by the read and listed.
-type ObservationRecord struct {
-	Lifetime       string
-	ReadAt         time.Duration
-	MeasuredSince  time.Duration
-	Dropped        bool
-	DroppedThrough time.Duration
-	Gaps           []ObservationGap // In the order they happened.
-}
-
-// Stamp is one reading of a controller's Elapsed clock, identified by the
-// controller's lifetime.
-type Stamp struct {
-	Lifetime string
-	Elapsed  time.Duration
 }
 
 func New(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister) *Controller {
@@ -141,7 +104,8 @@ func newController(version string, configVersion int, tickInterval time.Duration
 }
 
 // newLifetime returns 128 random bits, so two controllers, including two runs
-// of the same process id, never share one in practice.
+// of the same process id, never share one in practice. It is never stored, so
+// a restarted controller cannot take on an earlier one's lifetime.
 func newLifetime() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // Never fails; it crashes the program instead.
@@ -257,11 +221,10 @@ func (c *Controller) recordTickLocked(elapsed time.Duration, ok bool) {
 	}
 	if c.haveTick && elapsed-c.lastTick > c.tickInterval*gapMultiplier {
 		c.gapCount++
+		c.pausedTotal += elapsed - c.lastTick
 		if len(c.gaps) == maxGapRecords {
-			// Gaps are in Elapsed order, so the one dropped is the newest
-			// dropped so far.
-			c.droppedThrough, c.gapsDropped = c.gaps[0].end, true
 			c.gaps = append(c.gaps[:0], c.gaps[1:]...)
+			c.gapsDropped = true
 		}
 		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: elapsed})
 	}
@@ -289,46 +252,28 @@ func (c *Controller) readTickLocked(elapsed time.Duration, ok bool) {
 	}
 }
 
-// ObservationRecord returns an owned copy of the gap record, or false when
-// the controller cannot vouch for it. A caller must then treat the record as
-// unknown, not as empty. That is the case before measurement has begun, when
-// the Elapsed clock cannot be read at the read or reads before the latest
-// tick, and while the latest tick could not read an advancing clock.
-func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
+// Stamp marks a record about to be written with this controller's lifetime,
+// its Elapsed reading, and the gaps recorded so far. A stamp is a read and so
+// a tick: a gap that ended before it is closed and counted at the stamp, so no
+// gap is open at any stamp, and work stamped just after a wake is after the
+// gap the wake ended rather than inside it. The gaps between two stamps of one
+// controller are then exactly the difference of their counts.
+//
+// It returns false when the controller cannot vouch for that: before
+// measurement has begun, when the Elapsed clock cannot be read or reads before
+// the latest tick, and while the latest tick could not read an advancing
+// clock. Time before measurement began is not measured, so a stamp from then
+// would count no gap for time that may have held one.
+func (c *Controller) Stamp() (runstamp.Stamp, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	elapsed, ok := c.clock.Elapsed()
 	c.readTickLocked(elapsed, ok)
-	if !c.measuring || !ok || !c.haveTick || !c.haveSince || c.clockFault || elapsed < c.lastTick {
-		return ObservationRecord{}, false
+	if !c.measuring || !ok || !c.haveTick || c.clockFault || elapsed < c.lastTick || elapsed < 0 {
+		return runstamp.Stamp{}, false
 	}
-	record := ObservationRecord{
-		Lifetime: c.lifetime, ReadAt: elapsed, MeasuredSince: c.since,
-		Dropped: c.gapsDropped, DroppedThrough: c.droppedThrough,
-		Gaps: make([]ObservationGap, 0, len(c.gaps)),
-	}
-	for _, gap := range c.gaps {
-		record.Gaps = append(record.Gaps, ObservationGap{Start: gap.start, End: gap.end})
-	}
-	return record, true
-}
-
-// Stamp reads the Elapsed clock for a record that is to be compared with the
-// gap record later, or returns false when it cannot be read or reads before
-// the latest tick. A stamp is a read and so a tick: a gap that ended before
-// it is closed at or before the stamp, so work stamped after a wake never
-// appears to overlap the gap the wake ended.
-func (c *Controller) Stamp() (Stamp, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	elapsed, ok := c.clock.Elapsed()
-	c.readTickLocked(elapsed, ok)
-	if !ok || (c.haveTick && elapsed < c.lastTick) {
-		return Stamp{}, false
-	}
-	return Stamp{Lifetime: c.lifetime, Elapsed: elapsed}, true
+	return runstamp.Stamp{Lifetime: c.lifetime, ElapsedNS: int64(elapsed), GapCount: c.gapCount, PausedNS: int64(c.pausedTotal)}, true
 }
 
 func (c *Controller) Status() api.Status {
