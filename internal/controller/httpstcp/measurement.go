@@ -37,8 +37,11 @@ func (c *Candidate) ExecuteHTTPS(ctx context.Context, request Request) (nq.HTTPS
 		}
 		// Time the response on the monotonic clock so a wall-clock step during the
 		// check does not change it; it must still fit the recorded wall interval.
+		// Go's monotonic clock stops while macOS sleeps, so the wall interval
+		// keeps the operation limit: a header read after a suspend is not timed
+		// without it.
 		elapsed, ok := nq.MonotonicSpan(r.StartedMark, r.ResponseReceivedMark, r.StartedAt, r.ResponseReceivedAt)
-		if !ok {
+		if !ok || r.ResponseReceivedAt.Sub(r.StartedAt) >= httpsrun.OperationTimeout {
 			return nq.HTTPSMeasurement{}, ErrUnavailable
 		}
 		m.ResponseTime = &elapsed

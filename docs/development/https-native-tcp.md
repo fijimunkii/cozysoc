@@ -60,11 +60,12 @@ route validation as network latency. This is end-to-end elapsed time, including
 local binding checks before receipt, not pure network RTT. The duration is the
 difference of the Go monotonic readings behind the connect-start and
 final-header wall times, so a wall-clock step during the check does not change
-it; it must fit inside the wall interval between those two times, within the
-same allowance of 1 ms plus 1% as the [resolver sender](resolver-udp-sender.md),
-and fails otherwise. Go's monotonic clock does not advance while macOS sleeps, so
-a suspend during the check is not counted in the response time; only the stored
-wall interval and the controller's stamps include it. Missing, reversed or out-of-window response
+it; like the [resolver sender](resolver-udp-sender.md), it is clamped to the
+wall interval between those two times, so a wall clock that runs slow or goes back
+can shorten it but never lengthen it. Go's monotonic clock does not advance while
+macOS sleeps, so a suspend during the check is not counted in the response time;
+a header read when that wall interval has reached the eight-second operation
+limit yields no measurement, as it did before. Missing, reversed or out-of-window response
 timestamps fail instead of producing an invented duration. Binding loss clears
 status and response timing. Connect, TLS, partial-request, protocol and timeout
 failures retain their distinct stage/request state with no response latency.

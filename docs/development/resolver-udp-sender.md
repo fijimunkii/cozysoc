@@ -51,12 +51,11 @@ Matched timing includes the send call and is recorded at arrival, before final
 route verification. Response duration is the difference of the Go monotonic
 readings carried by the send and arrival clock reads, the same readings that give
 the stored wall times, so a wall-clock step during the exchange does not change
-it. It must fit inside the stored wall interval: a monotonic duration longer than
-that interval by at most 1 ms plus 1% of it (`networkquality.MaxWallLag` and
-`MaxWallSlew`, which cover the coarser Darwin wall clock and a slewing wall
-clock) is clamped to it, so a wall clock that runs slow or goes back by that much
-can shorten the duration by that much. A longer excess fails with a clock error.
-A measured zero remains legitimate. Go's monotonic clock does not advance while
+it. It never exceeds the stored wall interval: a longer monotonic duration, from
+a stall between the wall and monotonic halves of one reading, Darwin's coarser
+wall clock, or a wall clock that runs slow or goes back, is clamped to it, so such
+a wall clock shortens the duration as wall-clock timing did and never lengthens
+it. A measured zero remains legitimate. Go's monotonic clock does not advance while
 macOS sleeps, so the reply must also arrive within the two-second exchange window
 on the wall clock: a reply read after a suspend fails with a clock error rather
 than being timed without it. The same check rejects a wall clock stepped forward

@@ -288,11 +288,10 @@ func TestWallClockStepDoesNotChangeResponseTime(t *testing.T) {
 		name    string
 		step    time.Duration // Wall-clock change while waiting for the reply.
 		elapsed time.Duration // Monotonic time the reply took.
-		wantErr error
 	}{
 		{name: "forward step", step: 1500 * time.Millisecond, elapsed: 3 * time.Millisecond},
-		{name: "slewing wall within allowance", step: 990 * time.Millisecond, elapsed: time.Second},
-		{name: "wall runs behind", step: time.Millisecond, elapsed: 5 * time.Millisecond, wantErr: ErrClock},
+		{name: "slewing wall", step: 990 * time.Millisecond, elapsed: time.Second},
+		{name: "stall before the monotonic read", step: 20 * time.Millisecond, elapsed: 30 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, r, now := fixture(t)
@@ -310,12 +309,6 @@ func TestWallClockStepDoesNotChangeResponseTime(t *testing.T) {
 				return reply(f, r), nil
 			}
 			m, e := s.ExecuteResolver(deadline(t), r)
-			if tc.wantErr != nil {
-				if e != tc.wantErr || m.ResponseTime != nil || m.Reply != nil {
-					t.Fatalf("accepted a response longer than its wall interval: %+v %v", m, e)
-				}
-				return
-			}
 			if e != nil || m.ResponseTime == nil || *m.ResponseTime != min(tc.elapsed, tc.step) || m.CompletedAt.Sub(m.StartedAt) != tc.step {
 				t.Fatalf("response time followed the wall clock: %+v %v", m, e)
 			}

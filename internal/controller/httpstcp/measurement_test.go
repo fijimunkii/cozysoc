@@ -43,7 +43,7 @@ func TestMeasurementLatencyIncludesConnectButExcludesPostResponseReview(t *testi
 	if err != nil || m.ID != id || m.Selection != selected.Plan.Disclosure().Configuration.Selection || m.Observer != selected.Plan.Disclosure().Binding.Observer || m.StatusCode != 503 || m.ResponseTime == nil {
 		t.Fatal(m, err)
 	}
-	if wall := received.Sub(m.StartedAt); *m.ResponseTime > wall || wall-*m.ResponseTime > nq.MaxWallLag || *m.ResponseTime < 10*time.Millisecond || m.CompletedAt.Sub(received) < 25*time.Millisecond {
+	if wall := received.Sub(m.StartedAt); *m.ResponseTime > wall || wall-*m.ResponseTime > time.Millisecond || *m.ResponseTime < 10*time.Millisecond || m.CompletedAt.Sub(received) < 25*time.Millisecond {
 		t.Fatal("latency omitted connect or included final revalidation", m)
 	}
 	raw := fmt.Sprintf("%+v", m)
@@ -187,8 +187,9 @@ func TestWallClockStepDoesNotChangeHTTPSResponseTime(t *testing.T) {
 	if err != nil || m.ResponseTime == nil {
 		t.Fatal(m, err)
 	}
-	// Darwin's coarser wall clock can make either interval a little longer.
-	if lag := received.Sub(m.StartedAt) - *m.ResponseTime; lag < step-nq.MaxWallLag || lag > step+nq.MaxWallLag {
+	// Darwin's coarser or slewing wall clock can make either interval a little
+	// longer; the saved time must still leave out most of the step.
+	if lag := received.Sub(m.StartedAt) - *m.ResponseTime; lag < step*3/4 || lag > step+time.Millisecond {
 		t.Fatalf("response time followed the wall clock: wall %s, saved %s", received.Sub(m.StartedAt), *m.ResponseTime)
 	}
 }
