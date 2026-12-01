@@ -16,9 +16,8 @@ const gapMultiplier = 3
 // the record is then complete only from the oldest gap kept.
 const maxGapRecords = 1024
 
-// MaxObservationGaps is the most gaps an ObservationRecord can hold: every
-// kept gap and one whose closing tick has not run yet.
-const MaxObservationGaps = maxGapRecords + 1
+// MaxObservationGaps is the most closed gaps an ObservationRecord can hold.
+const MaxObservationGaps = maxGapRecords
 
 // pauseJoinWindow groups gaps for people: gaps separated by no more than this
 // much running time are reported as one pause. A sleeping host wakes briefly
@@ -42,13 +41,19 @@ type Controller struct {
 	// read. haveTick is false until one exists.
 	lastTick time.Duration
 	haveTick bool
+	// lastTickWall is the wall-clock time read in the same paired sample as
+	// lastTick. lastTickPaired is false when that tick could read only the
+	// Elapsed clock.
+	lastTickWall   time.Time
+	lastTickPaired bool
 	// clockFault is set when the most recent tick, or the baseline, could not
 	// read an advancing Elapsed clock. It clears at the next tick that can.
 	clockFault bool
 	gapCount   uint64
 	// gaps holds the most recent gaps, oldest first, at most maxGapRecords.
 	// gapsDropped is set once an older gap has been dropped to keep the bound,
-	// and droppedThrough is then the latest wall-clock end among dropped gaps.
+	// and droppedThrough is then the latest wall-clock time any dropped gap
+	// can be placed at.
 	gaps           []gapRecord
 	gapsDropped    bool
 	droppedThrough time.Time
@@ -70,25 +75,32 @@ type Controller struct {
 // gapRecord bounds one gap by Elapsed-clock readings: the tick before it and
 // the first tick after it.
 //
-// endWall is the wall-clock time of the tick that ended the gap, read in the
-// same paired sample as end. It is kept so the gap can be compared with
-// timestamps that other records took from the wall clock near the same
-// moment: a later wall-clock change does not move it. It is zero when that
-// tick could not pair the clocks, and the controller is then unplaced. Health
-// does not use it.
+// startWall and endWall are the wall-clock times those two ticks read, each
+// in the same paired sample as its Elapsed reading. They are kept so the gap
+// can be compared with timestamps that other records took from the wall clock
+// near the same moments: a later wall-clock change does not move them. They
+// are meaningful only while the controller is not unplaced. Health does not
+// use them.
 type gapRecord struct {
-	start, end time.Duration
-	endWall    time.Time
+	start, end         time.Duration
+	startWall, endWall time.Time
 }
 
-// ObservationGap bounds one gap in wall-clock time as it was when the gap
-// ended. EndedAt is the wall clock read by the first tick after the gap.
-// StartedAt is EndedAt minus the gap's measured length: where the last tick
-// before the gap falls on that clock, not what the wall clock read at that
-// tick. For a gap whose next tick has not run yet, EndedAt is the read.
+// ObservationGap is one closed gap. StartedAt is the wall clock as the last
+// tick before the gap read it, EndedAt as the first tick after the gap read
+// it, and Length the gap's measured length.
+//
+// EndedAt minus StartedAt equals Length only while the wall clock ran
+// undisturbed across the gap. If it was changed while the controller was
+// paused the two differ by the change, and EndedAt can even precede
+// StartedAt. A timestamp stored before the gap is on the clock StartedAt was
+// read from and one stored after it on the clock EndedAt was read from, so a
+// caller comparing the gap with stored timestamps places it both ways: from
+// StartedAt for Length, and for Length up to EndedAt.
 type ObservationGap struct {
 	StartedAt time.Time
 	EndedAt   time.Time
+	Length    time.Duration
 }
 
 // ObservationRecord is this process's gap record as of one read. It is held
@@ -100,20 +112,26 @@ type ObservationGap struct {
 //
 // DroppedThrough is zero while the record holds every gap since
 // MeasuredSince. Once older gaps were dropped to keep the bound it is the
-// latest wall-clock end among them, and the record cannot answer for anything
-// before that time. It is a wall-clock time and not a position in the record,
-// because gaps recorded either side of a wall-clock change are not in
-// wall-clock order.
+// latest wall-clock time at which any dropped gap can be placed, and the
+// record cannot answer for anything before that time. It is a wall-clock time
+// and not a position in the record, because gaps recorded either side of a
+// wall-clock change are not in wall-clock order.
+//
+// Pending is zero unless more than the gap threshold has passed since the
+// latest tick: a gap is then open, or has ended without its closing tick
+// having run. Pending is the time since that tick and PendingSince the wall
+// clock as that tick read it. The read itself is the only later instant the
+// record knows, so the caller ends this gap at its own read.
 //
 // Unlike the times in Health, these are not re-derived from the current wall
 // clock, so a wall-clock change after a gap does not move it relative to
-// timestamps stored near it. A wall-clock change while the controller was
-// paused leaves EndedAt on the new clock and moves StartedAt by the size of
-// the change. Each time is accurate to within sampleSkew.
+// timestamps stored near it. Each time is accurate to within sampleSkew.
 type ObservationRecord struct {
 	MeasuredSince  time.Time
 	DroppedThrough time.Time
 	Gaps           []ObservationGap // In the order they happened.
+	Pending        time.Duration
+	PendingSince   time.Time
 }
 
 func New(version string, configVersion int, tickInterval time.Duration, capabilities capabilityLister) *Controller {
@@ -148,21 +166,20 @@ func (c *Controller) baselineLocked() {
 	}
 	if !c.haveTick || now.elapsed > c.lastTick {
 		c.lastTick, c.haveTick = now.elapsed, true
+		c.lastTickWall, c.lastTickPaired = now.wall, now.paired
 	}
 	if c.gapCount == 0 {
-		// The wall time belongs to this reading only; an earlier latest tick
-		// that was kept has none.
-		c.measureFromLocked(c.lastTick, now.wall, now.paired && now.elapsed == c.lastTick)
+		c.measureFromLatestTickLocked()
 	}
 	c.clockFault = false
 }
 
-func (c *Controller) measureFromLocked(reading time.Duration, wall time.Time, placed bool) {
-	c.since, c.haveSince = reading, true
-	c.sinceWall, c.sincePlaced = time.Time{}, placed
-	if placed {
-		c.sinceWall = wall
-	}
+// measureFromLatestTickLocked begins the record of gaps at the latest tick.
+// The beginning is placed in wall-clock time only if that tick paired the
+// clocks.
+func (c *Controller) measureFromLatestTickLocked() {
+	c.since, c.haveSince = c.lastTick, true
+	c.sinceWall, c.sincePlaced = c.lastTickWall, c.lastTickPaired
 }
 
 func (c *Controller) Version() string {
@@ -222,60 +239,65 @@ func (c *Controller) RecordTick() {
 		c.clockFault = true
 		return
 	}
-	switch {
-	case c.haveTick && now.elapsed-c.lastTick > c.tickInterval*gapMultiplier:
+	gap := c.haveTick && now.elapsed-c.lastTick > c.tickInterval*gapMultiplier
+	if gap {
 		c.gapCount++
 		if len(c.gaps) == maxGapRecords {
-			if dropped := c.gaps[0].endWall; dropped.After(c.droppedThrough) {
-				c.droppedThrough = dropped
+			dropped := c.gaps[0]
+			for _, at := range []time.Time{dropped.endWall, dropped.startWall.Add(dropped.end - dropped.start)} {
+				if at.After(c.droppedThrough) {
+					c.droppedThrough = at
+				}
 			}
 			c.gaps = append(c.gaps[:0], c.gaps[1:]...)
 			c.gapsDropped = true
 		}
-		// A gap whose closing tick could not pair the clocks, or whose record
-		// has no placed beginning, cannot be placed in wall-clock time. A
-		// later sample could not place it either: the wall clock may have
+		// A gap can be placed in wall-clock time only if the ticks either
+		// side of it paired the clocks and the record has a placed beginning.
+		// A later sample could not place it instead: the wall clock may have
 		// changed in between. The observation record is unavailable from then
 		// on rather than guessed.
-		if !now.paired || !c.sincePlaced {
+		if !now.paired || !c.lastTickPaired || !c.sincePlaced {
 			c.unplaced = true
 		}
-		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: now.elapsed, endWall: now.wall})
-	case c.gapCount == 0 && (!c.haveTick || (!c.sincePlaced && now.paired)):
-		// The first readable tick is the baseline. And while no gap has been
-		// recorded, a record that began without a wall time can begin at this
-		// tick instead: nothing is lost by starting it later.
-		c.measureFromLocked(now.elapsed, now.wall, now.paired)
+		c.gaps = append(c.gaps, gapRecord{start: c.lastTick, end: now.elapsed, startWall: c.lastTickWall, endWall: now.wall})
 	}
+	first := !c.haveTick
 	c.lastTick, c.haveTick, c.clockFault = now.elapsed, true, false
+	c.lastTickWall, c.lastTickPaired = now.wall, now.paired
+	if c.gapCount == 0 && (first || (!c.sincePlaced && now.paired)) {
+		// The first readable tick is the baseline. And while no gap has been
+		// recorded, a record whose beginning has no wall time can begin at
+		// this tick instead: nothing is lost by starting it later.
+		c.measureFromLatestTickLocked()
+	}
 }
 
 // ObservationRecord returns an owned copy of the gap record, or false when
 // it cannot be placed in wall-clock time. A caller must then treat the record
 // as unknown, not as empty. That is the case when no paired sample could be
-// taken at the read, the latest tick could not read an advancing clock, no
-// tick exists yet, the record has no placed beginning yet, or, for the rest of
-// the process's life, once a gap was recorded that could not be placed.
+// taken at the read, the latest tick could not pair the clocks or read an
+// advancing clock, no tick exists yet, the record has no placed beginning yet,
+// or, for the rest of the process's life, once a gap was recorded that could
+// not be placed.
 //
 // A gap is normally recorded by the first tick after it. A read that arrives
-// before that tick still reports the gap, ended by the read itself, so a
-// reader cannot miss a gap that has already ended. That entry is added beyond
-// the bound and never displaces a recorded gap.
+// before that tick reports it as Pending, so a reader cannot miss a gap that
+// has already ended.
 func (c *Controller) ObservationRecord() (ObservationRecord, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	now := c.clock.sample()
-	if !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick || !c.sincePlaced || c.unplaced {
+	if !now.ok || !c.haveTick || c.clockFault || now.elapsed < c.lastTick || !c.lastTickPaired || !c.sincePlaced || c.unplaced {
 		return ObservationRecord{}, false
 	}
-	record := ObservationRecord{MeasuredSince: c.sinceWall, DroppedThrough: c.droppedThrough, Gaps: make([]ObservationGap, 0, len(c.gaps)+1)}
+	record := ObservationRecord{MeasuredSince: c.sinceWall, DroppedThrough: c.droppedThrough, Gaps: make([]ObservationGap, 0, len(c.gaps))}
 	for _, gap := range c.gaps {
-		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: gap.endWall.Add(gap.start - gap.end), EndedAt: gap.endWall})
+		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: gap.startWall, EndedAt: gap.endWall, Length: gap.end - gap.start})
 	}
-	if now.elapsed-c.lastTick > c.tickInterval*gapMultiplier {
-		ended := now.wall.UTC()
-		record.Gaps = append(record.Gaps, ObservationGap{StartedAt: ended.Add(c.lastTick - now.elapsed), EndedAt: ended})
+	if pending := now.elapsed - c.lastTick; pending > c.tickInterval*gapMultiplier {
+		record.Pending, record.PendingSince = pending, c.lastTickWall
 	}
 	return record, true
 }
