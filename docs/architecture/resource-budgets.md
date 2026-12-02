@@ -29,6 +29,57 @@ The actual reference hardware and OS are recorded by #5.
 | Recovery after ordinary controller crash | <= 10 seconds target | Subject to platform service-manager backoff policy; crash loop must remain bounded |
 | Unbounded goroutine/thread/queue growth | 0 tolerated | Sustained tests must reach steady state |
 
+### Measuring CPU and memory
+
+`scripts/sample-controller-resources.py` samples one controller process on macOS
+or Linux and writes a JSON record with median, p95 and maximum CPU (percent of
+one logical core) and median, maximum and last resident memory:
+
+```bash
+python3 scripts/sample-controller-resources.py --pid PID --workload "DESCRIPTION" --warmup 300 --duration 900 --out record.json
+```
+
+Take the PID from the `pid` field of `cozysoc status --state-dir DIR`. CPU is the
+change in the process's cumulative user and system CPU time over each interval,
+divided by the elapsed monotonic time; each reading is the next interval's
+baseline, so no CPU time is left out. On macOS the times come from
+`proc_pid_rusage` at nanosecond resolution; on Linux from `/proc/PID/stat` in
+clock ticks, usually 10 ms, so keep the default 5-second interval there. User
+and system time are each rounded down to a tick, so a Linux reading can be off
+by up to two ticks: 0.4% of one core over 5 seconds. Every sample records this
+bound as `cpu_error_percent_one_core`, the summary its maximum, and a sample
+whose bound exceeds half a percent (on Linux, an interval under 4 seconds) is
+left out of the CPU summary. A figure within that bound of a target is on
+neither side of it. The bound covers the counters' rounding only: both kernels
+also credit a running thread's CPU time a little late, by up to a few
+milliseconds per thread on Linux, so a sample can lag the true figure by more
+than its bound when many threads are busy. This affects any tool that reads
+these counters; for a close call, repeat the run with a longer interval.
+Resident memory is `proc_pid_rusage`'s resident size on macOS and the exact
+`Rss` of `/proc/PID/smaps_rollup` on Linux; when Linux denies or lacks that
+file, the approximate `stat` counter is used and the record's `resident_exact`
+is false. On macOS, run it with a native arm64 Python: under Rosetta CPU time is
+misreported, so the sampler refuses to run, and it also refuses when it cannot
+tell. Each reading is timed at the
+midpoint of the clock reads just before and after it; every sample records that
+timing uncertainty, and a sample whose uncertainty exceeds 5% of its interval,
+or whose interval is under half the planned one (such as a short final tail) or
+over one and a half times it (after the sampler was paused, which averages away
+bursts),
+is kept in the record but left out of the CPU summary, which counts it; memory
+is summarized over every sample, and still reported when no CPU sample is
+reliable. The duration is counted from the latest moment the baseline could have
+been read, and the run completes only once a reading starts after it ends, so
+the measured span is never shorter than requested. A run with
+no reliable sample reports `no-reliable-samples` and exits non-zero, as does a
+run that stops early because the process exits, becomes a zombie or its PID is
+reused (its kernel start time changes). The record carries the host, the
+`--workload` description and the targets above, but it does not set up the
+reference workload or check that it was running: a record is evidence for a
+target only when the described workload, hardware and settings match it. The
+idle target needs a run with no UI or check activity. No reference-workload
+record exists yet.
+
 If the implementation cannot meet a target on reasonable reference hardware, adjust the architecture or record a deliberate budget revision with measurements. Do not silently redefine the workload.
 
 ## Desktop shell/UI targets
