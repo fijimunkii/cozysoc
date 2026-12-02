@@ -214,6 +214,7 @@ Severity here is **design priority**, not a CVSS score for an implemented vulner
 | TM-026 | Medium | Audit history can be silently edited by ordinary UI actions. | Cannot explain who changed trust/config/actions. | Controller-authored append-oriented audit events for security-relevant state transitions. SEC-030; #10/#15/#27/#30. |
 | TM-027 | High | Managed DNS/router change partially succeeds and the rollback state is unknown. | Persistent degraded or bypassed network behavior. | Transaction-like preview/apply/verify/recover model; record requested/applied/effective state separately. SEC-024; #16/#27/#29. |
 | TM-028 | High | Unsupported hardware/engine starts successfully but produces no usable data and UI marks it active. | Blind capability presented as protection. | Process state never equals verified observation; explicit configured/unverified state and validation probe. SEC-027; #9/#12/#22/#29. |
+| TM-029 | High | A standing authorization for automatic network-quality checks keeps sending after the laptop joins another network that reuses the enrolled interface and addresses, or after the user revokes it. | Unauthorized traffic on a network the user did not approve, or checks the user believes are off. | Bind the authorization to the router's macOS network signature, checked before every layer; fail closed when it is missing or changed; per-run scope and route revalidation; revocation serialized with admission and cancelling in-flight runs. SEC-023, SEC-034; [ADR 0008](../adr/0008-automatic-network-quality-checks.md). |
 
 ## Security-sensitive state transitions
 
@@ -226,6 +227,8 @@ The controller must produce an audit event for at least:
 - changing external → managed ownership;
 - enabling/disabling a capability that changes privilege/data collection;
 - approving active scan scope;
+- granting or revoking a standing authorization for automatic network-quality
+  checks;
 - creating/expiring a suppression that affects security findings;
 - proposing/applying/rolling back a network action;
 - migrating controller authority from desktop to hub;
