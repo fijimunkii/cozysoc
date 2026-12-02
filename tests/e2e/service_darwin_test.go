@@ -89,7 +89,14 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustContain("definition", string(plist), "<string>--experimental-gateway-checks</string>\n    <string>--experimental-resolver-checks</string>\n    <string>--experimental-https-checks</string>\n  </array>")
-	if absolute, err := filepath.Abs(binary); err != nil {
+	located := binary
+	if !strings.Contains(binary, "/") {
+		// exec finds a bare name on PATH, so the assertions must too.
+		if found, err := exec.LookPath(binary); err == nil {
+			located = found
+		}
+	}
+	if absolute, err := filepath.Abs(located); err != nil {
 		t.Fatal(err)
 	} else if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
 		app := filepath.Join(filepath.Dir(resolved), "Cozy SOC.app")

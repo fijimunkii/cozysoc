@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -51,12 +53,13 @@ func newServiceEnv() (serviceEnv, error) {
 		othersMayWrite: func(path string) (bool, error) {
 			return othersMayWriteACL(account.Username, path)
 		},
-		job:          launchctlJob{domain: "gui/" + strconv.Itoa(uid)},
-		probe:        devControllerStatus,
-		registerApp:  registerWithLaunchServices,
-		readyTimeout: serviceReadyTimeout,
-		stopTimeout:  serviceStopTimeout,
-		pollInterval: servicePollInterval,
+		ignoresOwnership: volumeIgnoresOwnership,
+		job:              launchctlJob{domain: "gui/" + strconv.Itoa(uid)},
+		probe:            devControllerStatus,
+		registerApp:      registerWithLaunchServices,
+		readyTimeout:     serviceReadyTimeout,
+		stopTimeout:      serviceStopTimeout,
+		pollInterval:     servicePollInterval,
 	}, nil
 }
 
@@ -162,4 +165,14 @@ func othersMayWriteACL(username, path string) (bool, error) {
 		return false, fmt.Errorf("/bin/ls: %w", err)
 	}
 	return aclGrantsOthersWrite(output, username), nil
+}
+
+// volumeIgnoresOwnership reports MNT_IGNORE_OWNERSHIP ("Ignore ownership on this
+// volume"). A path that cannot be inspected counts as ignoring ownership.
+func volumeIgnoresOwnership(path string) bool {
+	var fs unix.Statfs_t
+	if err := unix.Statfs(path, &fs); err != nil {
+		return true
+	}
+	return fs.Flags&unix.MNT_IGNORE_OWNERSHIP != 0
 }

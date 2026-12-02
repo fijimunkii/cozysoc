@@ -144,6 +144,9 @@ func (e serviceEnv) checkAncestors(dir string) error {
 }
 
 func (e serviceEnv) refuseOthersWrite(path string) error {
+	if e.ignoresOwnership(path) {
+		return fmt.Errorf("refusing to register the service from %s: its volume ignores ownership, so any account can change it; nothing was registered", path)
+	}
 	others, err := e.othersMayWrite(path)
 	if err != nil {
 		return fmt.Errorf("inspect the access controls on %s: %w; nothing was registered", path, err)
@@ -167,7 +170,13 @@ var aclWritePermissions = map[string]bool{
 // where the principal may contain spaces, so the action and permissions are
 // read from the right. Deny entries, such as the default "group:everyone deny
 // delete" on a home directory, only remove access, and an only_inherit entry
-// applies to children created later, not to this path.
+// applies to children created later, not to this path. Only an entry that is
+// exactly "user:USER" counts as the user's own: "user:USER inherited" could also
+// be another account whose name ends in " inherited", so it is treated as
+// someone else's. Only an entry that is
+// exactly "user:USER" counts as the user's own: "user:USER inherited" could also
+// be another account whose name ends in " inherited", so it is treated as
+// someone else's.
 func aclGrantsOthersWrite(output []byte, user string) bool {
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines[min(1, len(lines)):] {
@@ -179,9 +188,7 @@ func aclGrantsOthersWrite(output []byte, user string) bool {
 		if len(fields) < 3 || fields[len(fields)-2] != "allow" {
 			continue
 		}
-		principal := strings.Join(fields[:len(fields)-2], " ")
-		principal = strings.TrimSuffix(principal, " inherited")
-		if principal == "user:"+user {
+		if strings.Join(fields[:len(fields)-2], " ") == "user:"+user {
 			continue
 		}
 		permissions := strings.Split(fields[len(fields)-1], ",")

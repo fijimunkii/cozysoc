@@ -70,7 +70,9 @@ Install refuses, and registers nothing, when:
   group- or world-writable without being a root-owned sticky directory, so
   someone else could replace the program before launchd starts it; or an
   access control entry on the executable, the app or a directory above them
-  lets another account write, delete, rename or take it over;
+  lets another account write, delete, rename or take it over (an inherited
+  entry naming the user counts as another account, because `ls` output cannot
+  tell the two apart); or one of them is on a volume set to ignore ownership;
 - the executable is inside the temporary directory, as with `go run`;
 - a controller already answers for that state directory and launchd does not
   manage it; or
@@ -121,8 +123,9 @@ When install finds that app beside the executable (or runs from inside it), it:
 
 The first check that reaches the local network makes macOS ask whether Cozy SOC
 may find and connect to devices on your local network. The attempt that raised
-the prompt fails; choose **Allow** and run the check again. The choice appears
-in System Settings > Privacy & Security > Local Network. macOS identifies the
+the prompt fails; choose **Allow** and run the check again. After **Don't
+Allow**, macOS does not ask again; turn Cozy SOC on in System Settings > Privacy
+& Security > Local Network, where the choice can also be changed later. macOS identifies the
 app by its code signature, and an ad-hoc signature changes with every build,
 so a newly installed developer build may need to be allowed again. To keep the
 permission across rebuilds, build with `COZYSOC_CODESIGN_IDENTITY` set to a
