@@ -162,27 +162,36 @@ var aclWritePermissions = map[string]bool{
 }
 
 // aclGrantsOthersWrite reads `ls -lde` output and reports whether any allow
-// entry gives a write-type permission to a principal other than user. Deny
-// entries, such as the default "group:everyone deny delete" on a home
-// directory, only remove access.
+// entry gives a write-type permission to a principal other than user. Apple's
+// ls prints each entry as "N: PRINCIPAL [inherited] allow|deny PERMISSIONS",
+// where the principal may contain spaces, so the action and permissions are
+// read from the right. Deny entries, such as the default "group:everyone deny
+// delete" on a home directory, only remove access, and an only_inherit entry
+// applies to children created later, not to this path.
 func aclGrantsOthersWrite(output []byte, user string) bool {
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines[min(1, len(lines)):] {
-		fields := strings.Fields(line)
-		if len(fields) < 4 || !strings.HasSuffix(fields[0], ":") {
+		index, rest, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		if !ok || index == "" || strings.Trim(index, "0123456789") != "" {
 			continue
 		}
-		allow := false
-		for _, field := range fields[2 : len(fields)-1] {
-			allow = allow || field == "allow"
-		}
-		if !allow || fields[1] == "user:"+user {
+		fields := strings.Fields(rest)
+		if len(fields) < 3 || fields[len(fields)-2] != "allow" {
 			continue
 		}
-		for _, permission := range strings.Split(fields[len(fields)-1], ",") {
-			if aclWritePermissions[permission] {
-				return true
-			}
+		principal := strings.Join(fields[:len(fields)-2], " ")
+		principal = strings.TrimSuffix(principal, " inherited")
+		if principal == "user:"+user {
+			continue
+		}
+		permissions := strings.Split(fields[len(fields)-1], ",")
+		inheritOnly, write := false, false
+		for _, permission := range permissions {
+			inheritOnly = inheritOnly || permission == "only_inherit"
+			write = write || aclWritePermissions[permission]
+		}
+		if write && !inheritOnly {
+			return true
 		}
 	}
 	return false

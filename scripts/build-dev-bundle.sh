@@ -52,7 +52,7 @@ Platform: $(go env GOOS)/$(go env GOARCH)
 Release support: none
 EOF
 if [[ -d "$stage/Cozy SOC.app" ]]; then
-  if [[ -n ${COZYSOC_CODESIGN_IDENTITY:-} ]]; then
+  if [[ -n ${COZYSOC_CODESIGN_IDENTITY:-} && ${COZYSOC_CODESIGN_IDENTITY} != - ]]; then
     echo "macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY, not a release signature" >> "$stage/BUILD-INFO.txt"
   else
     echo "macOS app signature: ad-hoc" >> "$stage/BUILD-INFO.txt"

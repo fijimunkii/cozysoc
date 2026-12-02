@@ -480,7 +480,7 @@ func writeLocalNetworkNotice(out io.Writer, app serviceApp, registerErr error) {
 	case registerErr != nil:
 		fmt.Fprintf(out, "LaunchServices did not register the app (%v), so macOS may block the service's traffic to your local network. Run the install again; if it keeps failing, open the app's folder in Finder once.\n", registerErr)
 	default:
-		fmt.Fprint(out, "On macOS 15 and later, the first check that reaches your local network makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. You can change this later in System Settings > Privacy & Security > Local Network. This ad-hoc signed developer build may need to be allowed again after you install a new build.\n")
+		fmt.Fprint(out, "On macOS 15 and later, unless Cozy SOC is already allowed, the first check that reaches a device on your local network other than the Mac's configured DNS server makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. You can change this later in System Settings > Privacy & Security > Local Network. macOS remembers the choice by code signature, so an ad-hoc signed build may need to be allowed again after you install a new one.\n")
 	}
 }
 

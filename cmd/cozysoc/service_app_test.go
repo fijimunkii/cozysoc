@@ -89,7 +89,7 @@ func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
 	if len(f.registered) != 1 || f.registered[0] != bundle {
 		t.Fatalf("LaunchServices registrations = %q; want %q", f.registered, bundle)
 	}
-	for _, want := range []string{"macOS app:  " + bundle + " (com.cozysoc.controller)", "Choose Allow, then run the check again", "Privacy & Security > Local Network", "allowed again after you install a new build"} {
+	for _, want := range []string{"macOS app:  " + bundle + " (com.cozysoc.controller)", "Choose Allow, then run the check again", "Privacy & Security > Local Network", "an ad-hoc signed build may need to be allowed again"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output missing %q:\n%s", want, out)
 		}
@@ -141,14 +141,19 @@ func TestServiceACLParserFindsWriteGrantsToOthers(t *testing.T) {
 		entries string
 		want    bool
 	}{
-		"no entries":               {"", false},
-		"home default deny":        {" 0: group:everyone deny delete\n", false},
-		"own allow":                {" 0: user:me allow add_file,delete_child\n", false},
-		"read-only grant to group": {" 0: group:staff allow list,search,readattr\n", false},
-		"write grant to user":      {" 0: user:bob allow add_file\n", true},
-		"inherited delete_child":   {" 0: group:everyone deny delete\n 1: group:staff inherited allow list,delete_child\n", true},
-		"takeover via chown":       {" 0: user:bob allow chown\n", true},
-		"writesecurity":            {" 0: group:admin allow writesecurity\n", true},
+		"no entries":                {"", false},
+		"home default deny":         {" 0: group:everyone deny delete\n", false},
+		"own allow":                 {" 0: user:me allow add_file,delete_child\n", false},
+		"read-only grant to group":  {" 0: group:staff allow list,search,readattr\n", false},
+		"write grant to user":       {" 0: user:bob allow add_file\n", true},
+		"inherited delete_child":    {" 0: group:everyone deny delete\n 1: group:staff inherited allow list,delete_child\n", true},
+		"takeover via chown":        {" 0: user:bob allow chown\n", true},
+		"writesecurity":             {" 0: group:admin allow writesecurity\n", true},
+		"allow inside a group name": {" 0: group:Build allow Contractors deny delete\n", false},
+		"spaced group with grant":   {" 0: group:Build Team allow add_file\n", true},
+		"inherited own entry":       {" 0: user:me inherited allow add_file\n", false},
+		"only_inherit grant":        {" 0: user:bob allow add_file,file_inherit,only_inherit\n", false},
+		"inheritable grant":         {" 0: user:bob allow add_file,file_inherit,directory_inherit\n", true},
 	} {
 		if got := aclGrantsOthersWrite([]byte(header+tc.entries), "me"); got != tc.want {
 			t.Errorf("%s: aclGrantsOthersWrite = %v; want %v", name, got, tc.want)
