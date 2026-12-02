@@ -285,6 +285,15 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			f.stateDir = filepath.Dir(f.stateDir)
 			return f
 		}},
+		{name: "log in use by a controller started by hand", want: "in use by a running controller", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			log, _, err := openPrivateLog(f.env.logPath(), os.O_APPEND)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = log.Close() })
+			return f
+		}},
 		{name: "missing state directory", want: "does not exist", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			if err := os.RemoveAll(f.stateDir); err != nil {

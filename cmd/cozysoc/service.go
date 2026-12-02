@@ -444,8 +444,14 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	// answering there is the process launchd reports. A definition alone may be
 	// out of date, for example after an interrupted uninstall or a restore.
 	confirmed := false
+	eraseDir := def.StateDir
 	if recognized && loaded && launchPID != 0 {
-		if current, probeErr := e.probe(ctx, def.StateDir); probeErr == nil && current.PID == launchPID {
+		// erase-data refuses a symlink, so resolve it now, while the controller
+		// that answered is still running there.
+		if resolved, err := filepath.EvalSymlinks(def.StateDir); err == nil {
+			eraseDir = resolved
+		}
+		if current, probeErr := e.probe(ctx, eraseDir); probeErr == nil && current.PID == launchPID {
 			confirmed = true
 		}
 	}
@@ -471,12 +477,7 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
 	if confirmed {
-		// erase-data refuses a symlink, so name the directory it points to.
-		dir := def.StateDir
-		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-			dir = resolved
-		}
-		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(dir))
+		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(eraseDir))
 	} else {
 		fmt.Fprint(out, "To delete the controller's data and logs too, run `cozysoc service erase-data --state-dir STATE_DIR` with the state directory the service used; this command could not confirm which one that was.\n")
 	}

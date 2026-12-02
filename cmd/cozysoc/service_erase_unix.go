@@ -79,6 +79,12 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		return refuse("interrupted: %v", err)
 	}
 
+	// If a service was installed while this ran, leave everything to it.
+	if registered, err := e.registered(ctx); err != nil {
+		return refuse("could not confirm that no service is registered: %v", err)
+	} else if registered {
+		return refuse("a Cozy SOC service was registered while this ran")
+	}
 	if !state.hasConfig {
 		// Only an empty directory gets here: a deletion that stopped after
 		// removing every file. Everything else, logs included, is already gone.
@@ -88,12 +94,20 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		fmt.Fprintf(out, "%s held no Cozy SOC data; removed the empty directory.\n", stateDir)
 		return nil
 	}
-	// The logs are shared by any controller the service runs. If a service was
-	// installed while this ran, leave everything to it.
-	if registered, err := e.registered(ctx); err != nil {
-		return refuse("could not confirm that no service is registered: %v", err)
-	} else if registered {
-		return refuse("a Cozy SOC service was registered while this ran")
+	// The log files are shared by every controller started with the service's
+	// log path, including one started by hand for another state directory.
+	// Each holds a shared lock on its open log files; take them exclusively
+	// for the deletion, and refuse if any is in use.
+	if logs != nil {
+		held, err := lockLogsForDeletion(logs, logDir, serviceLogNames(e.logPath()))
+		if err != nil {
+			return err
+		}
+		defer func() {
+			for _, file := range held {
+				_ = file.Close()
+			}
+		}()
 	}
 
 	// Checks are done. Logs go first and config.json last, so until the end a
@@ -241,6 +255,41 @@ func checkStateConfig(dir *os.File, stateDir string) (bool, error) {
 		return false, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
 	return true, nil
+}
+
+// lockLogsForDeletion takes an exclusive lock on each existing regular log file
+// in dir, refusing if a running controller holds one. The returned files keep
+// the locks until closed.
+func lockLogsForDeletion(dir *os.File, path string, names []string) ([]*os.File, error) {
+	var held []*os.File
+	release := func() {
+		for _, file := range held {
+			_ = file.Close()
+		}
+	}
+	for _, name := range names {
+		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
+			continue // Missing, or a symlink, which is unlinked without opening it.
+		}
+		if err != nil {
+			release()
+			return nil, refuse("cannot open %s: %v", filepath.Join(path, name), err)
+		}
+		file := os.NewFile(uintptr(fd), name)
+		held = append(held, file)
+		if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
+			release()
+			return nil, refuse("%s is in use by a running controller; stop it first", filepath.Join(path, name))
+		} else if err != nil {
+			release()
+			return nil, refuse("cannot lock %s: %v", filepath.Join(path, name), err)
+		}
+	}
+	return held, nil
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed

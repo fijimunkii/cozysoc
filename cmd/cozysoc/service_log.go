@@ -38,6 +38,9 @@ func openPrivateLog(path string, flag int) (*os.File, int64, error) {
 		_ = file.Close()
 		return nil, 0, errors.New("log path is not a regular file")
 	}
+	// A shared lock marks the file as in use, so `service erase-data` leaves
+	// it alone while this controller writes it.
+	lockLogShared(file)
 	return file, info.Size(), nil
 }
 
