@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 7
+const schemaVersion = 8
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -309,4 +309,98 @@ CREATE INDEX device_identity_split_links_observation ON device_identity_split_li
 const migrationV7 = `
 ALTER TABLE findings ADD COLUMN acknowledged_at_ns INTEGER
  CHECK (acknowledged_at_ns IS NULL OR acknowledged_at_ns > 0);
+`
+
+// Standing authorizations for automatic network-quality checks (ADR 0008) and
+// the cycles they run. An authorization is immutable apart from its one-way
+// revocation, and its creation and revocation audits are written by triggers in
+// the same statement. Retiring its scope or its resolver selection revokes it in
+// the retiring statement. Cycle records expire with the standard retention.
+const migrationV8 = `
+CREATE TABLE automatic_check_authorizations (
+ id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),
+ scope_id TEXT NOT NULL REFERENCES network_scopes(id) ON DELETE RESTRICT,
+ resolver_selection_id TEXT REFERENCES resolver_configurations(id) ON DELETE RESTRICT,
+ gateway TEXT NOT NULL CHECK (length(gateway) BETWEEN 7 AND 15),
+ attachment_key BLOB NOT NULL CHECK (length(attachment_key) = 32),
+ attachment_digest BLOB NOT NULL CHECK (length(attachment_digest) = 32),
+ fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32),
+ interval_ns INTEGER NOT NULL CHECK (interval_ns = 900000000000),
+ created_at_ns INTEGER NOT NULL CHECK (created_at_ns > 0),
+ revoked_at_ns INTEGER CHECK (revoked_at_ns IS NULL OR revoked_at_ns >= created_at_ns),
+ revoked_reason TEXT CHECK (revoked_reason IS NULL OR revoked_reason IN ('user', 'scope-retired', 'selection-retired')),
+ audit_expires_at_ns INTEGER NOT NULL,
+ CHECK ((revoked_at_ns IS NULL) = (revoked_reason IS NULL))
+) STRICT;
+CREATE TRIGGER automatic_check_authorization_insert_guard BEFORE INSERT ON automatic_check_authorizations BEGIN
+ SELECT CASE WHEN (SELECT count(*) FROM automatic_check_authorizations) >= 256
+ OR EXISTS (SELECT 1 FROM automatic_check_authorizations WHERE revoked_at_ns IS NULL)
+ OR NEW.revoked_at_ns IS NOT NULL
+ OR NOT EXISTS (SELECT 1 FROM network_scopes WHERE id = NEW.scope_id AND kind = 'lan' AND retired_at_ns IS NULL)
+ OR (NEW.resolver_selection_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM resolver_configurations
+  WHERE id = NEW.resolver_selection_id AND scope_id = NEW.scope_id AND retired_at_ns IS NULL))
+ THEN RAISE(ABORT, 'automatic check authorization unavailable') END;
+END;
+CREATE TRIGGER automatic_check_authorization_update_guard BEFORE UPDATE ON automatic_check_authorizations BEGIN
+ SELECT CASE WHEN NEW.id != OLD.id OR NEW.scope_id != OLD.scope_id
+ OR NEW.resolver_selection_id IS NOT OLD.resolver_selection_id OR NEW.gateway != OLD.gateway
+ OR NEW.attachment_key != OLD.attachment_key OR NEW.attachment_digest != OLD.attachment_digest
+ OR NEW.fingerprint != OLD.fingerprint OR NEW.interval_ns != OLD.interval_ns
+ OR NEW.created_at_ns != OLD.created_at_ns OR NEW.audit_expires_at_ns != OLD.audit_expires_at_ns
+ OR OLD.revoked_at_ns IS NOT NULL OR NEW.revoked_at_ns IS NULL
+ THEN RAISE(ABORT, 'automatic check authorization is immutable') END;
+END;
+CREATE TRIGGER automatic_check_authorization_delete_guard BEFORE DELETE ON automatic_check_authorizations BEGIN
+ SELECT RAISE(ABORT, 'automatic check authorization is immutable');
+END;
+CREATE TRIGGER automatic_check_authorization_created AFTER INSERT ON automatic_check_authorizations BEGIN
+ INSERT INTO audit_events (id, kind, actor, occurred_at_ns, schema_version, payload, retention_class, expires_at_ns)
+ VALUES ('audit.automatic-check-authorization.' || NEW.id || '.created', 'automatic-check-authorization', 'local-os-user', NEW.created_at_ns, 1,
+ json_object('schema_version', 1, 'state', 'created', 'authorization_id', NEW.id, 'scope_id', NEW.scope_id,
+  'gateway', NEW.gateway, 'resolver_selection_id', NEW.resolver_selection_id, 'interval_ns', NEW.interval_ns),
+ 'audit', NEW.audit_expires_at_ns);
+END;
+CREATE TRIGGER automatic_check_authorization_revoked AFTER UPDATE ON automatic_check_authorizations BEGIN
+ INSERT INTO audit_events (id, kind, actor, occurred_at_ns, schema_version, payload, retention_class, expires_at_ns)
+ VALUES ('audit.automatic-check-authorization.' || NEW.id || '.revoked', 'automatic-check-authorization',
+ CASE NEW.revoked_reason WHEN 'user' THEN 'local-os-user' ELSE 'controller' END, NEW.revoked_at_ns, 1,
+ json_object('schema_version', 1, 'state', 'revoked', 'authorization_id', NEW.id, 'scope_id', NEW.scope_id, 'reason', NEW.revoked_reason),
+ 'audit', NEW.audit_expires_at_ns);
+END;
+CREATE TRIGGER automatic_check_authorization_scope_retired AFTER UPDATE OF retired_at_ns ON network_scopes
+ WHEN OLD.retired_at_ns IS NULL AND NEW.retired_at_ns IS NOT NULL BEGIN
+ UPDATE automatic_check_authorizations SET revoked_at_ns = max(NEW.retired_at_ns, created_at_ns), revoked_reason = 'scope-retired'
+ WHERE scope_id = NEW.id AND revoked_at_ns IS NULL;
+END;
+CREATE TRIGGER automatic_check_authorization_selection_retired AFTER UPDATE OF retired_at_ns ON resolver_configurations
+ WHEN OLD.retired_at_ns IS NULL AND NEW.retired_at_ns IS NOT NULL BEGIN
+ UPDATE automatic_check_authorizations SET revoked_at_ns = max(NEW.retired_at_ns, created_at_ns), revoked_reason = 'selection-retired'
+ WHERE resolver_selection_id = NEW.id AND revoked_at_ns IS NULL;
+END;
+CREATE TABLE automatic_check_cycles (
+ id TEXT PRIMARY KEY CHECK (length(id) BETWEEN 1 AND 128),
+ authorization_id TEXT NOT NULL REFERENCES automatic_check_authorizations(id) ON DELETE RESTRICT,
+ scope_id TEXT NOT NULL,
+ started_at_ns INTEGER NOT NULL CHECK (started_at_ns > 0),
+ boot_session TEXT NOT NULL CHECK (length(boot_session) BETWEEN 1 AND 64),
+ uptime_ns INTEGER NOT NULL CHECK (uptime_ns >= 0),
+ finished_at_ns INTEGER CHECK (finished_at_ns IS NULL OR finished_at_ns >= started_at_ns),
+ summary TEXT CHECK (summary IS NULL OR (length(summary) <= 4096 AND json_valid(summary))),
+ expires_at_ns INTEGER NOT NULL,
+ CHECK ((finished_at_ns IS NULL) = (summary IS NULL))
+) STRICT;
+CREATE INDEX automatic_check_cycles_latest ON automatic_check_cycles(scope_id, authorization_id, started_at_ns DESC, id);
+CREATE INDEX automatic_check_cycles_expiry ON automatic_check_cycles(expires_at_ns, id);
+CREATE TRIGGER automatic_check_cycle_insert_guard BEFORE INSERT ON automatic_check_cycles BEGIN
+ SELECT CASE WHEN NEW.finished_at_ns IS NOT NULL
+ OR NOT EXISTS (SELECT 1 FROM automatic_check_authorizations a JOIN network_scopes n ON n.id = a.scope_id
+  WHERE a.id = NEW.authorization_id AND a.scope_id = NEW.scope_id AND a.revoked_at_ns IS NULL AND n.retired_at_ns IS NULL)
+ THEN RAISE(ABORT, 'automatic check authorization is not active') END;
+END;
+CREATE TRIGGER automatic_check_cycle_update_guard BEFORE UPDATE ON automatic_check_cycles BEGIN
+ SELECT CASE WHEN NEW.id != OLD.id OR NEW.authorization_id != OLD.authorization_id OR NEW.scope_id != OLD.scope_id
+ OR NEW.started_at_ns != OLD.started_at_ns OR NEW.boot_session != OLD.boot_session OR NEW.uptime_ns != OLD.uptime_ns
+ OR NEW.expires_at_ns != OLD.expires_at_ns OR OLD.finished_at_ns IS NOT NULL OR NEW.finished_at_ns IS NULL
+ THEN RAISE(ABORT, 'automatic check cycle is finished or immutable') END;
+END;
 `

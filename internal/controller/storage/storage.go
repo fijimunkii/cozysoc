@@ -423,7 +423,7 @@ func (s *Store) PruneExpired(ctx context.Context, now time.Time, maxRows int) (m
 
 // Caller controls transaction and audit ownership; maxRows is already validated.
 func pruneLegacyExpired(ctx context.Context, writer identityQueryWriter, now time.Time, maxRows int) (map[string]int64, int64, error) {
-	tables := []string{"identity_claims", "findings", "coverage_samples", "observations", "audit_events", "storage_events"}
+	tables := []string{"identity_claims", "findings", "coverage_samples", "observations", "audit_events", "storage_events", "automatic_check_cycles"}
 	counts := make(map[string]int64, len(tables))
 	total := int64(0)
 	for _, table := range tables {
@@ -491,7 +491,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version == schemaVersion {
 		return nil
 	}
-	if version < 0 || version > 6 {
+	if version < 0 || version > 7 {
 		return fmt.Errorf("no migration path from storage schema version %d", version)
 	}
 	tx, err := s.conn.BeginTx(ctx, nil)
@@ -532,6 +532,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version < 7 {
 		if _, err := tx.ExecContext(ctx, migrationV7); err != nil {
 			return fmt.Errorf("apply storage schema v7: %w", err)
+		}
+	}
+	if version < 8 {
+		if _, err := tx.ExecContext(ctx, migrationV8); err != nil {
+			return fmt.Errorf("apply storage schema v8: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
