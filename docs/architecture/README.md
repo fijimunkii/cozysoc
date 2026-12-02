@@ -12,7 +12,7 @@ The [product roadmap](../roadmap.md) defines release scope and acceptance gates.
 - [Support and capability matrix](support-matrix.md) — candidate platforms and the prerequisites/blind spots for each monitoring capability.
 - [Resource budgets](resource-budgets.md) — measurable targets for the core app before optional security engines are added.
 - [Validation gates](validation-gates.md) — evidence required before provisional decisions become support claims.
-- [v0.1 gate status](v0.1-gate-status.md) — pass, fail or untested for each v0.1 release gate, with evidence.
+- [v0.1 gate status](v0.1-gate-status.md) — pass, partial, fail, untested or open for each v0.1 release gate, with evidence.
 - [Security design](../security/README.md) — maintained threat model and normative security requirements derived from these trust boundaries.
 
 ## Decision status
