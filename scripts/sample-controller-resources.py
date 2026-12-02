@@ -141,18 +141,23 @@ READ_ATTEMPTS = 3
 
 
 def timed_read(reader, pid, clock):
-    """Return a reading and the midpoint of the clock reads around it."""
+    """Return a reading, the midpoint of the clock reads around it, and the
+    width of that window. A retry that finds the process gone, exited or
+    replaced is returned at once: a later sign of exit always wins."""
     best = None
     for _ in range(READ_ATTEMPTS):
         before = clock()
         reading = reader(pid)
         after = clock()
         window = after - before
+        attempt = (reading, (before + after) / 2, window)
+        if reading is None or reading.exited or (best is not None and reading.identity != best[0].identity):
+            return attempt
         if best is None or window < best[2]:
-            best = (reading, (before + after) / 2, window)
-        if reading is None or window <= MAX_READ_WINDOW:
+            best = attempt
+        if window <= MAX_READ_WINDOW:
             break
-    return best[0], best[1]
+    return best
 
 
 def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=time.sleep):
@@ -162,7 +167,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         raise ProcessLookupError(f"no running process {pid}")
     if warmup > 0:
         sleep(warmup)
-    previous, previous_time = timed_read(reader, pid, clock)
+    previous, previous_time, previous_window = timed_read(reader, pid, clock)
     if previous is None or previous.exited or previous.identity != first.identity:
         return [], "process-exited"
     previous_cpu = previous.cpu_seconds
@@ -175,7 +180,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         # Always take at least one full interval, even if the duration has
         # already passed, so a completed run has a summary.
         sleep(min(interval, remaining) if samples else interval)
-        current, now = timed_read(reader, pid, clock)
+        current, now, window = timed_read(reader, pid, clock)
         if current is None or current.exited or current.identity != first.identity:
             return samples, "process-exited"
         elapsed = now - previous_time
@@ -187,10 +192,12 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             # A small backward step in reported CPU time counts as none.
             "cpu_percent_one_core": round(max(cpu, 0) / elapsed * 100, 3),
             "resident_mib": round(current.resident_bytes / 2**20, 2),
+            # Each end of the interval is known to within half its read window.
+            "timing_uncertainty_s": round((previous_window + window) / 2, 4),
         })
         # A reading that steps back is not a new baseline, or the next interval
         # would count the same CPU time twice.
-        previous_cpu, previous_time = max(previous_cpu, current.cpu_seconds), now
+        previous_cpu, previous_time, previous_window = max(previous_cpu, current.cpu_seconds), now, window
 
 
 def summarize(samples):
@@ -202,6 +209,7 @@ def summarize(samples):
         "samples": len(samples),
         "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)},
         "resident_mib": {"median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
+        "max_timing_uncertainty_s": max(s["timing_uncertainty_s"] for s in samples),
     }
 
 

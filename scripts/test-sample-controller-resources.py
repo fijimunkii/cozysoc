@@ -91,6 +91,17 @@ class SamplerTests(unittest.TestCase):
         samples, stopped = run(fake, 1e-3)
         self.assertEqual((stopped, len(samples), fake.sleeps), ("completed", 1, [5]))
 
+    def test_a_retry_that_sees_the_exit_wins(self):
+        # The interval read is slow and sees a live process; its retry sees it
+        # gone. The run must stop, not keep the earlier, narrower snapshot.
+        for gone in (None, Reading("a", 1.2, 1, True), Reading("b", 0.0, 1, False)):
+            fake = FakeProcess(
+                [Reading("a", 1.0, 1, False), Reading("a", 1.0, 1, False), Reading("a", 1.1, 1, False), gone],
+                read_delays=[0, 0, 0.06, 0.08],
+            )
+            samples, stopped = run(fake, 5)
+            self.assertEqual((stopped, samples), ("process-exited", []))
+
     def test_a_pause_during_a_read_is_read_again(self):
         # Identity, then a baseline read paused for 0.5 s before its snapshot,
         # retried promptly, then 0.05 s of CPU over a 5 s interval.
