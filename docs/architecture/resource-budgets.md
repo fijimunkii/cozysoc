@@ -29,6 +29,26 @@ The actual reference hardware and OS are recorded by #5.
 | Recovery after ordinary controller crash | <= 10 seconds target | Subject to platform service-manager backoff policy; crash loop must remain bounded |
 | Unbounded goroutine/thread/queue growth | 0 tolerated | Sustained tests must reach steady state |
 
+### Measuring CPU and memory
+
+`scripts/sample-controller-resources.py` samples one controller process and
+writes a JSON record with median, p95 and maximum CPU (percent of one logical
+core) and median, maximum and last resident memory:
+
+```bash
+python3 scripts/sample-controller-resources.py --pid PID --workload "DESCRIPTION" --warmup 300 --duration 900 --out record.json
+```
+
+Take the PID from `cozysoc service status`. CPU is the change in the process's
+cumulative CPU time over each interval divided by the elapsed monotonic time;
+`ps` reports CPU time to 10 ms, so keep the default 5-second interval. The run
+stops early, and the record says so, if the process exits or is replaced. The
+record carries the host, the `--workload` description and the targets above,
+but it does not set up the reference workload or check that it was running: a
+record is evidence for a target only when the described workload, hardware and
+settings match it. The idle target needs a run with no UI or check activity. No
+reference-workload record exists yet.
+
 If the implementation cannot meet a target on reasonable reference hardware, adjust the architecture or record a deliberate budget revision with measurements. Do not silently redefine the workload.
 
 ## Desktop shell/UI targets
