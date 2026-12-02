@@ -3,6 +3,7 @@ package attachment
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"testing"
@@ -46,5 +47,18 @@ func TestSystemReaderReadsThisMac(t *testing.T) {
 		default:
 			t.Fatalf("%s: undocumented error %v", s.InterfaceName, err)
 		}
+	}
+}
+
+func TestScutilOutputIsCappedEvenThroughCopy(t *testing.T) {
+	var b boundedBuffer
+	if _, ok := any(&b).(io.ReaderFrom); ok {
+		t.Fatal("boundedBuffer must not offer a ReadFrom fast path")
+	}
+	if _, err := b.Write(make([]byte, maxScutilBytes)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Write([]byte{1}); err == nil || !b.overflow {
+		t.Fatal("write past the cap was accepted")
 	}
 }

@@ -142,19 +142,53 @@ func (r Reader) Read(ctx context.Context, iface Interface) (Evidence, error) {
 	if neighbor.String() != mac.String() {
 		return Evidence{}, ErrMismatch
 	}
+	// The services may have changed while the link and neighbor were read.
+	// Require the same published state afterwards, so a second service that
+	// appeared in between cannot go unnoticed.
+	again, err := r.Store.IPv4Services(ctx)
+	if err != nil {
+		return Evidence{}, err
+	}
+	if !sameServices(services, again) {
+		return Evidence{}, ErrAmbiguous
+	}
 	if ctx.Err() != nil {
 		return Evidence{}, ctx.Err()
 	}
 	return Evidence{Router: router, MAC: mac}, nil
 }
 
+// inPrefixes requires a host address of an enrolled IPv4 prefix: neither its
+// network nor its broadcast address.
 func inPrefixes(a netip.Addr, prefixes []netip.Prefix) bool {
 	for _, p := range prefixes {
-		if p.IsValid() && p.Addr().Is4() && p.Masked() == p && p.Bits() <= 30 && p.Contains(a) && a != p.Addr() {
+		if !p.IsValid() || !p.Addr().Is4() || p.Masked() != p || p.Bits() > 30 || !p.Contains(a) || a == p.Addr() {
+			continue
+		}
+		last := p.Addr().As4()
+		hostBits := 32 - p.Bits()
+		for i := 3; i >= 0 && hostBits > 0; i-- {
+			n := min(hostBits, 8)
+			last[i] |= byte(1<<n - 1)
+			hostBits -= n
+		}
+		if a != netip.AddrFrom4(last) {
 			return true
 		}
 	}
 	return false
+}
+
+func sameServices(a, b []Service) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseSignature accepts exactly

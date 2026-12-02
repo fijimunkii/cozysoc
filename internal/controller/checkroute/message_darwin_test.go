@@ -158,3 +158,30 @@ func TestDarwinRoutedIPv6GatewayScope(t *testing.T) {
 		t.Fatal("accepted conflicting scope encodings")
 	}
 }
+
+// A neighbor reply carries the MAC address in the gateway sockaddr_dl. Decoding
+// must keep it, so the attachment match has the kernel's real entry to compare.
+func TestDarwinDecoderKeepsTheNeighborLinkAddress(t *testing.T) {
+	mac := []byte{0xa4, 0x2b, 0xb0, 1, 2, 3}
+	b, e := (&route.RouteMessage{Version: syscall.RTM_VERSION, Type: syscall.RTM_GET,
+		Flags: syscall.RTF_UP | syscall.RTF_DONE | syscall.RTF_HOST | syscall.RTF_LLINFO | syscall.RTF_WASCLONED | syscall.RTF_IFSCOPE | syscall.RTF_ROUTER,
+		Index: 7, ID: 123, Seq: 456, Addrs: []route.Addr{
+			syscall.RTAX_DST:     &route.Inet4Addr{IP: [4]byte{192, 0, 2, 1}},
+			syscall.RTAX_GATEWAY: &route.LinkAddr{Index: 7, Addr: mac},
+			syscall.RTAX_IFP:     &route.LinkAddr{Index: 7, Name: "fixture0"},
+			syscall.RTAX_IFA:     &route.Inet4Addr{IP: [4]byte{192, 0, 2, 10}},
+		}}).Marshal()
+	if e != nil {
+		t.Fatal(e)
+	}
+	b = b[:len(b)-1024]
+	binary.LittleEndian.PutUint16(b, uint16(len(b)))
+	r, matched, err := parseReply(b, 123, 456)
+	if err != nil || !matched || !r.llinfo || string(r.linkAddress) != string(mac) {
+		t.Fatalf("parseReply = %+v, %v, %v", r, matched, err)
+	}
+	got, err := neighborFrom(r, "fixture0", 7, netip.MustParseAddr("192.0.2.1"))
+	if err != nil || string(got) != string(mac) {
+		t.Fatalf("neighborFrom = %v, %v", got, err)
+	}
+}

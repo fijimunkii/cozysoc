@@ -191,3 +191,49 @@ func TestParseServiceListAndDictionary(t *testing.T) {
 		t.Fatal("accepted a malformed link state")
 	}
 }
+
+type changingStore struct {
+	reads int
+	first []Service
+	later []Service
+}
+
+func (c *changingStore) IPv4Services(context.Context) ([]Service, error) {
+	c.reads++
+	if c.reads == 1 {
+		return c.first, nil
+	}
+	return c.later, nil
+}
+func (c *changingStore) LinkActive(context.Context, string) (bool, error) { return true, nil }
+
+func TestReadRejectsServicesThatChangeDuringTheRead(t *testing.T) {
+	second := Service{InterfaceName: "en0", ConfirmedInterfaceName: "en0", Router: netip.MustParseAddr("192.168.1.1"), Signature: testSignature}
+	store := &changingStore{first: []Service{service()}, later: []Service{service(), second}}
+	r := Reader{Store: store, Neighbors: fakeNeighbors{mac: testMAC}}
+	if _, err := r.Read(context.Background(), enrolled()); !errors.Is(err, ErrAmbiguous) || store.reads != 2 {
+		t.Fatalf("err = %v after %d reads; want ErrAmbiguous after 2", err, store.reads)
+	}
+}
+
+func TestReadRejectsNetworkAndBroadcastAddresses(t *testing.T) {
+	for _, tc := range []struct {
+		prefix, router string
+		ok             bool
+	}{
+		{"192.168.1.0/24", "192.168.1.1", true},
+		{"192.168.1.0/24", "192.168.1.254", true},
+		{"192.168.1.0/24", "192.168.1.255", false},
+		{"192.168.1.0/25", "192.168.1.127", false},
+		{"192.168.1.0/25", "192.168.1.126", true},
+		{"10.0.0.0/8", "10.255.255.255", false},
+		{"10.0.0.0/8", "10.0.0.0", false},
+		{"172.16.4.0/22", "172.16.7.255", false},
+		{"172.16.4.0/22", "172.16.7.254", true},
+	} {
+		got := inPrefixes(netip.MustParseAddr(tc.router), []netip.Prefix{netip.MustParsePrefix(tc.prefix)})
+		if got != tc.ok {
+			t.Errorf("%s in %s = %v; want %v", tc.router, tc.prefix, got, tc.ok)
+		}
+	}
+}

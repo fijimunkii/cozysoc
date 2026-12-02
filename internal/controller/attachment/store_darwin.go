@@ -1,9 +1,9 @@
 package attachment
 
 import (
-	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os/exec"
 	"strings"
 	"time"
@@ -72,7 +72,17 @@ func (s scutilStore) LinkActive(ctx context.Context, interfaceName string) (bool
 	if err != nil {
 		return false, err
 	}
-	return linkActiveFrom(values)
+	active, err := linkActiveFrom(values)
+	if err != nil || !active {
+		return false, err
+	}
+	// scutil prints a boolean and the string "TRUE" alike, so also require the
+	// kernel's own view that the interface is up and its link is running.
+	iface, err := net.InterfaceByName(interfaceName)
+	if err != nil {
+		return false, ErrUnavailable
+	}
+	return iface.Flags&(net.FlagUp|net.FlagRunning) == net.FlagUp|net.FlagRunning, nil
 }
 
 // runScutil runs the system scutil with one fixed, validated command on
@@ -98,15 +108,20 @@ func runScutil(ctx context.Context, command string) (string, error) {
 	return out.String(), nil
 }
 
+// boundedBuffer has only a capped Write, so os/exec cannot bypass the cap
+// through an io.ReaderFrom fast path.
 type boundedBuffer struct {
-	bytes.Buffer
+	data     []byte
 	overflow bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > maxScutilBytes {
+	if len(b.data)+len(p) > maxScutilBytes {
 		b.overflow = true
 		return 0, errors.New("scutil output exceeds its bound")
 	}
-	return b.Buffer.Write(p)
+	b.data = append(b.data, p...)
+	return len(p), nil
 }
+
+func (b *boundedBuffer) String() string { return string(b.data) }
