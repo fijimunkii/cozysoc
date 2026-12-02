@@ -152,6 +152,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		return err
 	}
 
+	configDeleted := false
 	// Checks are done. Logs go first and config.json last, so until the end a
 	// failure leaves config.json in place and running the command again
 	// finishes the deletion.
@@ -160,7 +161,11 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		if leaveKeychain {
 			retry += " --leave-keychain-items"
 		}
-		return fmt.Errorf("%w. Deletion stopped partway; run `%s` again", err, retry)
+		err = fmt.Errorf("%w. Deletion stopped partway; run `%s` again", err, retry)
+		if len(state.orphaned) > 0 && !configDeleted {
+			err = fmt.Errorf("%w. Keep the keychain items listed above until it finishes: config.json is still there and still uses them", err)
+		}
+		return err
 	}
 	if logs != nil {
 		if err := removeLockedLogs(logs, logDir, held); err != nil {
@@ -181,6 +186,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	if err != nil {
 		return partial(err)
 	}
+	configDeleted = true // config.json is the last name removeIn deletes.
 	if len(kept) == 0 {
 		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
 			return partial(err)
@@ -188,7 +194,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	}
 	reportErasedData(out, stateDir, logDir, kept)
 	if len(keptLogs) > 0 {
-		fmt.Fprintf(out, "Kept in %s, because a running controller created or replaced them during the erase: %s\n", logDir, strings.Join(keptLogs, ", "))
+		fmt.Fprintf(out, "Kept in %s, because they were not the regular log files locked at the start (a running controller may have created or replaced them, or they are links): %s\n", logDir, strings.Join(keptLogs, ", "))
 	}
 	return nil
 }

@@ -122,7 +122,8 @@ and their `.1` generations) that exist when it starts and that it locks; a log
 file a controller creates or rotates while the command runs is left alone and
 named in the output. It refuses if its own output goes to one of those log
 files. If it refuses after printing the Keychain list, the error says to ignore
-that list, since the configuration still uses those credentials. It keeps the log directory, which an install
+that list, and if it stops partway before deleting `config.json`, to keep those
+items until a rerun finishes, since the configuration still uses them. It keeps the log directory, which an install
 running at the same time may have just prepared, and does not touch the
 executable.
 

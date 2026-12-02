@@ -245,6 +245,27 @@ func TestServiceEraseDataRefusesToWriteIntoALogItWouldDelete(t *testing.T) {
 	}
 }
 
+func TestServiceEraseDataKeepsTheKeychainAdviceAccurateWhenItStopsPartway(t *testing.T) {
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	// A read-only log directory makes the first deletion, a log file, fail.
+	logDir := filepath.Dir(f.env.logPath())
+	if err := os.Chmod(logDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(logDir, 0o700) })
+	var out bytes.Buffer
+	err := f.env.eraseData(context.Background(), f.stateDir, true, &out)
+	if err == nil || !strings.Contains(err.Error(), "Deletion stopped partway") || !strings.Contains(err.Error(), "Keep the keychain items listed above") {
+		t.Fatalf("erase-data stopping partway = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(f.stateDir, "config.json")); statErr != nil {
+		t.Fatalf("config.json should remain after the early failure: %v", statErr)
+	}
+}
+
 func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {
