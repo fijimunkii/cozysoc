@@ -31,23 +31,26 @@ The actual reference hardware and OS are recorded by #5.
 
 ### Measuring CPU and memory
 
-`scripts/sample-controller-resources.py` samples one controller process and
-writes a JSON record with median, p95 and maximum CPU (percent of one logical
-core) and median, maximum and last resident memory:
+`scripts/sample-controller-resources.py` samples one controller process on macOS
+or Linux and writes a JSON record with median, p95 and maximum CPU (percent of
+one logical core) and median, maximum and last resident memory:
 
 ```bash
 python3 scripts/sample-controller-resources.py --pid PID --workload "DESCRIPTION" --warmup 300 --duration 900 --out record.json
 ```
 
-Take the PID from `cozysoc service status`. CPU is the change in the process's
-cumulative CPU time over each interval divided by the elapsed monotonic time;
-`ps` reports CPU time to 10 ms, so keep the default 5-second interval. The run
-stops early, and the record says so, if the process exits or is replaced. The
-record carries the host, the `--workload` description and the targets above,
-but it does not set up the reference workload or check that it was running: a
-record is evidence for a target only when the described workload, hardware and
-settings match it. The idle target needs a run with no UI or check activity. No
-reference-workload record exists yet.
+Take the PID from the `pid` field of `cozysoc status --state-dir DIR`. CPU is the
+change in the process's cumulative user and system CPU time over each interval,
+divided by the elapsed monotonic time. On macOS the times come from
+`proc_pid_rusage` at nanosecond resolution; on Linux from `/proc/PID/stat` in
+clock ticks, usually 10 ms, so keep the default 5-second interval there. The run
+stops early, and the record says so, if the process exits, becomes a zombie or
+its PID is reused (its kernel start time changes). The record carries the host,
+the `--workload` description and the targets above, but it does not set up the
+reference workload or check that it was running: a record is evidence for a
+target only when the described workload, hardware and settings match it. The
+idle target needs a run with no UI or check activity. No reference-workload
+record exists yet.
 
 If the implementation cannot meet a target on reasonable reference hardware, adjust the architecture or record a deliberate budget revision with measurements. Do not silently redefine the workload.
 

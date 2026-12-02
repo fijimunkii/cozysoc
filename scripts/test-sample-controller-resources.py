@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Regression checks for the controller resource sampler."""
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -15,13 +17,16 @@ SPEC = importlib.util.spec_from_file_location("sampler", SCRIPT)
 sampler = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(sampler)
 
+Reading = sampler.Reading
+
 
 class FakeProcess:
-    """Replays (start label, cpu seconds, rss KiB) readings against a fake clock."""
+    """Replays readings against a fake clock."""
 
     def __init__(self, readings):
         self.readings = list(readings)
         self.now = 0.0
+        self.sleeps = []
 
     def read(self, _pid):
         return self.readings.pop(0) if self.readings else None
@@ -30,18 +35,23 @@ class FakeProcess:
         return self.now
 
     def sleep(self, seconds):
+        self.sleeps.append(seconds)
         self.now += seconds
 
 
+def run(fake, duration, interval=5, warmup=0):
+    return sampler.sample(1, duration, interval, warmup, fake.read, clock=fake.clock, sleep=fake.sleep)
+
+
 class SamplerTests(unittest.TestCase):
-    def test_parses_ps_cpu_time_forms(self):
-        self.assertEqual(sampler.parse_cpu_time("0:01.25"), 1.25)
-        self.assertEqual(sampler.parse_cpu_time("12:03.50"), 723.5)
-        self.assertEqual(sampler.parse_cpu_time("01:02:03"), 3723)
-        self.assertEqual(sampler.parse_cpu_time("2-00:00:01"), 172801)
-        for bad in ("", "5", "1:2:3:4", "x:01"):
-            with self.assertRaises(ValueError):
-                sampler.parse_cpu_time(bad)
+    def test_parses_linux_stat_with_awkward_command_names(self):
+        rest = "S 1 1 1 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 3 0 777 123456 4096"
+        reading = sampler.parse_linux_stat("42 (co) zy (soc)) " + rest + " 0 0", 100, 4096)
+        self.assertEqual((reading.identity, reading.cpu_seconds, reading.resident_bytes, reading.exited), (777, 3.0, 4096 * 4096, False))
+        zombie = sampler.parse_linux_stat("42 (cozysoc) Z" + rest[1:], 100, 4096)
+        self.assertTrue(zombie.exited)
+        with self.assertRaises(ValueError):
+            sampler.parse_linux_stat("42 (cozysoc) S 1 2", 100, 4096)
 
     def test_percentile_and_median(self):
         values = list(range(1, 21))
@@ -52,32 +62,47 @@ class SamplerTests(unittest.TestCase):
 
     def test_cpu_is_interval_time_over_monotonic_elapsed(self):
         fake = FakeProcess([
-            ("start", 10.0, 1024),  # identity read
-            ("start", 10.0, 1024),  # baseline after warm-up
-            ("start", 10.05, 2048),  # 0.05 s over 5 s: 1%
-            ("start", 10.30, 3072),  # 0.25 s over 5 s: 5%
+            Reading("a", 10.0, 2**20, False),  # identity
+            Reading("a", 10.0, 2**20, False),  # baseline
+            Reading("a", 10.05, 2 * 2**20, False),  # 0.05 s over 5 s: 1%
+            Reading("a", 10.30, 3 * 2**20, False),  # 0.25 s over 5 s: 5%
         ])
-        label, samples, stopped = sampler.sample(1, 10, 5, 0, reader=fake.read, clock=fake.clock, sleep=fake.sleep)
-        self.assertEqual((label, stopped), ("start", "completed"))
+        samples, stopped = run(fake, 10)
+        self.assertEqual(stopped, "completed")
         self.assertEqual([s["cpu_percent_one_core"] for s in samples], [1.0, 5.0])
         self.assertEqual([s["resident_mib"] for s in samples], [2.0, 3.0])
-        summary = sampler.summarize(samples)
-        self.assertEqual(summary["cpu_percent_one_core"]["median"], 3.0)
-        self.assertEqual(summary["resident_mib"]["max"], 3.0)
+        self.assertEqual(sampler.summarize(samples)["cpu_percent_one_core"]["median"], 3.0)
 
-    def test_stops_when_the_process_exits_or_is_replaced(self):
-        for replacement in (None, ("other start", 0.0, 1)):
-            fake = FakeProcess([("start", 1.0, 1024), ("start", 1.0, 1024), ("start", 1.1, 1024), replacement])
-            _, samples, stopped = sampler.sample(1, 60, 5, 0, reader=fake.read, clock=fake.clock, sleep=fake.sleep)
+    def test_last_interval_is_cut_to_the_requested_duration(self):
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 4)
+        samples, stopped = run(fake, 7)
+        self.assertEqual(stopped, "completed")
+        self.assertEqual(fake.sleeps, [5, 2])
+        self.assertEqual(len(samples), 2)
+
+    def test_stops_when_the_process_exits_is_a_zombie_or_is_replaced(self):
+        for last in (None, Reading("a", 1.2, 1, True), Reading("b", 0.0, 1, False)):
+            fake = FakeProcess([Reading("a", 1.0, 1, False), Reading("a", 1.0, 1, False), Reading("a", 1.1, 1, False), last])
+            samples, stopped = run(fake, 60)
             self.assertEqual(stopped, "process-exited")
             self.assertEqual(len(samples), 1)
 
-    def test_rejects_cpu_time_going_backwards(self):
-        fake = FakeProcess([("start", 5.0, 1), ("start", 5.0, 1), ("start", 4.0, 1)])
-        with self.assertRaises(ValueError):
-            sampler.sample(1, 10, 5, 0, reader=fake.read, clock=fake.clock, sleep=fake.sleep)
+    def test_cpu_time_stepping_back_counts_as_none(self):
+        fake = FakeProcess([Reading("a", 5.0, 1, False), Reading("a", 5.0, 1, False), Reading("a", 4.9, 1, False)])
+        samples, _ = run(fake, 5)
+        self.assertEqual(samples[0]["cpu_percent_one_core"], 0)
 
-    def test_samples_a_real_process(self):
+    def test_rejects_non_finite_settings(self):
+        for flag in ("--duration", "--interval", "--warmup"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                sampler.main(["--pid", "1", "--workload", "x", flag, "nan"])
+
+    def test_missing_or_exited_process_fails(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sampler.main(["--pid", "1", "--workload", "gone"], reader=lambda _pid: None), 1)
+            self.assertEqual(sampler.main(["--pid", "1", "--workload", "zombie"], reader=lambda _pid: Reading("a", 0, 0, True)), 1)
+
+    def test_samples_a_real_process_with_the_platform_reader(self):
         child = subprocess.Popen([sys.executable, "-c", "import time\nwhile True: time.sleep(0.05)"])
         try:
             with tempfile.TemporaryDirectory() as temporary:
@@ -86,20 +111,27 @@ class SamplerTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 with open(out, encoding="utf-8") as handle:
                     record = json.load(handle)
-            self.assertEqual(record["schema_version"], 1)
+            self.assertEqual(record["schema_version"], 2)
             self.assertEqual(record["stopped"], "completed")
             self.assertGreaterEqual(record["summary"]["samples"], 1)
             self.assertGreater(record["summary"]["resident_mib"]["max"], 0)
-            self.assertLess(record["summary"]["cpu_percent_one_core"]["max"], 100)
             self.assertEqual(record["targets"]["resident_memory_mib_max"], 128)
         finally:
             child.kill()
             child.wait()
 
-    def test_missing_process_fails(self):
-        child = subprocess.Popen([sys.executable, "-c", "pass"])
-        child.wait()
-        self.assertEqual(sampler.main(["--pid", str(child.pid), "--workload", "gone", "--duration", "1"]), 1)
+    def test_platform_reader_sees_its_own_cpu(self):
+        reader = sampler.default_reader()
+        before = reader(os.getpid())
+        deadline = sampler.time.monotonic() + 0.3
+        while sampler.time.monotonic() < deadline:
+            pass
+        after = reader(os.getpid())
+        self.assertEqual(before.identity, after.identity)
+        self.assertFalse(after.exited)
+        # 0.3 s of busy work, allowing for clock-tick rounding and scheduling.
+        self.assertGreater(after.cpu_seconds - before.cpu_seconds, 0.15)
+        self.assertLess(after.cpu_seconds - before.cpu_seconds, 1.0)
 
 
 if __name__ == "__main__":

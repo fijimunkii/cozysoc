@@ -7,21 +7,24 @@ workload, hardware and settings are whatever was running, so the record says
 nothing about the reference workload unless the person running it set that up
 and described it with --workload.
 
-CPU is the change in the process's cumulative CPU time over each interval,
-divided by the elapsed monotonic time, as a percentage of one logical core.
-Resident memory is the kernel's resident set size. Both come from ps(1).
+CPU is the change in the process's cumulative user and system CPU time over
+each interval, divided by the elapsed monotonic time, as a percentage of one
+logical core. Resident memory is the kernel's resident set size. On macOS both
+come from proc_pid_rusage (nanosecond CPU time); on Linux from /proc/PID/stat
+(clock-tick CPU time, usually 10 ms).
 """
 
 import argparse
+import ctypes
 import datetime
 import json
 import math
+import os
 import platform
-import subprocess
 import sys
 import time
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Copied from docs/architecture/resource-budgets.md so the record carries the
 # targets it was meant to be compared with.
@@ -32,38 +35,86 @@ TARGETS = {
 }
 
 
-def parse_cpu_time(value):
-    """Return seconds from ps cputime: [[DD-]HH:]MM:SS[.ss]."""
-    value = value.strip()
-    days = 0
-    if "-" in value:
-        day_text, value = value.split("-", 1)
-        days = int(day_text)
-    parts = value.split(":")
-    if not 2 <= len(parts) <= 3:
-        raise ValueError(f"unrecognized cputime {value!r}")
-    seconds = float(parts[-1])
-    minutes = int(parts[-2])
-    hours = int(parts[0]) if len(parts) == 3 else 0
-    if seconds < 0 or minutes < 0 or hours < 0 or days < 0:
-        raise ValueError(f"negative cputime {value!r}")
-    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+class Reading:
+    """One snapshot: identity is fixed for a process's life; exited is true for
+    a process that has ended but not been reaped."""
+
+    def __init__(self, identity, cpu_seconds, resident_bytes, exited):
+        self.identity = identity
+        self.cpu_seconds = cpu_seconds
+        self.resident_bytes = resident_bytes
+        self.exited = exited
 
 
-def read_process(pid):
-    """Return (start label, cpu seconds, rss KiB), or None if the process is gone."""
-    result = subprocess.run(
-        ["ps", "-o", "lstart=,time=,rss=", "-p", str(pid)],
-        capture_output=True, text=True, check=False,
-    )
-    line = result.stdout.strip()
-    if result.returncode != 0 or not line:
-        return None
-    fields = line.split()
-    # lstart is five fields on macOS and Linux, e.g. "Tue Dec  1 17:28:58 2026".
-    if len(fields) != 7:
-        raise ValueError(f"unexpected ps output {line!r}")
-    return " ".join(fields[:5]), parse_cpu_time(fields[5]), int(fields[6])
+class _RusageInfoV0(ctypes.Structure):
+    _fields_ = [("ri_uuid", ctypes.c_uint8 * 16)] + [(name, ctypes.c_uint64) for name in (
+        "ri_user_time", "ri_system_time", "ri_pkg_idle_wkups", "ri_interrupt_wkups",
+        "ri_pageins", "ri_wired_size", "ri_resident_size", "ri_phys_footprint",
+        "ri_proc_start_abstime", "ri_proc_exit_abstime")]
+
+
+class _TimebaseInfo(ctypes.Structure):
+    _fields_ = [("numer", ctypes.c_uint32), ("denom", ctypes.c_uint32)]
+
+
+class DarwinReader:
+    """proc_pid_rusage reports CPU time in mach absolute-time units."""
+
+    def __init__(self):
+        self.lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        timebase = _TimebaseInfo()
+        if self.lib.mach_timebase_info(ctypes.byref(timebase)) != 0 or timebase.denom == 0:
+            raise OSError("mach_timebase_info failed")
+        self.ns_per_tick = timebase.numer / timebase.denom
+
+    def __call__(self, pid):
+        info = _RusageInfoV0()
+        if self.lib.proc_pid_rusage(ctypes.c_int(pid), ctypes.c_int(0), ctypes.byref(info)) != 0:
+            error = ctypes.get_errno()
+            if error == 3:  # ESRCH: no such process.
+                return None
+            raise OSError(error, os.strerror(error))
+        ticks = info.ri_user_time + info.ri_system_time
+        return Reading(info.ri_proc_start_abstime, ticks * self.ns_per_tick / 1e9, info.ri_resident_size, info.ri_proc_exit_abstime != 0)
+
+
+class LinuxReader:
+    def __init__(self, proc="/proc"):
+        self.proc = proc
+        self.ticks = os.sysconf("SC_CLK_TCK")
+        self.page = os.sysconf("SC_PAGE_SIZE")
+
+    def __call__(self, pid):
+        try:
+            with open(f"{self.proc}/{pid}/stat", encoding="ascii", errors="replace") as handle:
+                text = handle.read()
+        except FileNotFoundError:
+            return None
+        return parse_linux_stat(text, self.ticks, self.page)
+
+
+def parse_linux_stat(text, ticks_per_second, page_size):
+    """Parse /proc/PID/stat. The command name may contain spaces and ')'."""
+    end = text.rfind(")")
+    if end < 0:
+        raise ValueError("unrecognized /proc stat")
+    fields = text[end + 2:].split()
+    # fields[0] is field 3 (state); utime and stime are fields 14 and 15,
+    # starttime 22 and rss 24 in proc(5) numbering.
+    if len(fields) < 22:
+        raise ValueError("short /proc stat")
+    state = fields[0]
+    cpu = (int(fields[11]) + int(fields[12])) / ticks_per_second
+    return Reading(int(fields[19]), cpu, int(fields[21]) * page_size, state in ("Z", "X", "x"))
+
+
+def default_reader():
+    system = platform.system()
+    if system == "Darwin":
+        return DarwinReader()
+    if system == "Linux":
+        return LinuxReader()
+    raise OSError(f"sampling is not implemented on {system}")
 
 
 def percentile(values, fraction):
@@ -81,39 +132,39 @@ def median(values):
     return (ordered[middle - 1] + ordered[middle]) / 2
 
 
-def sample(pid, duration, interval, warmup, reader=read_process, clock=time.monotonic, sleep=time.sleep):
+def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=time.sleep):
     """Collect interval samples. Stops early if the process exits or is replaced."""
     first = reader(pid)
-    if first is None:
-        raise ProcessLookupError(f"no process {pid}")
-    start_label = first[0]
+    if first is None or first.exited:
+        raise ProcessLookupError(f"no running process {pid}")
     if warmup > 0:
         sleep(warmup)
     previous = reader(pid)
-    if previous is None or previous[0] != start_label:
-        return start_label, [], "process-exited"
     previous_time = clock()
+    if previous is None or previous.exited or previous.identity != first.identity:
+        return [], "process-exited"
     deadline = previous_time + duration
     samples = []
-    stopped = "completed"
-    while clock() < deadline:
-        sleep(interval)
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return samples, "completed"
+        sleep(min(interval, remaining))
         current = reader(pid)
         now = clock()
-        if current is None or current[0] != start_label:
-            stopped = "process-exited"
-            break
+        if current is None or current.exited or current.identity != first.identity:
+            return samples, "process-exited"
         elapsed = now - previous_time
-        cpu = current[1] - previous[1]
-        if elapsed <= 0 or cpu < 0:
-            raise ValueError("process CPU time or the monotonic clock went backwards")
+        cpu = current.cpu_seconds - previous.cpu_seconds
+        if elapsed <= 0:
+            raise ValueError("the monotonic clock did not advance")
         samples.append({
             "elapsed_s": round(elapsed, 3),
-            "cpu_percent_one_core": round(cpu / elapsed * 100, 3),
-            "resident_mib": round(current[2] / 1024, 2),
+            # A small backward step in reported CPU time counts as none.
+            "cpu_percent_one_core": round(max(cpu, 0) / elapsed * 100, 3),
+            "resident_mib": round(current.resident_bytes / 2**20, 2),
         })
         previous, previous_time = current, now
-    return start_label, samples, stopped
 
 
 def summarize(samples):
@@ -128,24 +179,36 @@ def summarize(samples):
     }
 
 
-def main(argv=None):
+def positive_finite(text):
+    value = float(text)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("must be a positive number")
+    return value
+
+
+def non_negative_finite(text):
+    value = float(text)
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError("must be zero or a positive number")
+    return value
+
+
+def main(argv=None, reader=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pid", type=int, required=True, help="controller process id, e.g. from `cozysoc service status`")
+    parser.add_argument("--pid", type=int, required=True, help="controller process id, e.g. from `cozysoc status`")
     parser.add_argument("--workload", required=True, help="what was running, e.g. 'idle, Device Watch enabled, 40 devices'")
-    parser.add_argument("--duration", type=float, default=900, help="seconds to sample after warm-up (default 900)")
-    parser.add_argument("--interval", type=float, default=5, help="seconds per sample (default 5)")
-    parser.add_argument("--warmup", type=float, default=0, help="seconds to wait before sampling (default 0)")
+    parser.add_argument("--duration", type=positive_finite, default=900, help="seconds to sample after warm-up (default 900)")
+    parser.add_argument("--interval", type=positive_finite, default=5, help="seconds per sample (default 5)")
+    parser.add_argument("--warmup", type=non_negative_finite, default=0, help="seconds to wait before sampling (default 0)")
     parser.add_argument("--out", help="write the JSON record here instead of standard output")
     args = parser.parse_args(argv)
-    if args.pid <= 0 or args.duration <= 0 or args.interval <= 0 or args.warmup < 0:
-        parser.error("pid, duration and interval must be positive and warmup not negative")
-    if args.interval < 1:
-        print("warning: ps reports CPU time to 10 ms, so intervals under 1 s are coarse", file=sys.stderr)
+    if args.pid <= 0:
+        parser.error("pid must be positive")
 
     began = datetime.datetime.now(datetime.timezone.utc)
     try:
-        start_label, samples, stopped = sample(args.pid, args.duration, args.interval, args.warmup)
-    except ProcessLookupError as error:
+        samples, stopped = sample(args.pid, args.duration, args.interval, args.warmup, reader or default_reader())
+    except (ProcessLookupError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     record = {
@@ -153,7 +216,7 @@ def main(argv=None):
         "began_at": began.isoformat(timespec="seconds"),
         "workload": args.workload,
         "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(), "platform": platform.platform()},
-        "process": {"pid": args.pid, "started": start_label},
+        "pid": args.pid,
         "settings": {"duration_s": args.duration, "interval_s": args.interval, "warmup_s": args.warmup},
         "stopped": stopped,
         "summary": summarize(samples),
@@ -161,7 +224,7 @@ def main(argv=None):
         "note": "Measured on this host and workload only. Compare idle CPU with the idle target only when nothing else was exercised, and record hardware and settings with the result.",
         "samples": samples,
     }
-    text = json.dumps(record, indent=2) + "\n"
+    text = json.dumps(record, indent=2, allow_nan=False) + "\n"
     if args.out:
         with open(args.out, "x", encoding="utf-8") as handle:
             handle.write(text)
