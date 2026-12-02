@@ -401,6 +401,7 @@ func (c *Controller) Status() api.Status {
 	return api.Status{
 		APIVersion:          api.Version,
 		ControllerVersion:   c.version,
+		BuildChannel:        api.BuildChannelDeveloper,
 		PID:                 os.Getpid(),
 		StartedAt:           c.startedAt.UTC(),
 		UptimeMS:            c.uptimeLocked().Milliseconds(),

@@ -5,6 +5,7 @@ Issue #84 tracks consolidation of Cozy SOC's user-facing command surface under o
 Current modes:
 
 - `cozysoc serve` — independently managed controller process;
+- `cozysoc version` — this executable's version and build channel, without contacting a controller; every current build reports itself as an unsigned developer build;
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
 - `cozysoc service install`, `status` and `uninstall` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md); and

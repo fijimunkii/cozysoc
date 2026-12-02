@@ -21,7 +21,7 @@ const coverage = { as_of: "2026-09-10T12:00:00Z", reports: [] };
 const devices = { configured: false, as_of: "2026-09-10T12:00:00Z", devices: [], truncated: false };
 const networks = { candidates: [], candidates_truncated: false };
 const pauses: ControllerPauses = { recorded_since: "2026-09-10T08:00:00Z", gap_count: 1, last_pause: { started_at: "2026-09-10T09:00:00Z", ended_at: "2026-09-10T11:00:00Z", gap_count: 1, paused_ms: 7_200_000 } };
-const tools = { status: { controller_version: "dev", started_at: "2026-09-10T11:00:00Z", config_schema_version: 1, transport: "unix" as const }, catalog_schema_version: 2, capabilities: [] };
+const tools = { status: { controller_version: "dev", build_channel: "developer" as const, started_at: "2026-09-10T11:00:00Z", config_schema_version: 1, transport: "unix" as const }, catalog_schema_version: 2, capabilities: [] };
 
 describe("loadAppDataFromWeb", () => {
   beforeEach(() => {

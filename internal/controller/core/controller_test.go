@@ -607,7 +607,7 @@ func TestStatusSeparatesAPIVersionFromControllerVersion(t *testing.T) {
 	if status.APIVersion != 1 || status.ControllerVersion != "v0.1-test" {
 		t.Fatalf("unexpected status: %+v", status)
 	}
-	if status.Transport != "unix" || status.ConfigSchemaVersion != 2 {
+	if status.Transport != "unix" || status.ConfigSchemaVersion != 2 || status.BuildChannel != "developer" {
 		t.Fatalf("unexpected status contract: %+v", status)
 	}
 }

@@ -9,6 +9,7 @@ describe("ToolsPage", () => {
   it("keeps candidate and unmeasured claims explicit", () => {
     render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
     expect(screen.getByRole("heading", { name: "Local Cozy SOC controller" })).toBeTruthy();
+    expect(screen.getByText("synthetic-demo · unsigned developer build")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Device Watch" })).toBeTruthy();
     expect(screen.getByText("Candidate; release validation is still pending.")).toBeTruthy();
     expect(screen.getByText("Not measured yet")).toBeTruthy();
