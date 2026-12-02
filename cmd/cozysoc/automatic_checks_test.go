@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -319,12 +320,19 @@ func TestAutomaticReviewTokensAreSingleUseAndInvalidatedByStops(t *testing.T) {
 	}
 	// A stop or retirement after the review rejects it, even if the token is
 	// presented afterwards.
-	if err := f.checks.BeforeRetirement(ctx); err != nil {
+	release, err := f.checks.BeforeRetirement(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticReview) {
 		t.Fatalf("review from before a stop: err = %v", err)
 	}
+	// While the retirement is in progress, even a fresh review cannot be confirmed.
+	r, _ = f.checks.Review(ctx, "")
+	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticReview) {
+		t.Fatalf("review during a retirement: err = %v", err)
+	}
+	release()
 	r, _ = f.checks.Review(ctx, "")
 	*f.elapsed += automaticReviewLifetime
 	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticReview) {
@@ -559,5 +567,87 @@ func TestAutomaticSpacingAcrossRestarts(t *testing.T) {
 	f.boot = "boot-2"
 	if due := f.checks.firstDue(ctx, a, now); due != now+storage.AutomaticCheckInterval {
 		t.Fatalf("new boot: due %v; want a full interval", due-now)
+	}
+}
+
+// retiringResolver runs hook as the resolver layer is prepared, between the
+// gateway and resolver layers of one cycle.
+type retiringResolver struct {
+	*fakeResolverCoordinator
+	hook func()
+}
+
+func (r retiringResolver) Prepare(ctx context.Context, id string) (resolverrun.Review, error) {
+	r.hook()
+	return r.fakeResolverCoordinator.Prepare(ctx, id)
+}
+
+func TestRetirementKeepsAdmissionClosedUntilItsWriteIsDone(t *testing.T) {
+	f := newAutomaticFixture(t)
+	f.approve(t, "selection.dns")
+	var release func()
+	f.checks.deps.Resolver = func() (resolverCoordinator, error) {
+		return retiringResolver{f.resolver, func() {
+			if release != nil {
+				return
+			}
+			var err error
+			if release, err = f.checks.BeforeRetirement(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}}, nil
+	}
+	f.runDue()
+	if len(f.gateway.runs) != 1 || len(f.resolver.runs) != 0 {
+		t.Fatalf("retirement between layers: %d gateway, %d resolver runs; want 1, 0", len(f.gateway.runs), len(f.resolver.runs))
+	}
+	// Before the retiring write is done, no new cycle starts either.
+	f.runDue()
+	if len(f.gateway.runs) != 1 {
+		t.Fatalf("cycle started during a retirement: %d gateway runs", len(f.gateway.runs))
+	}
+	// A retirement that did not happen (its write failed) reopens admission.
+	release()
+	release()
+	f.runDue()
+	if len(f.gateway.runs) != 2 || len(f.resolver.runs) != 1 {
+		t.Fatalf("after release: %d gateway, %d resolver runs; want 2, 1", len(f.gateway.runs), len(f.resolver.runs))
+	}
+}
+
+func TestRevokeKeepsALaterStopMarker(t *testing.T) {
+	ctx := context.Background()
+	f := newAutomaticFixture(t)
+	f.approve(t, "")
+	marker := filepath.Join(f.checks.deps.StateDir, automaticStopMarker)
+	if err := f.checks.writeMarker("automatic-checks.later"); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate another stop's marker replacing this one before Revoke cleans up.
+	f.checks.deps.Store = markerSwapStore{automaticStore: f.checks.deps.Store, swap: func() {
+		_ = os.WriteFile(marker, []byte("automatic-checks.later\n"), 0o600)
+	}}
+	if err := f.checks.Revoke(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(raw)) != "automatic-checks.later" {
+		t.Fatalf("later marker = %q, %v; want kept", raw, err)
+	}
+}
+
+type markerSwapStore struct {
+	automaticStore
+	swap func()
+}
+
+func (s markerSwapStore) RevokeAutomaticAuthorization(ctx context.Context, id string) error {
+	err := s.automaticStore.RevokeAutomaticAuthorization(ctx, id)
+	s.swap()
+	return err
+}
+
+func TestUnsavedStopIsReportedPublicly(t *testing.T) {
+	if err := publicAutomaticError(errAutomaticUnsaved); err == nil || !strings.Contains(err.Error(), "until the controller restarts") {
+		t.Fatalf("public error = %v", err)
 	}
 }

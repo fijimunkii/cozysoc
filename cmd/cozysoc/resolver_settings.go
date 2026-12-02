@@ -90,9 +90,11 @@ func (h *controllerAPIHandler) RetireResolver(ctx context.Context, params api.Re
 	}
 	// Stop automatic checks first; the retirement's trigger then revokes an
 	// authorization that names this selection (ADR 0008).
-	if err := h.automatic.BeforeRetirement(ctx); err != nil {
+	release, err := h.automatic.BeforeRetirement(ctx)
+	if err != nil {
 		return api.ResolverRetireResult{}, err
 	}
+	defer release()
 	// Retirement must remain available after enrollment retirement or route loss.
 	if err := store.RetireResolverConfiguration(ctx, params.SelectionID); err != nil {
 		return api.ResolverRetireResult{}, err

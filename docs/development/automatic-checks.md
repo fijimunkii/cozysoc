@@ -69,7 +69,9 @@ A failure ends the run with no usable result. There is no retry; a cycle due
 during sleep runs once after wake.
 
 Turning checks off, or retiring the network or the resolver selection, stops
-admission and cancels a run in progress before anything is written. If the
+admission and cancels a run in progress before anything is written. During a
+retirement, no layer or cycle is admitted until the retiring write is done; if
+it fails, checks resume at the next due cycle. If the
 revocation cannot be saved, a stop marker in the state directory keeps checks
 stopped across restarts until `off` succeeds.
 

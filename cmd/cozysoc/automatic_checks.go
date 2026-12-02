@@ -50,6 +50,7 @@ var (
 	errAutomaticActive      = errors.New("automatic checks are already on; turn them off first")
 	errAutomaticNotActive   = errors.New("automatic checks are not on")
 	errAutomaticStopped     = errors.New("automatic checks are stopped but could not be revoked; try again")
+	errAutomaticUnsaved     = errors.New("automatic checks are stopped until the controller restarts, but the stop could not be saved; try again")
 )
 
 // Layer outcomes recorded in a cycle summary and shown in status.
@@ -149,6 +150,7 @@ type automaticChecks struct {
 	mu        sync.Mutex // admission lock: commits, stops, retirements and run starts
 	stops     uint64
 	stopped   bool // for the rest of this controller's lifetime
+	retiring  int  // retirements in progress; admission stays closed until each one's write is done
 	reviews   []pendingAutomaticReview
 	runCancel context.CancelFunc
 	runDone   chan struct{}
@@ -394,7 +396,7 @@ func (a *automaticChecks) Confirm(ctx context.Context, token string) (AutomaticS
 		}
 	}
 	now, ok := a.deps.Elapsed()
-	if !found || !ok || now >= p.expires || p.stops != a.stops {
+	if !found || !ok || now >= p.expires || p.stops != a.stops || a.retiring > 0 {
 		return AutomaticStatus{}, errAutomaticReview
 	}
 	b, _, e, err := a.current(ctx)
@@ -468,40 +470,62 @@ func (a *automaticChecks) Revoke(ctx context.Context) error {
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return ctx.Err()
+			// Stopped, and the marker (if saved) keeps it so; only the
+			// revocation is left for another attempt.
+			if markerErr != nil {
+				return errAutomaticUnsaved
+			}
+			return errAutomaticStopped
 		}
 	}
 	if markerErr != nil {
-		return fmt.Errorf("automatic checks are stopped until the controller restarts, but the stop could not be saved: %w", markerErr)
+		return errAutomaticUnsaved
 	}
 	if err := a.deps.Store.RevokeAutomaticAuthorization(ctx, auth.ID); err != nil && !errors.Is(err, storage.ErrAutomaticAuthorizationInactive) {
 		return errAutomaticStopped
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.stopped = false
-	a.mu.Unlock()
-	_ = os.Remove(a.markerPath())
+	// Remove the marker only if it still names this authorization, so a
+	// later stop's marker is never lost.
+	if raw, err := os.ReadFile(a.markerPath()); err == nil && strings.TrimSpace(string(raw)) == auth.ID {
+		_ = os.Remove(a.markerPath())
+	}
 	return nil
 }
 
 // BeforeRetirement stops automatic checks before a scope or resolver
 // selection is retired; the database trigger then revokes the authorization
-// in the retiring statement. It waits for any automatic run to drain.
-func (a *automaticChecks) BeforeRetirement(ctx context.Context) error {
+// in the retiring statement. It closes admission, cancels and waits for any
+// automatic run to drain, and keeps admission closed until the caller calls
+// the returned release after its retiring write, whether or not it succeeded.
+// release is never nil and is safe to call once.
+func (a *automaticChecks) BeforeRetirement(ctx context.Context) (release func(), err error) {
 	if a == nil {
-		return nil
+		return func() {}, nil
 	}
 	a.mu.Lock()
+	a.retiring++
 	done := a.stopLocked()
 	a.mu.Unlock()
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			a.mu.Lock()
+			a.retiring--
+			a.mu.Unlock()
+		})
+	}
 	if done != nil {
 		select {
 		case <-done:
 		case <-ctx.Done():
-			return ctx.Err()
+			release()
+			return func() {}, ctx.Err()
 		}
 	}
-	return nil
+	return release, nil
 }
 
 func (a *automaticChecks) markerPath() string {
@@ -625,7 +649,7 @@ func (a *automaticChecks) tick(ctx context.Context) {
 		return
 	}
 	a.mu.Lock()
-	if a.stopped {
+	if a.stopped || a.retiring > 0 {
 		a.mu.Unlock()
 		return
 	}
@@ -719,7 +743,7 @@ func (a *automaticChecks) admit(ctx context.Context, auth storage.AutomaticAutho
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now, ok := a.deps.Elapsed()
-	if a.stopped || !ok || now+need > deadline {
+	if a.stopped || a.retiring > 0 || !ok || now+need > deadline {
 		return nil, nil, false
 	}
 	current, active, err := a.deps.Store.ActiveAutomaticAuthorization(ctx)
@@ -880,7 +904,9 @@ func (h *controllerAPIHandler) startAutomaticChecks(ctx context.Context, stateDi
 	}()
 	return func() {
 		cancel()
-		_ = h.automatic.BeforeRetirement(context.Background()) // cancel and drain a run in progress
+		// Cancel and drain a run in progress; admission stays closed for
+		// the rest of this controller's lifetime, so it is never released.
+		_, _ = h.automatic.BeforeRetirement(context.Background())
 		<-done
 	}
 }

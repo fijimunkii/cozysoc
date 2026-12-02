@@ -718,9 +718,11 @@ func (h *controllerAPIHandler) RetireNetwork(ctx context.Context, params api.Net
 	}
 	// Stop automatic checks first; the retirement's trigger then revokes their
 	// authorization in the retiring statement (ADR 0008).
-	if err := h.automatic.BeforeRetirement(ctx); err != nil {
+	release, err := h.automatic.BeforeRetirement(ctx)
+	if err != nil {
 		return api.NetworkRetireResult{}, err
 	}
+	defer release()
 	return h.deviceWatch.RetireScope(ctx, params.ScopeID)
 }
 

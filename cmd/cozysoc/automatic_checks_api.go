@@ -26,7 +26,7 @@ func publicAutomaticError(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, errAutomaticActive), errors.Is(err, errAutomaticReview), errors.Is(err, errAutomaticChanged),
-		errors.Is(err, errAutomaticNotActive), errors.Is(err, errAutomaticStopped):
+		errors.Is(err, errAutomaticNotActive), errors.Is(err, errAutomaticStopped), errors.Is(err, errAutomaticUnsaved):
 		return localapi.PublicError{Message: err.Error()}
 	case errors.Is(err, attachment.ErrNotAttached), errors.Is(err, attachment.ErrMismatch), errors.Is(err, attachment.ErrAmbiguous),
 		errors.Is(err, attachment.ErrUnavailable), errors.Is(err, attachment.ErrUnsupported):
