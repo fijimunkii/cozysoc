@@ -60,7 +60,7 @@ func TestAutomaticMethodsTakeOnlyExactParameters(t *testing.T) {
 		t.Fatalf("calls %d, last review %+v", h.calls.Load(), h.review)
 	}
 	for method, raws := range map[string][]string{
-		api.MethodAutomaticReview: {`{}`, `{"resolver_selection_id":"8.8.8.8"}`, `{"resolver_selection_id":""` + `,"gateway":"192.168.1.1"}`, `{"resolver_selection_id":"","interval_seconds":60}`},
+		api.MethodAutomaticReview:  {`{}`, `{"resolver_selection_id":"8.8.8.8"}`, `{"resolver_selection_id":""` + `,"gateway":"192.168.1.1"}`, `{"resolver_selection_id":"","interval_seconds":60}`},
 		api.MethodAutomaticConfirm: {`{}`, `{"token":"short"}`, `{"token":"` + strings.ToUpper(token) + `"}`, `{"token":"` + token + `","approve":true}`},
 		api.MethodAutomaticRevoke:  {`{"authorization_id":"x"}`},
 		api.MethodAutomaticStatus:  {`{"verbose":true}`},

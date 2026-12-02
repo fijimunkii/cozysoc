@@ -13,9 +13,9 @@ import (
 
 func TestAutomaticErrorsBecomeFixedMessages(t *testing.T) {
 	for err, want := range map[error]string{
-		errAutomaticActive:                      "already on",
-		errAutomaticChanged:                     "changed since the review",
-		attachment.ErrMismatch:                  "not attached to the enrolled network",
+		errAutomaticActive:                       "already on",
+		errAutomaticChanged:                      "changed since the review",
+		attachment.ErrMismatch:                   "not attached to the enrolled network",
 		errors.New("sqlite: disk I/O at /Users"): "automatic checks are unavailable",
 	} {
 		var public localapi.PublicError
