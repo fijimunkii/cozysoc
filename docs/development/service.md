@@ -29,13 +29,20 @@ Install writes `~/Library/LaunchAgents/com.cozysoc.controller.plist` (mode 0600)
 and bootstraps it. The definition runs exactly:
 
 ```text
-<this cozysoc executable> serve --state-dir <state directory> --log-file <log file>
+<executable> serve --state-dir <state directory> --log-file <log file> \
+  --experimental-gateway-checks --experimental-resolver-checks --experimental-https-checks
 ```
 
-- The executable is referenced **in place**; nothing is copied. Moving or deleting
-  it breaks the service until `service install` is run again from the new location.
+- `<executable>` is the copy inside `Cozy SOC.app` when there is one (see
+  [Local Network access](#local-network-access)), otherwise this `cozysoc`
+  executable. It is referenced **in place**; nothing is copied. Moving or
+  deleting it breaks the service until `service install` is run again from the
+  new location.
 - The state directory defaults to the same directory the other commands use.
-- No experimental check flag is passed, so experimental checks stay off.
+- The three flags make the gateway, resolver and HTTPS checks available in the
+  installed controller. They send nothing by themselves: each check still runs
+  only after its own one-shot approval in the browser or Terminal, as described
+  in [network quality](network-quality.md).
 - `RunAtLoad` and `KeepAlive` are set with a 10-second `ThrottleInterval`:
   launchd starts the controller at login and restarts it whenever it exits, at
   most once per 10 seconds.
@@ -55,6 +62,17 @@ Install refuses, and registers nothing, when:
 - it runs as root;
 - the executable is not a regular executable file, is owned by another user, or
   is group- or world-writable;
+- a `Cozy SOC.app` is present but its directories, `Info.plist` or executable
+  are symlinks, are owned by another user or are group- or world-writable; its
+  `Info.plist` differs from the one this build ships; or its executable does not
+  have the same Mach-O build UUID as the `cozysoc` running install;
+- a directory above the executable is not owned by the user or root, or is
+  group- or world-writable without being a root-owned sticky directory, so
+  someone else could replace the program before launchd starts it; or an
+  access control entry on the executable, the app or a directory above them
+  lets another account write, delete, rename or take it over (an inherited
+  entry naming the user counts as another account, because `ls` output cannot
+  tell the two apart); or one of them is on a volume set to ignore ownership;
 - the executable is inside the temporary directory, as with `go run`;
 - a controller already answers for that state directory and launchd does not
   manage it; or
@@ -68,8 +86,60 @@ the uninstall command.
 
 Running install again replaces the existing registration: the old job is
 unloaded and confirmed gone before the new definition is loaded. A definition
-written by a build that used a different format is reported as unrecognized by
-`service status`; running install again replaces it.
+from a build that did not enable the checks is still recognized, and `service
+status` says the checks are not enabled until install runs again. Any other
+format is reported as unrecognized; running install again replaces it.
+
+### Local Network access
+
+macOS lets a per-user launchd agent reach devices on the local network only
+with the user's Local Network permission, and it can ask for and remember that
+permission only for an app that LaunchServices knows
+([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+Until then, on macOS 15 and later, traffic to the gateway or a local resolver
+fails with `EHOSTUNREACH` ("no route to host"), while traffic to the internet
+still works. Apple exempts traffic to the Mac's configured DNS server when it
+is on the local network, so a resolver check of that server can pass without
+the permission. Apple documents command-line tools run from Terminal as exempt, which
+is why the same checks pass when `serve` is started from Terminal.
+
+On macOS, `scripts/build-dev-bundle.sh` therefore adds a minimal `Cozy SOC.app`
+next to `cozysoc`. It holds the fixed `Info.plist` from
+`cmd/cozysoc/macos/Info.plist` (bundle identifier `com.cozysoc.controller` and a
+Local Network usage description) and a copy of the executable, and it is
+ad-hoc signed by `scripts/make-macos-app.sh`. Signing the bundle rewrites only
+the copy's code signature, so the two executables share their Mach-O build
+UUID (`LC_UUID`), which is also what Local Network privacy keys on, and the
+top-level one keeps a signature that verifies on its own.
+
+When install finds that app beside the executable (or runs from inside it), it:
+
+1. runs the executable inside the app;
+2. sets `AssociatedBundleIdentifiers` to `com.cozysoc.controller`, so macOS
+   attributes the agent's traffic to the app; and
+3. after writing the definition and before bootstrapping it, registers the app
+   with LaunchServices (`lsregister -f`). A refusal before that point leaves
+   LaunchServices untouched.
+
+The first check that reaches the local network makes macOS ask whether Cozy SOC
+may find and connect to devices on your local network. The attempt that raised
+the prompt fails; choose **Allow** and run the check again. After **Don't
+Allow**, macOS does not ask again; turn Cozy SOC on in System Settings > Privacy
+& Security > Local Network, where the choice can also be changed later. macOS identifies the
+app by its code signature, and an ad-hoc signature changes with every build,
+so a newly installed developer build may need to be allowed again. To keep the
+permission across rebuilds, build with `COZYSOC_CODESIGN_IDENTITY` set to a
+code-signing identity in your keychain (for example a Developer ID Application
+or Apple Development identity listed by `security find-identity -v -p
+codesigning`); `make-macos-app.sh` then signs the app with it instead of
+ad-hoc. That is a local developer signature, not the project's release
+signing, which #28 still has to decide. If
+LaunchServices registration fails, install still registers the service and
+says that local network traffic may be blocked.
+
+Without the app (for example, a `go build` executable, or a bundle built on
+another platform), install still enables the checks but warns that macOS 15
+and later can block their local network traffic.
 
 ### Status
 
@@ -77,7 +147,8 @@ Status reports three separate facts: whether the definition file exists and is
 the one this command writes, whether launchd has the job loaded and with which
 PID, and whether a controller answers for the state directory and whether its
 PID is the launchd one. A controller started by hand is reported as **not
-confirmed** as the launchd-managed process.
+confirmed** as the launchd-managed process. It also says whether the definition
+enables the checks and whether it runs from `Cozy SOC.app`.
 
 `launchctl print` output is not a stable interface. If its PID line cannot be
 read, status and install say that no PID was reported and do not claim a match.
@@ -215,7 +286,9 @@ not a secure erase, and backups such as Time Machine may still hold copies.
 - **No monitoring during sleep.** The controller records the gap; it cannot
   observe through it.
 - **No privilege.** The controller runs as the logged-in user with the same
-  access it has from a terminal.
+  file access it has from a terminal. macOS ties Keychain and Local Network
+  permissions to the code signature, so the app's ad-hoc signed copy can be
+  asked again for credentials a differently signed build saved.
 - **No update, repair or signature check.** Replacing the executable in place
   changes what the service runs at its next start.
 

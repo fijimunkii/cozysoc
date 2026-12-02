@@ -18,9 +18,10 @@ import (
 )
 
 // The alpha registers one per-user launchd agent that runs the fixed
-// `serve --state-dir DIR --log-file LOG` subcommand of this executable. It is a CLI-only path:
-// nothing here is reachable from the web process or the controller API, and no
-// caller can supply another program, label or argument list.
+// `serve --state-dir DIR --log-file LOG` subcommand of this executable, with the
+// gateway, resolver and HTTPS checks enabled. It is a CLI-only path: nothing
+// here is reachable from the web process or the controller API, and no caller
+// can supply another program, label or argument list.
 const (
 	serviceLabel        = "com.cozysoc.controller"
 	serviceReadyTimeout = 20 * time.Second
@@ -48,13 +49,23 @@ type launchdJob interface {
 }
 
 type serviceEnv struct {
-	euid         int
-	home         string
-	tempDir      string
-	executable   func() (string, error)
-	ownedByUser  func(os.FileInfo) bool
-	job          launchdJob
-	probe        func(ctx context.Context, stateDir string) (api.Status, error)
+	euid        int
+	home        string
+	tempDir     string
+	executable  func() (string, error)
+	ownedByUser func(os.FileInfo) bool
+	ownedByRoot func(os.FileInfo) bool
+	// othersMayWrite reports an access control entry that lets another
+	// account change the path, which the mode bits do not show.
+	othersMayWrite func(path string) (bool, error)
+	// ignoresOwnership reports a volume mounted to ignore ownership, where
+	// every account counts as the owner.
+	ignoresOwnership func(path string) (bool, error)
+	job              launchdJob
+	probe            func(ctx context.Context, stateDir string) (api.Status, error)
+	// registerApp tells LaunchServices about the app bundle, which macOS needs
+	// before it can attribute the agent's local network traffic to it.
+	registerApp  func(ctx context.Context, bundle string) error
 	readyTimeout time.Duration
 	stopTimeout  time.Duration
 	pollInterval time.Duration
@@ -64,6 +75,25 @@ type serviceDefinition struct {
 	Executable string
 	StateDir   string
 	LogPath    string
+	// ActiveChecks passes serviceCheckFlags. Definitions written before the
+	// service enabled the checks lack them and are still recognized.
+	ActiveChecks bool
+	// AppBundle names Cozy SOC.app as the code responsible for the agent, so
+	// macOS can grant it Local Network access.
+	AppBundle bool
+}
+
+// serviceCheckFlags enable the gateway, resolver and HTTPS checks in the
+// installed controller. They make the checks available; each run still needs
+// its own approval in the browser or Terminal.
+var serviceCheckFlags = []string{"--experimental-gateway-checks", "--experimental-resolver-checks", "--experimental-https-checks"}
+
+func (d serviceDefinition) arguments() []string {
+	args := []string{d.Executable, "serve", "--state-dir", d.StateDir, "--log-file", d.LogPath}
+	if d.ActiveChecks {
+		args = append(args, serviceCheckFlags...)
+	}
+	return args
 }
 
 func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.File) error {
@@ -151,6 +181,9 @@ func (e serviceEnv) resolveExecutable() (string, error) {
 	if info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 		return "", errors.New("refusing to register an executable that another user or group can replace; it must be owned by you and not group- or world-writable")
 	}
+	if err := e.refuseOthersWrite(path); err != nil {
+		return "", err
+	}
 	if temp, tempErr := filepath.EvalSymlinks(e.tempDir); tempErr == nil && temp != "" && pathWithin(path, temp) {
 		return "", errors.New("refusing to register a temporary executable (for example from `go run`); build or unpack cozysoc to a stable location first")
 	}
@@ -180,6 +213,9 @@ func renderServicePlist(def serviceDefinition) ([]byte, error) {
 			return nil, errors.New("service paths must be clean absolute paths without control characters")
 		}
 	}
+	if def.AppBundle && !strings.HasSuffix(def.Executable, string(filepath.Separator)+filepath.Join(serviceAppName, "Contents", "MacOS", serviceAppExecName)) {
+		return nil, errors.New("a service that names Cozy SOC.app must run the executable inside it")
+	}
 	text := func(value string) string {
 		var out bytes.Buffer
 		_ = xml.EscapeText(&out, []byte(value))
@@ -193,14 +229,15 @@ func renderServicePlist(def serviceDefinition) ([]byte, error) {
   <key>Label</key><string>%s</string>
   <key>ProgramArguments</key>
   <array>
-    <string>%s</string>
-    <string>serve</string>
-    <string>--state-dir</string>
-    <string>%s</string>
-    <string>--log-file</string>
-    <string>%s</string>
-  </array>
-  <key>RunAtLoad</key><true/>
+`, serviceLabel)
+	for _, arg := range def.arguments() {
+		fmt.Fprintf(&out, "    <string>%s</string>\n", text(arg))
+	}
+	out.WriteString("  </array>\n")
+	if def.AppBundle {
+		fmt.Fprintf(&out, "  <key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>%s</string>\n  </array>\n", serviceBundleID)
+	}
+	out.WriteString(`  <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
   <key>Umask</key><integer>63</integer>
@@ -208,7 +245,7 @@ func renderServicePlist(def serviceDefinition) ([]byte, error) {
   <key>StandardErrorPath</key><string>/dev/null</string>
 </dict>
 </plist>
-`, serviceLabel, text(def.Executable), text(def.StateDir), text(def.LogPath))
+`)
 	return out.Bytes(), nil
 }
 
@@ -219,11 +256,12 @@ func parseServicePlist(data []byte) (serviceDefinition, error) {
 	unrecognized := errors.New("not a recognized Cozy SOC service definition")
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	var (
-		depth     int
-		key       string
-		label     string
-		arguments []string
-		text      strings.Builder
+		depth      int
+		key        string
+		label      string
+		arguments  []string
+		associated []string
+		text       strings.Builder
 	)
 	for {
 		token, err := decoder.Token()
@@ -250,15 +288,19 @@ func parseServicePlist(data []byte) (serviceDefinition, error) {
 				}
 			case depth == 4 && t.Name.Local == "string" && key == "ProgramArguments":
 				arguments = append(arguments, value)
+			case depth == 4 && t.Name.Local == "string" && key == "AssociatedBundleIdentifiers":
+				associated = append(associated, value)
 			}
 			text.Reset()
 			depth--
 		}
 	}
-	if label != serviceLabel || len(arguments) != 6 || arguments[1] != "serve" || arguments[2] != "--state-dir" || arguments[4] != "--log-file" {
+	if label != serviceLabel || len(arguments) < 6 || arguments[1] != "serve" || arguments[2] != "--state-dir" || arguments[4] != "--log-file" {
 		return serviceDefinition{}, unrecognized
 	}
-	def := serviceDefinition{Executable: arguments[0], StateDir: arguments[3], LogPath: arguments[5]}
+	def := serviceDefinition{Executable: arguments[0], StateDir: arguments[3], LogPath: arguments[5], ActiveChecks: len(arguments) > 6, AppBundle: associated != nil}
+	// Rendering the parsed values must reproduce the file exactly, which also
+	// pins the check flags and the bundle identifier.
 	if expected, err := renderServicePlist(def); err != nil || !bytes.Equal(expected, data) {
 		return serviceDefinition{}, unrecognized
 	}
@@ -351,11 +393,18 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	if err != nil {
 		return err
 	}
+	app, err := e.findServiceApp(executable)
+	if err != nil {
+		return err
+	}
 	stateDir, err := resolveStateDir(stateDirFlag)
 	if err != nil {
 		return err
 	}
-	def := serviceDefinition{Executable: executable, StateDir: stateDir, LogPath: e.logPath()}
+	def := serviceDefinition{Executable: executable, StateDir: stateDir, LogPath: e.logPath(), ActiveChecks: true}
+	if app.Bundle != "" {
+		def.Executable, def.AppBundle = app.Executable, true
+	}
 	plist, err := renderServicePlist(def)
 	if err != nil {
 		return err
@@ -375,9 +424,15 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	if err := e.writeDefinition(def, plist); err != nil {
 		return err
 	}
+	// Before launchd starts the controller, so its first local network
+	// operation can already be attributed to the app.
+	var registerErr error
+	if app.Bundle != "" {
+		registerErr = e.registerApp(ctx, app.Bundle)
+	}
 	if err := e.job.Bootstrap(ctx, e.plistPath()); err != nil {
 		_ = os.Remove(e.plistPath())
-		return fmt.Errorf("launchd refused the registration, so the definition was removed and nothing is registered: %w. If Cozy SOC is turned off under Login Items in System Settings, allow it there and run the command again", err)
+		return fmt.Errorf("launchd refused the registration, so the definition was removed and nothing is registered with launchd: %w. If Cozy SOC is turned off under Login Items in System Settings, allow it there and run the command again", err)
 	}
 	var (
 		status    api.Status
@@ -403,15 +458,33 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	}
 	fmt.Fprintf(out, "Registered the per-user launchd agent %s (unsigned developer path).\n", serviceLabel)
 	fmt.Fprintf(out, "  Definition: %s\n  Runs:       %s serve --state-dir %s\n  Log:        %s (at most %d MiB, plus one previous file)\n  Crash log:  %s\n", e.plistPath(), def.Executable, def.StateDir, def.LogPath, serviceLogMaxBytes>>20, serviceCrashPath(def.LogPath))
+	fmt.Fprint(out, "  Checks:     gateway, resolver and HTTPS checks are enabled; each run still needs your approval\n")
+	if app.Bundle != "" {
+		fmt.Fprintf(out, "  macOS app:  %s (%s)\n", app.Bundle, serviceBundleID)
+	}
 	if launchPID == status.PID {
 		fmt.Fprintf(out, "Controller is answering as pid %d, the process launchd reports for this agent.\n", status.PID)
 	} else {
 		fmt.Fprintf(out, "Controller is answering as pid %d. launchd did not report a pid to compare it with.\n", status.PID)
 	}
+	writeLocalNetworkNotice(out, app, registerErr)
 	fmt.Fprint(out, "launchd starts it when you log in and restarts it if it exits. It does not run before login or while this Mac sleeps.\n")
 	fmt.Fprint(out, "Moving or deleting the executable breaks the service; run `cozysoc service install` again from the new location.\n")
 	fmt.Fprint(out, "A running service is not network coverage. Enrollment and Device Watch are separate steps; see `cozysoc coverage`.\n")
 	return nil
+}
+
+// writeLocalNetworkNotice says whether macOS can let the service reach the
+// local network, which the gateway check and checks of a local resolver need.
+func writeLocalNetworkNotice(out io.Writer, app serviceApp, registerErr error) {
+	switch {
+	case app.Bundle == "":
+		fmt.Fprintf(out, "No %s was found next to this executable. On macOS 15 and later, macOS can then block the service's traffic to your local network, so gateway checks, and resolver or HTTPS checks of local addresses other than the Mac's configured DNS server, fail with \"no route to host\". Install from a developer bundle built on macOS by scripts/build-dev-bundle.sh.\n", serviceAppName)
+	case registerErr != nil:
+		fmt.Fprintf(out, "LaunchServices did not register the app (%v), so macOS may block the service's traffic to your local network. Run the install again; if it keeps failing, open the app's folder in Finder once.\n", registerErr)
+	default:
+		fmt.Fprint(out, "On macOS 15 and later, if macOS has no saved Local Network choice for this Cozy SOC app, the first check that reaches a device on your local network other than the Mac's configured DNS server makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. If you chose Don't Allow before, macOS does not ask again: turn Cozy SOC on in System Settings > Privacy & Security > Local Network, where you can also change it later. macOS remembers the choice by code signature, so an ad-hoc signed build may need to be allowed again after you install a new one.\n")
+	}
 }
 
 // uninstall removes only the registration. `service erase-data` deletes the
@@ -529,6 +602,16 @@ func (e serviceEnv) status(ctx context.Context, stateDirFlag string, out io.Writ
 			stateDir = def.StateDir
 		}
 		fmt.Fprintf(out, "Definition: %s\n  Runs: %s serve --state-dir %s\n  Log:  %s\n  Crash log: %s\n", path, def.Executable, def.StateDir, def.LogPath, serviceCrashPath(def.LogPath))
+		if def.ActiveChecks {
+			fmt.Fprint(out, "  Checks: gateway, resolver and HTTPS checks enabled\n")
+		} else {
+			fmt.Fprint(out, "  Checks: not enabled by this older definition; run `cozysoc service install` again to enable them\n")
+		}
+		if def.AppBundle {
+			fmt.Fprintf(out, "  macOS app: %s; Local Network access is granted in System Settings > Privacy & Security > Local Network\n", filepath.Dir(filepath.Dir(filepath.Dir(def.Executable))))
+		} else {
+			fmt.Fprintf(out, "  macOS app: none, so macOS 15 and later can block the service's traffic to your local network; reinstall from a bundle that has %s\n", serviceAppName)
+		}
 		if info, statErr := os.Stat(def.Executable); statErr != nil || !info.Mode().IsRegular() {
 			fmt.Fprint(out, "  The executable is missing, so launchd cannot start the controller; reinstall from its current location\n")
 		}

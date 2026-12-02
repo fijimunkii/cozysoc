@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -79,8 +80,40 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	if !ok {
 		t.Fatalf("controller did not answer after install:\n%s", output)
 	}
-	mustContain("install", output, fmt.Sprintf("pid %d, the process launchd reports", first), definition, stateDir)
+	mustContain("install", output, fmt.Sprintf("pid %d, the process launchd reports", first), definition, stateDir, "gateway, resolver and HTTPS checks are enabled")
 	assertMode(t, definition, 0o600)
+	// The service enables the checks, and runs the copy inside Cozy SOC.app when
+	// the bundle has one, so macOS can grant it Local Network access.
+	plist, err := os.ReadFile(definition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustContain("definition", string(plist), "<string>--experimental-gateway-checks</string>\n    <string>--experimental-resolver-checks</string>\n    <string>--experimental-https-checks</string>\n  </array>")
+	located := binary
+	if !strings.Contains(binary, "/") {
+		// exec finds a bare name on PATH, so the assertions must too.
+		if found, err := exec.LookPath(binary); err == nil {
+			located = found
+		}
+	}
+	if absolute, err := filepath.Abs(located); err != nil {
+		t.Fatal(err)
+	} else if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+		app := filepath.Join(filepath.Dir(resolved), "Cozy SOC.app")
+		if macos := filepath.Dir(resolved); filepath.Base(macos) == "MacOS" && filepath.Base(filepath.Dir(filepath.Dir(macos))) == "Cozy SOC.app" {
+			app = filepath.Dir(filepath.Dir(macos))
+		}
+		if _, err := os.Stat(app); err == nil {
+			var escaped strings.Builder
+			_ = xml.EscapeText(&escaped, []byte(filepath.Join(app, "Contents", "MacOS", "cozysoc")))
+			mustContain("definition", string(plist), "<string>"+escaped.String()+"</string>\n    <string>serve</string>", "<key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.cozysoc.controller</string>")
+			mustContain("install", output, "macOS app:  "+app)
+		} else if !strings.Contains(string(plist), "AssociatedBundleIdentifiers") {
+			mustContain("install", output, "No Cozy SOC.app was found")
+		} else {
+			t.Fatalf("definition names an app bundle that does not exist:\n%s", plist)
+		}
+	}
 	// The controller, not launchd, owns the log: structured records in a private file.
 	logPath := filepath.Join(home, "Library", "Logs", "cozysoc", "controller.log")
 	assertMode(t, logPath, 0o600)

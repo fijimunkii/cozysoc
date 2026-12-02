@@ -51,13 +51,16 @@ func (f *fakeLaunchd) Bootout(context.Context) error {
 }
 
 type serviceFixture struct {
-	env        serviceEnv
-	job        *fakeLaunchd
-	home       string
-	executable string
-	stateDir   string
-	foreignPID int
-	silent     bool
+	env         serviceEnv
+	job         *fakeLaunchd
+	home        string
+	executable  string
+	stateDir    string
+	foreignPID  int
+	silent      bool
+	registered  []string
+	aclOpen     map[string]bool
+	registerErr error
 }
 
 func newServiceFixture(t *testing.T) *serviceFixture {
@@ -84,7 +87,12 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 		tempDir:     filepath.Join(root, "tmp"),
 		executable:  func() (string, error) { return f.executable, nil },
 		ownedByUser: func(os.FileInfo) bool { return true },
-		job:         f.job,
+		ownedByRoot: fixtureOwnedByRoot,
+		othersMayWrite: func(path string) (bool, error) {
+			return f.aclOpen[path], nil
+		},
+		ignoresOwnership: func(string) (bool, error) { return false, nil },
+		job:              f.job,
 		probe: func(_ context.Context, stateDir string) (api.Status, error) {
 			switch {
 			case stateDir != f.stateDir || f.silent:
@@ -97,12 +105,21 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 				return api.Status{}, errors.New("no controller")
 			}
 		},
+		registerApp: func(_ context.Context, bundle string) error {
+			f.registered = append(f.registered, bundle)
+			return f.registerErr
+		},
 		readyTimeout: 40 * time.Millisecond,
 		stopTimeout:  40 * time.Millisecond,
 		pollInterval: time.Millisecond,
 	}
 	return f
 }
+
+// fixtureOwnedByRoot reports real root ownership where the platform has it,
+// so system directories above the test's temporary directory pass the
+// ancestor check.
+var fixtureOwnedByRoot = func(os.FileInfo) bool { return false }
 
 func (f *serviceFixture) install(t *testing.T) string {
 	t.Helper()
@@ -166,6 +183,7 @@ func TestServicePlistRejectsUnsafePathsAndEditedDefinitions(t *testing.T) {
 		"no log file":      strings.Replace(string(plist), "\n    <string>--log-file</string>\n    <string>/Users/u/Library/Logs/cozysoc/controller.log</string>", "", 1),
 		"captured stderr":  strings.Replace(string(plist), "<key>StandardErrorPath</key><string>/dev/null</string>", "<key>StandardErrorPath</key><string>/Users/u/err.log</string>", 1),
 		"not xml":          "bplist00",
+		"partial checks":   strings.Replace(string(plist), "</string>\n  </array>", "</string>\n    <string>--experimental-gateway-checks</string>\n  </array>", 1),
 	} {
 		if _, err := parseServicePlist([]byte(edited)); err == nil {
 			t.Fatalf("%s: accepted an edited definition", name)
@@ -182,7 +200,7 @@ func TestServiceInstallRegistersFixedDefinitionAndConfirmsController(t *testing.
 		t.Fatal(err)
 	}
 	def, err := parseServicePlist(data)
-	want := serviceDefinition{Executable: f.executable, StateDir: f.stateDir, LogPath: filepath.Join(f.home, "Library", "Logs", "cozysoc", "controller.log")}
+	want := serviceDefinition{Executable: f.executable, StateDir: f.stateDir, LogPath: filepath.Join(f.home, "Library", "Logs", "cozysoc", "controller.log"), ActiveChecks: true}
 	if err != nil || def != want {
 		t.Fatalf("definition = %+v, %v; want %+v", def, err, want)
 	}
@@ -195,7 +213,13 @@ func TestServiceInstallRegistersFixedDefinitionAndConfirmsController(t *testing.
 	if len(f.job.calls) != 1 || f.job.calls[0] != "bootstrap "+plistPath {
 		t.Fatalf("launchd calls = %q", f.job.calls)
 	}
-	for _, want := range []string{"pid 4242, the process launchd reports", "unsigned developer path", "at most 4 MiB, plus one previous file", "controller.crash.log", "not network coverage", "does not run before login"} {
+	if !strings.Contains(string(data), "<string>--experimental-gateway-checks</string>\n    <string>--experimental-resolver-checks</string>\n    <string>--experimental-https-checks</string>\n  </array>") || strings.Contains(string(data), "AssociatedBundleIdentifiers") {
+		t.Fatalf("definition without an app should enable the checks and name no bundle:\n%s", data)
+	}
+	if len(f.registered) != 0 {
+		t.Fatalf("registered %q with LaunchServices without an app", f.registered)
+	}
+	for _, want := range []string{"pid 4242, the process launchd reports", "unsigned developer path", "at most 4 MiB, plus one previous file", "controller.crash.log", "not network coverage", "does not run before login", "gateway, resolver and HTTPS checks are enabled; each run still needs your approval", "No Cozy SOC.app was found", "no route to host"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output missing %q:\n%s", want, out)
 		}
