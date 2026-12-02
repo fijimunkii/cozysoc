@@ -89,28 +89,39 @@ class SamplerTests(unittest.TestCase):
         # The baseline read itself takes longer than the whole duration.
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3, read_delays=[0, 0.01])
         samples, stopped = run(fake, 1e-3)
-        self.assertEqual((stopped, len(samples), fake.sleeps), ("completed", 1, [5]))
+        self.assertEqual((stopped, len(samples), fake.sleeps), ("completed", 1, [1e-3]))
 
-    def test_a_retry_that_sees_the_exit_wins(self):
-        # The interval read is slow and sees a live process; its retry sees it
-        # gone. The run must stop, not keep the earlier, narrower snapshot.
-        for gone in (None, Reading("a", 1.2, 1, True), Reading("b", 0.0, 1, False)):
-            fake = FakeProcess(
-                [Reading("a", 1.0, 1, False), Reading("a", 1.0, 1, False), Reading("a", 1.1, 1, False), gone],
-                read_delays=[0, 0, 0.06, 0.08],
-            )
-            samples, stopped = run(fake, 5)
-            self.assertEqual((stopped, samples), ("process-exited", []))
-
-    def test_a_pause_during_a_read_is_read_again(self):
-        # Identity, then a baseline read paused for 0.5 s before its snapshot,
-        # retried promptly, then 0.05 s of CPU over a 5 s interval.
+    def test_a_paused_read_is_kept_out_of_the_summary_without_losing_cpu(self):
+        # Identity, baseline, a read paused 1 s around its snapshot, then a
+        # prompt one. CPU grows 0.05 s per 5 s interval throughout.
         fake = FakeProcess(
-            [Reading("a", 10.0, 1, False), Reading("a", 10.5, 1, False), Reading("a", 10.5, 1, False), Reading("a", 10.55, 1, False)],
-            read_delays=[0, 0.5, 0, 0],
+            [Reading("a", 10.0, 1, False), Reading("a", 10.0, 1, False), Reading("a", 10.05, 1, False), Reading("a", 10.10, 1, False)],
+            read_delays=[0, 0, 1.0, 0],
         )
-        samples, _ = run(fake, 5)
-        self.assertEqual([s["cpu_percent_one_core"] for s in samples], [1.0])
+        samples, stopped = run(fake, 10)
+        self.assertEqual(stopped, "completed")
+        self.assertEqual([s["reliable"] for s in samples], [False, False])
+        self.assertIsNone(sampler.summarize(samples))
+        # Every interval is baselined on the previous reading: none is skipped.
+        self.assertAlmostEqual(sum(s["cpu_percent_one_core"] * s["elapsed_s"] / 100 for s in samples), 0.10, places=3)
+
+    def test_summary_uses_reliable_samples_and_counts_the_rest(self):
+        samples = [
+            {"cpu_percent_one_core": 1.0, "resident_mib": 10.0, "reliable": True},
+            {"cpu_percent_one_core": 50.0, "resident_mib": 99.0, "reliable": False},
+        ]
+        summary = sampler.summarize(samples)
+        self.assertEqual((summary["samples"], summary["unreliable_samples_excluded"], summary["cpu_percent_one_core"]["max"]), (1, 1, 1.0))
+
+    def test_short_runs_stay_short(self):
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
+        samples, stopped = run(fake, 1)
+        self.assertEqual((stopped, len(samples), fake.sleeps), ("completed", 1, [1]))
+
+    def test_parses_exact_rss_from_smaps_rollup(self):
+        text = "55d0-7ff [rollup]\nRss:              133120 kB\nPss:              120000 kB\n"
+        self.assertEqual(sampler.parse_smaps_rollup_rss(text), 133120 * 1024)
+        self.assertIsNone(sampler.parse_smaps_rollup_rss("Pss: 1 kB\n"))
 
     def test_refuses_an_existing_output_file_before_sampling(self):
         with tempfile.NamedTemporaryFile() as existing, contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

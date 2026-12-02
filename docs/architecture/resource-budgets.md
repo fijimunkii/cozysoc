@@ -41,16 +41,19 @@ python3 scripts/sample-controller-resources.py --pid PID --workload "DESCRIPTION
 
 Take the PID from the `pid` field of `cozysoc status --state-dir DIR`. CPU is the
 change in the process's cumulative user and system CPU time over each interval,
-divided by the elapsed monotonic time. On macOS the times come from
+divided by the elapsed monotonic time; each reading is the next interval's
+baseline, so no CPU time is left out. On macOS the times come from
 `proc_pid_rusage` at nanosecond resolution; on Linux from `/proc/PID/stat` in
-clock ticks, usually 10 ms, so keep the default 5-second interval there. The run
-stops early, and the record says so, if the process exits, becomes a zombie or
-its PID is reused (its kernel start time changes). Each reading is timed by the
-clock reads just before and after it and taken again if they are more than
-50 ms apart; each sample records the remaining timing uncertainty, and the
-summary its maximum. A sample whose uncertainty is a large part of its interval
-is not a reliable figure. The record carries the host,
-the `--workload` description and the targets above, but it does not set up the
+clock ticks, usually 10 ms, so keep the default 5-second interval there.
+Resident memory is `proc_pid_rusage`'s resident size on macOS and the exact
+`Rss` of `/proc/PID/smaps_rollup` on Linux. Each reading is timed at the
+midpoint of the clock reads just before and after it; every sample records that
+timing uncertainty, and a sample whose uncertainty exceeds 5% of its interval
+is kept in the record but left out of the summary, which counts it. A run with
+no reliable sample reports `no-reliable-samples` and exits non-zero, as does a
+run that stops early because the process exits, becomes a zombie or its PID is
+reused (its kernel start time changes). The record carries the host, the
+`--workload` description and the targets above, but it does not set up the
 reference workload or check that it was running: a record is evidence for a
 target only when the described workload, hardware and settings match it. The
 idle target needs a run with no UI or check activity. No reference-workload

@@ -11,7 +11,7 @@ CPU is the change in the process's cumulative user and system CPU time over
 each interval, divided by the elapsed monotonic time, as a percentage of one
 logical core. Resident memory is the kernel's resident set size. On macOS both
 come from proc_pid_rusage (nanosecond CPU time); on Linux from /proc/PID/stat
-(clock-tick CPU time, usually 10 ms).
+(clock-tick CPU time, usually 10 ms) and /proc/PID/smaps_rollup (exact RSS).
 """
 
 import argparse
@@ -91,7 +91,17 @@ class LinuxReader:
         except (FileNotFoundError, ProcessLookupError):
             # ProcessLookupError (ESRCH): reaped between open and read.
             return None
-        return parse_linux_stat(text, self.ticks, self.page)
+        reading = parse_linux_stat(text, self.ticks, self.page)
+        # The stat RSS is a fast approximate counter that can lag by a few MiB on
+        # hosts with many CPUs; smaps_rollup walks the page tables and is exact.
+        try:
+            with open(f"{self.proc}/{pid}/smaps_rollup", encoding="ascii", errors="replace") as handle:
+                exact = parse_smaps_rollup_rss(handle.read())
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            exact = None
+        if exact is not None:
+            reading.resident_bytes = exact
+        return reading
 
 
 def parse_linux_stat(text, ticks_per_second, page_size):
@@ -107,6 +117,15 @@ def parse_linux_stat(text, ticks_per_second, page_size):
     state = fields[0]
     cpu = (int(fields[11]) + int(fields[12])) / ticks_per_second
     return Reading(int(fields[19]), cpu, int(fields[21]) * page_size, state in ("Z", "X", "x"))
+
+
+def parse_smaps_rollup_rss(text):
+    """Return the Rss line of /proc/PID/smaps_rollup in bytes, or None."""
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) == 3 and fields[0] == "Rss:" and fields[2] == "kB":
+            return int(fields[1]) * 1024
+    return None
 
 
 def default_reader():
@@ -133,35 +152,26 @@ def median(values):
     return (ordered[middle - 1] + ordered[middle]) / 2
 
 
-# A reading is timed by the clock read just before and just after it. If the
-# sampler is paused for longer than this between the two, the reading is taken
-# again, so a pause cannot shift CPU time into a shorter interval.
-MAX_READ_WINDOW = 0.05
-READ_ATTEMPTS = 3
+# Each reading is timed at the midpoint of the clock reads taken just before and
+# just after it, so a pause around a read is visible as timing uncertainty
+# rather than hidden. Samples whose uncertainty exceeds this share of their
+# interval are kept in the record but left out of the summary.
+MAX_UNCERTAINTY_SHARE = 0.05
 
 
 def timed_read(reader, pid, clock):
     """Return a reading, the midpoint of the clock reads around it, and the
-    width of that window. A retry that finds the process gone, exited or
-    replaced is returned at once: a later sign of exit always wins."""
-    best = None
-    for _ in range(READ_ATTEMPTS):
-        before = clock()
-        reading = reader(pid)
-        after = clock()
-        window = after - before
-        attempt = (reading, (before + after) / 2, window)
-        if reading is None or reading.exited or (best is not None and reading.identity != best[0].identity):
-            return attempt
-        if best is None or window < best[2]:
-            best = attempt
-        if window <= MAX_READ_WINDOW:
-            break
-    return best
+    width of that window."""
+    before = clock()
+    reading = reader(pid)
+    after = clock()
+    return reading, (before + after) / 2, after - before
 
 
 def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=time.sleep):
-    """Collect interval samples. Stops early if the process exits or is replaced."""
+    """Collect interval samples. Stops early if the process exits or is replaced.
+    Every reading is the next interval's baseline, so no CPU time between the
+    first and last reading is left out."""
     first = reader(pid)
     if first is None or first.exited:
         raise ProcessLookupError(f"no running process {pid}")
@@ -177,9 +187,9 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         remaining = deadline - clock()
         if remaining <= 0 and samples:
             return samples, "completed"
-        # Always take at least one full interval, even if the duration has
-        # already passed, so a completed run has a summary.
-        sleep(min(interval, remaining) if samples else interval)
+        # The first interval is never cut to nothing, so a completed run has a
+        # summary; it is at most the duration, so a short run stays short.
+        sleep(min(interval, remaining) if samples else min(interval, duration))
         current, now, window = timed_read(reader, pid, clock)
         if current is None or current.exited or current.identity != first.identity:
             return samples, "process-exited"
@@ -187,13 +197,15 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         cpu = current.cpu_seconds - previous_cpu
         if elapsed <= 0:
             raise ValueError("the monotonic clock did not advance")
+        uncertainty = (previous_window + window) / 2
         samples.append({
             "elapsed_s": round(elapsed, 3),
             # A small backward step in reported CPU time counts as none.
             "cpu_percent_one_core": round(max(cpu, 0) / elapsed * 100, 3),
             "resident_mib": round(current.resident_bytes / 2**20, 2),
             # Each end of the interval is known to within half its read window.
-            "timing_uncertainty_s": round((previous_window + window) / 2, 4),
+            "timing_uncertainty_s": round(uncertainty, 4),
+            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed,
         })
         # A reading that steps back is not a new baseline, or the next interval
         # would count the same CPU time twice.
@@ -201,15 +213,17 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
 
 
 def summarize(samples):
-    if not samples:
+    """Summarize the reliable samples; None if there are none."""
+    reliable = [s for s in samples if s["reliable"]]
+    if not reliable:
         return None
-    cpu = [s["cpu_percent_one_core"] for s in samples]
-    rss = [s["resident_mib"] for s in samples]
+    cpu = [s["cpu_percent_one_core"] for s in reliable]
+    rss = [s["resident_mib"] for s in reliable]
     return {
-        "samples": len(samples),
+        "samples": len(reliable),
+        "unreliable_samples_excluded": len(samples) - len(reliable),
         "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)},
         "resident_mib": {"median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
-        "max_timing_uncertainty_s": max(s["timing_uncertainty_s"] for s in samples),
     }
 
 
@@ -248,6 +262,9 @@ def main(argv=None, reader=None):
     except (ProcessLookupError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    summary = summarize(samples)
+    if stopped == "completed" and summary is None:
+        stopped = "no-reliable-samples"
     record = {
         "schema_version": SCHEMA_VERSION,
         "began_at": began.isoformat(timespec="seconds"),
@@ -256,7 +273,7 @@ def main(argv=None, reader=None):
         "pid": args.pid,
         "settings": {"duration_s": args.duration, "interval_s": args.interval, "warmup_s": args.warmup},
         "stopped": stopped,
-        "summary": summarize(samples),
+        "summary": summary,
         "targets": TARGETS,
         "note": "Measured on this host and workload only. Compare idle CPU with the idle target only when nothing else was exercised, and record hardware and settings with the result.",
         "samples": samples,
