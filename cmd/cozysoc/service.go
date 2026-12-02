@@ -60,7 +60,7 @@ type serviceEnv struct {
 	othersMayWrite func(path string) (bool, error)
 	// ignoresOwnership reports a volume mounted to ignore ownership, where
 	// every account counts as the owner.
-	ignoresOwnership func(path string) bool
+	ignoresOwnership func(path string) (bool, error)
 	job              launchdJob
 	probe            func(ctx context.Context, stateDir string) (api.Status, error)
 	// registerApp tells LaunchServices about the app bundle, which macOS needs
@@ -483,7 +483,7 @@ func writeLocalNetworkNotice(out io.Writer, app serviceApp, registerErr error) {
 	case registerErr != nil:
 		fmt.Fprintf(out, "LaunchServices did not register the app (%v), so macOS may block the service's traffic to your local network. Run the install again; if it keeps failing, open the app's folder in Finder once.\n", registerErr)
 	default:
-		fmt.Fprint(out, "On macOS 15 and later, unless Cozy SOC is already allowed, the first check that reaches a device on your local network other than the Mac's configured DNS server makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. If you chose Don't Allow before, macOS does not ask again: turn Cozy SOC on in System Settings > Privacy & Security > Local Network, where you can also change it later. macOS remembers the choice by code signature, so an ad-hoc signed build may need to be allowed again after you install a new one.\n")
+		fmt.Fprint(out, "On macOS 15 and later, if macOS has not asked about Cozy SOC before, the first check that reaches a device on your local network other than the Mac's configured DNS server makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. If you chose Don't Allow before, macOS does not ask again: turn Cozy SOC on in System Settings > Privacy & Security > Local Network, where you can also change it later. macOS remembers the choice by code signature, so an ad-hoc signed build may need to be allowed again after you install a new one.\n")
 	}
 }
 

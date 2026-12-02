@@ -168,11 +168,11 @@ func othersMayWriteACL(username, path string) (bool, error) {
 }
 
 // volumeIgnoresOwnership reports MNT_IGNORE_OWNERSHIP ("Ignore ownership on this
-// volume"). A path that cannot be inspected counts as ignoring ownership.
-func volumeIgnoresOwnership(path string) bool {
+// volume").
+func volumeIgnoresOwnership(path string) (bool, error) {
 	var fs unix.Statfs_t
 	if err := unix.Statfs(path, &fs); err != nil {
-		return true
+		return false, fmt.Errorf("statfs: %w", err)
 	}
-	return fs.Flags&unix.MNT_IGNORE_OWNERSHIP != 0
+	return fs.Flags&unix.MNT_IGNORE_OWNERSHIP != 0, nil
 }

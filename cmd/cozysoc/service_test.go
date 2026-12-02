@@ -91,7 +91,7 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 		othersMayWrite: func(path string) (bool, error) {
 			return f.aclOpen[path], nil
 		},
-		ignoresOwnership: func(string) bool { return false },
+		ignoresOwnership: func(string) (bool, error) { return false, nil },
 		job:              f.job,
 		probe: func(_ context.Context, stateDir string) (api.Status, error) {
 			switch {

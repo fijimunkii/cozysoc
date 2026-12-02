@@ -144,7 +144,11 @@ func (e serviceEnv) checkAncestors(dir string) error {
 }
 
 func (e serviceEnv) refuseOthersWrite(path string) error {
-	if e.ignoresOwnership(path) {
+	ignores, err := e.ignoresOwnership(path)
+	if err != nil {
+		return fmt.Errorf("inspect the volume holding %s: %w; nothing was registered", path, err)
+	}
+	if ignores {
 		return fmt.Errorf("refusing to register the service from %s: its volume ignores ownership, so any account can change it; nothing was registered", path)
 	}
 	others, err := e.othersMayWrite(path)
@@ -180,18 +184,22 @@ var aclWritePermissions = map[string]bool{
 func aclGrantsOthersWrite(output []byte, user string) bool {
 	lines := strings.Split(string(output), "\n")
 	for _, line := range lines[min(1, len(lines)):] {
-		index, rest, ok := strings.Cut(strings.TrimSpace(line), ": ")
+		// The principal is compared byte for byte: names may contain any
+		// whitespace, so nothing inside it is normalized.
+		index, rest, ok := strings.Cut(strings.TrimLeft(line, " "), ": ")
 		if !ok || index == "" || strings.Trim(index, "0123456789") != "" {
 			continue
 		}
-		fields := strings.Fields(rest)
-		if len(fields) < 3 || fields[len(fields)-2] != "allow" {
+		cut := strings.LastIndexByte(rest, ' ')
+		if cut < 0 {
 			continue
 		}
-		if strings.Join(fields[:len(fields)-2], " ") == "user:"+user {
+		head, list := rest[:cut], rest[cut+1:]
+		principal, allow := strings.CutSuffix(head, " allow")
+		if !allow || principal == "user:"+user {
 			continue
 		}
-		permissions := strings.Split(fields[len(fields)-1], ",")
+		permissions := strings.Split(list, ",")
 		inheritOnly, write := false, false
 		for _, permission := range permissions {
 			inheritOnly = inheritOnly || permission == "only_inherit"

@@ -150,6 +150,8 @@ func TestServiceACLParserFindsWriteGrantsToOthers(t *testing.T) {
 		"takeover via chown":        {" 0: user:bob allow chown\n", true},
 		"writesecurity":             {" 0: group:admin allow writesecurity\n", true},
 		"allow inside a group name": {" 0: group:Build allow Contractors deny delete\n", false},
+		"padded name like mine":     {" 0: user:me  allow add_file\n", true},
+		"tab in a name":             {" 0: user:me\tallow add_file\n", false},
 		"spaced group with grant":   {" 0: group:Build Team allow add_file\n", true},
 		"inherited own entry":       {" 0: user:me inherited allow add_file\n", true},
 		"only_inherit grant":        {" 0: user:bob allow add_file,file_inherit,only_inherit\n", false},
@@ -257,7 +259,7 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 			f.aclOpen = map[string]bool{inner: true}
 		}, "lets another account change it"},
 		"volume ignores ownership": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
-			f.env.ignoresOwnership = func(path string) bool { return path == bundle }
+			f.env.ignoresOwnership = func(path string) (bool, error) { return path == bundle, nil }
 		}, "its volume ignores ownership"},
 		"ACL on a parent directory": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
 			f.aclOpen = map[string]bool{filepath.Dir(filepath.Dir(bundle)): true}
