@@ -303,16 +303,29 @@ func (h *webHandler) authorizeMutation(w http.ResponseWriter, r *http.Request) b
 		writeWebError(w, http.StatusMethodNotAllowed, "method_not_allowed", "state changes require POST")
 		return false
 	}
-	if r.Header.Get("Origin") != "http://"+h.expectedHost {
+	// Ambiguous security headers fail closed (SEC-004): each must appear
+	// exactly once, so a second, conflicting value is never left unchecked.
+	origin, ok := singleHeader(r, "Origin")
+	if !ok || origin != "http://"+h.expectedHost {
 		writeWebError(w, http.StatusForbidden, "origin_required", "state changes require the exact local origin")
 		return false
 	}
-	candidate := r.Header.Get(webCSRFHeader)
-	if h.csrfToken == "" || len(candidate) != len(h.csrfToken) || subtle.ConstantTimeCompare([]byte(candidate), []byte(h.csrfToken)) != 1 {
+	candidate, ok := singleHeader(r, webCSRFHeader)
+	if !ok || h.csrfToken == "" || len(candidate) != len(h.csrfToken) || subtle.ConstantTimeCompare([]byte(candidate), []byte(h.csrfToken)) != 1 {
 		writeWebError(w, http.StatusForbidden, "csrf_required", "state changes require the current CSRF token")
 		return false
 	}
 	return true
+}
+
+// singleHeader returns a header's value only when the request carries exactly
+// one line for it.
+func singleHeader(r *http.Request, name string) (string, bool) {
+	values := r.Header.Values(name)
+	if len(values) != 1 {
+		return "", false
+	}
+	return values[0], true
 }
 
 func writeMutationControllerError(w http.ResponseWriter, err error, fallback string) {

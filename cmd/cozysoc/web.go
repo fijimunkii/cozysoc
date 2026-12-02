@@ -516,7 +516,15 @@ func (h *webHandler) requestAuthorityAllowed(r *http.Request) bool {
 	if r.Host != h.expectedHost {
 		return false
 	}
-	origin := r.Header.Get("Origin")
+	// No Origin is allowed for reads; more than one is ambiguous (SEC-004).
+	values := r.Header.Values("Origin")
+	if len(values) == 0 {
+		return true
+	}
+	if len(values) > 1 {
+		return false
+	}
+	origin := values[0]
 	if origin == "" {
 		return true
 	}
@@ -534,7 +542,7 @@ func (h *webHandler) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeWebError(w, http.StatusMethodNotAllowed, "method_not_allowed", "web session bootstrap requires POST")
 		return
 	}
-	if r.Header.Get("Origin") != "http://"+h.expectedHost {
+	if origin, ok := singleHeader(r, "Origin"); !ok || origin != "http://"+h.expectedHost {
 		writeWebError(w, http.StatusForbidden, "origin_required", "web session bootstrap requires the exact local origin")
 		return
 	}

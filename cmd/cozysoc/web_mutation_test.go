@@ -280,3 +280,53 @@ func TestWebMutationMapsTypedControllerErrors(t *testing.T) {
 func fmtControllerError(code string) error {
 	return &localapi.ResponseError{Code: code, Message: "test controller message"}
 }
+
+func TestWebMutationRefusesDuplicateSecurityHeaders(t *testing.T) {
+	handler := newMutationTestHandler(t)
+	for _, test := range []struct {
+		name  string
+		setup func(*http.Request)
+	}{
+		{name: "second origin", setup: func(r *http.Request) { r.Header.Add("Origin", "http://evil.example") }},
+		{name: "second matching origin", setup: func(r *http.Request) { r.Header.Add("Origin", "http://"+handler.expectedHost) }},
+		{name: "second csrf value", setup: func(r *http.Request) { r.Header.Add(webCSRFHeader, "wrong") }},
+		{name: "second matching csrf value", setup: func(r *http.Request) { r.Header.Add(webCSRFHeader, testCSRFToken) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := authenticatedRequest(http.MethodPost, "http://"+handler.expectedHost+"/api/device-watch/enable", nil)
+			r.Header.Set("Origin", "http://"+handler.expectedHost)
+			r.Header.Set(webCSRFHeader, testCSRFToken)
+			test.setup(r)
+			w := httptest.NewRecorder()
+			if handler.authorizeMutation(w, r) || w.Code != http.StatusForbidden {
+				t.Fatalf("authorizeMutation with %s = allowed, status %d", test.name, w.Code)
+			}
+		})
+	}
+	// The same request with one of each is allowed.
+	r := authenticatedRequest(http.MethodPost, "http://"+handler.expectedHost+"/api/device-watch/enable", nil)
+	r.Header.Set("Origin", "http://"+handler.expectedHost)
+	r.Header.Set(webCSRFHeader, testCSRFToken)
+	if !handler.authorizeMutation(httptest.NewRecorder(), r) {
+		t.Fatal("a request with one origin and one CSRF value was refused")
+	}
+}
+
+func TestWebSessionAndReadsRefuseDuplicateOrigins(t *testing.T) {
+	handler := newMutationTestHandler(t)
+	read := authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+	read.Header.Add("Origin", "http://"+handler.expectedHost)
+	read.Header.Add("Origin", "http://evil.example")
+	if handler.requestAuthorityAllowed(read) {
+		t.Fatal("a read with two Origin headers was allowed")
+	}
+	session := httptest.NewRequest(http.MethodPost, "http://"+handler.expectedHost+"/api/session", strings.NewReader(`{"bootstrap":"`+testBootstrapToken+`"}`))
+	session.Header.Set("Content-Type", "application/json")
+	session.Header.Add("Origin", "http://"+handler.expectedHost)
+	session.Header.Add("Origin", "http://"+handler.expectedHost)
+	w := httptest.NewRecorder()
+	handler.handleSession(w, session)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("session bootstrap with two Origin headers = %d, want 403", w.Code)
+	}
+}
