@@ -6,8 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
-	"strings"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
@@ -186,8 +186,7 @@ func (h *webHandler) handleNetworkEnroll(w http.ResponseWriter, r *http.Request)
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "network enrollment does not accept query parameters")
 		return
 	}
-	contentType := strings.ToLower(requestContentType(r))
-	if !strings.HasPrefix(contentType, "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "network enrollment requires JSON")
 		return
 	}
@@ -227,7 +226,7 @@ func (h *webHandler) handleNetworkRetire(w http.ResponseWriter, r *http.Request)
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "network retirement does not accept query parameters")
 		return
 	}
-	if !strings.HasPrefix(strings.ToLower(requestContentType(r)), "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "network retirement requires JSON")
 		return
 	}
@@ -318,11 +317,16 @@ func (h *webHandler) authorizeMutation(w http.ResponseWriter, r *http.Request) b
 	return true
 }
 
-// requestContentType returns the request's Content-Type only when it appears
-// exactly once; otherwise it returns "", which every content-type check refuses.
-func requestContentType(r *http.Request) string {
-	value, _ := singleHeader(r, "Content-Type")
-	return value
+// isJSONRequest reports whether the request has exactly one Content-Type and it
+// parses as application/json, optionally with parameters. A list such as
+// "application/json, text/plain" does not parse, so it is refused.
+func isJSONRequest(r *http.Request) bool {
+	value, ok := singleHeader(r, "Content-Type")
+	if !ok {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(value)
+	return err == nil && mediaType == "application/json"
 }
 
 // singleHeader returns a header's value only when the request carries exactly

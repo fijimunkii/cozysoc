@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
@@ -71,7 +70,7 @@ func (h *webHandler) handleArrivalAcknowledge(w http.ResponseWriter, r *http.Req
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "arrival acknowledgement does not accept query parameters")
 		return
 	}
-	if !strings.HasPrefix(strings.ToLower(requestContentType(r)), "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "arrival acknowledgement requires JSON")
 		return
 	}

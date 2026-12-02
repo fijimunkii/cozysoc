@@ -340,15 +340,32 @@ func TestWebRefusesDuplicateSessionCookiesAndContentTypes(t *testing.T) {
 			t.Fatalf("a request with two session cookies (second %q) authenticated", second)
 		}
 	}
-	r := httptest.NewRequest(http.MethodPost, "/", nil)
-	r.Header.Add("Content-Type", "application/json")
-	r.Header.Add("Content-Type", "text/plain")
-	if got := requestContentType(r); got != "" {
-		t.Fatalf("requestContentType with two values = %q, want none", got)
+	// A malformed second entry, which Go's cookie parser drops, still counts.
+	r := authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+	r.Header.Set("Cookie", r.Header.Get("Cookie")+`; cozysoc_session="unterminated`)
+	if handler.authenticated(r) {
+		t.Fatal("a request with a valid and a malformed session cookie authenticated")
 	}
-	r.Header.Del("Content-Type")
-	r.Header.Set("Content-Type", "application/json")
-	if got := requestContentType(r); got != "application/json" {
-		t.Fatalf("requestContentType = %q", got)
+	if !handler.authenticated(authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)) {
+		t.Fatal("a request with one session cookie did not authenticate")
+	}
+	for _, test := range []struct {
+		values []string
+		want   bool
+	}{
+		{values: []string{"application/json"}, want: true},
+		{values: []string{"application/json; charset=utf-8"}, want: true},
+		{values: []string{"application/json", "text/plain"}},
+		{values: []string{"application/json, text/plain"}},
+		{values: []string{"application/json-patch+json"}},
+		{values: nil},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		for _, value := range test.values {
+			r.Header.Add("Content-Type", value)
+		}
+		if got := isJSONRequest(r); got != test.want {
+			t.Fatalf("isJSONRequest(%q) = %v, want %v", test.values, got, test.want)
+		}
 	}
 }

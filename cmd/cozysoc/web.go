@@ -550,8 +550,7 @@ func (h *webHandler) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "web session bootstrap does not accept query parameters")
 		return
 	}
-	contentType := strings.ToLower(requestContentType(r))
-	if !strings.HasPrefix(contentType, "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "web session bootstrap requires JSON")
 		return
 	}
@@ -611,18 +610,22 @@ func (h *webHandler) consumeBootstrap(candidate string) bool {
 
 func (h *webHandler) authenticated(r *http.Request) bool {
 	// More than one session cookie is ambiguous (SEC-004): authentication must
-	// not depend on which one the browser happened to send first.
-	var cookie *http.Cookie
-	for _, candidate := range r.Cookies() {
-		if candidate.Name != webSessionCookie {
-			continue
+	// not depend on which one the browser happened to send first. Count the raw
+	// entries, since Go's parser drops a malformed one before r.Cookie sees it.
+	entries := 0
+	for _, line := range r.Header.Values("Cookie") {
+		for _, part := range strings.Split(line, ";") {
+			name, _, _ := strings.Cut(part, "=")
+			if strings.TrimSpace(name) == webSessionCookie {
+				entries++
+			}
 		}
-		if cookie != nil {
-			return false
-		}
-		cookie = candidate
 	}
-	if cookie == nil || len(cookie.Value) != len(h.sessionToken) {
+	if entries != 1 {
+		return false
+	}
+	cookie, err := r.Cookie(webSessionCookie)
+	if err != nil || len(cookie.Value) != len(h.sessionToken) {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(h.sessionToken)) == 1
