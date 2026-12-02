@@ -149,9 +149,11 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
     samples = []
     while True:
         remaining = deadline - clock()
-        if remaining <= 0:
+        if remaining <= 0 and samples:
             return samples, "completed"
-        sleep(min(interval, remaining))
+        # Always take at least one full interval, even if the duration has
+        # already passed, so a completed run has a summary.
+        sleep(min(interval, remaining) if samples else interval)
         current = reader(pid)
         now = clock()
         if current is None or current.exited or current.identity != first.identity:
@@ -208,6 +210,9 @@ def main(argv=None, reader=None):
     args = parser.parse_args(argv)
     if not 0 < args.pid <= 2**31 - 1:
         parser.error("pid must be a positive 32-bit process id")
+
+    if args.out and os.path.lexists(args.out):
+        parser.error(f"{args.out} already exists")
 
     began = datetime.datetime.now(datetime.timezone.utc)
     try:

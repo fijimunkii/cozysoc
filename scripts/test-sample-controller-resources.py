@@ -80,6 +80,15 @@ class SamplerTests(unittest.TestCase):
         self.assertEqual(fake.sleeps, [5, 2])
         self.assertEqual(len(samples), 2)
 
+    def test_takes_one_interval_even_if_the_duration_has_passed(self):
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
+        samples, stopped = run(fake, 1e-9)
+        self.assertEqual((stopped, len(samples), fake.sleeps), ("completed", 1, [5]))
+
+    def test_refuses_an_existing_output_file_before_sampling(self):
+        with tempfile.NamedTemporaryFile() as existing, contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            sampler.main(["--pid", "1", "--workload", "x", "--out", existing.name], reader=lambda _pid: self.fail("sampled"))
+
     def test_stops_when_the_process_exits_is_a_zombie_or_is_replaced(self):
         for last in (None, Reading("a", 1.2, 1, True), Reading("b", 0.0, 1, False)):
             fake = FakeProcess([Reading("a", 1.0, 1, False), Reading("a", 1.0, 1, False), Reading("a", 1.1, 1, False), last])
