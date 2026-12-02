@@ -40,9 +40,10 @@ and bootstraps it. The definition runs exactly:
   new location.
 - The state directory defaults to the same directory the other commands use.
 - The three flags make the gateway, resolver and HTTPS checks available in the
-  installed controller. They send nothing by themselves: each check still runs
-  only after its own one-shot approval in the browser or Terminal, as described
-  in [network quality](network-quality.md).
+  installed controller. They send nothing by themselves: each check runs only after its own
+  one-shot approval in the browser or Terminal, as described in
+  [network quality](network-quality.md), or under the standing approval of
+  [automatic checks](automatic-checks.md) if the user turns them on.
 - `RunAtLoad` and `KeepAlive` are set with a 10-second `ThrottleInterval`:
   launchd starts the controller at login and restarts it whenever it exits, at
   most once per 10 seconds.

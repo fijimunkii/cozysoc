@@ -4,8 +4,8 @@ Related to #14 and #29. This joins the existing one-shot coordinator to the
 bounded ICMP candidate. The [controller lifecycle](gateway-controller-lifecycle.md)
 owns a dormant-by-default instance. The [native consent session](gateway-consent-session.md)
 requires explicit experimental macOS startup opt-in plus one-shot approval. There
-is a [narrow local browser consent flow](browser-gateway-check.md), but no scheduler
-or automatic active check.
+is a [narrow local browser consent flow](browser-gateway-check.md). Scheduled runs
+happen only as [automatic checks](automatic-checks.md) under one standing approval.
 Enrollment and Device Watch enablement still do not authorize probe traffic.
 
 ## Narrow internal adapter

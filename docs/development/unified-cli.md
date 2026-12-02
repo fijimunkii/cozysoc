@@ -8,7 +8,8 @@ Current modes:
 - `cozysoc version` — this executable's version and build channel, without contacting a controller; every current build reports itself as an unsigned developer build;
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
-- `cozysoc service install`, `status`, `uninstall` and `erase-data` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md); and
+- `cozysoc service install`, `status`, `uninstall` and `erase-data` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md);
+- `cozysoc automatic-checks status`, `on` and `off` — macOS-only standing approval for the gateway check, and optionally one saved resolver check, every 15 minutes, described in [automatic checks](automatic-checks.md); `on` asks for a typed approval in a foreground terminal; and
 - `cozysoc dev` — **development-only** orchestration for the controller + web experience.
 
 The native external-router candidate uses `cozysoc opnsense-connect --endpoint

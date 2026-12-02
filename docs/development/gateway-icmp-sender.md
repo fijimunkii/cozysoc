@@ -7,7 +7,8 @@ A separate [native macOS lab](macos-network-lab.md) exercises real isolated pack
 The [native consent session](gateway-consent-session.md) can reach it only with
 explicit experimental macOS controller opt-in and connection-bound approval. The
 [local browser flow](browser-gateway-check.md) uses that same native consent
-boundary. No scheduler, privilege escalation or new dependency is installed.
+boundary. No privilege escalation or new dependency is installed. The only scheduled
+caller is [automatic checks](automatic-checks.md), under one standing approval and the same coordinator.
 The [interactive command](interactive-gateway-check.md) requires an explicit
 terminal decision through this same gated native path. Existing gateway
 previews still report execution unavailable and consent not granted.

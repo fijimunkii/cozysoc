@@ -4,7 +4,7 @@ Related work: #14 and #29. `internal/controller/resolverudp.NewCandidate` create
 an inert sender implementing the resolver run controller's narrow executor. It
 opens nothing until invoked by trusted code after audited one-shot admission.
 No controller instance, browser/CLI execution endpoint, persistent configuration
-or background scheduler is added. Other platforms explicitly return unsupported.
+is added; [automatic checks](automatic-checks.md) reach it only through the run controller. Other platforms explicitly return unsupported.
 
 ## One request and explicit transport binding
 
