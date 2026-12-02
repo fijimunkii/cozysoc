@@ -56,6 +56,10 @@ type observedRoute struct {
 	index                  int
 	gateway                netip.Addr
 	gatewayZone, linkIndex int
+	// linkAddress is the link-layer address of an on-link host route's
+	// neighbor entry, when the kernel reports one.
+	linkAddress []byte
+	llinfo      bool
 }
 type inspector struct {
 	lookup        func(context.Context, netip.Addr) (observedRoute, error)

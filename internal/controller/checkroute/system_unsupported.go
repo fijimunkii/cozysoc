@@ -10,6 +10,9 @@ import (
 type unsupported struct{}
 
 func NewInspector() Inspector { return unsupported{} }
+
+// NewNeighborReader reports ErrUnsupported on this platform.
+func NewNeighborReader() NeighborReader { return neighborReader{} }
 func (unsupported) Inspect(ctx context.Context, _ Enrollment, _ netip.Addr) (Evidence, error) {
 	if ctx.Err() != nil {
 		return Evidence{}, ctx.Err()

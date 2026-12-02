@@ -184,6 +184,8 @@ func parseReply(b []byte, pid, seq uint32) (result observedRoute, matched bool, 
 			return invalid()
 		}
 		r.linkIndex = link.Index
+		r.linkAddress = append([]byte(nil), link.Addr...)
+		r.llinfo = flags&syscall.RTF_LLINFO != 0 && flags&syscall.RTF_HOST != 0
 	}
 	return r, true, nil
 }
