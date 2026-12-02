@@ -4,4 +4,4 @@ package main
 
 import "os"
 
-func lockLogShared(*os.File) {}
+func lockLogShared(*os.File) error { return nil }

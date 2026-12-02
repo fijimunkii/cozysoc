@@ -43,7 +43,10 @@ func openPrivateLog(path string, flag int) (*os.File, int64, error) {
 		// it alone while this controller writes it. If an erase holds it, this
 		// waits for the erase to finish; the file may then be deleted, so check
 		// the path still names it and open the new one if not.
-		lockLogShared(file)
+		if err := lockLogShared(file); err != nil {
+			_ = file.Close()
+			return nil, 0, err
+		}
 		if current, err := os.Lstat(path); err == nil && os.SameFile(info, current) {
 			if info, err = file.Stat(); err != nil {
 				_ = file.Close()

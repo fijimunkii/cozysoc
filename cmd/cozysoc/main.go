@@ -251,6 +251,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 	if err != nil {
 		return err
 	}
+	// Opening the log can wait for an erase; do not create the state directory
+	// if the controller was stopped meanwhile.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	// Hold the state directory for this controller's whole lifetime, before it
 	// reads configuration or opens storage, so a second controller or a data
 	// deletion cannot use the directory at the same time. Released last.

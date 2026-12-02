@@ -123,8 +123,10 @@ running at the same time may have just prepared, and does not touch the
 executable.
 
 Every controller holds a shared lock on each log file it has open. A
-controller that starts while an erase holds the log files waits for it, and
-opens a new file if its log was deleted meanwhile.
+controller that starts while an erase holds the log files waits for it, up to 10
+seconds before it gives up with an error, and opens a new file if its log was
+deleted meanwhile. A controller stopped while it waits does not go on to create
+its state directory.
 
 It first takes the [state-directory lock](controller.md) that every controller
 holds while it runs, so no controller is running in the directory or can start

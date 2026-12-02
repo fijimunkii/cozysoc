@@ -454,6 +454,12 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 		if current, probeErr := e.probe(ctx, eraseDir); probeErr == nil && current.PID == launchPID {
 			confirmed = true
 		}
+		// erase-data refuses the service log directory as a state directory.
+		if stateInfo, err := os.Stat(eraseDir); err == nil {
+			if logInfo, err := os.Stat(filepath.Dir(e.logPath())); err == nil && os.SameFile(stateInfo, logInfo) {
+				confirmed = false
+			}
+		}
 	}
 	if loaded {
 		if err := e.unload(ctx); err != nil {

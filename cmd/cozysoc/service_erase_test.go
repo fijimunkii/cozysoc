@@ -459,3 +459,27 @@ func TestServiceLogOpenWaitsForEraseAndReopensADeletedFile(t *testing.T) {
 		t.Fatalf("the controller kept the deleted log open instead of the file at its path (%v)", err)
 	}
 }
+
+func TestServiceLogOpenGivesUpOnAStalledErase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "controller.log")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	eraser, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eraser.Close()
+	if err := syscall.Flock(int(eraser.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	saved := logLockWait
+	logLockWait = 200 * time.Millisecond
+	defer func() { logLockWait = saved }()
+	if file, _, err := openPrivateLog(path, os.O_APPEND); err == nil || !strings.Contains(err.Error(), "erase-data") {
+		if file != nil {
+			_ = file.Close()
+		}
+		t.Fatalf("openPrivateLog under a stalled erase = %v", err)
+	}
+}
