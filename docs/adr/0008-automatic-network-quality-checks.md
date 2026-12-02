@@ -79,9 +79,12 @@ checked by the scheduler before each layer, by the coordinator's preflight in
 `Prepare`, again by the fresh preflight in `Run`, and at every send boundary
 the executors already guard: before each datagram, before connecting and
 before each TLS write. A failure at a send boundary cancels the run, closes
-its transport and marks its sample incomplete, so a measurement taken after
-the match was lost is never reported as usable. Kernel TCP retransmissions of
-data already written are outside this control.
+its transport and marks its sample incomplete. An automatic run also checks
+the attachment match, the route requirement and the cycle deadline once more
+after its last receive and before it records any result as usable, including
+a timeout, so a measurement is never attributed to the enrolled network after
+the match was lost. The kernel can still send between the last check and a
+socket operation (see [Residual risk](#residual-risk)).
 
 **Approval** requires a match. The gateway target is the signature's router;
 automatic checks do not take another target. The authorization stores a keyed
@@ -106,12 +109,16 @@ Approval is a two-step, controller-owned exchange, like a one-shot review:
    establishes the attachment and plans again and commits the authorization
    only if both the fingerprint and the signature digest equal the reviewed
    ones, in the same transaction that checks every referenced scope and
-   selection is still active.
+   selection is still active. A token is consumed atomically when it is
+   presented, whatever the outcome, and every outstanding token is
+   invalidated when a stop or revocation begins.
 
 The disclosure shows:
 
 - the enrolled network, interface and prefixes, and that checks run only
-  while this router's signature is current;
+  while macOS reports this router's address and MAC address, which is a
+  best-effort match (the disclosure states the residual risk in plain
+  words);
 - the gateway address and the ICMP sample limits;
 - if included, the saved resolver selection: its numeric endpoint (which may
   be outside the enrolled prefixes when saved as `exact-endpoint`), the exact
@@ -147,23 +154,24 @@ authorize nothing on a schedule.
 - It survives controller restarts and has no fixed lifetime.
 - The user revokes it in the browser or with a command. Retiring its scope or
   either selection revokes it in the same transaction, by trigger.
-- Revocation and admission are serialized. The scheduler re-reads the active
-  authorization immediately before each coordinator run while holding its
-  lock. A revocation, or a scope or selection retirement, commits first, then
-  cancels the scheduler's ticket and any automatic run in progress, and
-  returns success only once that run has drained.
-- A revocation request first sets the scheduler's stop state under its
-  admission lock, so no further layer is admitted, then cancels and drains any
-  automatic run in progress, whether or not the database write later
-  succeeds.
-- A revocation is confirmed only when its row and audit commit. Before trying,
-  the controller writes a durable stop marker in its state directory; the
-  scheduler never starts a cycle while the marker exists, including after a
-  restart, and the marker is removed only once the revocation commits. If the
-  revocation fails, the command says that automatic checks are stopped but not
-  yet revoked and asks the user to retry. If even the marker cannot be
-  written, the command fails and says that checks are stopped only until the
-  controller restarts.
+- Stopping comes before persistence. A revocation, or a scope or selection
+  retirement that revokes, first sets the scheduler's stop state under its
+  admission lock so that no further layer is admitted, invalidates
+  outstanding review tokens, and cancels any automatic run in progress. Only
+  then does it write to the database. It reports success once the revocation
+  has committed and the cancelled run has drained.
+- The scheduler re-reads the active authorization immediately before each
+  coordinator run while holding the admission lock.
+- Before the database write, the controller writes a durable stop marker,
+  naming the authorization, in its state directory. The scheduler never starts
+  a cycle for that authorization while the marker exists, including after a
+  restart. The marker is removed once the revocation commits; at startup a
+  marker whose authorization is already revoked, or no longer exists, is
+  removed, so a crash between the two never blocks a later authorization.
+- If the database write fails, the command says that automatic checks are
+  stopped but not yet revoked and asks the user to retry. If even the marker
+  cannot be written, the command fails and says that checks are stopped only
+  until the controller restarts.
 - A revoked authorization is never revived. Turning checks on again creates a
   new one.
 
@@ -187,6 +195,13 @@ authorize nothing on a schedule.
   time left covers that check's operation timeout; otherwise it is skipped.
   Terminal audits may finish after the deadline.
 - Each cycle runs gateway, then resolver, then HTTPS.
+- HTTPS runs in a cycle only with certificate verification that cannot reach
+  the network. Today the HTTPS check verifies with the macOS platform
+  verifier, whose SSL policy may fetch missing intermediate certificates
+  through the system, outside the check's socket, route guards and byte
+  budget. Until it verifies with Go's verifier against the system root bundle
+  (`/etc/ssl/cert.pem`), which never fetches, automatic cycles skip HTTPS and
+  say why. That change applies to one-shot HTTPS checks too.
 - For each layer the scheduler uses the gated accessor the native consent
   sessions use, so a layer whose `--experimental-*` flag is off is skipped and
   reported. The installed service passes all three flags.
@@ -250,9 +265,11 @@ bounded sample on a schedule.
 
 What limits it:
 
-- **Scope.** Each run stays on the enrolled interface and prefixes, and on
-  routes through the approved router to its saved endpoints, revalidated
-  before and during each send as SEC-023 requires.
+- **Scope.** Each run leaves through the enrolled interface, to the router, to
+  on-link destinations in the enrolled prefixes, or through the approved
+  router to a saved endpoint, which may be outside the enrolled prefixes when
+  the user saved it as an exact endpoint. This is revalidated before and
+  during each send, as SEC-023 requires.
 - **Another network with the same addresses.** The router's address and MAC,
   as both macOS's signature and the kernel's neighbor entry report them, must
   match before every layer and at every send. Someone already on a network
@@ -260,8 +277,11 @@ What limits it:
   few requests on their own network.
 - **Fail closed.** Missing, changed or ambiguous evidence stops sending, as
   SEC-034 requires.
-- **Volume.** Per cycle, at most three 40-byte ICMP requests, one DNS question
-  and one bounded HTTPS exchange, within the existing per-check limits.
+- **Volume.** Per cycle, at most three 40-byte ICMP echo requests, one DNS
+  question and one bounded HTTPS exchange, within the existing per-check
+  limits. These count application requests; the kernel also sends ARP, TCP
+  control segments and retransmissions, and the resolver may forward the
+  question upstream.
 - **Attention.** A one-shot approval was already not proof of an attentive
   person: same-user automation can drive the terminal prompt. The standing
   authorization removes per-run attention, not a stronger guarantee.
@@ -272,26 +292,38 @@ The match is best effort. macOS can keep reporting the previous router's MAC
 address after the Mac joins another network that reuses the router's address:
 the IP configuration agent keeps the cached MAC when the router address is
 unchanged, and a neighbor entry can be refreshed by traffic that does not come
-from the router. In that case one cycle, or at worst several until macOS
-notices, can send to the other network: at most three ICMP echo requests to
-its router, one DNS question to the saved resolver, and one HTTPS request to
-the saved endpoint per cycle. The maintainers accepted this risk. It is listed
-in the threat model (TM-029) and in SEC-023's status.
+from the router. Nothing in this design bounds how long such a false match
+lasts. While it lasts, **every cycle, every 15 minutes, for as long as the
+authorization is active,** can send to the other network: three ICMP echo
+requests to its router; one DNS question to the saved resolver, which that
+network may forward upstream; and a TLS handshake to the saved HTTPS endpoint,
+which reveals the server name even if no request follows, then one HTTPS
+request; plus the kernel's own ARP, TCP control segments and retransmissions.
+Those runs' results are recorded as measurements of the enrolled network.
+
+The kernel can also send between the last check and a socket operation, and
+can release queued packets after a route changes.
+
+The maintainers accepted this risk. It is listed in the threat model (TM-029)
+and in SEC-023's status, and the approval disclosure states it.
 
 ## Future work
 
-A strict proof of attachment would send an ARP request to the router and
-compare the MAC address in its reply before every cycle. On macOS that needs
-raw link-layer access (BPF), which only root has, so it would need a privileged
-helper with its own narrow, audited interface. That is out of scope for the
-alpha. If a privileged helper is added for another reason, revisit this ADR
-and make the probe a precondition for automatic checks.
+A stronger freshness check would send an ARP request to the router and
+compare the MAC address in its reply before every cycle. That gives fresh
+evidence of the MAC address claimed at that moment, though ARP itself does not
+authenticate the responder. On macOS it needs raw link-layer access (BPF),
+which only root has, so it would need a privileged helper with its own narrow,
+audited interface. That is out of scope for the alpha. If a privileged helper
+is added for another reason, revisit this ADR and make the probe a
+precondition for automatic checks.
 
 ## Consequences
 
 - The coordinators gain a second caller. They also gain audit provenance, a
   route requirement checked in both preflights and at every send, a
-  suspend-aware send deadline, and a ticket-specific discard where missing.
+  suspend-aware send deadline, and a final check before an automatic result
+  is recorded as usable.
 - New storage: the authorization table and its triggers, cycle records, an
   index for the latest-run lookup, and a retention class for automatic runs.
 - The documents that say the checks have no scheduler or unattended mode
