@@ -424,6 +424,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		logger.Info("https_runs_drained")
 	}()
 
+	// Automatic checks stop before the coordinators drain (defers run last in,
+	// first out), so no automatic run starts during shutdown.
+	stopAutomatic := apiHandler.startAutomaticChecks(ctx, dir)
+	defer stopAutomatic()
+
 	logger.Info("controller_started",
 		"version", controller.Version(),
 		"api_version", api.Version,
