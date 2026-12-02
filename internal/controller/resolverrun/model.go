@@ -82,10 +82,6 @@ type Result struct {
 	Sample  *nq.ResolverMeasurement
 }
 
-// Event retains opaque immutable configuration references and normalized evidence.
-// No endpoint, question, raw answer, private ticket or exception text is persisted.
-// Configuration owners must preserve immutable reference attribution separately;
-// this audit stream cannot reconstruct a deleted configuration or grant authority.
 // Automatic identifies the standing authorization and cycle an automatic run
 // belongs to (ADR 0008). A run without it was approved by a person. Every
 // phase of one run carries the same value.
@@ -99,6 +95,10 @@ func (a Automatic) Valid() bool {
 	return validID(a.AuthorizationID) && validID(a.CycleID)
 }
 
+// Event retains opaque immutable configuration references and normalized evidence.
+// No endpoint, question, raw answer, private ticket or exception text is persisted.
+// Configuration owners must preserve immutable reference attribution separately;
+// this audit stream cannot reconstruct a deleted configuration or grant authority.
 type Event struct {
 	SchemaVersion int                  `json:"schema_version"`
 	RunID         string               `json:"run_id"`
