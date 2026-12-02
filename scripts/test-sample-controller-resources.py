@@ -23,9 +23,10 @@ Reading = sampler.Reading
 class FakeProcess:
     """Replays readings against a fake clock."""
 
-    def __init__(self, readings, read_delays=()):
+    def __init__(self, readings, read_delays=(), after_read_delays=()):
         self.readings = list(readings)
         self.read_delays = list(read_delays)
+        self.after_read_delays = list(after_read_delays)
         self.now = 0.0
         self.sleeps = []
 
@@ -34,7 +35,12 @@ class FakeProcess:
         # and the counter capture.
         if self.read_delays:
             self.now += self.read_delays.pop(0)
-        return self.readings.pop(0) if self.readings else None
+        reading = self.readings.pop(0) if self.readings else None
+        # A delay after the snapshot models the sampler pausing before it
+        # next reads the clock.
+        if self.after_read_delays:
+            self.now += self.after_read_delays.pop(0)
+        return reading
 
     def clock(self):
         return self.now
@@ -107,11 +113,57 @@ class SamplerTests(unittest.TestCase):
 
     def test_summary_uses_reliable_samples_and_counts_the_rest(self):
         samples = [
-            {"cpu_percent_one_core": 1.0, "resident_mib": 10.0, "reliable": True},
-            {"cpu_percent_one_core": 50.0, "resident_mib": 99.0, "reliable": False},
+            {"cpu_percent_one_core": 1.0, "resident_mib": 10.0, "resident_exact": True, "reliable": True},
+            {"cpu_percent_one_core": 50.0, "resident_mib": 99.0, "resident_exact": False, "reliable": False},
         ]
         summary = sampler.summarize(samples)
         self.assertEqual((summary["samples"], summary["unreliable_samples_excluded"], summary["cpu_percent_one_core"]["max"]), (1, 1, 1.0))
+
+    def test_a_pause_past_the_deadline_still_reads_at_the_end(self):
+        # The sampler is paused after its first interval until past the
+        # deadline; it must read again rather than complete with a gap.
+        fake = FakeProcess(
+            [Reading("a", 1.0, 1, False), Reading("a", 1.0, 1, False), Reading("a", 1.05, 1, False), Reading("a", 1.3, 1, False)],
+            after_read_delays=[0, 0, 6],  # Paused after the first interval read, until second 11.
+        )
+        samples, stopped = run(fake, 10)
+        self.assertEqual(stopped, "completed")
+        self.assertEqual(len(samples), 2)
+        self.assertGreaterEqual(sum(s["elapsed_s"] for s in samples), 10)
+
+    def test_a_short_tail_interval_is_left_out_of_the_summary(self):
+        fake = FakeProcess([Reading("a", 1.0, 1, False), Reading("a", 1.0, 1, False), Reading("a", 1.05, 1, False), Reading("a", 1.06, 1, False)])
+        samples, _ = run(fake, 5.02)
+        self.assertEqual([s["reliable"] for s in samples], [True, False])
+        self.assertEqual(sampler.summarize(samples)["samples"], 1)
+
+    def test_linux_reader_marks_approximate_rss_and_sees_an_exit_during_the_rss_read(self):
+        with tempfile.TemporaryDirectory() as proc:
+            os.makedirs(os.path.join(proc, "7"))
+            rest = "S 1 1 1 0 -1 0 0 0 0 0 100 0 0 0 20 0 1 0 555 1 10"
+            with open(os.path.join(proc, "7", "stat"), "w") as handle:
+                handle.write("7 (cozysoc) " + rest + "\n")
+            reader = sampler.LinuxReader(proc)
+            os.makedirs(os.path.join(proc, "7", "smaps_rollup"))  # Unreadable as a file.
+            with self.assertRaises(IsADirectoryError):
+                reader(7)
+            os.rmdir(os.path.join(proc, "7", "smaps_rollup"))
+            self.assertIsNone(reader(7), "smaps_rollup gone means the process exited")
+            original = sampler.open if hasattr(sampler, "open") else None
+            real_open = open
+            def deny(path, *args, **kwargs):
+                if path.endswith("smaps_rollup"):
+                    raise PermissionError(13, "denied")
+                return real_open(path, *args, **kwargs)
+            sampler.open = deny
+            try:
+                reading = reader(7)
+            finally:
+                if original is None:
+                    del sampler.open
+                else:
+                    sampler.open = original
+            self.assertFalse(reading.resident_exact)
 
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)

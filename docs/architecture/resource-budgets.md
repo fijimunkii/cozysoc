@@ -46,10 +46,15 @@ baseline, so no CPU time is left out. On macOS the times come from
 `proc_pid_rusage` at nanosecond resolution; on Linux from `/proc/PID/stat` in
 clock ticks, usually 10 ms, so keep the default 5-second interval there.
 Resident memory is `proc_pid_rusage`'s resident size on macOS and the exact
-`Rss` of `/proc/PID/smaps_rollup` on Linux. Each reading is timed at the
+`Rss` of `/proc/PID/smaps_rollup` on Linux; when Linux denies that file, the
+approximate `stat` counter is used and the record's `resident_exact` is false.
+On macOS, run it with a native arm64 Python: under Rosetta CPU time is
+misreported, so the sampler refuses to run. Each reading is timed at the
 midpoint of the clock reads just before and after it; every sample records that
-timing uncertainty, and a sample whose uncertainty exceeds 5% of its interval
-is kept in the record but left out of the summary, which counts it. A run with
+timing uncertainty, and a sample whose uncertainty exceeds 5% of its interval,
+or whose interval is under half the planned one (such as a short final tail),
+is kept in the record but left out of the summary, which counts it. The run
+completes only once a reading reaches the end of the duration. A run with
 no reliable sample reports `no-reliable-samples` and exits non-zero, as does a
 run that stops early because the process exits, becomes a zombie or its PID is
 reused (its kernel start time changes). The record carries the host, the

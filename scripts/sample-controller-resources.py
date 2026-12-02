@@ -39,11 +39,12 @@ class Reading:
     """One snapshot: identity is fixed for a process's life; exited is true for
     a process that has ended but not been reaped."""
 
-    def __init__(self, identity, cpu_seconds, resident_bytes, exited):
+    def __init__(self, identity, cpu_seconds, resident_bytes, exited, resident_exact=True):
         self.identity = identity
         self.cpu_seconds = cpu_seconds
         self.resident_bytes = resident_bytes
         self.exited = exited
+        self.resident_exact = resident_exact
 
 
 class _RusageInfoV0(ctypes.Structure):
@@ -62,6 +63,13 @@ class DarwinReader:
 
     def __init__(self):
         self.lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        # Under Rosetta the timebase this process sees is 1:1 while the kernel
+        # still reports native ticks, which would undercount CPU about 42 times.
+        translated = ctypes.c_int(0)
+        size = ctypes.c_size_t(ctypes.sizeof(translated))
+        if self.lib.sysctlbyname(b"sysctl.proc_translated", ctypes.byref(translated), ctypes.byref(size), None, ctypes.c_size_t(0)) == 0 and translated.value == 1:
+            raise OSError("this Python runs under Rosetta, which misreports CPU time; run the sampler with a native arm64 Python")
+        self.cpu_resolution_s = 0.0
         timebase = _TimebaseInfo()
         if self.lib.mach_timebase_info(ctypes.byref(timebase)) != 0 or timebase.denom == 0:
             raise OSError("mach_timebase_info failed")
@@ -83,6 +91,7 @@ class LinuxReader:
         self.proc = proc
         self.ticks = os.sysconf("SC_CLK_TCK")
         self.page = os.sysconf("SC_PAGE_SIZE")
+        self.cpu_resolution_s = 1 / self.ticks
 
     def __call__(self, pid):
         try:
@@ -97,9 +106,13 @@ class LinuxReader:
         try:
             with open(f"{self.proc}/{pid}/smaps_rollup", encoding="ascii", errors="replace") as handle:
                 exact = parse_smaps_rollup_rss(handle.read())
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
+        except (FileNotFoundError, ProcessLookupError):
+            return None  # Exited between the two reads.
+        except PermissionError:
             exact = None
-        if exact is not None:
+        if exact is None:
+            reading.resident_exact = False
+        else:
             reading.resident_bytes = exact
         return reading
 
@@ -157,6 +170,9 @@ def median(values):
 # rather than hidden. Samples whose uncertainty exceeds this share of their
 # interval are kept in the record but left out of the summary.
 MAX_UNCERTAINTY_SHARE = 0.05
+# An interval shorter than this share of the planned one, such as a final tail,
+# is too short for coarse CPU counters and is left out of the summary.
+MIN_INTERVAL_SHARE = 0.5
 
 
 def timed_read(reader, pid, clock):
@@ -182,14 +198,19 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         return [], "process-exited"
     previous_cpu = previous.cpu_seconds
     deadline = previous_time + duration
+    planned = min(interval, duration)
     samples = []
     while True:
-        remaining = deadline - clock()
-        if remaining <= 0 and samples:
+        # Complete only once a reading reaches the deadline, so a pause in the
+        # sampler cannot leave the end of the run unmeasured.
+        if samples and previous_time >= deadline:
             return samples, "completed"
-        # The first interval is never cut to nothing, so a completed run has a
-        # summary; it is at most the duration, so a short run stays short.
-        sleep(min(interval, remaining) if samples else min(interval, duration))
+        if samples:
+            sleep(max(0.0, min(interval, deadline - clock())))
+        else:
+            # The first interval is never cut to nothing, and is at most the
+            # duration, so a short run stays short.
+            sleep(planned)
         current, now, window = timed_read(reader, pid, clock)
         if current is None or current.exited or current.identity != first.identity:
             return samples, "process-exited"
@@ -205,7 +226,8 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             "resident_mib": round(current.resident_bytes / 2**20, 2),
             # Each end of the interval is known to within half its read window.
             "timing_uncertainty_s": round(uncertainty, 4),
-            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed,
+            "resident_exact": current.resident_exact,
+            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed and elapsed >= MIN_INTERVAL_SHARE * planned,
         })
         # A reading that steps back is not a new baseline, or the next interval
         # would count the same CPU time twice.
@@ -224,6 +246,9 @@ def summarize(samples):
         "unreliable_samples_excluded": len(samples) - len(reliable),
         "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)},
         "resident_mib": {"median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
+        # False when Linux denied smaps_rollup and the approximate stat counter
+        # was used, which can be a few MiB low.
+        "resident_exact": all(s["resident_exact"] for s in reliable),
     }
 
 
@@ -258,7 +283,8 @@ def main(argv=None, reader=None):
 
     began = datetime.datetime.now(datetime.timezone.utc)
     try:
-        samples, stopped = sample(args.pid, args.duration, args.interval, args.warmup, reader or default_reader())
+        reader = reader or default_reader()
+        samples, stopped = sample(args.pid, args.duration, args.interval, args.warmup, reader)
     except (ProcessLookupError, OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -272,6 +298,7 @@ def main(argv=None, reader=None):
         "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(), "platform": platform.platform()},
         "pid": args.pid,
         "settings": {"duration_s": args.duration, "interval_s": args.interval, "warmup_s": args.warmup},
+        "cpu_resolution_s": getattr(reader, "cpu_resolution_s", None),
         "stopped": stopped,
         "summary": summary,
         "targets": TARGETS,
