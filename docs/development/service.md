@@ -118,7 +118,8 @@ files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
 `.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
 the directory if nothing else is left in it. Anything else is kept and listed.
 It also deletes the service log files (`controller.log`, `controller.crash.log`
-and their `.1` generations). It keeps the log directory, which an install
+and their `.1` generations) that exist when it starts and that it locks; a log
+file a controller creates while the command runs is left alone. It keeps the log directory, which an install
 running at the same time may have just prepared, and does not touch the
 executable.
 

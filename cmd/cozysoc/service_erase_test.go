@@ -197,6 +197,33 @@ func TestServiceEraseDataStopsIfAServiceRegistersDuringTheNotice(t *testing.T) {
 	}
 }
 
+// loggingWriter creates the service log while the keychain notice is written,
+// as a controller started by hand with the same --log-file could.
+type loggingWriter struct{ path string }
+
+func (w loggingWriter) Write(p []byte) (int, error) {
+	if err := os.WriteFile(w.path, []byte("new controller"), 0o600); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func TestServiceEraseDataKeepsALogCreatedAfterItsLockScan(t *testing.T) {
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
+	logDir := filepath.Dir(f.env.logPath())
+	for _, name := range listNames(t, logDir) {
+		if err := os.Remove(filepath.Join(logDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.env.eraseData(context.Background(), f.stateDir, true, loggingWriter{f.env.logPath()}); err != nil {
+		t.Fatalf("erase-data: %v", err)
+	}
+	if data, err := os.ReadFile(f.env.logPath()); err != nil || string(data) != "new controller" {
+		t.Fatalf("erase-data deleted a log created after its lock scan: %q, %v", data, err)
+	}
+}
+
 func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {

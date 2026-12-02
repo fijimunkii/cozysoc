@@ -111,8 +111,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	// log path, including one started by hand for another state directory.
 	// Each holds a shared lock on its open log files; take them exclusively
 	// for the deletion, and refuse if any is in use.
+	var held []*os.File
 	if logs != nil {
-		held, err := lockLogsForDeletion(logs, logDir, serviceLogNames(e.logPath()))
+		held, err = lockLogsForDeletion(logs, logDir, serviceLogNames(e.logPath()))
 		if err != nil {
 			return err
 		}
@@ -146,7 +147,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		return fmt.Errorf("%w. Deletion stopped partway; run `%s` again", err, retry)
 	}
 	if logs != nil {
-		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
+		if err := removeLockedLogs(logs, logDir, held); err != nil {
 			return partial(err)
 		}
 		// The log directory itself is kept: an install running at the same time
@@ -305,17 +306,18 @@ func lockLogsForDeletion(dir *os.File, path string, names []string) ([]*os.File,
 	for _, name := range names {
 		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
-			continue // Missing, or a symlink, which is unlinked without opening it.
+			continue // Missing, or a symlink, which no controller logs to: left alone.
 		}
 		if err != nil {
 			release()
 			return nil, refuse("cannot open %s: %v", filepath.Join(path, name), err)
 		}
 		file := os.NewFile(uintptr(fd), name)
-		held = append(held, file)
 		if info, err := file.Stat(); err != nil || !info.Mode().IsRegular() {
-			continue
+			_ = file.Close()
+			continue // Not a log file a controller writes: left alone.
 		}
+		held = append(held, file)
 		if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); errors.Is(err, unix.EWOULDBLOCK) {
 			release()
 			return nil, refuse("%s is in use by a running controller; stop it first", filepath.Join(path, name))
@@ -325,6 +327,40 @@ func lockLogsForDeletion(dir *os.File, path string, names []string) ([]*os.File,
 		}
 	}
 	return held, nil
+}
+
+// removeLockedLogs unlinks only the log files this command opened and locked,
+// and only while their names still refer to those files. A log a controller
+// created after the lock scan belongs to that controller and is left alone.
+func removeLockedLogs(dir *os.File, path string, held []*os.File) error {
+	for _, file := range held {
+		name := file.Name()
+		locked, err := file.Stat()
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
+		}
+		// Look the name up in the pinned directory, without following links.
+		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
+		}
+		named := os.NewFile(uintptr(fd), name)
+		current, err := named.Stat()
+		_ = named.Close()
+		if err != nil {
+			return fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
+		}
+		if !os.SameFile(locked, current) {
+			continue // Replaced since the lock scan: someone else's file.
+		}
+		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return fmt.Errorf("delete %s: %w", filepath.Join(path, name), err)
+		}
+	}
+	return nil
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed
