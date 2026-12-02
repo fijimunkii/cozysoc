@@ -346,6 +346,12 @@ func TestWebRefusesDuplicateSessionCookiesAndContentTypes(t *testing.T) {
 	if handler.authenticated(r) {
 		t.Fatal("a request with a valid and a malformed session cookie authenticated")
 	}
+	// The same, with the malformed entry in a second Cookie header.
+	r = authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+	r.Header.Add("Cookie", `cozysoc_session="unterminated`)
+	if handler.authenticated(r) {
+		t.Fatal("a malformed session cookie in a second Cookie header was not counted")
+	}
 	if !handler.authenticated(authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)) {
 		t.Fatal("a request with one session cookie did not authenticate")
 	}
