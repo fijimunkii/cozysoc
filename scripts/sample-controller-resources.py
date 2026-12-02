@@ -77,6 +77,7 @@ class DarwinReader:
         timebase = _TimebaseInfo()
         if self.lib.mach_timebase_info(ctypes.byref(timebase)) != 0 or timebase.denom == 0:
             raise OSError("mach_timebase_info failed")
+        self.seen = False
         self.ns_per_tick = timebase.numer / timebase.denom
         self.cpu_resolution_s = self.ns_per_tick / 1e9
 
@@ -86,7 +87,12 @@ class DarwinReader:
             error = ctypes.get_errno()
             if error == 3:  # ESRCH: no such process.
                 return None
+            if error == 1 and self.seen:
+                # EPERM after a successful read: the PID now belongs to a
+                # process of another user, so the one being sampled is gone.
+                return None
             raise OSError(error, os.strerror(error))
+        self.seen = True
         ticks = info.ri_user_time + info.ri_system_time
         return Reading(info.ri_proc_start_abstime, ticks * self.ns_per_tick / 1e9, info.ri_resident_size, info.ri_proc_exit_abstime != 0)
 
@@ -116,8 +122,10 @@ class LinuxReader:
         try:
             with open(f"{self.proc}/{pid}/smaps_rollup", encoding="ascii", errors="replace") as handle:
                 exact = parse_smaps_rollup_rss(handle.read())
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            exact = None
+        except ProcessLookupError:
+            return None  # ESRCH: the process is exiting and its memory is gone.
+        except (FileNotFoundError, PermissionError):
+            exact = None  # No page monitoring in this kernel, or access denied.
         # Read stat again: the process may have exited, or its PID been reused,
         # while smaps_rollup was read. Only a match keeps the exact RSS.
         after = self._stat(pid)
@@ -192,6 +200,9 @@ MAX_UNCERTAINTY_SHARE = 0.05
 # Both are left out of the CPU summary.
 MIN_INTERVAL_SHARE = 0.5
 MAX_INTERVAL_SHARE = 1.5
+# The CPU counter's resolution is at most this share of an interval, so its
+# rounding moves a sample by no more than a quarter of a percent of one core.
+MAX_RESOLUTION_SHARE = 0.0025
 
 
 def timed_read(reader, pid, clock):
@@ -221,6 +232,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
     # so the measured span is never shorter than the duration.
     deadline = previous_time + previous_window / 2 + duration
     planned = min(interval, duration)
+    resolution = getattr(reader, "cpu_resolution_s", 0) or 0
     samples = []
     while True:
         # Complete only once a reading reaches the deadline, so a pause in the
@@ -251,7 +263,9 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             # Each end of the interval is known to within half its read window.
             "timing_uncertainty_s": round(uncertainty, 4),
             "resident_exact": current.resident_exact,
-            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed and MIN_INTERVAL_SHARE * planned <= elapsed <= MAX_INTERVAL_SHARE * planned,
+            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed
+            and MIN_INTERVAL_SHARE * planned <= elapsed <= MAX_INTERVAL_SHARE * planned
+            and resolution <= MAX_RESOLUTION_SHARE * elapsed,
         })
         # A reading that steps back is not a new baseline, or the next interval
         # would count the same CPU time twice.

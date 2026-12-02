@@ -173,6 +173,17 @@ class SamplerTests(unittest.TestCase):
                 del sampler.open
             self.assertIsNone(reading, "the process read first is gone")
 
+            # The process is exiting: its memory is gone but stat still reads.
+            def exiting(path, *args, **kwargs):
+                if path.endswith("smaps_rollup"):
+                    raise ProcessLookupError(3, "No such process")
+                return real_open(path, *args, **kwargs)
+            sampler.open = exiting
+            try:
+                self.assertIsNone(reader(7))
+            finally:
+                del sampler.open
+
             os.remove(os.path.join(proc, "7", "stat"))
             self.assertIsNone(reader(7))
 
@@ -220,6 +231,20 @@ class SamplerTests(unittest.TestCase):
         samples, stopped = sampler.sample(1, 2, 5, 0, fake.read, clock=fake.clock, sleep=sleep)
         self.assertEqual((stopped, [s["reliable"] for s in samples]), ("completed", [False]))
         self.assertIsNone(sampler.summarize(samples)["cpu_percent_one_core"])
+
+    def test_intervals_too_short_for_the_cpu_counter_are_not_reliable(self):
+        class TickReader:
+            cpu_resolution_s = 0.01  # Linux clock ticks.
+            def __init__(self, fake):
+                self.fake = fake
+            def __call__(self, pid):
+                return self.fake.read(pid)
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 4)
+        samples, _ = sampler.sample(1, 0.5, 0.25, 0, TickReader(fake), clock=fake.clock, sleep=fake.sleep)
+        self.assertEqual([s["reliable"] for s in samples], [False, False])
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
+        samples, _ = sampler.sample(1, 5, 5, 0, TickReader(fake), clock=fake.clock, sleep=fake.sleep)
+        self.assertEqual([s["reliable"] for s in samples], [True])
 
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
@@ -283,7 +308,7 @@ class SamplerTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as temporary:
                 out = os.path.join(temporary, "record.json")
-                code = sampler.main(["--pid", str(child.pid), "--workload", "test sleeper", "--duration", "2", "--interval", "1", "--out", out])
+                code = sampler.main(["--pid", str(child.pid), "--workload", "test sleeper", "--duration", "4", "--interval", "4", "--out", out])
                 self.assertEqual(code, 0)
                 with open(out, encoding="utf-8") as handle:
                     record = json.load(handle)
