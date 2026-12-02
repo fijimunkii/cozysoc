@@ -186,7 +186,7 @@ func (h *webHandler) handleNetworkEnroll(w http.ResponseWriter, r *http.Request)
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "network enrollment does not accept query parameters")
 		return
 	}
-	contentType := strings.ToLower(r.Header.Get("Content-Type"))
+	contentType := strings.ToLower(requestContentType(r))
 	if !strings.HasPrefix(contentType, "application/json") {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "network enrollment requires JSON")
 		return
@@ -227,7 +227,7 @@ func (h *webHandler) handleNetworkRetire(w http.ResponseWriter, r *http.Request)
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "network retirement does not accept query parameters")
 		return
 	}
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+	if !strings.HasPrefix(strings.ToLower(requestContentType(r)), "application/json") {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "network retirement requires JSON")
 		return
 	}
@@ -316,6 +316,13 @@ func (h *webHandler) authorizeMutation(w http.ResponseWriter, r *http.Request) b
 		return false
 	}
 	return true
+}
+
+// requestContentType returns the request's Content-Type only when it appears
+// exactly once; otherwise it returns "", which every content-type check refuses.
+func requestContentType(r *http.Request) string {
+	value, _ := singleHeader(r, "Content-Type")
+	return value
 }
 
 // singleHeader returns a header's value only when the request carries exactly

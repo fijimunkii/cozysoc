@@ -330,3 +330,25 @@ func TestWebSessionAndReadsRefuseDuplicateOrigins(t *testing.T) {
 		t.Fatalf("session bootstrap with two Origin headers = %d, want 403", w.Code)
 	}
 }
+
+func TestWebRefusesDuplicateSessionCookiesAndContentTypes(t *testing.T) {
+	handler := newMutationTestHandler(t)
+	for _, second := range []string{testSessionToken, "stale"} {
+		r := authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+		r.AddCookie(&http.Cookie{Name: webSessionCookie, Value: second})
+		if handler.authenticated(r) {
+			t.Fatalf("a request with two session cookies (second %q) authenticated", second)
+		}
+	}
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	r.Header.Add("Content-Type", "application/json")
+	r.Header.Add("Content-Type", "text/plain")
+	if got := requestContentType(r); got != "" {
+		t.Fatalf("requestContentType with two values = %q, want none", got)
+	}
+	r.Header.Del("Content-Type")
+	r.Header.Set("Content-Type", "application/json")
+	if got := requestContentType(r); got != "application/json" {
+		t.Fatalf("requestContentType = %q", got)
+	}
+}

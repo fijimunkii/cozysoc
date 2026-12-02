@@ -93,7 +93,7 @@ func (h *webHandler) handleDeviceIdentityMutation(w http.ResponseWriter, r *http
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "device identity changes do not accept query parameters")
 		return
 	}
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+	if !strings.HasPrefix(strings.ToLower(requestContentType(r)), "application/json") {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "device identity changes require JSON")
 		return
 	}

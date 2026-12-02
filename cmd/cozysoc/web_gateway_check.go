@@ -253,7 +253,7 @@ func decodeWebCheckBody(w http.ResponseWriter, r *http.Request, target any, chec
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", check+" requests take no query parameters")
 		return false
 	}
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+	if !strings.HasPrefix(strings.ToLower(requestContentType(r)), "application/json") {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", check+" requests require JSON")
 		return false
 	}

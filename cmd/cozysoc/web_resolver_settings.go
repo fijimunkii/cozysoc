@@ -49,7 +49,7 @@ func decodeExactWebSettingsBody(w http.ResponseWriter, r *http.Request, fields m
 		writeWebError(w, 400, "invalid_request", "settings do not accept query parameters")
 		return false
 	}
-	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	mediaType, _, err := mime.ParseMediaType(requestContentType(r))
 	if err != nil || mediaType != "application/json" {
 		writeWebError(w, 415, "content_type_required", "settings require JSON")
 		return false
