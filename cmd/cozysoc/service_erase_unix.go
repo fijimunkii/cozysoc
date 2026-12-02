@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/config"
+	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
@@ -229,7 +230,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 		}
 	}
 	reportErasedData(out, stateDir, logDir, deletedLogs > 0, kept)
-	if !opts.Logs {
+	if _, statErr := os.Stat(logDir); !opts.Logs && statErr == nil {
 		// The state directory is gone now, so a rerun with --logs cannot reach
 		// the logs; name them instead.
 		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. If they belong to this controller, delete %s there yourself while no controller is running.\n", logDir, strings.Join(serviceLogNames(e.logPath()), ", "))
@@ -487,7 +488,21 @@ func stateNamesInOrder(dir *os.File) ([]string, error) {
 // symlinks, and skips directories. It returns what is left in dir.
 func removeIn(dir *os.File, path string, names []string) ([]string, error) {
 	fd := int(dir.Fd())
+	// Delete only entries whose exact name is in the directory: on a
+	// case-insensitive volume, "controller.sock" would otherwise also resolve
+	// to someone else's "Controller.sock".
+	listed, err := listDir(fd)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", path, err)
+	}
+	present := make(map[string]bool, len(listed))
+	for _, name := range listed {
+		present[name] = true
+	}
 	for _, name := range names {
+		if !present[name] {
+			continue
+		}
 		var st unix.Stat_t
 		err := unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {
@@ -496,7 +511,13 @@ func removeIn(dir *os.File, path string, names []string) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
 		}
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		// Each name is deleted only as the kind of file a controller creates:
+		// a socket for controller.sock, a regular file otherwise.
+		want := uint32(unix.S_IFREG)
+		if name == localapi.SocketFilename {
+			want = unix.S_IFSOCK
+		}
+		if uint32(st.Mode)&unix.S_IFMT != want {
 			continue
 		}
 		if err := unix.Unlinkat(fd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {

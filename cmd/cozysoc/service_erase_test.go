@@ -316,6 +316,36 @@ func TestServiceEraseDataShowsNoKeychainAdviceIfItCannotStart(t *testing.T) {
 	}
 }
 
+func TestServiceEraseDataDeletesOnlyExactNamesOfTheExpectedKind(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig)
+	// Someone else's file whose name differs only in case from the
+	// controller's: on a case-insensitive volume the two would collide.
+	if err := os.Remove(filepath.Join(f.stateDir, "controller.auth")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.stateDir, "Controller.Auth"), []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A regular file where the controller's socket would be is not the socket.
+	if err := os.WriteFile(filepath.Join(f.stateDir, "controller.sock"), []byte("not a socket"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.erase(t)
+	if err != nil {
+		t.Fatalf("erase-data: %v\n%s", err, out)
+	}
+	left := listNames(t, f.stateDir)
+	for _, want := range []string{"Controller.Auth", "controller.sock"} {
+		found := false
+		for _, name := range left {
+			found = found || name == want
+		}
+		if !found {
+			t.Fatalf("erase-data deleted %s, which a controller did not create; left %q", want, left)
+		}
+	}
+}
+
 func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {

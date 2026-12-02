@@ -118,7 +118,11 @@ It deletes only the names a controller creates in that directory
 (`config.json`, `cozysoc.db` and its SQLite `-journal`, `-wal` and `-shm`
 files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
 `.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
-the directory if nothing else is left in it. Anything else is kept and listed.
+the directory if nothing else is left in it. It deletes a name only when the
+directory lists exactly that name, so on a case-insensitive volume a file such
+as `Controller.sock` is not mistaken for the controller's, and only as the kind
+of file a controller creates: a socket for `controller.sock`, a regular file
+otherwise. Anything else is kept and listed.
 It does not touch the executable.
 
 The service log files (`controller.log`, `controller.crash.log` and their `.1`
