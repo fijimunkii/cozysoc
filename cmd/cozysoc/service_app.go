@@ -169,6 +169,13 @@ var aclWritePermissions = map[string]bool{
 	"delete_child": true, "writeattr": true, "writeextattr": true, "writesecurity": true, "chown": true,
 }
 
+// aclOtherTokens are the remaining permission and flag names ls prints. An
+// entry with any other token is not understood, so it fails closed.
+var aclOtherTokens = map[string]bool{
+	"read": true, "execute": true, "list": true, "search": true, "readattr": true, "readextattr": true,
+	"readsecurity": true, "file_inherit": true, "directory_inherit": true, "limit_inherit": true, "only_inherit": true,
+}
+
 // aclGrantsOthersWrite reads `ls -lde` output and reports whether any allow
 // entry gives a write-type permission to a principal other than user. Apple's
 // ls prints each entry on its own line as " N: PRINCIPAL[ inherited] allow|deny
@@ -189,20 +196,32 @@ func aclGrantsOthersWrite(output []byte, user string) bool {
 			return true
 		}
 		head, list := rest[:cut], rest[cut+1:]
-		principal, allow := strings.CutSuffix(head, " allow")
-		if !allow {
-			if _, deny := strings.CutSuffix(head, " deny"); !deny {
-				return true
-			}
-			continue
+		var principal string
+		allow := false
+		if p, ok := strings.CutSuffix(head, " allow"); ok {
+			principal, allow = p, true
+		} else if p, ok := strings.CutSuffix(head, " deny"); ok {
+			principal = p
+		} else {
+			return true
 		}
-		if principal == "user:"+user {
-			continue
+		name, known := strings.CutPrefix(principal, "user:")
+		if !known {
+			name, known = strings.CutPrefix(principal, "group:")
+		}
+		if !known || name == "" {
+			return true
 		}
 		inheritOnly, write := false, false
 		for _, permission := range strings.Split(list, ",") {
+			if !aclWritePermissions[permission] && !aclOtherTokens[permission] {
+				return true
+			}
 			inheritOnly = inheritOnly || permission == "only_inherit"
 			write = write || aclWritePermissions[permission]
+		}
+		if !allow || principal == "user:"+user {
+			continue
 		}
 		if write && !inheritOnly {
 			return true

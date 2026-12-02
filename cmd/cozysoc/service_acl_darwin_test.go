@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"testing"
@@ -27,11 +28,27 @@ func TestServiceACLCheckReadsRealEntries(t *testing.T) {
 	if others, err := othersMayWriteACL(account.Username, odd); err != nil || others {
 		t.Fatalf("%s: others = %v, %v", odd, others, err)
 	}
-	// Home directories carry "group:everyone deny delete" by default.
-	if home, err := os.UserHomeDir(); err == nil {
-		if others, err := othersMayWriteACL(account.Username, home); err != nil || others {
-			t.Fatalf("home directory %s: others = %v, %v", home, others, err)
-		}
+	// The default entry on a home directory only removes access.
+	denied := filepath.Join(dir, "denied")
+	if err := os.Mkdir(denied, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("/bin/chmod", "+a", "group:everyone deny delete", denied).CombinedOutput(); err != nil {
+		t.Fatalf("add deny entry: %v: %s", err, output)
+	}
+	t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", denied).Run() })
+	if others, err := othersMayWriteACL(account.Username, denied); err != nil || others {
+		t.Fatalf("deny-only entry: others = %v, %v", others, err)
+	}
+	granted := filepath.Join(dir, "granted")
+	if err := os.Mkdir(granted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if output, err := exec.Command("/bin/chmod", "+a", "group:everyone allow add_file", granted).CombinedOutput(); err != nil {
+		t.Fatalf("add allow entry: %v: %s", err, output)
+	}
+	if others, err := othersMayWriteACL(account.Username, granted); err != nil || !others {
+		t.Fatalf("write grant to everyone: others = %v, %v", others, err)
 	}
 	if _, err := othersMayWriteACL(account.Username, filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("a missing path was not reported")

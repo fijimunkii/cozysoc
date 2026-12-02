@@ -154,11 +154,12 @@ func registerWithLaunchServices(ctx context.Context, bundle string) error {
 }
 
 // othersMayWriteACL lists the path's access control entries with the system ls,
-// the only ACL reader available without cgo, and checks them.
+// the only ACL reader available without cgo, and checks them. -B escapes
+// nonprinting characters in the pathname, so it stays on the header line.
 func othersMayWriteACL(username, path string) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), launchctlTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/ls", "-lde", "--", path)
+	cmd := exec.CommandContext(ctx, "/bin/ls", "-ldeB", "--", path)
 	cmd.Env = []string{"PATH=/usr/bin:/bin"}
 	output, err := cmd.Output()
 	if err != nil {
