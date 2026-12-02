@@ -31,7 +31,8 @@ func refuse(format string, args ...any) error {
 // controller during it, and it holds the state-directory lock that every
 // controller holds while it runs. It makes every check through the directories
 // it opened and locked, before it deletes anything.
-func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKeychain bool, out io.Writer) error {
+func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts eraseOptions, out io.Writer) error {
+	leaveKeychain := opts.LeaveKeychain
 	if err := e.checkUser(); err != nil {
 		return err
 	}
@@ -64,10 +65,14 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		return err
 	}
 	defer state.Release()
+	// The service log directory is shared by every controller started with the
+	// service's log path, so its files are deleted only when asked.
 	logDir := filepath.Dir(e.logPath())
-	logs, err := e.openOwnedDir(logDir, unix.O_NOFOLLOW)
-	if err != nil {
-		return err
+	var logs *os.File
+	if opts.Logs {
+		if logs, err = e.openOwnedDir(logDir, unix.O_NOFOLLOW); err != nil {
+			return err
+		}
 	}
 	if logs != nil {
 		defer logs.Close()
@@ -113,6 +118,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	// for the deletion, and refuse if any is in use.
 	var held []*os.File
 	var keptLogs []string
+	deletedLogs := 0
 	if logs != nil {
 		held, err = lockLogsForDeletion(logs, logDir, serviceLogNames(e.logPath()))
 		if err != nil {
@@ -167,6 +173,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		if leaveKeychain {
 			retry += " --leave-keychain-items"
 		}
+		if opts.Logs {
+			retry += " --logs"
+		}
 		err = fmt.Errorf("%w. Deletion stopped partway; run `%s` again", err, retry)
 		if len(state.orphaned) > 0 && !configDeleted {
 			err = fmt.Errorf("%w. Keep the keychain items listed above until it finishes: config.json is still there and still uses them", err)
@@ -174,7 +183,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		return err
 	}
 	if logs != nil {
-		if err := removeLockedLogs(logs, logDir, held); err != nil {
+		if deletedLogs, err = removeLockedLogs(logs, logDir, held); err != nil {
 			return partial(err)
 		}
 		// A controller can create or rotate log files while this runs; those
@@ -198,7 +207,10 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 			return partial(err)
 		}
 	}
-	reportErasedData(out, stateDir, logDir, len(held) > 0, kept)
+	reportErasedData(out, stateDir, logDir, deletedLogs > 0, kept)
+	if !opts.Logs {
+		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. To delete them too, run the command again with --logs.\n", logDir)
+	}
 	if len(keptLogs) > 0 {
 		fmt.Fprintf(out, "Kept in %s, because they were not the regular log files locked at the start (a running controller may have created or replaced them, or they are links): %s\n", logDir, strings.Join(keptLogs, ", "))
 	}
@@ -371,12 +383,13 @@ func lockLogsForDeletion(dir *os.File, path string, names []string) ([]*os.File,
 // removeLockedLogs unlinks only the log files this command opened and locked,
 // and only while their names still refer to those files. A log a controller
 // created after the lock scan belongs to that controller and is left alone.
-func removeLockedLogs(dir *os.File, path string, held []*os.File) error {
+func removeLockedLogs(dir *os.File, path string, held []*os.File) (int, error) {
+	deleted := 0
 	for _, file := range held {
 		name := file.Name()
 		locked, err := file.Stat()
 		if err != nil {
-			return fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
+			return deleted, fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
 		}
 		// Look the name up in the pinned directory, without following links.
 		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
@@ -384,22 +397,25 @@ func removeLockedLogs(dir *os.File, path string, held []*os.File) error {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
+			return deleted, fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
 		}
 		named := os.NewFile(uintptr(fd), name)
 		current, err := named.Stat()
 		_ = named.Close()
 		if err != nil {
-			return fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
+			return deleted, fmt.Errorf("inspect %s: %w", filepath.Join(path, name), err)
 		}
 		if !os.SameFile(locked, current) {
 			continue // Replaced since the lock scan: someone else's file.
 		}
-		if err := unix.Unlinkat(int(dir.Fd()), name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-			return fmt.Errorf("delete %s: %w", filepath.Join(path, name), err)
+		if err := unix.Unlinkat(int(dir.Fd()), name, 0); errors.Is(err, unix.ENOENT) {
+			continue
+		} else if err != nil {
+			return deleted, fmt.Errorf("delete %s: %w", filepath.Join(path, name), err)
 		}
+		deleted++
 	}
-	return nil
+	return deleted, nil
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed

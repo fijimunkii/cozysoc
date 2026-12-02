@@ -20,6 +20,16 @@ import (
 // when credentials are left behind.
 const secretstoreService = "com.cozysoc.credentials.v1"
 
+// eraseOptions are the choices `service erase-data` takes.
+type eraseOptions struct {
+	// LeaveKeychain erases even though integration credentials stay in the
+	// login keychain; the command names them.
+	LeaveKeychain bool
+	// Logs also deletes the service log files, which every controller run with
+	// the service's log path shares.
+	Logs bool
+}
+
 // controllerStateFiles are the fixed names a controller creates in its state
 // directory, besides config.json, in deletion order. config.json is deleted
 // after them so an interrupted deletion leaves the marker until the end.

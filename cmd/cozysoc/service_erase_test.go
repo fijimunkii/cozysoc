@@ -57,7 +57,7 @@ func newUninstalledFixture(t *testing.T, configJSON string, extra ...string) *se
 func (f *serviceFixture) erase(t *testing.T) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := f.env.eraseData(context.Background(), f.stateDir, false, &out)
+	err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{Logs: true}, &out)
 	return out.String(), err
 }
 
@@ -83,7 +83,7 @@ func TestServiceUninstallPointsToEraseData(t *testing.T) {
 	if err := f.env.uninstall(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "cozysoc service erase-data --state-dir '" + f.stateDir + "'"; !strings.Contains(out.String(), want) {
+	if want := "cozysoc service erase-data --state-dir '" + f.stateDir + "' --logs"; !strings.Contains(out.String(), want) {
 		t.Fatalf("uninstall output missing %q:\n%s", want, out.String())
 	}
 
@@ -148,7 +148,7 @@ func TestServiceEraseDataRemovesControllerFilesAndLogs(t *testing.T) {
 func TestServiceEraseDataCanLeaveKeychainItemsWhenAsked(t *testing.T) {
 	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"opnsense","ownership":"external","desired":"enabled","values":{"credential_ref":"opnsense/0a1b2c"}}]}`)
 	var out bytes.Buffer
-	if err := f.env.eraseData(context.Background(), f.stateDir, true, &out); err != nil {
+	if err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{LeaveKeychain: true, Logs: true}, &out); err != nil {
 		t.Fatalf("erase-data --leave-keychain-items: %v\n%s", err, out.String())
 	}
 	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
@@ -168,7 +168,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space
 func TestServiceEraseDataStopsIfTheKeychainNoticeCannotBeWritten(t *testing.T) {
 	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
 	before := snapshotTree(t, filepath.Dir(f.stateDir))
-	err := f.env.eraseData(context.Background(), f.stateDir, true, failingWriter{})
+	err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{LeaveKeychain: true, Logs: true}, failingWriter{})
 	if err == nil || !errors.Is(err, errNothingChanged) {
 		t.Fatalf("erase-data with an unwritable notice = %v", err)
 	}
@@ -189,7 +189,7 @@ func (w registeringWriter) Write(p []byte) (int, error) {
 func TestServiceEraseDataStopsIfAServiceRegistersDuringTheNotice(t *testing.T) {
 	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
 	before := snapshotTree(t, filepath.Dir(f.stateDir))
-	err := f.env.eraseData(context.Background(), f.stateDir, true, registeringWriter{f})
+	err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{LeaveKeychain: true, Logs: true}, registeringWriter{f})
 	if err == nil || !strings.Contains(err.Error(), "registered while this ran") || !errors.Is(err, errNothingChanged) || !strings.Contains(err.Error(), "Ignore the keychain list above") {
 		t.Fatalf("erase-data with a registration during the notice = %v", err)
 	}
@@ -218,7 +218,7 @@ func TestServiceEraseDataKeepsALogCreatedAfterItsLockScan(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if err := f.env.eraseData(context.Background(), f.stateDir, true, io.MultiWriter(loggingWriter{f.env.logPath()}, &out)); err != nil {
+	if err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{LeaveKeychain: true, Logs: true}, io.MultiWriter(loggingWriter{f.env.logPath()}, &out)); err != nil {
 		t.Fatalf("erase-data: %v", err)
 	}
 	if !strings.Contains(out.String(), "Kept in "+logDir) || !strings.Contains(out.String(), "controller.log") {
@@ -237,7 +237,7 @@ func TestServiceEraseDataRefusesToWriteIntoALogItWouldDelete(t *testing.T) {
 	}
 	defer out.Close()
 	before := snapshotTree(t, filepath.Dir(f.stateDir))
-	if err := f.env.eraseData(context.Background(), f.stateDir, false, out); err == nil || !strings.Contains(err.Error(), "which it would delete") {
+	if err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{Logs: true}, out); err == nil || !strings.Contains(err.Error(), "which it would delete") {
 		t.Fatalf("erase-data writing into its own log = %v", err)
 	}
 	if after := snapshotTree(t, filepath.Dir(f.stateDir)); after != before {
@@ -257,8 +257,8 @@ func TestServiceEraseDataKeepsTheKeychainAdviceAccurateWhenItStopsPartway(t *tes
 	}
 	t.Cleanup(func() { _ = os.Chmod(logDir, 0o700) })
 	var out bytes.Buffer
-	err := f.env.eraseData(context.Background(), f.stateDir, true, &out)
-	if err == nil || !strings.Contains(err.Error(), "Deletion stopped partway") || !strings.Contains(err.Error(), "Keep the keychain items listed above") {
+	err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{LeaveKeychain: true, Logs: true}, &out)
+	if err == nil || !strings.Contains(err.Error(), "Deletion stopped partway") || !strings.Contains(err.Error(), "Keep the keychain items listed above") || !strings.Contains(err.Error(), "--leave-keychain-items --logs") {
 		t.Fatalf("erase-data stopping partway = %v", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(f.stateDir, "config.json")); statErr != nil {
@@ -277,8 +277,26 @@ func TestServiceEraseDataRefusesWhenErrorsGoToALogItWouldDelete(t *testing.T) {
 	os.Stderr = log
 	defer func() { os.Stderr = saved }()
 	var out bytes.Buffer
-	if err := f.env.eraseData(context.Background(), f.stateDir, false, &out); err == nil || !strings.Contains(err.Error(), "output or errors go to") {
+	if err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{Logs: true}, &out); err == nil || !strings.Contains(err.Error(), "output or errors go to") {
 		t.Fatalf("erase-data with errors going to its own log = %v", err)
+	}
+}
+
+func TestServiceEraseDataKeepsSharedLogsUnlessAsked(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig)
+	logs := snapshotTree(t, filepath.Dir(f.env.logPath()))
+	var out bytes.Buffer
+	if err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{}, &out); err != nil {
+		t.Fatalf("erase-data without --logs: %v\n%s", err, out.String())
+	}
+	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state directory survived: %v", err)
+	}
+	if snapshotTree(t, filepath.Dir(f.env.logPath())) != logs {
+		t.Fatal("erase-data without --logs changed the shared service logs")
+	}
+	if !strings.Contains(out.String(), "were kept") || !strings.Contains(out.String(), "--logs") || strings.Contains(out.String(), "Deleted its service log files") {
+		t.Fatalf("output does not say the logs were kept:\n%s", out.String())
 	}
 }
 
@@ -504,7 +522,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 				ctx = test.ctx()
 			}
 			var buf bytes.Buffer
-			err := f.env.eraseData(ctx, f.stateDir, false, &buf)
+			err := f.env.eraseData(ctx, f.stateDir, eraseOptions{Logs: true}, &buf)
 			out := buf.String()
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, errNothingChanged) || out != "" {
 				t.Fatalf("erase-data = %v:\n%s", err, out)

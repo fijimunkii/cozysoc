@@ -34,7 +34,7 @@ const serviceUsage = `usage:
   cozysoc service install [--state-dir PATH]
   cozysoc service status [--state-dir PATH]
   cozysoc service uninstall
-  cozysoc service erase-data --state-dir PATH [--leave-keychain-items]`
+  cozysoc service erase-data --state-dir PATH [--logs] [--leave-keychain-items]`
 
 // launchdJob is the whole launchd surface this command uses, for one fixed label
 // in the calling user's GUI domain.
@@ -73,13 +73,14 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.Fi
 	fs := flag.NewFlagSet("service "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	stateDir := ""
-	leaveKeychain := false
+	var erase eraseOptions
 	switch args[0] {
 	case "install", "status":
 		fs.StringVar(&stateDir, "state-dir", "", "controller state directory")
 	case "erase-data":
 		fs.StringVar(&stateDir, "state-dir", "", "controller state directory")
-		fs.BoolVar(&leaveKeychain, "leave-keychain-items", false, "erase even though integration credentials stay in the login keychain")
+		fs.BoolVar(&erase.LeaveKeychain, "leave-keychain-items", false, "erase even though integration credentials stay in the login keychain")
+		fs.BoolVar(&erase.Logs, "logs", false, "also delete the service log files, shared by every controller run as the service")
 	case "uninstall":
 	default:
 		return errors.New(serviceUsage)
@@ -105,7 +106,7 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.Fi
 	case "status":
 		return env.status(ctx, stateDir, stdout)
 	case "erase-data":
-		return env.eraseData(ctx, stateDir, leaveKeychain, stdout)
+		return env.eraseData(ctx, stateDir, erase, stdout)
 	default:
 		return env.uninstall(ctx, stdout)
 	}
@@ -487,9 +488,9 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
 	if confirmed {
-		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(eraseDir))
+		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s --logs\n", shellQuote(eraseDir))
 	} else {
-		fmt.Fprint(out, "To delete the controller's data and logs too, run `cozysoc service erase-data --state-dir STATE_DIR` with the state directory the service used; this command could not confirm which one that was.\n")
+		fmt.Fprint(out, "To delete the controller's data and logs too, run `cozysoc service erase-data --state-dir STATE_DIR --logs` with the state directory the service used; this command could not confirm which one that was.\n")
 	}
 	return nil
 }

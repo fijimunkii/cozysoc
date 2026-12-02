@@ -16,7 +16,7 @@ signed bundle, which v0.1 does not have.
 cozysoc service install [--state-dir PATH]
 cozysoc service status [--state-dir PATH]
 cozysoc service uninstall
-cozysoc service erase-data --state-dir PATH [--leave-keychain-items]
+cozysoc service erase-data --state-dir PATH [--logs] [--leave-keychain-items]
 ```
 
 All three are macOS-only, refuse to run as root and act only on the fixed label
@@ -93,7 +93,8 @@ the command fails and leaves the definition in place so it can be run again.
 
 It removes only the registration. It keeps the state directory, the executable,
 the log directory and any integration credentials in the login keychain, prints
-their locations, and prints the `erase-data` command for that state directory.
+their locations, and prints the `erase-data --logs` command for that state
+directory.
 It names the directory only when the controller answering there was the
 process launchd reported for the job, resolving a symlink to the directory it
 points to, since `erase-data` refuses symlinks. Otherwise, for example when the job was
@@ -117,15 +118,21 @@ It deletes only the names a controller creates in that directory
 files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
 `.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
 the directory if nothing else is left in it. Anything else is kept and listed.
-It also deletes the service log files (`controller.log`, `controller.crash.log`
-and their `.1` generations) that exist when it starts and that it locks; a log
-file a controller creates or rotates while the command runs is left alone and
-named in the output. It refuses if its own output goes to one of those log
-files. If it refuses after printing the Keychain list, the error says to ignore
-that list, and if it stops partway before deleting `config.json`, to keep those
-items until a rerun finishes, since the configuration still uses them. It keeps the log directory, which an install
-running at the same time may have just prepared, and does not touch the
-executable.
+It does not touch the executable.
+
+The service log files (`controller.log`, `controller.crash.log` and their `.1`
+generations) are shared by every controller run with the service's log path, so
+they are deleted only with `--logs`; the command uninstall prints includes it.
+With `--logs` it deletes those that exist when it starts and that it locks; a
+log file a controller creates or rotates while the command runs is left alone
+and named in the output. It keeps the log directory, which an install running at
+the same time may have just prepared, and refuses if its own output or errors
+go to one of those log files.
+
+If it refuses after printing the Keychain list, the error says to ignore that
+list, and if it stops partway before deleting `config.json`, to keep those items
+until a rerun finishes, since the configuration still uses them. The rerun
+command it prints keeps the options it was given.
 
 Every controller holds a shared lock on each log file it has open. A
 controller that starts while an erase holds the log files waits for it, up to 10
