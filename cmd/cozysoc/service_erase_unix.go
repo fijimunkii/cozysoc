@@ -230,7 +230,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 		}
 	}
 	reportErasedData(out, stateDir, logDir, deletedLogs > 0, kept)
-	if _, statErr := os.Stat(logDir); !opts.Logs && statErr == nil {
+	if !opts.Logs && anyServiceLog(logDir, serviceLogNames(e.logPath())) {
 		// The state directory is gone now, so a rerun with --logs cannot reach
 		// the logs; name them instead.
 		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. If they belong to this controller, delete %s there yourself while no controller is running.\n", logDir, strings.Join(serviceLogNames(e.logPath()), ", "))
@@ -338,6 +338,13 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 		}
 		return err == nil, err
 	}
+	// On a case-insensitive volume, a controller name renamed only in case would
+	// pass the checks below but not be deleted by its exact name. Refuse it.
+	if listed, err := listDir(int(dir.Fd())); err != nil {
+		return false, nil, refuse("cannot list %s: %v", stateDir, err)
+	} else if name, want, ok := caseVariant(listed, append(append([]string{}, controllerStateFiles...), config.Filename, eraseMarker)); ok {
+		return false, nil, refuse("%s has %s, which differs from %s only in case; rename it back or move it away first", stateDir, name, want)
+	}
 	// A controller always creates cozysoc.db, and an erase that stopped partway
 	// leaves its marker; config.json alone is weak evidence, since another
 	// tool's file could match the schema.
@@ -403,7 +410,21 @@ func lockLogsForDeletion(dir *os.File, path string, names []string) ([]*os.File,
 			_ = file.Close()
 		}
 	}
+	listed, err := listDir(int(dir.Fd()))
+	if err != nil {
+		return nil, refuse("cannot list %s: %v", path, err)
+	}
+	if name, want, ok := caseVariant(listed, names); ok {
+		return nil, refuse("%s has %s, which differs from %s only in case and may not be a Cozy SOC log; rename it or move it away first", path, name, want)
+	}
+	present := make(map[string]bool, len(listed))
+	for _, name := range listed {
+		present[name] = true
+	}
 	for _, name := range names {
+		if !present[name] {
+			continue
+		}
 		fd, err := unix.Openat(int(dir.Fd()), name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ELOOP) {
 			continue // Missing, or a symlink, which no controller logs to: left alone.
@@ -465,6 +486,29 @@ func removeLockedLogs(dir *os.File, path string, held []*os.File) (int, error) {
 		deleted++
 	}
 	return deleted, nil
+}
+
+// anyServiceLog reports whether any of the service log files exists.
+func anyServiceLog(dir string, names []string) bool {
+	for _, name := range names {
+		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// caseVariant reports a listed entry that differs from one of names only in
+// case, which a case-insensitive volume would treat as that name.
+func caseVariant(listed, names []string) (string, string, bool) {
+	for _, entry := range listed {
+		for _, name := range names {
+			if entry != name && strings.EqualFold(entry, name) {
+				return entry, name, true
+			}
+		}
+	}
+	return "", "", false
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed

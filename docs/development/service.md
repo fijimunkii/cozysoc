@@ -119,10 +119,11 @@ It deletes only the names a controller creates in that directory
 files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
 `.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
 the directory if nothing else is left in it. It deletes a name only when the
-directory lists exactly that name, so on a case-insensitive volume a file such
-as `Controller.sock` is not mistaken for the controller's, and only as the kind
-of file a controller creates: a socket for `controller.sock`, a regular file
-otherwise. Anything else is kept and listed.
+directory lists exactly that name, and only as the kind of file a controller
+creates: a socket for `controller.sock`, a regular file otherwise. It refuses,
+changing nothing, when the state or log directory holds a file whose name
+differs from one of these only in case, such as `Config.json` or
+`Controller.log`, since a case-insensitive volume would treat the two as one. Anything else is kept and listed.
 It does not touch the executable.
 
 The service log files (`controller.log`, `controller.crash.log` and their `.1`

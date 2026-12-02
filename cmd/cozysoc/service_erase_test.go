@@ -316,17 +316,8 @@ func TestServiceEraseDataShowsNoKeychainAdviceIfItCannotStart(t *testing.T) {
 	}
 }
 
-func TestServiceEraseDataDeletesOnlyExactNamesOfTheExpectedKind(t *testing.T) {
+func TestServiceEraseDataKeepsANonSocketAtTheSocketName(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig)
-	// Someone else's file whose name differs only in case from the
-	// controller's: on a case-insensitive volume the two would collide.
-	if err := os.Remove(filepath.Join(f.stateDir, "controller.auth")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(f.stateDir, "Controller.Auth"), []byte("other"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// A regular file where the controller's socket would be is not the socket.
 	if err := os.WriteFile(filepath.Join(f.stateDir, "controller.sock"), []byte("not a socket"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -334,15 +325,8 @@ func TestServiceEraseDataDeletesOnlyExactNamesOfTheExpectedKind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("erase-data: %v\n%s", err, out)
 	}
-	left := listNames(t, f.stateDir)
-	for _, want := range []string{"Controller.Auth", "controller.sock"} {
-		found := false
-		for _, name := range left {
-			found = found || name == want
-		}
-		if !found {
-			t.Fatalf("erase-data deleted %s, which a controller did not create; left %q", want, left)
-		}
+	if left := listNames(t, f.stateDir); fmt.Sprint(left) != "[controller.sock]" {
+		t.Fatalf("state directory kept %q, want the non-socket controller.sock", left)
 	}
 }
 
@@ -478,7 +462,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
-		{name: "case-folded controller file without a configuration", want: "does not look like a Cozy SOC state directory", setup: func(t *testing.T) *serviceFixture {
+		{name: "case-folded controller file without a configuration", want: "differs from cozysoc.db only in case", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			for _, name := range listNames(t, f.stateDir) {
 				if err := os.Remove(filepath.Join(f.stateDir, name)); err != nil {
@@ -560,6 +544,27 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 				}
 			}
 			f.stateDir = logDir
+			return f
+		}},
+		{name: "configuration renamed only in case", want: "differs from config.json only in case", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			if err := os.Rename(filepath.Join(f.stateDir, "config.json"), filepath.Join(f.stateDir, "x")); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(f.stateDir, "x"), filepath.Join(f.stateDir, "Config.json")); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}},
+		{name: "another file whose name differs from a log only in case", want: "differs from controller.log only in case", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			logDir := filepath.Dir(f.env.logPath())
+			if err := os.Remove(f.env.logPath()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(logDir, "Controller.log"), []byte("transcript"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			return f
 		}},
 		{name: "symlinked state directory", want: "not a directory owned by this user", setup: func(t *testing.T) *serviceFixture {
