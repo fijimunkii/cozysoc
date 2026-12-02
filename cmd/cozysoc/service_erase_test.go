@@ -171,26 +171,41 @@ func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 }
 
 func TestServiceEraseDataFinishesAPartialDeletion(t *testing.T) {
-	f := newUninstalledFixture(t, plainStateConfig, "notes.txt")
-	// As if an earlier run deleted the controller's files and then stopped.
-	for _, name := range listNames(t, f.stateDir) {
-		if name != "notes.txt" {
-			if err := os.Remove(filepath.Join(f.stateDir, name)); err != nil {
-				t.Fatal(err)
-			}
+	// Stopped before config.json: the logs and database are gone already.
+	f := newUninstalledFixture(t, plainStateConfig)
+	logDir := filepath.Dir(f.env.logPath())
+	for _, name := range listNames(t, logDir) {
+		if err := os.Remove(filepath.Join(logDir, name)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if out, err := f.erase(t); err != nil || !strings.Contains(out, "notes.txt") {
-		t.Fatalf("erase-data after a partial deletion = %v:\n%s", err, out)
-	}
-	if err := os.Remove(filepath.Join(f.stateDir, "notes.txt")); err != nil {
+	if err := os.Remove(filepath.Join(f.stateDir, "cozysoc.db")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := f.erase(t); err != nil {
-		t.Fatalf("erase-data on an empty state directory = %v:\n%s", err, out)
+	if out, err := f.erase(t); err != nil || !strings.Contains(out, "Deleted the controller's data") {
+		t.Fatalf("erase-data with config.json left = %v:\n%s", err, out)
 	}
 	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state directory survived: %v", err)
+	}
+
+	// Stopped after every file, before removing the directory itself.
+	g := newUninstalledFixture(t, plainStateConfig)
+	for _, name := range listNames(t, g.stateDir) {
+		if err := os.Remove(filepath.Join(g.stateDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logs := snapshotTree(t, filepath.Dir(g.env.logPath()))
+	out, err := g.erase(t)
+	if err != nil || !strings.Contains(out, "held no Cozy SOC data") {
+		t.Fatalf("erase-data on an empty state directory = %v:\n%s", err, out)
+	}
+	if _, err := os.Lstat(g.stateDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("empty state directory survived: %v", err)
+	}
+	if snapshotTree(t, filepath.Dir(g.env.logPath())) != logs {
+		t.Fatal("erasing an empty state directory touched the logs")
 	}
 }
 
@@ -263,6 +278,11 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(f.stateDir, "COZYSOC.DB"), []byte("x"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			return f
+		}},
+		{name: "parent of the state directory", want: "has no config.json", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			f.stateDir = filepath.Dir(f.stateDir)
 			return f
 		}},
 		{name: "missing state directory", want: "does not exist", setup: func(t *testing.T) *serviceFixture {

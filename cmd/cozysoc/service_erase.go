@@ -24,20 +24,6 @@ var controllerStateFiles = []string{
 // config and session-secret writes: the pattern's * becomes decimal digits.
 var controllerTempFile = regexp.MustCompile(`^\.(config|controller-auth)-[0-9]+\.tmp$`)
 
-// isControllerStateName reports whether name is, or on a case-insensitive
-// volume such as default APFS would resolve to, a name a controller creates.
-func isControllerStateName(name string) bool {
-	if strings.EqualFold(name, config.Filename) || controllerTempFile.MatchString(strings.ToLower(name)) {
-		return true
-	}
-	for _, fixed := range controllerStateFiles {
-		if strings.EqualFold(name, fixed) {
-			return true
-		}
-	}
-	return false
-}
-
 // serviceLogNames are the files `serve --log-file LOG` writes beside LOG: the
 // bounded log, its previous generation, and the crash file with its previous run.
 func serviceLogNames(logPath string) []string {

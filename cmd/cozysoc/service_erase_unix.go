@@ -79,10 +79,35 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		return refuse("interrupted: %v", err)
 	}
 
-	// Checks are done. From here a failure leaves a partial deletion, which
-	// the command can finish when run again.
+	if !state.hasConfig {
+		// Only an empty directory gets here: a deletion that stopped after
+		// removing every file. Everything else, logs included, is already gone.
+		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
+			return fmt.Errorf("remove the empty state directory %s: %w", stateDir, err)
+		}
+		fmt.Fprintf(out, "%s held no Cozy SOC data; removed the empty directory.\n", stateDir)
+		return nil
+	}
+	// The logs are shared by any controller the service runs. If a service was
+	// installed while this ran, leave everything to it.
+	if registered, err := e.registered(ctx); err != nil {
+		return refuse("could not confirm that no service is registered: %v", err)
+	} else if registered {
+		return refuse("a Cozy SOC service was registered while this ran")
+	}
+
+	// Checks are done. Logs go first and config.json last, so until the end a
+	// failure leaves config.json in place and running the command again
+	// finishes the deletion.
 	partial := func(err error) error {
 		return fmt.Errorf("%w. Deletion stopped partway; run `cozysoc service erase-data --state-dir %s` again", err, shellQuote(stateDir))
+	}
+	if logs != nil {
+		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
+			return partial(err)
+		}
+		// The log directory itself is kept: an install running at the same time
+		// may have just prepared it for its controller.
 	}
 	kept, err := removeIn(state.Dir(), stateDir, stateNames)
 	if err != nil {
@@ -92,25 +117,6 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
 			return partial(err)
 		}
-	}
-	// The state directory may be gone now, so a failure with the logs is
-	// finished by hand rather than by running the command again.
-	logsPartial := func(err error) error {
-		return fmt.Errorf("%w. The data in %s is deleted; delete the remaining Cozy SOC log files in %s yourself", err, stateDir, logDir)
-	}
-	if logs != nil {
-		// The logs are shared by any controller the service runs. If a service
-		// was installed while this ran, leave them to it.
-		if registered, err := e.registered(ctx); err != nil {
-			return logsPartial(fmt.Errorf("could not confirm that no service was registered during deletion, so the logs were kept: %w", err))
-		} else if registered {
-			return logsPartial(errors.New("a Cozy SOC service was registered during deletion, so its logs were kept"))
-		}
-		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
-			return logsPartial(err)
-		}
-		// The log directory itself is kept: an install running at the same time
-		// may have just prepared it for its controller.
 	}
 	reportErasedData(out, stateDir, logDir, kept)
 	return nil
@@ -132,7 +138,13 @@ func (e serviceEnv) registered(ctx context.Context) (bool, error) {
 // openStateDir locks stateDir and checks it is a Cozy SOC state directory with
 // no saved credential. A missing directory is refused, since it usually means
 // a mistyped path.
-func (e serviceEnv) openStateDir(stateDir string) (*statelock.Lock, error) {
+// lockedState is a locked state directory and whether it holds config.json.
+type lockedState struct {
+	*statelock.Lock
+	hasConfig bool
+}
+
+func (e serviceEnv) openStateDir(stateDir string) (*lockedState, error) {
 	before, err := os.Lstat(stateDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, refuse("%s does not exist; check the path (a quoted ~ is not expanded by the shell)", stateDir)
@@ -155,11 +167,12 @@ func (e serviceEnv) openStateDir(stateDir string) (*statelock.Lock, error) {
 		_ = lock.Release()
 		return nil, refuse("%s changed while it was being checked", stateDir)
 	}
-	if err := checkStateConfig(lock.Dir(), stateDir); err != nil {
+	hasConfig, err := checkStateConfig(lock.Dir(), stateDir)
+	if err != nil {
 		_ = lock.Release()
 		return nil, err
 	}
-	return lock, nil
+	return &lockedState{Lock: lock, hasConfig: hasConfig}, nil
 }
 
 // openOwnedDir opens a user-owned real directory and confirms the open
@@ -192,44 +205,42 @@ func (e serviceEnv) openOwnedDir(path string, flags int) (*os.File, error) {
 // checkStateConfig reads config.json inside the open directory without
 // following a symlink or blocking on a special file, and requires a valid
 // controller configuration with no saved credential. A directory without one
-// passes only if it holds no other controller files either, as after a
-// deletion that stopped partway.
-func checkStateConfig(dir *os.File, stateDir string) error {
+// passes only if it is empty, as after a deletion that stopped just before
+// removing the directory; it reports false then.
+func checkStateConfig(dir *os.File, stateDir string) (bool, error) {
 	fd, err := unix.Openat(int(dir.Fd()), config.Filename, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		names, listErr := listDir(int(dir.Fd()))
 		if listErr != nil {
-			return refuse("cannot list %s: %v", stateDir, listErr)
+			return false, refuse("cannot list %s: %v", stateDir, listErr)
 		}
-		for _, name := range names {
-			if isControllerStateName(name) {
-				return refuse("%s has Cozy SOC file names but no %s, so it does not look like a Cozy SOC state directory", stateDir, config.Filename)
-			}
+		if len(names) > 0 {
+			return false, refuse("%s has no %s, so it does not look like a Cozy SOC state directory; check the path (the default is ~/Library/Application Support/cozysoc)", stateDir, config.Filename)
 		}
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return refuse("its %s cannot be read: %v", config.Filename, err)
+		return false, refuse("its %s cannot be read: %v", config.Filename, err)
 	}
 	file := os.NewFile(uintptr(fd), config.Filename)
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return refuse("%s in %s is not a regular file", config.Filename, stateDir)
+		return false, refuse("%s in %s is not a regular file", config.Filename, stateDir)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, config.MaxConfigBytes+1))
 	if err != nil {
-		return refuse("cannot read %s: %v", filepath.Join(stateDir, config.Filename), err)
+		return false, refuse("cannot read %s: %v", filepath.Join(stateDir, config.Filename), err)
 	}
 	holders, err := credentialHolders(data)
 	if err != nil {
-		return refuse("%s in %s is not a valid Cozy SOC configuration (%v)", config.Filename, stateDir, err)
+		return false, refuse("%s in %s is not a valid Cozy SOC configuration (%v)", config.Filename, stateDir, err)
 	}
 	if len(holders) > 0 {
 		sort.Strings(holders)
-		return refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
+		return false, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
-	return nil
+	return true, nil
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed

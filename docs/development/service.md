@@ -95,7 +95,8 @@ It removes only the registration. It keeps the state directory, the executable,
 the log directory and any integration credentials in the login keychain, prints
 their locations, and prints the `erase-data` command for that state directory.
 It names the directory only when the controller answering there was the
-process launchd reported for the job. Otherwise, for example when the job was
+process launchd reported for the job, resolving a symlink to the directory it
+points to, since `erase-data` refuses symlinks. Otherwise, for example when the job was
 already stopped by an interrupted uninstall, it shows the directory the
 definition names, asks you to check that it is the one you used, and leaves it
 out of the printed command.
@@ -133,8 +134,8 @@ It refuses, and changes nothing, when:
   refused), or changes while it is checked;
 - `config.json` is a symlink, is not a regular file, or is not a valid Cozy SOC
   configuration by the controller's own strict rules;
-- the directory has Cozy SOC file names but no `config.json`, comparing names
-  without case, as a case-insensitive volume resolves them;
+- the directory has no `config.json` and is not empty, such as a parent of the
+  state directory given by mistake;
 - an AdGuard Home or OPNsense connection still has a saved credential. Deleting
   the configuration would leave that Keychain item behind. The message says how
   to remove it: start a controller for the directory with `cozysoc serve`, run
@@ -142,18 +143,17 @@ It refuses, and changes nothing, when:
   `--state-dir`, stop the controller, and erase again; or
 - the command is interrupted before it deletes anything.
 
-It checks again that no service is registered just before it deletes the log
-files, and keeps them if one is, or if it cannot tell. If a service is
-registered in the instant between that check and the deletion, its controller
-can go on writing to a deleted log file, so its log is lost until that
-controller restarts and creates a new one.
-
-A directory with no `config.json` and none of those names passes, so a deletion
-that stopped partway can be finished by running the command again. A missing
-state directory is refused, since it usually means a mistyped path (a quoted
-`~` is not expanded by the shell), and so is the service log directory given as
-the state directory. If deleting the log files fails after the state directory
-is gone, the error names the log files to delete by hand.
+It deletes the log files first and `config.json` last, so if it stops partway
+`config.json` is still there and running the command again finishes the job.
+The one exception is a deletion that removed every file but not the directory:
+an empty directory is accepted and removed, and nothing else is touched. A
+missing state directory is refused, since it usually means a mistyped path (a
+quoted `~` is not expanded by the shell), and so is the service log directory
+given as the state directory. Just before deleting anything it checks again that
+no service is registered, and changes nothing if one is or if it cannot tell.
+If a service is registered in the instant after that check, its controller can
+go on writing to a deleted log file, so its log is lost until that controller
+restarts and creates a new one.
 
 Known limits: a controller from a version before the state-directory lock does
 not hold it, so stop any such controller before erasing. A controller locks its

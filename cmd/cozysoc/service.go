@@ -471,7 +471,12 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
 	if confirmed {
-		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(def.StateDir))
+		// erase-data refuses a symlink, so name the directory it points to.
+		dir := def.StateDir
+		if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = resolved
+		}
+		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(dir))
 	} else {
 		fmt.Fprint(out, "To delete the controller's data and logs too, run `cozysoc service erase-data --state-dir STATE_DIR` with the state directory the service used; this command could not confirm which one that was.\n")
 	}
