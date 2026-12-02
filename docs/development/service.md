@@ -95,32 +95,43 @@ the log directory and any integration credentials in the login keychain, and
 prints their locations. It does not contact or change connected AdGuard Home or OPNsense
 systems. Running it with nothing registered changes nothing.
 
-`--delete-data` also deletes the controller's data: device history, labels,
-network enrollment, check settings and history, and audit records. It deletes
-only the state directory named in the registration, and only the names a
-controller creates there (`config.json`, `cozysoc.db` and its SQLite `-wal`,
-`-shm` and `-journal` files, `controller.auth`, `controller.sock` and the
-controller's temporary files), then the directory if nothing else is left in it.
-Anything else in that directory is kept and listed. It also deletes the service
-logs (`controller.log`, `controller.crash.log` and their `.1` generations) and
-the log directory if it is then empty. It keeps the executable.
+`--delete-data` also deletes the controller's data: device history and labels,
+network enrollment, saved check settings and results, DNS query records read from
+AdGuard Home, and audit records. It deletes only the state directory named in the
+registration, and only the names a controller creates there (`config.json`,
+`cozysoc.db` and its SQLite `-journal`, `-wal` and `-shm` files,
+`controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
+`.controller-auth-DIGITS.tmp` temporary files), then the directory if nothing
+else is left in it. Anything else in that directory is kept and listed. It also
+deletes the service logs (`controller.log`, `controller.crash.log` and their
+`.1` generations) and the log directory if it is then empty. It keeps the
+executable.
 
 Before it changes anything, it refuses, and changes nothing, when:
 
-- the registration's definition cannot be parsed, so the state directory is unknown;
-- the state directory is not a directory owned by the user (a symlink is refused)
-  or has no `config.json`;
-- `config.json` cannot be read, or an AdGuard Home or OPNsense connection still
-  has a saved credential. Deleting the configuration would leave that Keychain
-  item behind, so run `cozysoc adguard-disconnect` or
-  `cozysoc opnsense-disconnect` first; or
-- a controller that launchd does not manage is answering for that directory.
+- the registration's definition cannot be parsed, or its log path is not the
+  one install writes;
+- the state or log directory is not a directory owned by the user (a symlink is
+  refused);
+- the state directory's `config.json` is missing, is a symlink, or is not a
+  valid Cozy SOC configuration by the controller's own strict rules;
+- an AdGuard Home or OPNsense connection still has a saved credential. Deleting
+  the configuration would leave that Keychain item behind, so run
+  `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` first; or
+- a controller answers for that directory and launchd does not report it as the
+  process it runs, including when launchd reports no process ID.
 
-After launchd confirms the controller stopped, it checks again that no
-controller answers and no credential was saved in the meantime. If either check
-fails, the registration is already gone and the data is kept; the error says
-what to delete by hand. With nothing registered, `--delete-data` fails and
-changes nothing.
+It then stops the job and takes the [state-directory lock](controller.md) that
+every controller holds for its lifetime, so no controller is running in the
+directory or can start there while it deletes. A controller that holds the lock
+without answering, such as one still starting or shutting down, makes it stop.
+Under the lock it checks the configuration again, then deletes through the
+directories it opened and checked, so a path swapped for a symlink is not
+followed. `config.json` is deleted last. The registration's definition is
+removed only after the data is deleted: if anything fails, the controller stays
+stopped, the definition is kept and the command can be run again. Until then
+launchd starts the controller again at the next login. With nothing registered,
+`--delete-data` fails and changes nothing.
 
 The files are deleted normally. This is not a secure erase, and backups such as
 Time Machine may still hold copies.

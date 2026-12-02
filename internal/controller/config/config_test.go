@@ -153,3 +153,27 @@ func TestOversizedConfigIsRejected(t *testing.T) {
 		t.Fatalf("oversized config was accepted: %v", err)
 	}
 }
+
+func TestParseAcceptsOnlyControllerConfigurations(t *testing.T) {
+	for _, valid := range []string{
+		`{"schema_version":2,"log_level":"info"}`,
+		`{"schema_version":1,"log_level":"warn"}`,
+		`{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"r"}}]}`,
+	} {
+		if _, err := Parse([]byte(valid)); err != nil {
+			t.Fatalf("Parse(%s) = %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{
+		`{"theme":"dark"}`,
+		`{"schema_version":2,"log_level":"info","theme":"dark"}`,
+		`{"schema_version":2,"log_level":"loud"}`,
+		`{"schema_version":3,"log_level":"info"}`,
+		`{"schema_version":2,"log_level":"info"} {}`,
+		`not json`,
+	} {
+		if _, err := Parse([]byte(invalid)); err == nil {
+			t.Fatalf("Parse(%s) accepted a non-controller configuration", invalid)
+		}
+	}
+}

@@ -439,19 +439,7 @@ func (e serviceEnv) uninstall(ctx context.Context, deleteData bool, out io.Write
 		}
 	}
 	if deleteData {
-		if !recognized {
-			return fmt.Errorf("cannot tell which state directory the service in %s uses, so its data cannot be deleted safely. Nothing was changed; run `cozysoc service uninstall` without --delete-data", path)
-		}
-		if err := e.checkErasable(def.StateDir); err != nil {
-			return fmt.Errorf("%w. Nothing was changed", err)
-		}
-		_, launchPID, queryErr := e.job.Query(ctx)
-		if queryErr != nil {
-			return queryErr
-		}
-		if current, probeErr := e.probe(ctx, def.StateDir); probeErr == nil && (!loaded || (launchPID != 0 && current.PID != launchPID)) {
-			return fmt.Errorf("a controller (pid %d) that launchd does not manage is using %s; stop it first. Nothing was changed", current.PID, def.StateDir)
-		}
+		return e.uninstallDeletingData(ctx, loaded, recognized, def, out)
 	}
 	if loaded {
 		if err := e.unload(ctx); err != nil {
@@ -464,21 +452,6 @@ func (e serviceEnv) uninstall(ctx context.Context, deleteData bool, out io.Write
 		}
 	}
 	fmt.Fprintf(out, "Removed the per-user launchd agent %s and its definition. The controller it ran has stopped.\n", serviceLabel)
-	if deleteData {
-		if current, probeErr := e.probe(ctx, def.StateDir); probeErr == nil {
-			return fmt.Errorf("a controller (pid %d) is still answering for %s, so its data was kept. Stop it, then delete that directory and %s yourself", current.PID, def.StateDir, filepath.Dir(def.LogPath))
-		}
-		// The controller may have saved a credential after the first check.
-		if err := e.checkErasable(def.StateDir); err != nil {
-			return fmt.Errorf("the registration is removed, but the data was kept: %w", err)
-		}
-		kept, err := eraseControllerData(def.StateDir, def.LogPath)
-		if err != nil {
-			return fmt.Errorf("%w. The registration is already removed; delete the rest of %s and %s yourself", err, def.StateDir, filepath.Dir(def.LogPath))
-		}
-		reportErasedData(out, def, kept)
-		return nil
-	}
 	fmt.Fprint(out, "Kept, because uninstall removes only the service registration:\n")
 	if recognized {
 		fmt.Fprintf(out, "  Controller data and configuration: %s\n  Executable: %s\n", def.StateDir, def.Executable)
@@ -487,6 +460,44 @@ func (e serviceEnv) uninstall(ctx context.Context, deleteData bool, out io.Write
 	}
 	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
+	return nil
+}
+
+// uninstallDeletingData checks everything it can before it changes anything,
+// stops the job, deletes the data while holding the state-directory lock, and
+// removes the definition last, so a failed deletion can be run again.
+func (e serviceEnv) uninstallDeletingData(ctx context.Context, loaded, recognized bool, def serviceDefinition, out io.Writer) error {
+	path := e.plistPath()
+	if !recognized {
+		return fmt.Errorf("cannot tell which state directory the service in %s uses, so its data cannot be deleted safely. Nothing was changed; run `cozysoc service uninstall` without --delete-data", path)
+	}
+	if def.LogPath != e.logPath() {
+		return fmt.Errorf("the service in %s logs to %s instead of %s, where install puts it, so its data cannot be deleted safely. Nothing was changed; run `cozysoc service uninstall` without --delete-data", path, def.LogPath, e.logPath())
+	}
+	if err := e.checkErasable(def.StateDir, filepath.Dir(def.LogPath)); err != nil {
+		return fmt.Errorf("%w. Nothing was changed", err)
+	}
+	_, launchPID, err := e.job.Query(ctx)
+	if err != nil {
+		return err
+	}
+	if current, probeErr := e.probe(ctx, def.StateDir); probeErr == nil && (!loaded || launchPID == 0 || current.PID != launchPID) {
+		return fmt.Errorf("a controller (pid %d) is using %s and launchd does not report it as the one it runs; stop it first. Nothing was changed", current.PID, def.StateDir)
+	}
+	if loaded {
+		if err := e.unload(ctx); err != nil {
+			return err
+		}
+	}
+	kept, err := e.eraseControllerData(def.StateDir, def.LogPath)
+	if err != nil {
+		return fmt.Errorf("%w. The controller is stopped and %s is kept, so run `cozysoc service uninstall --delete-data` again; until then launchd starts the controller again at your next login", err, path)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("the data is deleted, but the service definition could not be removed: %w", err)
+	}
+	fmt.Fprintf(out, "Removed the per-user launchd agent %s and its definition. The controller it ran has stopped.\n", serviceLabel)
+	reportErasedData(out, def, kept)
 	return nil
 }
 

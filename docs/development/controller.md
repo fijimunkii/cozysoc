@@ -11,7 +11,7 @@ Issue #7 introduced the first production-oriented Cozy SOC process: an independe
 - versioned local read methods including `status`, `health`, `capabilities.list`, `devices.list`, `networks.list`, and `device-watch.coverage`;
 - explicitly allowlisted, controller-authorized mutations (`device.label`, `network.enroll`, `network.retire`, `device-watch.enable`, and `device-watch.disable`) rather than a generic write surface;
 - a permissioned Unix-domain socket rather than a TCP/localhost controller listener;
-- single-instance protection through the local socket;
+- single-instance protection: an exclusive lock on the state directory, held from before the configuration is read until exit, and the local socket;
 - bounded request size, deadline, and concurrent-client count;
 - strict top-level request decoding and typed per-method parameters;
 - atomic live capability-intent persistence through `config.json`;
@@ -93,7 +93,7 @@ go run ./cmd/cozysoc device-label --state-dir /tmp/cozysoc-dev DEVICE_ID "Living
 
 An empty label argument clears the user label.
 
-The controller creates the state directory mode `0700`, `config.json` and the SQLite database mode `0600`, and `controller.sock` / `controller.auth` mode `0600` while the service is running.
+The controller locks the state directory itself with `flock` for its whole lifetime, starting before it reads `config.json` or opens the database. A second controller for the same directory exits with `controller is already running` before touching either. The lock is a no-op on platforms without `flock`, which have no supported service. The controller creates the state directory mode `0700`, `config.json` and the SQLite database mode `0600`, and `controller.sock` / `controller.auth` mode `0600` while the service is running.
 
 ## Health gaps
 

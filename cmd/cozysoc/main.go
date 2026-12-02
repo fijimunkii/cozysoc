@@ -26,6 +26,7 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/opnsense"
 	"github.com/fijimunkii/cozysoc/internal/controller/secretstore"
+	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -249,6 +250,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 	if err != nil {
 		return err
 	}
+	// Hold the state directory for this controller's whole lifetime, before it
+	// reads configuration or opens storage, so a second controller or a data
+	// deletion cannot use the directory at the same time. Released last.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create state directory: %w", err)
+	}
+	stateLock, err := statelock.Acquire(dir)
+	if err != nil {
+		return err
+	}
+	defer stateLock.Release()
 
 	registry, err := capability.Builtins()
 	if err != nil {
