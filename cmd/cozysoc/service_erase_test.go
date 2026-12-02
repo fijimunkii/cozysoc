@@ -409,6 +409,8 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 		want  string
 		ctx   func() context.Context
 		opts  *eraseOptions
+		// caseFolding marks cases that only arise on a case-insensitive volume.
+		caseFolding bool
 	}{
 		{name: "interrupted before deleting", want: "interrupted", setup: func(t *testing.T) *serviceFixture {
 			return newUninstalledFixture(t, plainStateConfig)
@@ -462,7 +464,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
-		{name: "case-folded controller file without a configuration", want: "differs from cozysoc.db only in case", setup: func(t *testing.T) *serviceFixture {
+		{name: "case-folded controller file without a configuration", caseFolding: true, want: "under another spelling", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			for _, name := range listNames(t, f.stateDir) {
 				if err := os.Remove(filepath.Join(f.stateDir, name)); err != nil {
@@ -546,7 +548,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			f.stateDir = logDir
 			return f
 		}},
-		{name: "configuration renamed only in case", want: "differs from config.json only in case", setup: func(t *testing.T) *serviceFixture {
+		{name: "configuration renamed only in case", caseFolding: true, want: "treats as config.json under another spelling", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			if err := os.Rename(filepath.Join(f.stateDir, "config.json"), filepath.Join(f.stateDir, "x")); err != nil {
 				t.Fatal(err)
@@ -556,7 +558,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
-		{name: "another file whose name differs from a log only in case", want: "differs from controller.log only in case", setup: func(t *testing.T) *serviceFixture {
+		{name: "another file whose name differs from a log only in case", caseFolding: true, want: "treats as controller.log under another spelling", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			logDir := filepath.Dir(f.env.logPath())
 			if err := os.Remove(f.env.logPath()); err != nil {
@@ -607,6 +609,9 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
+			if test.caseFolding && !caseInsensitiveVolume(t) {
+				t.Skip("the temporary volume is case-sensitive")
+			}
 			f := test.setup(t)
 			root := filepath.Dir(f.stateDir)
 			before := snapshotTree(t, root)
@@ -735,4 +740,16 @@ func TestServiceLogOpenGivesUpOnAStalledErase(t *testing.T) {
 		}
 		t.Fatalf("openPrivateLog under a stalled erase = %v", err)
 	}
+}
+
+// caseInsensitiveVolume reports whether the temporary directory's volume treats
+// names differing only in case as one, as default APFS does.
+func caseInsensitiveVolume(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(dir, "PROBE"))
+	return err == nil
 }

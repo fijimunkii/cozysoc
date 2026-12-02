@@ -338,12 +338,15 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 		}
 		return err == nil, err
 	}
-	// On a case-insensitive volume, a controller name renamed only in case would
-	// pass the checks below but not be deleted by its exact name. Refuse it.
+	// A volume can resolve a controller name to a file listed under another
+	// spelling (case, Unicode normalization). Such a file would pass the checks
+	// below but not be deleted by its exact name. Refuse it.
 	if listed, err := listDir(int(dir.Fd())); err != nil {
 		return false, nil, refuse("cannot list %s: %v", stateDir, err)
-	} else if name, want, ok := caseVariant(listed, append(append([]string{}, controllerStateFiles...), config.Filename, eraseMarker)); ok {
-		return false, nil, refuse("%s has %s, which differs from %s only in case; rename it back or move it away first", stateDir, name, want)
+	} else if alias, err := aliasedName(dir, listed, append(append([]string{}, controllerStateFiles...), config.Filename, eraseMarker)); err != nil {
+		return false, nil, refuse("cannot inspect %s: %v", stateDir, err)
+	} else if alias != "" {
+		return false, nil, refuse("%s has a file that this volume treats as %s under another spelling, such as different case; rename it back or move it away first", stateDir, alias)
 	}
 	// A controller always creates cozysoc.db, and an erase that stopped partway
 	// leaves its marker; config.json alone is weak evidence, since another
@@ -414,8 +417,10 @@ func lockLogsForDeletion(dir *os.File, path string, names []string) ([]*os.File,
 	if err != nil {
 		return nil, refuse("cannot list %s: %v", path, err)
 	}
-	if name, want, ok := caseVariant(listed, names); ok {
-		return nil, refuse("%s has %s, which differs from %s only in case and may not be a Cozy SOC log; rename it or move it away first", path, name, want)
+	if alias, err := aliasedName(dir, listed, names); err != nil {
+		return nil, refuse("cannot inspect %s: %v", path, err)
+	} else if alias != "" {
+		return nil, refuse("%s has a file that this volume treats as %s under another spelling, such as different case, and may not be a Cozy SOC log; rename it or move it away first", path, alias)
 	}
 	present := make(map[string]bool, len(listed))
 	for _, name := range listed {
@@ -488,27 +493,46 @@ func removeLockedLogs(dir *os.File, path string, held []*os.File) (int, error) {
 	return deleted, nil
 }
 
-// anyServiceLog reports whether any of the service log files exists.
+// anyServiceLog reports whether dir lists any of the service log files under
+// its exact name.
 func anyServiceLog(dir string, names []string) bool {
-	for _, name := range names {
-		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
-			return true
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		for _, name := range names {
+			if entry.Name() == name {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// caseVariant reports a listed entry that differs from one of names only in
-// case, which a case-insensitive volume would treat as that name.
-func caseVariant(listed, names []string) (string, string, bool) {
-	for _, entry := range listed {
-		for _, name := range names {
-			if entry != name && strings.EqualFold(entry, name) {
-				return entry, name, true
-			}
-		}
+// aliasedName returns the first of names that resolves to a file in dir
+// although dir does not list that exact name: the volume maps it to an entry
+// spelled differently, as case-insensitive or normalizing volumes do.
+func aliasedName(dir *os.File, listed, names []string) (string, error) {
+	present := make(map[string]bool, len(listed))
+	for _, name := range listed {
+		present[name] = true
 	}
-	return "", "", false
+	for _, name := range names {
+		if present[name] {
+			continue
+		}
+		var st unix.Stat_t
+		err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.ENOENT) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		return name, nil
+	}
+	return "", nil
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed
