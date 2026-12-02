@@ -230,6 +230,11 @@ func (s *Sender) Measure(ctx context.Context, request Request) (sample Sample, e
 		}
 		if r.Guard != nil {
 			if err := r.Guard(ctx); err != nil {
+				// Keep a deadline or cancellation distinguishable, as the
+				// route lookup's errors are.
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return ErrBinding
 			}
 		}

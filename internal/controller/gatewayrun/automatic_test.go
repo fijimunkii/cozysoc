@@ -83,3 +83,17 @@ func TestRunAutomaticRequiresAndAppliesItsGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestPanickingGuardBlocksTheRunAndFinishesItsAudit(t *testing.T) {
+	c, _, audit, calls := fixture(t)
+	r := prepare(t, c)
+	automatic := Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
+	result, err := c.RunAutomatic(context.Background(), r.Ticket, automatic, func(context.Context) error { panic("guard bug") })
+	if !errors.Is(err, ErrPreflight) || result.Outcome != "blocked" || calls.Load() != 0 {
+		t.Fatalf("panicking guard: %+v, %v", result, err)
+	}
+	last := audit.copy()
+	if e := last[len(last)-1]; e.State != "finished" || e.Reason != "preflight-unavailable" {
+		t.Fatalf("terminal audit = %+v", e)
+	}
+}

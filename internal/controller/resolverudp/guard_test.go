@@ -49,3 +49,14 @@ func TestFailingGuardNeverYieldsAUsableResult(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardKeepsCancellationDistinct(t *testing.T) {
+	s, f, r, _ := fixture(t)
+	ctx, cancel := context.WithCancel(deadline(t))
+	defer cancel()
+	r.Selection.Guard = func(ctx context.Context) error { cancel(); return ctx.Err() }
+	m, err := s.ExecuteResolver(ctx, r)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrBinding) || m.Reply != nil || f.sends != 0 {
+		t.Fatalf("canceled guard: %+v, %v", m, err)
+	}
+}

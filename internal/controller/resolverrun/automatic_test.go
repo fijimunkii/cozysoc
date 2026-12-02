@@ -74,3 +74,13 @@ func TestRunAutomaticRequiresAndAppliesItsGuard(t *testing.T) {
 		t.Fatalf("failing guard: %+v, %v", result, err)
 	}
 }
+
+func TestPanickingGuardBlocksTheRun(t *testing.T) {
+	h := setup(t)
+	r := h.prepare(t)
+	automatic := Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
+	result, err := h.control.RunAutomatic(context.Background(), r.Ticket, automatic, func(context.Context) error { panic("guard bug") })
+	if !errors.Is(err, ErrPreflight) || result.Outcome != "blocked" || h.calls.Load() != 0 {
+		t.Fatalf("panicking guard: %+v, %v", result, err)
+	}
+}

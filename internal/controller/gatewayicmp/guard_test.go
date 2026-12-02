@@ -61,3 +61,13 @@ func TestUnguardedRunsKeepTheirChecks(t *testing.T) {
 		t.Fatalf("unguarded run: err %v, lookups %d; want 4", err, *lookups)
 	}
 }
+
+func TestGuardKeepsCancellationDistinct(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, r, conn := guardedFixture(t, func(ctx context.Context) error { cancel(); return ctx.Err() })
+	got, err := s.Measure(ctx, r)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrBinding) || got.Complete || len(conn.sends) != 0 {
+		t.Fatalf("canceled guard: sample %+v, err %v", got, err)
+	}
+}

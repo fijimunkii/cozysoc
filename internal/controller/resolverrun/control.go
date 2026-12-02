@@ -301,8 +301,11 @@ func (c *Control) run(ctx context.Context, ticket Ticket, automatic *Automatic, 
 	if !approved.selection.Plan.SameSelection(fresh.Plan) {
 		return finish("blocked", "selection-changed", ErrPreflight)
 	}
+	// Only an automatic run carries a guard; an interactive run never inherits
+	// one from preflight.
+	fresh.Guard = nil
 	if guard != nil {
-		if err := guard(ctx); err != nil {
+		if err := safeGuard(guard, ctx); err != nil {
 			if ctx.Err() != nil {
 				return finish("canceled", "canceled", ctx.Err())
 			}
@@ -439,6 +442,16 @@ func (c *Control) Shutdown(ctx context.Context) error {
 	}
 }
 
+// safeGuard runs an automatic run's guard inside a panic boundary, like the
+// other collaborators; a panic reads as a failed guard.
+func safeGuard(guard func(context.Context) error, ctx context.Context) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = ErrPreflight
+		}
+	}()
+	return guard(ctx)
+}
 func safePreflight(f Preflight, ctx context.Context, selectionID string) (s Selection, err error) {
 	defer func() {
 		if recover() != nil {

@@ -173,6 +173,11 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 		// including the ones after the last receive, before any result counts.
 		if r.Selection.Guard != nil {
 			if err := r.Selection.Guard(ctx); err != nil {
+				// Keep a deadline or cancellation distinguishable, as the
+				// route lookup's errors are.
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				return ErrBinding
 			}
 		}
