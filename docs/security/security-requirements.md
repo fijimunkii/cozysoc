@@ -207,6 +207,8 @@ A checksum delivered from the same unauthenticated channel as an artifact MUST N
 
 Active discovery/assessment MUST execute only against an explicitly authorized `NetworkScope`. Route/interface/VPN/address changes that can alter scope MUST be revalidated immediately before or during the operation; cancellation MUST be possible.
 
+**Status:** Recurring network-quality checks may run under one standing, revocable authorization instead of a per-run approval ([ADR 0008](../adr/0008-automatic-network-quality-checks.md)). They meet this requirement while the ADR's safeguards hold and are tested: a matching router address and MAC before every layer and at every send, next-hop route checks, and revocation serialized with admission. The router match is best effort, not proof: a false match can persist for the life of the authorization, sending each cycle's requests to another network. That accepted residual risk is recorded in the ADR and TM-029.
+
 **Owners:** #11, #25
 
 **Regression:** VPN/route/DNS/IPv6 scope-escape tests in #29
