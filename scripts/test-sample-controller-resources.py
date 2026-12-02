@@ -210,6 +210,17 @@ class SamplerTests(unittest.TestCase):
         self.assertEqual([s["reliable"] for s in samples], [True, False])  # The pause also ran past the deadline.
         self.assertEqual(sampler.summarize(samples)["unreliable_samples_excluded"], 1)
 
+    def test_a_stretched_short_run_is_not_reliable(self):
+        # A 2 s run plans a 2 s interval; a pause stretches it to 5 s.
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 2 + [Reading("a", 1.24, 1, False)])
+        original = fake.sleep
+        def sleep(seconds):
+            original(seconds)
+            fake.now += 3
+        samples, stopped = sampler.sample(1, 2, 5, 0, fake.read, clock=fake.clock, sleep=sleep)
+        self.assertEqual((stopped, [s["reliable"] for s in samples]), ("completed", [False]))
+        self.assertIsNone(sampler.summarize(samples)["cpu_percent_one_core"])
+
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
         samples, stopped = run(fake, 1)

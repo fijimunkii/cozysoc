@@ -251,7 +251,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             # Each end of the interval is known to within half its read window.
             "timing_uncertainty_s": round(uncertainty, 4),
             "resident_exact": current.resident_exact,
-            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed and MIN_INTERVAL_SHARE * planned <= elapsed <= MAX_INTERVAL_SHARE * interval,
+            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed and MIN_INTERVAL_SHARE * planned <= elapsed <= MAX_INTERVAL_SHARE * planned,
         })
         # A reading that steps back is not a new baseline, or the next interval
         # would count the same CPU time twice.
