@@ -118,6 +118,8 @@ class SamplerTests(unittest.TestCase):
         ]
         summary = sampler.summarize(samples)
         self.assertEqual((summary["samples"], summary["unreliable_samples_excluded"], summary["cpu_percent_one_core"]["max"]), (1, 1, 1.0))
+        # Memory does not depend on interval timing, so every reading counts.
+        self.assertEqual((summary["resident_mib"]["max"], summary["resident_mib"]["last"], summary["resident_exact"]), (99.0, 99.0, False))
 
     def test_a_pause_past_the_deadline_still_reads_at_the_end(self):
         # The sampler is paused after its first interval until past the
@@ -137,33 +139,54 @@ class SamplerTests(unittest.TestCase):
         self.assertEqual([s["reliable"] for s in samples], [True, False])
         self.assertEqual(sampler.summarize(samples)["samples"], 1)
 
-    def test_linux_reader_marks_approximate_rss_and_sees_an_exit_during_the_rss_read(self):
-        with tempfile.TemporaryDirectory() as proc:
-            os.makedirs(os.path.join(proc, "7"))
-            rest = "S 1 1 1 0 -1 0 0 0 0 0 100 0 0 0 20 0 1 0 555 1 10"
+    def test_linux_reader_falls_back_without_smaps_and_rechecks_identity(self):
+        def write_stat(proc, start):
+            os.makedirs(os.path.join(proc, "7"), exist_ok=True)
+            rest = f"S 1 1 1 0 -1 0 0 0 0 0 100 0 0 0 20 0 1 0 {start} 1 10"
             with open(os.path.join(proc, "7", "stat"), "w") as handle:
                 handle.write("7 (cozysoc) " + rest + "\n")
+
+        with tempfile.TemporaryDirectory() as proc:
+            write_stat(proc, 555)
             reader = sampler.LinuxReader(proc)
-            os.makedirs(os.path.join(proc, "7", "smaps_rollup"))  # Unreadable as a file.
-            with self.assertRaises(IsADirectoryError):
-                reader(7)
-            os.rmdir(os.path.join(proc, "7", "smaps_rollup"))
-            self.assertIsNone(reader(7), "smaps_rollup gone means the process exited")
-            original = sampler.open if hasattr(sampler, "open") else None
+            # No smaps_rollup, as on a kernel without page monitoring: still live.
+            reading = reader(7)
+            self.assertEqual((reading.identity, reading.resident_exact), (555, False))
+            with open(os.path.join(proc, "7", "smaps_rollup"), "w") as handle:
+                handle.write("Rss: 2048 kB\n")
+            reading = reader(7)
+            self.assertEqual((reading.resident_bytes, reading.resident_exact), (2048 * 1024, True))
+
+            # The PID is reused while smaps_rollup is read: the new identity is
+            # returned, without the old process's exact RSS.
             real_open = open
-            def deny(path, *args, **kwargs):
+            def reuse(path, *args, **kwargs):
+                handle = real_open(path, *args, **kwargs)
                 if path.endswith("smaps_rollup"):
-                    raise PermissionError(13, "denied")
-                return real_open(path, *args, **kwargs)
-            sampler.open = deny
+                    write_stat(proc, 999)
+                return handle
+            sampler.open = reuse
             try:
                 reading = reader(7)
             finally:
-                if original is None:
-                    del sampler.open
-                else:
-                    sampler.open = original
-            self.assertFalse(reading.resident_exact)
+                del sampler.open
+            self.assertEqual((reading.identity, reading.resident_exact), (999, False))
+            self.assertNotEqual(reading.resident_bytes, 2048 * 1024)
+
+            os.remove(os.path.join(proc, "7", "stat"))
+            self.assertIsNone(reader(7))
+
+    def test_a_pause_after_the_last_snapshot_does_not_end_the_run_early(self):
+        # The interval read's snapshot is at 0.41 of a 1 s run, then the sampler
+        # pauses 1.2 s, pushing the window's midpoint (1.01) past the deadline.
+        fake = FakeProcess(
+            [Reading("a", 1.0, 1, False)] * 2 + [Reading("a", 1.01, 1, False), Reading("a", 1.02, 1, False)],
+            after_read_delays=[0, 0, 1.2, 0],
+        )
+        original = fake.sleep
+        samples, stopped = sampler.sample(1, 1, 0.41, 0, fake.read, clock=fake.clock, sleep=original)
+        self.assertEqual(stopped, "completed")
+        self.assertEqual(len(samples), 2)
 
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)

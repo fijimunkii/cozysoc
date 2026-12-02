@@ -67,13 +67,18 @@ class DarwinReader:
         # still reports native ticks, which would undercount CPU about 42 times.
         translated = ctypes.c_int(0)
         size = ctypes.c_size_t(ctypes.sizeof(translated))
-        if self.lib.sysctlbyname(b"sysctl.proc_translated", ctypes.byref(translated), ctypes.byref(size), None, ctypes.c_size_t(0)) == 0 and translated.value == 1:
+        if self.lib.sysctlbyname(b"sysctl.proc_translated", ctypes.byref(translated), ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+            # ENOENT: a macOS without Rosetta, so not translated. Anything else
+            # leaves it unknown, and an unknown answer is refused.
+            if ctypes.get_errno() != 2:
+                raise OSError("cannot tell whether this Python runs under Rosetta, which misreports CPU time")
+        elif translated.value == 1:
             raise OSError("this Python runs under Rosetta, which misreports CPU time; run the sampler with a native arm64 Python")
-        self.cpu_resolution_s = 0.0
         timebase = _TimebaseInfo()
         if self.lib.mach_timebase_info(ctypes.byref(timebase)) != 0 or timebase.denom == 0:
             raise OSError("mach_timebase_info failed")
         self.ns_per_tick = timebase.numer / timebase.denom
+        self.cpu_resolution_s = self.ns_per_tick / 1e9
 
     def __call__(self, pid):
         info = _RusageInfoV0()
@@ -93,28 +98,38 @@ class LinuxReader:
         self.page = os.sysconf("SC_PAGE_SIZE")
         self.cpu_resolution_s = 1 / self.ticks
 
-    def __call__(self, pid):
+    def _stat(self, pid):
         try:
             with open(f"{self.proc}/{pid}/stat", encoding="ascii", errors="replace") as handle:
-                text = handle.read()
+                return parse_linux_stat(handle.read(), self.ticks, self.page)
         except (FileNotFoundError, ProcessLookupError):
             # ProcessLookupError (ESRCH): reaped between open and read.
             return None
-        reading = parse_linux_stat(text, self.ticks, self.page)
+
+    def __call__(self, pid):
+        before = self._stat(pid)
+        if before is None:
+            return None
         # The stat RSS is a fast approximate counter that can lag by a few MiB on
         # hosts with many CPUs; smaps_rollup walks the page tables and is exact.
+        # It is absent on kernels without page monitoring and may be denied.
         try:
             with open(f"{self.proc}/{pid}/smaps_rollup", encoding="ascii", errors="replace") as handle:
                 exact = parse_smaps_rollup_rss(handle.read())
-        except (FileNotFoundError, ProcessLookupError):
-            return None  # Exited between the two reads.
-        except PermissionError:
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
             exact = None
+        # Read stat again: the process may have exited, or its PID been reused,
+        # while smaps_rollup was read. Only a match keeps the exact RSS.
+        after = self._stat(pid)
+        if after is None or after.identity != before.identity or after.exited:
+            if after is not None:
+                after.resident_exact = False
+            return after
         if exact is None:
-            reading.resident_exact = False
+            after.resident_exact = False
         else:
-            reading.resident_bytes = exact
-        return reading
+            after.resident_bytes = exact
+        return after
 
 
 def parse_linux_stat(text, ticks_per_second, page_size):
@@ -203,7 +218,9 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
     while True:
         # Complete only once a reading reaches the deadline, so a pause in the
         # sampler cannot leave the end of the run unmeasured.
-        if samples and previous_time >= deadline:
+        # Use the start of the last reading's window: a pause after the snapshot
+        # moves the midpoint later than the counters were actually read.
+        if samples and previous_time - previous_window / 2 >= deadline:
             return samples, "completed"
         if samples:
             sleep(max(0.0, min(interval, deadline - clock())))
@@ -235,20 +252,22 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
 
 
 def summarize(samples):
-    """Summarize the reliable samples; None if there are none."""
+    """Summarize CPU over the reliable samples and memory over all of them, since
+    a memory reading does not depend on the interval's timing. None if no
+    sample is reliable."""
     reliable = [s for s in samples if s["reliable"]]
     if not reliable:
         return None
     cpu = [s["cpu_percent_one_core"] for s in reliable]
-    rss = [s["resident_mib"] for s in reliable]
+    rss = [s["resident_mib"] for s in samples]
     return {
         "samples": len(reliable),
         "unreliable_samples_excluded": len(samples) - len(reliable),
         "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)},
-        "resident_mib": {"median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
-        # False when Linux denied smaps_rollup and the approximate stat counter
-        # was used, which can be a few MiB low.
-        "resident_exact": all(s["resident_exact"] for s in reliable),
+        "resident_mib": {"samples": len(samples), "median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
+        # False when Linux could not read smaps_rollup and the approximate stat
+        # counter was used, which can be a few MiB low.
+        "resident_exact": all(s["resident_exact"] for s in samples),
     }
 
 
