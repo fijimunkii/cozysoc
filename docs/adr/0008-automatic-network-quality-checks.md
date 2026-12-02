@@ -30,7 +30,9 @@ control asks for the tradeoff to be stated when it is relaxed.
 
 Add **automatic checks**: one explicit, revocable standing authorization lets
 the controller run a fixed set of checks every 15 minutes while the Mac is
-attached to the network the user approved. Every run goes through the same
+attached to the network the user approved. The first version runs the gateway
+check and, if the user includes one, a saved resolver check; HTTPS is deferred
+(section 4). Every run goes through the same
 coordinators, limits and audits as an approved one-shot run.
 
 ### 1. Network attachment (best effort)
@@ -110,8 +112,11 @@ Approval is a two-step, controller-owned exchange, like a one-shot review:
    only if both the fingerprint and the signature digest equal the reviewed
    ones, in the same transaction that checks every referenced scope and
    selection is still active. A token is consumed atomically when it is
-   presented, whatever the outcome, and every outstanding token is
-   invalidated when a stop or revocation begins.
+   presented, whatever the outcome. Committing an authorization, stopping or
+   revoking one, and retiring a scope or selection are serialized under one
+   controller lock, and each stop or retirement advances a stop counter that
+   every review records. A confirmation whose review was created before the
+   latest stop is rejected, even if its token was consumed first.
 
 The disclosure shows:
 
@@ -123,20 +128,18 @@ The disclosure shows:
 - if included, the saved resolver selection: its numeric endpoint (which may
   be outside the enrolled prefixes when saved as `exact-endpoint`), the exact
   question, and that the resolver may forward the question upstream;
-- if included, the saved HTTPS selection: endpoint, TLS identity and policy,
-  the exact request and its limits;
 - that each of these is sent **every 15 minutes** until turned off, and that
   actual traffic also includes neighbor resolution, protocol overhead and
   retransmissions; and
 - how to turn it off.
 
-Resolver and HTTPS selections must be IPv4, so every layer shares the
+A resolver selection must be IPv4, so every layer shares the
 gateway's address family.
 
 The **fingerprint** is a digest of every stable field the user reviewed:
 scope ID, interface name and index, enrolled prefixes as each profile uses
 them, gateway address, selection IDs and their immutable settings, profiles,
-budgets, HTTPS TLS policy, request and privacy fields, and the interval. The
+budgets and the interval. The
 authorization stores it. If anything in it changes, including a default that
 a newer build changes, the fresh plans no longer match and the schedule pauses
 until the user approves again.
@@ -147,13 +150,13 @@ authorize nothing on a schedule.
 ### 3. Persistence and revocation
 
 - The authorization is a controller-owned SQLite row: scope ID, signature
-  digest, fingerprint, gateway address, optional resolver and HTTPS selection
-  IDs, interval, creation time and a one-way `revoked_at`. Triggers write its
+  digest, fingerprint, gateway address, an optional resolver selection ID,
+  interval, creation time and a one-way `revoked_at`. Triggers write its
   `created` and `revoked` audits in the same statement. No authority is
   reconstructed from run history. At most one is active.
 - It survives controller restarts and has no fixed lifetime.
 - The user revokes it in the browser or with a command. Retiring its scope or
-  either selection revokes it in the same transaction, by trigger.
+  its resolver selection revokes it in the same transaction, by trigger.
 - Stopping comes before persistence. A revocation, or a scope or selection
   retirement that revokes, first sets the scheduler's stop state under its
   admission lock so that no further layer is admitted, invalidates
@@ -194,14 +197,18 @@ authorize nothing on a schedule.
   because ordinary timers stop during sleep. A layer is admitted only if the
   time left covers that check's operation timeout; otherwise it is skipped.
   Terminal audits may finish after the deadline.
-- Each cycle runs gateway, then resolver, then HTTPS.
-- HTTPS runs in a cycle only with certificate verification that cannot reach
-  the network. Today the HTTPS check verifies with the macOS platform
-  verifier, whose SSL policy may fetch missing intermediate certificates
-  through the system, outside the check's socket, route guards and byte
-  budget. Until it verifies with Go's verifier against the system root bundle
-  (`/etc/ssl/cert.pem`), which never fetches, automatic cycles skip HTTPS and
-  say why. That change applies to one-shot HTTPS checks too.
+- Each cycle runs the gateway check, then the resolver check.
+- **HTTPS is not part of automatic cycles yet.** The HTTPS check verifies
+  certificates with the macOS platform verifier, whose SSL policy may fetch
+  missing intermediate certificates through the system, outside the check's
+  socket, route guards and byte budget. That is acceptable for a one-shot run
+  the user watches, not for one every 15 minutes. Verifying offline, for
+  example with Go's verifier against the system root bundle, changes which
+  certificates are trusted: it ignores Keychain trust settings, so it could
+  reject an endpoint the Mac trusts or accept one it distrusts, and the macOS
+  lab's fixture is trusted through Keychain. Adding HTTPS needs its own
+  decision: a distinct, disclosed verification policy that is part of the
+  fingerprint, and an updated lab test.
 - For each layer the scheduler uses the gated accessor the native consent
   sessions use, so a layer whose `--experimental-*` flag is off is skipped and
   reported. The installed service passes all three flags.
@@ -277,10 +284,9 @@ What limits it:
   few requests on their own network.
 - **Fail closed.** Missing, changed or ambiguous evidence stops sending, as
   SEC-034 requires.
-- **Volume.** Per cycle, at most three 40-byte ICMP echo requests, one DNS
-  question and one bounded HTTPS exchange, within the existing per-check
-  limits. These count application requests; the kernel also sends ARP, TCP
-  control segments and retransmissions, and the resolver may forward the
+- **Volume.** Per cycle, at most three 40-byte ICMP echo requests and one DNS
+  question, within the existing per-check limits. These count application
+  requests; the kernel also sends ARP, and the resolver may forward the
   question upstream.
 - **Attention.** A one-shot approval was already not proof of an attentive
   person: same-user automation can drive the terminal prompt. The standing
@@ -295,10 +301,11 @@ unchanged, and a neighbor entry can be refreshed by traffic that does not come
 from the router. Nothing in this design bounds how long such a false match
 lasts. While it lasts, **every cycle, every 15 minutes, for as long as the
 authorization is active,** can send to the other network: three ICMP echo
-requests to its router; one DNS question to the saved resolver, which that
-network may forward upstream; and a TLS handshake to the saved HTTPS endpoint,
-which reveals the server name even if no request follows, then one HTTPS
-request; plus the kernel's own ARP, TCP control segments and retransmissions.
+requests to its router and one DNS question to the saved resolver, which that
+network may forward upstream, plus the kernel's own ARP. If HTTPS is added
+later, the same applies to a TLS handshake, which reveals the server name even
+if no request follows, one HTTPS request, and TCP control segments and
+retransmissions.
 Those runs' results are recorded as measurements of the enrolled network.
 
 The kernel can also send between the last check and a socket operation, and
