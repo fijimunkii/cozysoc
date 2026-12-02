@@ -33,68 +33,61 @@ the controller run a fixed set of checks every 15 minutes while the Mac is
 attached to the network the user approved. Every run goes through the same
 coordinators, limits and audits as an approved one-shot run.
 
-### 1. Network attachment
+### 1. Network attachment (best effort)
 
 Interface and prefix matching cannot tell two home networks apart: many reuse
 192.168.1.0/24. Automatic checks are therefore bound to the router as macOS
-identifies it, and only while that identification is known to be current.
+reports it. This is a **best-effort match, not proof**: an unprivileged
+process on macOS has no passive evidence that is both current and specific to
+the router (see [Residual risk](#residual-risk) and
+[Future work](#future-work)). The maintainers accepted this limitation for
+automatic checks.
 
-**Signature.** For a DHCP-configured IPv4 service, macOS's IP configuration
-agent learns the router's MAC address and publishes a network signature,
-`IPv4.Router=<address>;IPv4.RouterHardwareAddress=<MAC>`, in the service's
-dynamic-store state (`State:/Network/Service/<id>/IPv4`, key
-`NetworkSignature`). The controller reads that state, the service's DHCP state
-and the interface's link state with a typed dynamic-store read, or the system
-`scutil` with fixed read-only arguments, no shell, and bounded time and
-output. All of it is untrusted input: malformed, duplicate or ambiguous values
-are rejected.
+**Evidence read.** All of it is read passively and treated as untrusted input:
+malformed, duplicate or ambiguous values are rejected. Nothing is sent to
+learn or refresh it.
 
-**Current attachment.** The signature alone can be stale: when another
-network uses the same router address and acknowledges the old lease, the agent
-can keep the cached router MAC address. So the attachment counts as current
-only when all of these hold:
+- The network signature that macOS's IP configuration agent publishes for an
+  IPv4 service, `IPv4.Router=<address>;IPv4.RouterHardwareAddress=<MAC>`
+  (`State:/Network/Service/<id>/IPv4`, key `NetworkSignature`), with the
+  service's interface names and the interface's link state. It is read with a
+  typed dynamic-store read, or the system `scutil` with fixed read-only
+  arguments, no shell, and bounded time and output.
+- The kernel's link-layer entry for the router on the enrolled interface, read
+  with a routing-socket `RTM_GET` as route inspection already does.
+
+**Match.** The attachment matches only when:
 
 - exactly one IPv4 service has the enrolled interface as both its
   `InterfaceName` and `ConfirmedInterfaceName`; none, or more than one, is
   ambiguous;
-- the service is configured by DHCP and its interface link is active. Static
-  IPv4 configurations cannot use automatic checks;
-- the signature's router is a private IPv4 address in an enrolled prefix;
-- **positive router evidence:** the kernel's link-layer entry for the router
-  on the enrolled interface (read with a routing-socket `RTM_GET`, as route
-  inspection already does) has the signature's MAC address, carries the
-  kernel's router flag, and was last confirmed after the later of the last
-  wake and the last time the scheduler saw the link inactive. The kernel
-  confirms an entry only from the router's own replies on the current link,
-  and ordinary traffic through the router keeps it fresh. Its confirmation
-  time is derived from the entry's expiry and the kernel's ARP maximum age on
-  the kernel's uptime clock, and the last wake is read on the same clock, so
-  wall-clock changes cannot reorder them. An entry that cannot be dated this
-  way does not count; and
-- the service's `LeaseStartTime` is later than the last wake, as a further
-  check that the agent has reconfigured since then.
+- the interface link is active;
+- the signature's router is a private IPv4 address in an enrolled prefix, and
+  the keyed digest of the signature equals the authorization's; and
+- the kernel's link-layer entry for that router exists and has the same MAC
+  address as the signature.
 
 **Routes.** Each layer's plan carries a route requirement: the gateway must be
 on-link; another destination inside the enrolled prefixes must be on-link or
 have the approved router as its next hop; a destination outside them must
 have the approved router as its next hop. A VPN or another route that takes
 the destination fails it. Both the unscoped route and the route for the
-interface-bound socket are checked. The requirement is checked by the
-coordinator's preflight in `Prepare`, again by the fresh preflight in `Run`,
-and at every send boundary the executors already guard (before each datagram,
-before connecting and before each TLS write), so a route change at any point
-stops the run.
+interface-bound socket are checked.
 
-**Approval** requires a current attachment. The gateway target is the
-signature's router; automatic checks do not take another target. The
-authorization stores a keyed digest of the signature, not the MAC address.
+**Where it is checked.** The attachment match and the route requirement are
+checked by the scheduler before each layer, by the coordinator's preflight in
+`Prepare`, again by the fresh preflight in `Run`, and at every send boundary
+the executors already guard: before each datagram, before connecting and
+before each TLS write. A failure at a send boundary cancels the run, closes
+its transport and marks its sample incomplete, so a measurement taken after
+the match was lost is never reported as usable. Kernel TCP retransmissions of
+data already written are outside this control.
 
-**Before every layer**, the scheduler establishes the current attachment again
-and requires the same digest. Anything missing, stale, changed or ambiguous
-stops the cycle before any further send; nothing is sent to learn or refresh
-the evidence. A replaced router changes the signature, so the user must
-approve again. Networks without a DHCP IPv4 router, including IPv6-only
-networks, cannot use automatic checks.
+**Approval** requires a match. The gateway target is the signature's router;
+automatic checks do not take another target. The authorization stores a keyed
+digest of the signature, not the MAC address. A replaced router changes the
+signature, so the user must approve again. Networks without an IPv4 router,
+including IPv6-only networks, cannot use automatic checks.
 
 This adds to SEC-023's route revalidation; it does not replace it.
 
@@ -159,14 +152,18 @@ authorize nothing on a schedule.
   lock. A revocation, or a scope or selection retirement, commits first, then
   cancels the scheduler's ticket and any automatic run in progress, and
   returns success only once that run has drained.
+- A revocation request first sets the scheduler's stop state under its
+  admission lock, so no further layer is admitted, then cancels and drains any
+  automatic run in progress, whether or not the database write later
+  succeeds.
 - A revocation is confirmed only when its row and audit commit. Before trying,
   the controller writes a durable stop marker in its state directory; the
   scheduler never starts a cycle while the marker exists, including after a
   restart, and the marker is removed only once the revocation commits. If the
   revocation fails, the command says that automatic checks are stopped but not
   yet revoked and asks the user to retry. If even the marker cannot be
-  written, the command fails, says that checks may still run, and the
-  scheduler stops for the rest of that controller's lifetime.
+  written, the command fails and says that checks are stopped only until the
+  controller restarts.
 - A revoked authorization is never revived. Turning checks on again creates a
   new one.
 
@@ -198,9 +195,10 @@ authorize nothing on a schedule.
   between cycles (for example after a DHCP renewal); each run's own preflight
   still requires it to belong to the enrolled prefixes and to stay fixed for
   that run.
-- If they match it calls `Run` with the fresh ticket; otherwise it releases
+- If they match it calls `Run` with the fresh ticket. On every other path
+  after `Prepare` (a mismatch, cancellation, the deadline, a stop) it releases
   its own reservation at once with the coordinator's ticket-specific
-  `Discard`, added where a coordinator lacks one. It never discards or waits for an interactive user's
+  `Discard`. It never discards or waits for an interactive user's
   ticket. A coordinator that is busy, or cooling down after another run, is
   skipped for this cycle. A pending browser preview holds no coordinator
   ticket, so the browser's approval can still find the coordinator busy. There
@@ -221,7 +219,8 @@ authorize nothing on a schedule.
 - Each cycle's start record is completed by a summary of which layers ran or
   were skipped, and why.
 - **Automatic comparisons** start from the latest committed cycle start
-  record, found through an index, and read that cycle's runs (by validated
+  record for the enrolled scope and the active authorization, found through an
+  index, and read that cycle's runs (by validated
   authorization and cycle ID) and its summary in the same read transaction. A
   cycle without a summary, for example after a crash, is unfinished: its
   missing layers are unknown, not replaced by an earlier cycle's. A layer the
@@ -254,15 +253,12 @@ What limits it:
 - **Scope.** Each run stays on the enrolled interface and prefixes, and on
   routes through the approved router to its saved endpoints, revalidated
   before and during each send as SEC-023 requires.
-- **Another network with the same addresses.** The router signature must be
-  current and match before every layer. Someone already on a network could
-  spoof its router's MAC address, but that only lets them receive these few
-  requests on their own network.
-- **Residual.** The kernel's router entry is the freshness evidence. A network
-  change that the scheduler does not see as a link drop, and that the kernel
-  does not reflect in that entry before a send, is not detected; so is a
-  router that answers with another router's MAC address.
-- **Fail closed.** Missing, stale or uncertain evidence stops sending, as
+- **Another network with the same addresses.** The router's address and MAC,
+  as both macOS's signature and the kernel's neighbor entry report them, must
+  match before every layer and at every send. Someone already on a network
+  could spoof its router's MAC address, but that only lets them receive these
+  few requests on their own network.
+- **Fail closed.** Missing, changed or ambiguous evidence stops sending, as
   SEC-034 requires.
 - **Volume.** Per cycle, at most three 40-byte ICMP requests, one DNS question
   and one bounded HTTPS exchange, within the existing per-check limits.
@@ -270,7 +266,26 @@ What limits it:
   person: same-user automation can drive the terminal prompt. The standing
   authorization removes per-run attention, not a stronger guarantee.
 
-The threat model (TM-029) and SEC-023's status record this decision.
+### Residual risk
+
+The match is best effort. macOS can keep reporting the previous router's MAC
+address after the Mac joins another network that reuses the router's address:
+the IP configuration agent keeps the cached MAC when the router address is
+unchanged, and a neighbor entry can be refreshed by traffic that does not come
+from the router. In that case one cycle, or at worst several until macOS
+notices, can send to the other network: at most three ICMP echo requests to
+its router, one DNS question to the saved resolver, and one HTTPS request to
+the saved endpoint per cycle. The maintainers accepted this risk. It is listed
+in the threat model (TM-029) and in SEC-023's status.
+
+## Future work
+
+A strict proof of attachment would send an ARP request to the router and
+compare the MAC address in its reply before every cycle. On macOS that needs
+raw link-layer access (BPF), which only root has, so it would need a privileged
+helper with its own narrow, audited interface. That is out of scope for the
+alpha. If a privileged helper is added for another reason, revisit this ADR
+and make the probe a precondition for automatic checks.
 
 ## Consequences
 
@@ -287,7 +302,8 @@ The threat model (TM-029) and SEC-023's status record this decision.
 - **Keep per-run approval.** Too manual to produce comparable history.
 - **Faster per-run approval.** A one-click browser approval still needs the
   user present every 15 minutes.
-- **Bind to the gateway's ARP cache entry.** The neighbor cache has no
-  per-entry age or proxy status and can outlive a move to another network.
+- **Date the evidence.** Use the DHCP lease start or the neighbor entry's
+  expiry as proof that the router was seen recently. Neither is specific to
+  the router, and the expiry is reported in wall-clock time.
 - **Bind to the Wi-Fi network name.** Reading the SSID needs Location
   permission on macOS, and a name is easier to copy than a router's signature.
