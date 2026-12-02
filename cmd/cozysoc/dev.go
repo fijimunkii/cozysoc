@@ -13,6 +13,7 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
+	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
 )
 
 const (
@@ -170,7 +171,7 @@ func waitForDevController(ctx context.Context, stateDir string, process *devCont
 			}
 			return status, owned, nil
 		}
-		if !exitedAt.IsZero() && time.Since(exitedAt) >= devControllerExitGrace {
+		if !exitedAt.IsZero() && time.Since(exitedAt) >= devControllerExitGrace && !stateDirLockedByAnother(stateDir) {
 			if exitedErr != nil {
 				return api.Status{}, false, fmt.Errorf("temporary dev controller exited before readiness: %w", exitedErr)
 			}
@@ -191,6 +192,18 @@ func waitForDevController(ctx context.Context, stateDir string, process *devCont
 			return api.Status{}, false, fmt.Errorf("temporary dev controller did not become ready within %s", devControllerStartTimeout)
 		}
 	}
+}
+
+// stateDirLockedByAnother reports whether another controller holds the state
+// directory, such as one still starting. dev's own child then exits at once,
+// but that controller can still become reusable before the start timeout.
+func stateDirLockedByAnother(stateDir string) bool {
+	lock, err := statelock.Acquire(stateDir)
+	if err != nil {
+		return errors.Is(err, statelock.ErrHeld)
+	}
+	_ = lock.Release()
+	return false
 }
 
 func (p *devControllerProcess) stop() error {
