@@ -98,16 +98,16 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	if logs != nil {
 		// The logs are shared by any controller the service runs. If a service
 		// was installed while this ran, leave them to it.
-		if registered, err := e.registered(ctx); err != nil || registered {
+		if registered, err := e.registered(ctx); err != nil {
+			return partial(fmt.Errorf("could not confirm that no service was registered during deletion, so the logs were kept: %w", err))
+		} else if registered {
 			return partial(errors.New("a Cozy SOC service was registered during deletion, so its logs were kept"))
 		}
 		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
 			return partial(err)
 		}
-		// The log directory may hold other files; it is kept then.
-		if err := removeEmptyDir(logs, logDir); err != nil && !errors.Is(err, unix.ENOTEMPTY) && !errors.Is(err, unix.EEXIST) {
-			return partial(err)
-		}
+		// The log directory itself is kept: an install running at the same time
+		// may have just prepared it for its controller.
 	}
 	reportErasedData(out, stateDir, logDir, kept)
 	return nil

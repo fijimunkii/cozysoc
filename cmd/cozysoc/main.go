@@ -154,7 +154,7 @@ Usage:
   cozysoc service install [--state-dir PATH] (per-user launchd agent, macOS only, unsigned developer path)
   cozysoc service status [--state-dir PATH] (macOS only)
   cozysoc service uninstall (macOS only)
-  cozysoc service erase-data [--state-dir PATH] (macOS only; after uninstall)
+  cozysoc service erase-data --state-dir PATH (macOS only; after uninstall)
   cozysoc coverage [--state-dir PATH]
   cozysoc adguard-connect [--state-dir PATH] --endpoint IP_ORIGIN [--username USER] (interactive macOS only)
   cozysoc adguard-status [--state-dir PATH]

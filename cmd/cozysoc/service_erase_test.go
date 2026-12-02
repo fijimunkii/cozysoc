@@ -93,8 +93,18 @@ func TestServiceUninstallPointsToEraseData(t *testing.T) {
 	if err := f.env.uninstall(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), "--state-dir '") || !strings.Contains(out.String(), "could not confirm") {
-		t.Fatalf("uninstall named an unconfirmed directory:\n%s", out.String())
+	if strings.Contains(out.String(), "--state-dir '") || !strings.Contains(out.String(), "could not confirm") ||
+		strings.Contains(out.String(), "Controller data and configuration: ") || !strings.Contains(out.String(), "may be out of date") {
+		t.Fatalf("uninstall presented an unconfirmed directory as the data location:\n%s", out.String())
+	}
+}
+
+func TestServiceEraseDataNeedsAnExplicitStateDirectory(t *testing.T) {
+	for _, args := range [][]string{{"erase-data"}, {"erase-data", "--state-dir", ""}} {
+		err := runServiceCommand(context.Background(), args, os.Stdout, os.Stderr)
+		if err == nil || !strings.Contains(err.Error(), "never assumes the default directory") {
+			t.Fatalf("service %q = %v", args, err)
+		}
 	}
 }
 
@@ -116,10 +126,12 @@ func TestServiceEraseDataRemovesControllerFilesAndLogs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("erase-data: %v\n%s", err, out)
 	}
-	for _, path := range []string{f.stateDir, filepath.Dir(f.env.logPath())} {
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s survived erase-data: %v", path, err)
-		}
+	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state directory survived erase-data: %v", err)
+	}
+	// The log directory stays, empty, for any install running at the same time.
+	if left := listNames(t, filepath.Dir(f.env.logPath())); len(left) != 0 {
+		t.Fatalf("log files survived erase-data: %q", left)
 	}
 	if _, err := os.Stat(f.executable); err != nil || len(f.job.calls) != 0 {
 		t.Fatalf("erase-data touched the executable (%v) or launchd (%q)", err, f.job.calls)

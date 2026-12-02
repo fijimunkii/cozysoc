@@ -63,7 +63,7 @@ func credentialHolders(data []byte) ([]string, error) {
 }
 
 func reportErasedData(out io.Writer, stateDir, logDir string, kept []string) {
-	fmt.Fprintf(out, "Deleted the controller's data and configuration in %s and its service logs in %s: device history and labels, network enrollment, saved check settings and results, DNS query records read from AdGuard Home, and audit records.\n", stateDir, logDir)
+	fmt.Fprintf(out, "Deleted the controller's data and configuration in %s and its service log files in %s: device history and labels, network enrollment, saved check settings and results, DNS query records read from AdGuard Home, and audit records.\n", stateDir, logDir)
 	if len(kept) > 0 {
 		fmt.Fprintf(out, "Kept in %s, because Cozy SOC did not create them: %s\n", stateDir, strings.Join(kept, ", "))
 	}

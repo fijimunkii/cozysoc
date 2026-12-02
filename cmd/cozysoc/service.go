@@ -34,7 +34,7 @@ const serviceUsage = `usage:
   cozysoc service install [--state-dir PATH]
   cozysoc service status [--state-dir PATH]
   cozysoc service uninstall
-  cozysoc service erase-data [--state-dir PATH]`
+  cozysoc service erase-data --state-dir PATH`
 
 // launchdJob is the whole launchd surface this command uses, for one fixed label
 // in the calling user's GUI domain.
@@ -85,6 +85,11 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.Fi
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("service %s takes flags only", args[0])
+	}
+	if args[0] == "erase-data" && stateDir == "" {
+		// Never fall back to the default directory for a deletion, for example
+		// when a script passes an unset variable.
+		return errors.New("service erase-data needs --state-dir PATH; it never assumes the default directory")
 	}
 	env, err := newServiceEnv()
 	if err != nil {
@@ -456,8 +461,10 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Removed the per-user launchd agent %s and its definition. The controller it ran has stopped.\n", serviceLabel)
 	fmt.Fprint(out, "Kept, because uninstall removes only the service registration:\n")
-	if recognized {
+	if confirmed {
 		fmt.Fprintf(out, "  Controller data and configuration: %s\n  Executable: %s\n", def.StateDir, def.Executable)
+	} else if recognized {
+		fmt.Fprintf(out, "  Controller data and configuration in the state directory the service used. Its definition named %s, but the running controller did not confirm it, so the definition may be out of date\n  Executable: %s\n", def.StateDir, def.Executable)
 	} else {
 		fmt.Fprint(out, "  Controller data and configuration in the state directory the service used\n  The cozysoc executable\n")
 	}

@@ -16,7 +16,7 @@ signed bundle, which v0.1 does not have.
 cozysoc service install [--state-dir PATH]
 cozysoc service status [--state-dir PATH]
 cozysoc service uninstall
-cozysoc service erase-data [--state-dir PATH]
+cozysoc service erase-data --state-dir PATH
 ```
 
 All three are macOS-only, refuse to run as root and act only on the fixed label
@@ -96,7 +96,8 @@ the log directory and any integration credentials in the login keychain, prints
 their locations, and prints the `erase-data` command for that state directory.
 It names the directory only when it can confirm it is the one the registration
 ran: the job was not running, or the controller answering there was the process
-launchd reported. Otherwise it asks for the directory the service used.
+launchd reported. Otherwise it says the definition's directory may be out of
+date and asks for the directory the service used.
 It does not contact or change connected AdGuard Home or OPNsense systems.
 Running it with nothing registered changes nothing.
 
@@ -106,16 +107,18 @@ Running it with nothing registered changes nothing.
 network enrollment, saved check settings and results, DNS query records read
 from AdGuard Home, and audit records. It runs only when no service is
 registered, so run `uninstall` first; launchd then cannot start a controller
-during it. `--state-dir` defaults to the same directory as the other commands.
+during it. `--state-dir` is required and may not be empty: a deletion never
+falls back to the default directory.
 
 It deletes only the names a controller creates in that directory
 (`config.json`, `cozysoc.db` and its SQLite `-journal`, `-wal` and `-shm`
 files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
 `.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
 the directory if nothing else is left in it. Anything else is kept and listed.
-It also deletes the service logs (`controller.log`, `controller.crash.log` and
-their `.1` generations) and the log directory if it is then empty. It does not
-touch the executable.
+It also deletes the service log files (`controller.log`, `controller.crash.log`
+and their `.1` generations). It keeps the log directory, which an install
+running at the same time may have just prepared, and does not touch the
+executable.
 
 It first takes the [state-directory lock](controller.md) that every controller
 holds while it runs, so no controller is running in the directory or can start
@@ -138,7 +141,11 @@ It refuses, and changes nothing, when:
   `--state-dir`, stop the controller, and erase again; or
 - the command is interrupted before it deletes anything.
 
-If a service is registered while it runs, it keeps the shared log files.
+It checks again that no service is registered just before it deletes the log
+files, and keeps them if one is, or if it cannot tell. A service registered in
+the instant between that check and the deletion can lose the log lines its
+controller wrote so far; its controller creates a new log file when it next
+starts.
 
 A directory with no `config.json` and none of those names passes, so a deletion
 that stopped partway can be finished by running the command again. A missing
