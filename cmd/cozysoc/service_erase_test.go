@@ -83,7 +83,7 @@ func TestServiceUninstallPointsToEraseData(t *testing.T) {
 	if err := f.env.uninstall(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "cozysoc service erase-data --state-dir '" + f.stateDir + "' --logs"; !strings.Contains(out.String(), want) {
+	if want := "cozysoc service erase-data --state-dir '" + f.stateDir + "'"; !strings.Contains(out.String(), want) {
 		t.Fatalf("uninstall output missing %q:\n%s", want, out.String())
 	}
 
@@ -372,6 +372,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 		setup func(t *testing.T) *serviceFixture
 		want  string
 		ctx   func() context.Context
+		opts  *eraseOptions
 	}{
 		{name: "interrupted before deleting", want: "interrupted", setup: func(t *testing.T) *serviceFixture {
 			return newUninstalledFixture(t, plainStateConfig)
@@ -463,6 +464,17 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
+		{name: "empty log directory given as the state directory", want: "is the service log directory", opts: &eraseOptions{}, setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			logDir := filepath.Dir(f.env.logPath())
+			for _, name := range listNames(t, logDir) {
+				if err := os.Remove(filepath.Join(logDir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.stateDir = logDir
+			return f
+		}},
 		{name: "state directory is the log directory", want: "is the service log directory", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			logDir := filepath.Dir(f.env.logPath())
@@ -522,7 +534,11 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 				ctx = test.ctx()
 			}
 			var buf bytes.Buffer
-			err := f.env.eraseData(ctx, f.stateDir, eraseOptions{Logs: true}, &buf)
+			opts := eraseOptions{Logs: true}
+			if test.opts != nil {
+				opts = *test.opts
+			}
+			err := f.env.eraseData(ctx, f.stateDir, opts, &buf)
 			out := buf.String()
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, errNothingChanged) || out != "" {
 				t.Fatalf("erase-data = %v:\n%s", err, out)

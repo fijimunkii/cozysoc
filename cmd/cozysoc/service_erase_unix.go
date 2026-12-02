@@ -76,11 +76,13 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 	}
 	if logs != nil {
 		defer logs.Close()
-		stateInfo, statErr := state.Dir().Stat()
-		logInfo, logErr := logs.Stat()
-		if statErr != nil || logErr != nil || os.SameFile(stateInfo, logInfo) {
-			return refuse("%s is the service log directory, not a state directory", stateDir)
-		}
+	}
+	// The service log directory is never a state directory, with or without
+	// --logs: removing it would break a later `serve --log-file`.
+	if stateInfo, err := state.Dir().Stat(); err != nil {
+		return refuse("cannot inspect %s: %v", stateDir, err)
+	} else if logInfo, err := os.Stat(logDir); err == nil && os.SameFile(stateInfo, logInfo) {
+		return refuse("%s is the service log directory, not a state directory", stateDir)
 	}
 
 	stateNames, err := stateNamesInOrder(state.Dir())

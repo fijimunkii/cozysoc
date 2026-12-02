@@ -93,8 +93,9 @@ the command fails and leaves the definition in place so it can be run again.
 
 It removes only the registration. It keeps the state directory, the executable,
 the log directory and any integration credentials in the login keychain, prints
-their locations, and prints the `erase-data --logs` command for that state
-directory.
+their locations, and prints the `erase-data` command for that state directory.
+It also says that adding `--logs` deletes the service logs, which hold the
+history of every state directory the service has run with.
 It names the directory only when the controller answering there was the
 process launchd reported for the job, resolving a symlink to the directory it
 points to, since `erase-data` refuses symlinks. Otherwise, for example when the job was
@@ -122,7 +123,8 @@ It does not touch the executable.
 
 The service log files (`controller.log`, `controller.crash.log` and their `.1`
 generations) are shared by every controller run with the service's log path, so
-they are deleted only with `--logs`; the command uninstall prints includes it.
+they are deleted only with `--logs`, which the command uninstall prints leaves
+out.
 Without it, the output names the log files to delete by hand if they belong to
 this controller, since the state directory is gone by then.
 With `--logs` it deletes those that exist when it starts and that it locks; a
@@ -179,7 +181,7 @@ The one exception is a deletion that removed every file but not the directory:
 an empty directory is accepted and removed, and nothing else is touched. A
 missing state directory is refused, since it usually means a mistyped path (a
 quoted `~` is not expanded by the shell), and so is the service log directory
-given as the state directory. Just before deleting anything, after anything that
+given as the state directory, with or without `--logs`. Just before deleting anything, after anything that
 can block such as writing the Keychain notice, it checks again that no service is
 registered and that it was not interrupted, and changes nothing otherwise.
 If a service is registered in the instant after that check, its controller can
