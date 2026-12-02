@@ -41,9 +41,14 @@ func (s scutilStore) IPv4Services(ctx context.Context) ([]Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		values, err := parseDictionary(out)
+		values, err := parseDictionary(out, ipv4Keys)
 		if errors.Is(err, errNoKey) {
-			continue // removed since the list; it no longer claims anything
+			// The services changed between the list and this read.
+			return nil, ErrAmbiguous
+		}
+		if errors.Is(err, errUntrusted) {
+			services = append(services, Service{Untrusted: true, Raw: out})
+			continue
 		}
 		if err != nil {
 			return nil, err
@@ -65,7 +70,7 @@ func (s scutilStore) LinkActive(ctx context.Context, interfaceName string) (bool
 	if err != nil {
 		return false, err
 	}
-	values, err := parseDictionary(out)
+	values, err := parseDictionary(out, linkKeys)
 	if errors.Is(err, errNoKey) {
 		return false, nil
 	}

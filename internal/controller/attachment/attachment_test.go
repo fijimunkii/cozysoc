@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/netip"
 	"testing"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/checkroute"
 )
 
 const testSignature = "IPv4.Router=192.168.1.1;IPv4.RouterHardwareAddress=a4:2b:b0:1:2:3"
@@ -80,7 +82,7 @@ func TestParseSignatureAcceptsOnlyTheExactShape(t *testing.T) {
 
 func TestReadMatchesOnlyOneCurrentRouter(t *testing.T) {
 	var seen netip.Addr
-	r := Reader{Store: fakeStore{services: []Service{service(), {InterfaceName: "utun9", ConfirmedInterfaceName: "utun9"}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC, seen: &seen}}
+	r := Reader{Store: fakeStore{services: []Service{service(), {InterfaceName: "utun9", ConfirmedInterfaceName: "utun9"}, {Untrusted: true, Raw: "  InterfaceName : utun9\n  ServerAddress : vpn.example"}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC, seen: &seen}}
 	e, err := r.Read(context.Background(), enrolled())
 	if err != nil || e.Router != netip.MustParseAddr("192.168.1.1") || e.MAC.String() != testMAC.String() || seen != e.Router {
 		t.Fatalf("Read = %+v, %v (neighbor read for %v)", e, err, seen)
@@ -93,17 +95,19 @@ func TestReadMatchesOnlyOneCurrentRouter(t *testing.T) {
 		iface  Interface
 		want   error
 	}{
-		"no service":                    {Reader{Store: fakeStore{active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrNotAttached},
-		"two services on the interface": {Reader{Store: fakeStore{services: []Service{service(), service()}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
-		"confirmed name differs":        {Reader{Store: fakeStore{services: []Service{{InterfaceName: "en0", ConfirmedInterfaceName: "en1", Router: netip.MustParseAddr("192.168.1.1"), Signature: testSignature}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
-		"link down":                     {Reader{Store: fakeStore{services: []Service{service()}, active: false}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrNotAttached},
-		"no signature":                  {Reader{Store: fakeStore{services: []Service{{InterfaceName: "en0", ConfirmedInterfaceName: "en0", Router: netip.MustParseAddr("192.168.1.1")}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrUnavailable},
-		"router field disagrees":        {Reader{Store: fakeStore{services: []Service{{InterfaceName: "en0", ConfirmedInterfaceName: "en0", Router: netip.MustParseAddr("192.168.1.2"), Signature: testSignature}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
-		"router outside prefixes":       {Reader{Store: fakeStore{services: []Service{service()}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, Interface{Name: "en0", Index: 11, Prefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}}, ErrMismatch},
-		"neighbor MAC differs":          {Reader{Store: fakeStore{services: []Service{other}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrMismatch},
-		"no neighbor entry":             {Reader{Store: fakeStore{services: []Service{service()}, active: true}, Neighbors: fakeNeighbors{err: errors.New("no entry")}}, enrolled(), ErrMismatch},
-		"store unavailable":             {Reader{Store: fakeStore{err: ErrUnavailable}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrUnavailable},
-		"unsupported":                   {Reader{}, enrolled(), ErrUnsupported},
+		"no service":                               {Reader{Store: fakeStore{active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrNotAttached},
+		"two services on the interface":            {Reader{Store: fakeStore{services: []Service{service(), service()}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
+		"confirmed name differs":                   {Reader{Store: fakeStore{services: []Service{{InterfaceName: "en0", ConfirmedInterfaceName: "en1", Router: netip.MustParseAddr("192.168.1.1"), Signature: testSignature}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
+		"link down":                                {Reader{Store: fakeStore{services: []Service{service()}, active: false}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrNotAttached},
+		"no signature":                             {Reader{Store: fakeStore{services: []Service{{InterfaceName: "en0", ConfirmedInterfaceName: "en0", Router: netip.MustParseAddr("192.168.1.1")}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrUnavailable},
+		"router field disagrees":                   {Reader{Store: fakeStore{services: []Service{{InterfaceName: "en0", ConfirmedInterfaceName: "en0", Router: netip.MustParseAddr("192.168.1.2"), Signature: testSignature}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
+		"router outside prefixes":                  {Reader{Store: fakeStore{services: []Service{service()}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, Interface{Name: "en0", Index: 11, Prefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}}, ErrMismatch},
+		"neighbor MAC differs":                     {Reader{Store: fakeStore{services: []Service{other}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrMismatch},
+		"no neighbor entry":                        {Reader{Store: fakeStore{services: []Service{service()}, active: true}, Neighbors: fakeNeighbors{err: checkroute.ErrMismatch}}, enrolled(), ErrMismatch},
+		"neighbor unreadable":                      {Reader{Store: fakeStore{services: []Service{service()}, active: true}, Neighbors: fakeNeighbors{err: checkroute.ErrPermission}}, enrolled(), ErrUnavailable},
+		"untrusted service mentions the interface": {Reader{Store: fakeStore{services: []Service{service(), {Untrusted: true, Raw: "  ServerAddress : x\n  InterfaceName : en0"}}, active: true}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrAmbiguous},
+		"store unavailable":                        {Reader{Store: fakeStore{err: ErrUnavailable}, Neighbors: fakeNeighbors{mac: testMAC}}, enrolled(), ErrUnavailable},
+		"unsupported":                              {Reader{}, enrolled(), ErrUnsupported},
 	} {
 		if _, err := tc.reader.Read(context.Background(), tc.iface); !errors.Is(err, tc.want) {
 			t.Errorf("%s: err = %v; want %v", name, err, tc.want)
@@ -155,7 +159,7 @@ func TestParseServiceListAndDictionary(t *testing.T) {
 	}
 
 	show := "<dictionary> {\n  ARPResolvedHardwareAddress : a4:2b:b0:1:2:3\n  AdditionalRoutes : <array> {\n    0 : <dictionary> {\n      DestinationAddress : 192.168.1.218\n    }\n  }\n  ConfirmedInterfaceName : en0\n  InterfaceName : en0\n  NetworkSignature : " + testSignature + "\n  NetworkSignatureHash : <data> 0x3754\n  Router : 192.168.1.1\n}\n"
-	values, err := parseDictionary(show)
+	values, err := parseDictionary(show, ipv4Keys)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,18 +167,19 @@ func TestParseServiceListAndDictionary(t *testing.T) {
 	if err != nil || s != service() {
 		t.Fatalf("serviceFrom = %+v, %v", s, err)
 	}
-	if _, err := parseDictionary("  No such key\n"); !errors.Is(err, errNoKey) {
+	if _, err := parseDictionary("  No such key\n", ipv4Keys); !errors.Is(err, errNoKey) {
 		t.Fatalf("missing key err = %v", err)
 	}
 	for name, bad := range map[string]string{
-		"duplicate key":      "<dictionary> {\n  Router : 192.168.1.1\n  Router : 192.168.1.2\n}\n",
-		"unclosed nesting":   "<dictionary> {\n  A : <array> {\n    0 : x\n}\n",
-		"no header":          "  Router : 192.168.1.1\n",
-		"odd indentation":    "<dictionary> {\n   Router : 192.168.1.1\n}\n",
-		"bad key":            "<dictionary> {\n  Rou ter : 192.168.1.1\n}\n",
+		"duplicate key":    "<dictionary> {\n  Router : 192.168.1.1\n  Router : 192.168.1.2\n}\n",
+		"unclosed nesting": "<dictionary> {\n  A : <array> {\n    0 : x\n}\n",
+		"no header":        "  Router : 192.168.1.1\n",
+		"odd indentation":  "<dictionary> {\n   Router : 192.168.1.1\n}\n",
+		"bad key":          "<dictionary> {\n  Rou ter : 192.168.1.1\n}\n",
+
 		"not an IPv4 router": "<dictionary> {\n  Router : fe80::1\n}\n",
 	} {
-		values, err := parseDictionary(bad)
+		values, err := parseDictionary(bad, ipv4Keys)
 		if err == nil {
 			_, err = serviceFrom(values)
 		}
@@ -182,11 +187,14 @@ func TestParseServiceListAndDictionary(t *testing.T) {
 			t.Errorf("%s: accepted %q", name, bad)
 		}
 	}
-	link, _ := parseDictionary("<dictionary> {\n  Active : TRUE\n}\n")
+	if _, err := parseDictionary("<dictionary> {\n  Hostname : evil\n  NetworkSignature : "+testSignature+"\n}\n", ipv4Keys); !errors.Is(err, errUntrusted) {
+		t.Fatalf("free-text key: err = %v; want errUntrusted", err)
+	}
+	link, _ := parseDictionary("<dictionary> {\n  Active : TRUE\n}\n", linkKeys)
 	if active, err := linkActiveFrom(link); err != nil || !active {
 		t.Fatalf("link = %v, %v", active, err)
 	}
-	link, _ = parseDictionary("<dictionary> {\n  Active : maybe\n}\n")
+	link, _ = parseDictionary("<dictionary> {\n  Active : maybe\n}\n", linkKeys)
 	if _, err := linkActiveFrom(link); err == nil {
 		t.Fatal("accepted a malformed link state")
 	}
@@ -234,6 +242,15 @@ func TestReadRejectsNetworkAndBroadcastAddresses(t *testing.T) {
 		got := inPrefixes(netip.MustParseAddr(tc.router), []netip.Prefix{netip.MustParsePrefix(tc.prefix)})
 		if got != tc.ok {
 			t.Errorf("%s in %s = %v; want %v", tc.router, tc.prefix, got, tc.ok)
+		}
+	}
+}
+
+func TestAnyContainingPrefixVetoesItsEndpoints(t *testing.T) {
+	both := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24"), netip.MustParsePrefix("192.168.1.0/25")}
+	for router, ok := range map[string]bool{"192.168.1.127": false, "192.168.1.128": true, "192.168.1.1": true, "192.168.1.0": false} {
+		if got := inPrefixes(netip.MustParseAddr(router), both); got != ok {
+			t.Errorf("%s with overlapping prefixes = %v; want %v", router, got, ok)
 		}
 	}
 }

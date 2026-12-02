@@ -9,6 +9,10 @@ import (
 // errNoKey marks a dynamic-store key that does not exist.
 var errNoKey = errors.New("no such dynamic-store key")
 
+// errUntrusted marks a well-formed dictionary with a key outside the allowed
+// list, whose values therefore cannot be trusted.
+var errUntrusted = errors.New("dynamic-store dictionary has keys that may hold free text")
+
 const (
 	maxServices    = 32
 	maxScutilBytes = 64 << 10
@@ -69,10 +73,26 @@ func parseServiceList(out string) ([]string, error) {
 	return ids, nil
 }
 
+// ipv4Keys are the top-level keys of a published IPv4 service whose values are
+// formatted by the system from addresses, interface names or binary data,
+// never free text. scutil prints strings unescaped, so a free-text value (such
+// as a DHCP-supplied host name) could contain a line break that looks like
+// another key. Any key outside this list therefore fails the read.
+var ipv4Keys = map[string]bool{
+	"Addresses": true, "SubnetMasks": true, "DestAddresses": true, "BroadcastAddresses": true,
+	"Router": true, "InterfaceName": true, "ConfirmedInterfaceName": true,
+	"NetworkSignature": true, "NetworkSignatureHash": true,
+	"ARPResolvedIPAddress": true, "ARPResolvedHardwareAddress": true, "AdditionalRoutes": true,
+}
+
+// linkKeys are the keys of an interface's published link state.
+var linkKeys = map[string]bool{"Active": true}
+
 // parseDictionary reads `show KEY` output for a dictionary and returns its
-// top-level scalar values. Nested arrays and dictionaries are skipped, a
-// repeated key is rejected, and anything outside the expected layout fails.
-func parseDictionary(out string) (map[string]string, error) {
+// top-level scalar values. Only keys in allowed are accepted; nested arrays
+// and dictionaries are skipped, a repeated key is rejected, and anything
+// outside the expected layout fails.
+func parseDictionary(out string, allowed map[string]bool) (map[string]string, error) {
 	out = strings.TrimSuffix(out, "\n")
 	if strings.TrimSpace(out) == "No such key" {
 		return nil, errNoKey
@@ -104,6 +124,11 @@ func parseDictionary(out string) (map[string]string, error) {
 		key, value, ok := strings.Cut(body, " : ")
 		if !ok || !validKey(key) {
 			return nil, ErrUnavailable
+		}
+		if !allowed[key] {
+			// From here on the layout itself may be forged by a free-text
+			// value, so stop parsing and let the caller treat it as untrusted.
+			return nil, errUntrusted
 		}
 		if _, dup := values[key]; dup {
 			return nil, ErrUnavailable

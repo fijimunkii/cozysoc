@@ -15,6 +15,8 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/checkroute"
 )
 
 var (
@@ -44,6 +46,12 @@ type Service struct {
 	ConfirmedInterfaceName string
 	Router                 netip.Addr
 	Signature              string
+	// Untrusted marks a service whose published state has a key that may
+	// hold free text (such as a VPN's server name). Its fields are not used;
+	// Raw is its whole published text, only searched for the enrolled
+	// interface's name.
+	Untrusted bool
+	Raw       string
 }
 
 // Store reads the dynamic-store state the match uses.
@@ -104,6 +112,14 @@ func (r Reader) Read(ctx context.Context, iface Interface) (Evidence, error) {
 	var match *Service
 	for i := range services {
 		s := &services[i]
+		if s.Untrusted {
+			// Its text cannot be parsed safely. If it mentions the interface
+			// at all, it may claim it, so the match is ambiguous.
+			if strings.Contains(s.Raw, iface.Name) {
+				return Evidence{}, ErrAmbiguous
+			}
+			continue
+		}
 		if s.InterfaceName != iface.Name && s.ConfirmedInterfaceName != iface.Name {
 			continue
 		}
@@ -137,7 +153,13 @@ func (r Reader) Read(ctx context.Context, iface Interface) (Evidence, error) {
 	}
 	neighbor, err := r.Neighbors.Neighbor(ctx, iface.Name, iface.Index, router)
 	if err != nil {
-		return Evidence{}, ErrMismatch
+		if ctx.Err() != nil {
+			return Evidence{}, ctx.Err()
+		}
+		if errors.Is(err, checkroute.ErrMismatch) || errors.Is(err, checkroute.ErrNoRoute) {
+			return Evidence{}, ErrMismatch // no current neighbor entry for the router
+		}
+		return Evidence{}, ErrUnavailable
 	}
 	if neighbor.String() != mac.String() {
 		return Evidence{}, ErrMismatch
@@ -152,31 +174,43 @@ func (r Reader) Read(ctx context.Context, iface Interface) (Evidence, error) {
 	if !sameServices(services, again) {
 		return Evidence{}, ErrAmbiguous
 	}
+	if active, err := r.Store.LinkActive(ctx, iface.Name); err != nil {
+		return Evidence{}, err
+	} else if !active {
+		return Evidence{}, ErrNotAttached
+	}
 	if ctx.Err() != nil {
 		return Evidence{}, ctx.Err()
 	}
 	return Evidence{Router: router, MAC: mac}, nil
 }
 
-// inPrefixes requires a host address of an enrolled IPv4 prefix: neither its
-// network nor its broadcast address.
+// inPrefixes requires a host address of an enrolled IPv4 prefix. Every
+// enrolled prefix that contains it can veto it: the address may not be the
+// network or broadcast address of any of them.
 func inPrefixes(a netip.Addr, prefixes []netip.Prefix) bool {
+	inside := false
 	for _, p := range prefixes {
-		if !p.IsValid() || !p.Addr().Is4() || p.Masked() != p || p.Bits() > 30 || !p.Contains(a) || a == p.Addr() {
+		if !p.IsValid() || !p.Addr().Is4() || p.Masked() != p || !p.Contains(a) {
 			continue
 		}
-		last := p.Addr().As4()
-		hostBits := 32 - p.Bits()
-		for i := 3; i >= 0 && hostBits > 0; i-- {
-			n := min(hostBits, 8)
-			last[i] |= byte(1<<n - 1)
-			hostBits -= n
+		if p.Bits() > 30 || a == p.Addr() || a == lastAddress(p) {
+			return false
 		}
-		if a != netip.AddrFrom4(last) {
-			return true
-		}
+		inside = true
 	}
-	return false
+	return inside
+}
+
+func lastAddress(p netip.Prefix) netip.Addr {
+	last := p.Addr().As4()
+	hostBits := 32 - p.Bits()
+	for i := 3; i >= 0 && hostBits > 0; i-- {
+		n := min(hostBits, 8)
+		last[i] |= byte(1<<n - 1)
+		hostBits -= n
+	}
+	return netip.AddrFrom4(last)
 }
 
 func sameServices(a, b []Service) bool {

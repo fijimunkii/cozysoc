@@ -35,21 +35,35 @@ before they are used in a command.
    `InterfaceName` and its `ConfirmedInterfaceName`, and the same services are
    published again after the link and neighbor reads;
 2. the interface link is active in the dynamic store, and the kernel reports
-   the interface up and running;
+   the interface up and running, both before and after the neighbor read;
 3. the signature has exactly the form
    `IPv4.Router=<IPv4>;IPv4.RouterHardwareAddress=<MAC>`, its router equals the
    service's `Router`, and that router is a private IPv4 host address in an
-   enrolled prefix (neither its network nor its broadcast address); and
+   enrolled prefix, and not the network or broadcast address of any enrolled
+   prefix that contains it; and
 4. the kernel has an on-link host neighbor entry for that router on the
    enrolled interface whose unicast MAC address equals the signature's.
 
 Everything read is untrusted. Malformed, repeated, ambiguous or unexpected
 values fail the match; nothing is partly understood. `scutil` prints values
 without their types, so a boolean and a string look alike and a string could
-contain a line break. The parser therefore accepts only the exact line layout
-it expects and rejects a repeated key. These `State:/Network` keys are
-published by the root-owned configuration daemon, and the link state is
-cross-checked against the kernel's interface flags. Errors distinguish
+contain a line break that looks like another key. So:
+
+- an IPv4 service is read only if every top-level key is one whose value the
+  system formats from addresses, interface names or binary data (`Addresses`,
+  `SubnetMasks`, `Router`, `InterfaceName`, `NetworkSignature` and so on).
+  A service with any other key, such as a VPN's `ServerAddress`, is untrusted:
+  its fields are not used, and if its text mentions the enrolled interface's
+  name at all, the match is ambiguous and fails;
+- the parser accepts only the exact line layout it expects and rejects a
+  repeated key;
+- a service that disappears between the list and its read makes the match
+  ambiguous; and
+- the link state is cross-checked against the kernel's interface flags.
+
+Injected text can therefore only make the match fail, never succeed.
+Neighbor-read failures other than a missing or mismatched entry are reported
+as unavailable evidence rather than as a mismatch. Errors distinguish
 unsupported platforms, unreadable evidence, ambiguity, no attachment and a
 mismatch.
 
