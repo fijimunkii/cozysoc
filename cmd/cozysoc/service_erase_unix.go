@@ -124,7 +124,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	// Name the keychain items before deleting config.json, the only record of
 	// them, so the notice survives a deletion that stops partway.
 	if len(state.orphaned) > 0 {
-		fmt.Fprintln(out, keychainNotice(state.orphaned))
+		if _, err := fmt.Fprintln(out, keychainNotice(state.orphaned)); err != nil {
+			return refuse("could not write the list of keychain items to leave behind: %v", err)
+		}
 	}
 
 	// Checks are done. Logs go first and config.json last, so until the end a

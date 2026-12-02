@@ -145,7 +145,7 @@ func TestServiceEraseDataRemovesControllerFilesAndLogs(t *testing.T) {
 }
 
 func TestServiceEraseDataCanLeaveKeychainItemsWhenAsked(t *testing.T) {
-	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"opnsense","ownership":"external","desired":"enabled","values":{"credential_ref":"ref-1"}}]}`)
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"opnsense","ownership":"external","desired":"enabled","values":{"credential_ref":"opnsense/0a1b2c"}}]}`)
 	var out bytes.Buffer
 	if err := f.env.eraseData(context.Background(), f.stateDir, true, &out); err != nil {
 		t.Fatalf("erase-data --leave-keychain-items: %v\n%s", err, out.String())
@@ -153,10 +153,26 @@ func TestServiceEraseDataCanLeaveKeychainItemsWhenAsked(t *testing.T) {
 	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("state directory survived: %v", err)
 	}
-	for _, want := range []string{"Left in your login keychain", "opnsense: account ref-1", "com.cozysoc.credentials.v1", "delete only these accounts"} {
+	for _, want := range []string{"Left in your login keychain", "opnsense: account opnsense/0a1b2c", "com.cozysoc.credentials.v1", "delete only these accounts"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output missing %q:\n%s", want, out.String())
 		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+func TestServiceEraseDataStopsIfTheKeychainNoticeCannotBeWritten(t *testing.T) {
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
+	before := snapshotTree(t, filepath.Dir(f.stateDir))
+	err := f.env.eraseData(context.Background(), f.stateDir, true, failingWriter{})
+	if err == nil || !errors.Is(err, errNothingChanged) {
+		t.Fatalf("erase-data with an unwritable notice = %v", err)
+	}
+	if after := snapshotTree(t, filepath.Dir(f.stateDir)); after != before {
+		t.Fatal("erase-data deleted data although the keychain notice was lost")
 	}
 }
 

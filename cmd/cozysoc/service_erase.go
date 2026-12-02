@@ -11,6 +11,7 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/config"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
+	"github.com/fijimunkii/cozysoc/internal/controller/secretstore"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -46,10 +47,6 @@ type credentialHolder struct {
 	Ref string
 }
 
-// keychainRef accepts only the opaque reference forms Cozy SOC writes, so the
-// account shown to the user is never arbitrary file content.
-var keychainRef = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
-
 // credentialHolders returns the capabilities whose configuration still holds a
 // keychain reference. Deleting config.json would leave those keychain items.
 func credentialHolders(data []byte) ([]credentialHolder, error) {
@@ -64,8 +61,14 @@ func credentialHolders(data []byte) ([]credentialHolder, error) {
 			continue
 		}
 		var ref string
-		if json.Unmarshal(raw, &ref) != nil || !keychainRef.MatchString(ref) {
+		// Show only a reference the secret store itself accepts, so the account
+		// named to the user is never arbitrary file content.
+		if json.Unmarshal(raw, &ref) != nil {
 			ref = ""
+		} else if parsed, err := secretstore.ParseReference(ref); err != nil {
+			ref = ""
+		} else {
+			ref = parsed.String()
 		}
 		holders = append(holders, credentialHolder{ID: c.ID, Ref: ref})
 	}
