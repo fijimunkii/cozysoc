@@ -122,12 +122,18 @@ and their `.1` generations). It keeps the log directory, which an install
 running at the same time may have just prepared, and does not touch the
 executable.
 
+Every controller holds a shared lock on each log file it has open. A
+controller that starts while an erase holds the log files waits for it, and
+opens a new file if its log was deleted meanwhile.
+
 It first takes the [state-directory lock](controller.md) that every controller
 holds while it runs, so no controller is running in the directory or can start
 there while it deletes, and makes every check through the directories it opened.
 It refuses, and changes nothing, when:
 
 - a service is still registered;
+- `--state-dir` contains `..`, which is resolved before any symlink in the path
+  is followed and so can name a different directory;
 - a controller answers for the directory, or holds its lock without answering,
   such as one still starting or stopping;
 - the state or log directory is not a directory owned by the user (a symlink is

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
 )
@@ -294,6 +295,11 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			t.Cleanup(func() { _ = log.Close() })
 			return f
 		}},
+		{name: "path through a parent reference", want: "contains", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			f.stateDir = filepath.Join(f.stateDir, "..") + "/../" + filepath.Base(filepath.Dir(f.stateDir)) + "/state"
+			return f
+		}},
 		{name: "missing state directory", want: "does not exist", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			if err := os.RemoveAll(f.stateDir); err != nil {
@@ -406,4 +412,50 @@ func snapshotTree(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return strings.Join(lines, "\n")
+}
+
+func TestServiceLogOpenWaitsForEraseAndReopensADeletedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "controller.log")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An erase holds the file exclusively, then deletes it and lets go.
+	eraser, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(eraser.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan *os.File, 1)
+	go func() {
+		file, _, err := openPrivateLog(path, os.O_APPEND)
+		if err != nil {
+			t.Error(err)
+		}
+		opened <- file
+	}()
+	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-opened:
+		t.Fatal("the log opened while an erase held it")
+	default:
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	_ = eraser.Close()
+	file := <-opened
+	if file == nil {
+		t.Fatal("no log file")
+	}
+	defer file.Close()
+	held, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !os.SameFile(held, current) {
+		t.Fatalf("the controller kept the deleted log open instead of the file at its path (%v)", err)
+	}
 }

@@ -40,6 +40,13 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	} else if registered {
 		return refuse("a Cozy SOC service is still registered; run `cozysoc service uninstall` first")
 	}
+	// Cleaning a path removes "dir/.." without following a symlink at dir, so
+	// such a path can name a different directory than the file system would.
+	for _, part := range strings.Split(filepath.ToSlash(stateDirFlag), "/") {
+		if part == ".." {
+			return refuse("%q contains \"..\"; give the state directory's own path", stateDirFlag)
+		}
+	}
 	stateDir, err := resolveStateDir(stateDirFlag)
 	if err != nil {
 		return err
@@ -108,6 +115,10 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 				_ = file.Close()
 			}
 		}()
+	}
+
+	if err := ctx.Err(); err != nil {
+		return refuse("interrupted: %v", err)
 	}
 
 	// Checks are done. Logs go first and config.json last, so until the end a

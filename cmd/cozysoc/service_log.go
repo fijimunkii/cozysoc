@@ -29,19 +29,33 @@ func openPrivateLog(path string, flag int) (*os.File, int64, error) {
 	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
 		return nil, 0, fmt.Errorf("refusing to log to %s because it is not a regular file", path)
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|flag, 0o600)
-	if err != nil {
-		return nil, 0, fmt.Errorf("open log: %w", err)
-	}
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	for attempt := 1; ; attempt++ {
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|flag, 0o600)
+		if err != nil {
+			return nil, 0, fmt.Errorf("open log: %w", err)
+		}
+		info, err := file.Stat()
+		if err != nil || !info.Mode().IsRegular() {
+			_ = file.Close()
+			return nil, 0, errors.New("log path is not a regular file")
+		}
+		// A shared lock marks the file as in use, so `service erase-data` leaves
+		// it alone while this controller writes it. If an erase holds it, this
+		// waits for the erase to finish; the file may then be deleted, so check
+		// the path still names it and open the new one if not.
+		lockLogShared(file)
+		if current, err := os.Lstat(path); err == nil && os.SameFile(info, current) {
+			if info, err = file.Stat(); err != nil {
+				_ = file.Close()
+				return nil, 0, fmt.Errorf("inspect log: %w", err)
+			}
+			return file, info.Size(), nil
+		}
 		_ = file.Close()
-		return nil, 0, errors.New("log path is not a regular file")
+		if attempt == 3 {
+			return nil, 0, fmt.Errorf("log file %s kept being replaced while it was opened", path)
+		}
 	}
-	// A shared lock marks the file as in use, so `service erase-data` leaves
-	// it alone while this controller writes it.
-	lockLogShared(file)
-	return file, info.Size(), nil
 }
 
 func openBoundedLogFile(path string, max int64) (*boundedLogFile, error) {
