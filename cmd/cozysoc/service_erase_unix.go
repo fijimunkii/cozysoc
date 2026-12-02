@@ -152,29 +152,40 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 		}
 	}
 
-	// Name the keychain items before deleting config.json, the only record of
-	// them, so the notice survives a deletion that stops partway.
-	if len(state.orphaned) > 0 {
-		if _, err := fmt.Fprintln(out, keychainNotice(state.orphaned)); err != nil {
-			return refuse("could not write the list of keychain items to leave behind: %v", err)
-		}
-	}
-
-	if err := finalCheck(); err != nil {
-		if len(state.orphaned) > 0 {
-			return fmt.Errorf("%w. Ignore the keychain list above: the configuration was kept and still uses those credentials", err)
-		}
-		return err
-	}
-
-	configDeleted := false
-	// Record that an erase is under way before deleting anything, so a rerun
-	// recognises this directory after the database and config.json are gone.
+	// Record that an erase is under way, so a rerun recognises this directory
+	// after the database and config.json are gone. This comes before the
+	// keychain notice: if the directory cannot be written, no advice to delete
+	// keychain items is ever shown. A marker this run created is removed if it
+	// then deletes nothing.
+	var st unix.Stat_t
+	markerExisted := unix.Fstatat(int(state.Dir().Fd()), eraseMarker, &st, unix.AT_SYMLINK_NOFOLLOW) == nil
 	markerFD, err := unix.Openat(int(state.Dir().Fd()), eraseMarker, unix.O_WRONLY|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
 	if err != nil {
 		return refuse("cannot mark %s for erasing: %v", stateDir, err)
 	}
 	_ = unix.Close(markerFD)
+	abandon := func(err error) error {
+		if !markerExisted {
+			_ = unix.Unlinkat(int(state.Dir().Fd()), eraseMarker, 0)
+		}
+		return err
+	}
+
+	// Name the keychain items before deleting config.json, the only record of
+	// them, so the notice survives a deletion that stops partway.
+	if len(state.orphaned) > 0 {
+		if _, err := fmt.Fprintln(out, keychainNotice(state.orphaned)); err != nil {
+			return abandon(refuse("could not write the list of keychain items to leave behind: %v", err))
+		}
+	}
+
+	if err := finalCheck(); err != nil {
+		if len(state.orphaned) > 0 {
+			err = fmt.Errorf("%w. Ignore the keychain list above: the configuration was kept and still uses those credentials", err)
+		}
+		return abandon(err)
+	}
+
 	// Checks are done. Logs go first and config.json last, so until the end a
 	// failure leaves config.json in place and running the command again
 	// finishes the deletion.
@@ -187,7 +198,8 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 			retry += " --logs"
 		}
 		err = fmt.Errorf("%w. Deletion stopped partway; run `%s` again", err, retry)
-		if len(state.orphaned) > 0 && !configDeleted {
+		var cfg unix.Stat_t
+		if len(state.orphaned) > 0 && unix.Fstatat(int(state.Dir().Fd()), config.Filename, &cfg, unix.AT_SYMLINK_NOFOLLOW) == nil {
 			err = fmt.Errorf("%w. Keep the keychain items listed above until it finishes: config.json is still there and still uses them", err)
 		}
 		return err
@@ -211,7 +223,6 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 	if err != nil {
 		return partial(err)
 	}
-	configDeleted = true // removeIn deletes config.json, then the marker, last.
 	if len(kept) == 0 {
 		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
 			return partial(err)

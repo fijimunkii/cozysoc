@@ -300,6 +300,22 @@ func TestServiceEraseDataKeepsSharedLogsUnlessAsked(t *testing.T) {
 	}
 }
 
+func TestServiceEraseDataShowsNoKeychainAdviceIfItCannotStart(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
+	if err := os.Chmod(f.stateDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.stateDir, 0o700) })
+	var out bytes.Buffer
+	err := f.env.eraseData(context.Background(), f.stateDir, eraseOptions{LeaveKeychain: true, Logs: true}, &out)
+	if err == nil || !errors.Is(err, errNothingChanged) || out.Len() != 0 {
+		t.Fatalf("erase-data on a read-only state directory = %v, output:\n%s", err, out.String())
+	}
+}
+
 func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {
