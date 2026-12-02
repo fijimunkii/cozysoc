@@ -100,6 +100,27 @@ not identify the specific OS policy or prove that the network is unreachable.
 Do not translate this result into a verified packaged-app/LaunchAgent permission
 flow, or change production privileges to imitate a passing test environment.
 
+A later diagnosis on a physical Mac, recorded below and in the
+[service guide](service.md#local-network-access), matches macOS Local Network
+privacy, which exempts Terminal but not launchd agents: a launchd-run sender
+reached a public address but got `EHOSTUNREACH` to the gateway until it ran from
+a LaunchServices-registered app the user allowed. That explains the launchd
+and direct-runner results here; this harness still records only the Terminal
+context.
+
+Recorded on 2026-12-02 on an Apple Silicon Mac, macOS 27.2.1 (26B131), with a
+minimal ICMP echo sender built with Go 1.27.1:
+
+| Launch context | Gateway (192.168.1.1) | Public address |
+| --- | --- | --- |
+| Shell started by a desktop app, plain executable | `EHOSTUNREACH` | reply |
+| launchd agent, plain executable | `EHOSTUNREACH` | not tried |
+| launchd agent, executable with an embedded `Info.plist`, not an app | `EHOSTUNREACH`; the log reports that LaunchServices does not know the bundle, and no prompt appears | not tried |
+| launchd agent running a registered app in `~/Applications`, before the user answered | `EHOSTUNREACH`; macOS shows the Local Network prompt | not tried |
+| The same, after the user chose Allow | reply | not tried |
+
+Apple's `ping` reached the gateway from the same shell.
+
 The first full live pass was on September 11, 2026, `macos-15` arm64,
 macOS 15.7.9 (24G830), runner image 20260907.0337.1:
 [feasibility run](https://github.com/fijimunkii/cozysoc/actions/runs/34609361161).

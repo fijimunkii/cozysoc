@@ -100,8 +100,16 @@ enrollment or treated as a browser approval. The separate
 boundary. Retained results are available
 through bounded read-only history, while local interface evidence remains a
 separate passive read. The app continues to work offline with these active
-paths disabled. Physical-network, packaged permission, VPN, sleep/resume and
-sustained resource gates remain open before broader support claims.
+paths disabled.
+
+`cozysoc serve` enables these paths only with its `--experimental-*` flags. The
+installed service passes all three, so in the installed alpha the checks are
+available and each run still needs its own approval. To reach the gateway or a
+local resolver, the service also needs the user's macOS Local Network
+permission, which it can receive only when it runs from `Cozy SOC.app`; see
+[Local Network access](service.md#local-network-access). Physical-network, VPN,
+sleep/resume and sustained resource gates remain open before broader support
+claims.
 
 Do not infer permission to send traffic from Device Watch enrollment or from a
 fixture. Do not automatically tune network settings. Preserve the separation of

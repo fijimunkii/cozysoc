@@ -26,6 +26,14 @@ trap 'rm -rf "$stage"' EXIT
 npm --prefix ui ci --ignore-scripts --no-audit --no-fund
 npm --prefix ui run build
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$stage/cozysoc" ./cmd/cozysoc
+if [[ $(uname -s) == Darwin ]]; then
+  # The installed service runs the copy inside Cozy SOC.app (see
+  # scripts/make-macos-app.sh). Signing rewrites that copy, so put the signed
+  # executable back at the top level: `cozysoc service install` registers the
+  # app only when both are the same bytes.
+  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app"
+  cp "$stage/Cozy SOC.app/Contents/MacOS/cozysoc" "$stage/cozysoc"
+fi
 mkdir -p "$stage/ui/dist"
 cp -R ui/dist/. "$stage/ui/dist/"
 cp LICENSE "$stage/LICENSE.txt"

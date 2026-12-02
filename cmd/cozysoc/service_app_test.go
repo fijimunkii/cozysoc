@@ -1,0 +1,248 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// addApp puts a Cozy SOC.app beside the fixture executable, as
+// scripts/build-dev-bundle.sh does on macOS, and returns its executable.
+func (f *serviceFixture) addApp(t *testing.T) (bundle, inner string) {
+	t.Helper()
+	bundle = filepath.Join(filepath.Dir(f.executable), serviceAppName)
+	if err := os.MkdirAll(filepath.Join(bundle, "Contents", "MacOS"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), serviceAppInfoPlist, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(f.executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner = filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
+	if err := os.WriteFile(inner, data, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bundle, inner
+}
+
+func (f *serviceFixture) definition(t *testing.T) (serviceDefinition, string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.home, "Library", "LaunchAgents", serviceLabel+".plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	def, err := parseServicePlist(data)
+	if err != nil {
+		t.Fatalf("parse installed definition: %v\n%s", err, data)
+	}
+	return def, string(data)
+}
+
+func TestServiceAppInfoPlistDeclaresTheAgentIdentity(t *testing.T) {
+	text := string(serviceAppInfoPlist)
+	for _, want := range []string{
+		"<key>CFBundleIdentifier</key><string>" + serviceBundleID + "</string>",
+		"<key>CFBundleExecutable</key><string>" + serviceAppExecName + "</string>",
+		"<key>CFBundlePackageType</key><string>APPL</string>",
+		"<key>NSLocalNetworkUsageDescription</key><string>",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("Info.plist missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
+	f := newServiceFixture(t)
+	bundle, inner := f.addApp(t)
+	out := f.install(t)
+	def, data := f.definition(t)
+	want := serviceDefinition{Executable: inner, StateDir: f.stateDir, LogPath: filepath.Join(f.home, "Library", "Logs", "cozysoc", "controller.log"), ActiveChecks: true, AppBundle: true}
+	if def != want {
+		t.Fatalf("definition = %+v; want %+v", def, want)
+	}
+	if !strings.Contains(data, "  <key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.cozysoc.controller</string>\n  </array>\n") {
+		t.Fatalf("definition does not name the app bundle:\n%s", data)
+	}
+	if len(f.registered) != 1 || f.registered[0] != bundle {
+		t.Fatalf("LaunchServices registrations = %q; want %q", f.registered, bundle)
+	}
+	for _, want := range []string{"macOS app:  " + bundle + " (com.cozysoc.controller)", "Choose Allow, then run the check again", "Privacy & Security > Local Network", "allowed again after you install a new build"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("install output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "No Cozy SOC.app was found") {
+		t.Fatalf("install output claims there is no app:\n%s", out)
+	}
+
+	var status bytes.Buffer
+	if err := f.env.status(context.Background(), "", &status); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Runs: " + inner + " serve", "Checks: gateway, resolver and HTTPS checks enabled", "macOS app: " + bundle + ";"} {
+		if !strings.Contains(status.String(), want) {
+			t.Fatalf("status output missing %q:\n%s", want, status.String())
+		}
+	}
+}
+
+func TestServiceInstallFromInsideTheAppRunsItInPlace(t *testing.T) {
+	f := newServiceFixture(t)
+	bundle, inner := f.addApp(t)
+	f.executable = inner
+	f.install(t)
+	def, _ := f.definition(t)
+	if def.Executable != inner || !def.AppBundle || !def.ActiveChecks {
+		t.Fatalf("definition = %+v; want the app executable with its bundle", def)
+	}
+	if len(f.registered) != 1 || f.registered[0] != bundle {
+		t.Fatalf("LaunchServices registrations = %q", f.registered)
+	}
+}
+
+func TestServiceInstallKeepsGoingWhenLaunchServicesFails(t *testing.T) {
+	f := newServiceFixture(t)
+	f.addApp(t)
+	f.registerErr = errors.New("lsregister exited 1")
+	out := f.install(t)
+	if def, _ := f.definition(t); !def.AppBundle {
+		t.Fatalf("definition = %+v; want the app", def)
+	}
+	if !strings.Contains(out, "LaunchServices did not register the app (lsregister exited 1)") || strings.Contains(out, "Choose Allow") {
+		t.Fatalf("install output does not report the registration failure:\n%s", out)
+	}
+}
+
+func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(t *testing.T, f *serviceFixture, bundle, inner string)
+		want   string
+	}{
+		"different build": {func(t *testing.T, _ *serviceFixture, _, inner string) {
+			if err := os.WriteFile(inner, []byte("#!/bin/sh\necho other\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "holds a different build"},
+		"edited Info.plist": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			edited := bytes.Replace(serviceAppInfoPlist, []byte(serviceBundleID), []byte("com.example.other"), 1)
+			if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), edited, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "not the one this build of cozysoc ships"},
+		"missing executable": {func(t *testing.T, _ *serviceFixture, _, inner string) {
+			if err := os.Remove(inner); err != nil {
+				t.Fatal(err)
+			}
+		}, "has no executable"},
+		"group-writable executable": {func(t *testing.T, _ *serviceFixture, _, inner string) {
+			if err := os.Chmod(inner, 0o775); err != nil {
+				t.Fatal(err)
+			}
+		}, "not group- or world-writable"},
+		"group-writable bundle": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.Chmod(bundle, 0o775); err != nil {
+				t.Fatal(err)
+			}
+		}, "real directories owned by you"},
+		"symlinked Contents": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			contents := filepath.Join(bundle, "Contents")
+			moved := filepath.Join(filepath.Dir(bundle), "elsewhere")
+			if err := os.Rename(contents, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(moved, contents); err != nil {
+				t.Fatal(err)
+			}
+		}, "real directories owned by you"},
+		"app owned by someone else": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			f.env.ownedByUser = func(info os.FileInfo) bool { return info.Name() != filepath.Base(bundle) }
+		}, "real directories owned by you"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newServiceFixture(t)
+			bundle, inner := f.addApp(t)
+			tc.mutate(t, f, bundle, inner)
+			var out bytes.Buffer
+			err := f.env.install(context.Background(), f.stateDir, &out)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "nothing was registered") {
+				t.Fatalf("install error = %v; want one containing %q that says nothing was registered", err, tc.want)
+			}
+			if _, statErr := os.Lstat(filepath.Join(f.home, "Library", "LaunchAgents", serviceLabel+".plist")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("install wrote a definition after refusing: %v", statErr)
+			}
+			if len(f.job.calls) != 0 || len(f.registered) != 0 {
+				t.Fatalf("install acted after refusing: launchd %q, LaunchServices %q", f.job.calls, f.registered)
+			}
+		})
+	}
+}
+
+func TestServicePlistAcceptsOnlyKnownShapes(t *testing.T) {
+	base := serviceDefinition{Executable: "/Users/u/Applications/cozysoc/Cozy SOC.app/Contents/MacOS/cozysoc", StateDir: "/Users/u/state", LogPath: "/Users/u/Library/Logs/cozysoc/controller.log"}
+	for _, def := range []serviceDefinition{
+		base, // written before install enabled the checks
+		{Executable: base.Executable, StateDir: base.StateDir, LogPath: base.LogPath, ActiveChecks: true},
+		{Executable: base.Executable, StateDir: base.StateDir, LogPath: base.LogPath, ActiveChecks: true, AppBundle: true},
+	} {
+		plist, err := renderServicePlist(def)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if parsed, err := parseServicePlist(plist); err != nil || parsed != def {
+			t.Fatalf("round trip of %+v = %+v, %v", def, parsed, err)
+		}
+	}
+	legacy, _ := renderServicePlist(base)
+	if strings.Count(string(legacy), "<string>") != 9 || strings.Contains(string(legacy), "experimental") || strings.Contains(string(legacy), "Associated") {
+		t.Fatalf("a definition without checks must keep the original shape:\n%s", legacy)
+	}
+	if _, err := renderServicePlist(serviceDefinition{Executable: "/opt/cozysoc/cozysoc", StateDir: base.StateDir, LogPath: base.LogPath, AppBundle: true}); err == nil {
+		t.Fatal("rendered a definition that names the app but runs another executable")
+	}
+	full, _ := renderServicePlist(serviceDefinition{Executable: base.Executable, StateDir: base.StateDir, LogPath: base.LogPath, ActiveChecks: true, AppBundle: true})
+	for name, edited := range map[string]string{
+		"other bundle id":   strings.Replace(string(full), "<string>"+serviceBundleID+"</string>\n  </array>", "<string>com.example.other</string>\n  </array>", 1),
+		"two bundle ids":    strings.Replace(string(full), "<string>"+serviceBundleID+"</string>\n  </array>", "<string>"+serviceBundleID+"</string>\n    <string>com.example.other</string>\n  </array>", 1),
+		"reordered checks":  strings.Replace(string(full), "<string>--experimental-gateway-checks</string>\n    <string>--experimental-resolver-checks</string>", "<string>--experimental-resolver-checks</string>\n    <string>--experimental-gateway-checks</string>", 1),
+		"repeated checks":   strings.Replace(string(full), "<string>--experimental-https-checks</string>", "<string>--experimental-https-checks</string>\n    <string>--experimental-https-checks</string>", 1),
+		"another argument":  strings.Replace(string(full), "<string>--experimental-https-checks</string>", "<string>--experimental-https-checks</string>\n    <string>--ui-dir</string>", 1),
+		"empty association": strings.Replace(string(full), "\n    <string>"+serviceBundleID+"</string>", "", 1),
+	} {
+		if _, err := parseServicePlist([]byte(edited)); err == nil {
+			t.Fatalf("%s: accepted an edited definition:\n%s", name, edited)
+		}
+	}
+}
+
+func TestServiceStatusReportsAnOlderDefinitionWithoutChecks(t *testing.T) {
+	f := newServiceFixture(t)
+	old := serviceDefinition{Executable: f.executable, StateDir: f.stateDir, LogPath: filepath.Join(f.home, "Library", "Logs", "cozysoc", "controller.log")}
+	plist, err := renderServicePlist(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(f.home, "Library", "LaunchAgents", serviceLabel+".plist")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, plist, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := f.env.status(context.Background(), "", &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Runs: " + f.executable + " serve", "not enabled by this older definition", "macOS app: none"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("status output missing %q:\n%s", want, out.String())
+		}
+	}
+}

@@ -17,6 +17,7 @@ import (
 const (
 	launchctlPath    = "/bin/launchctl"
 	launchctlTimeout = 30 * time.Second
+	lsregisterPath   = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 )
 
 // launchctl's print output is documented as unstable, so a missing pid line is
@@ -40,6 +41,7 @@ func newServiceEnv() (serviceEnv, error) {
 		},
 		job:          launchctlJob{domain: "gui/" + strconv.Itoa(uid)},
 		probe:        devControllerStatus,
+		registerApp:  registerWithLaunchServices,
 		readyTimeout: serviceReadyTimeout,
 		stopTimeout:  serviceStopTimeout,
 		pollInterval: servicePollInterval,
@@ -117,4 +119,21 @@ func launchctlSummary(output []byte) string {
 		return "no message"
 	}
 	return text
+}
+
+// registerWithLaunchServices runs the system lsregister on the one bundle
+// install checked. No shell or caller-supplied program is involved.
+func registerWithLaunchServices(ctx context.Context, bundle string) error {
+	runCtx, cancel := context.WithTimeout(ctx, launchctlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(runCtx, lsregisterPath, "-f", bundle)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	output, err := cmd.CombinedOutput()
+	if runCtx.Err() != nil {
+		return fmt.Errorf("lsregister did not finish within %s", launchctlTimeout)
+	}
+	if err != nil {
+		return fmt.Errorf("lsregister: %v (%s)", err, launchctlSummary(output))
+	}
+	return nil
 }
