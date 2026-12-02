@@ -28,16 +28,27 @@ func TestAcquireIsExclusiveUntilRelease(t *testing.T) {
 	_ = second.Release()
 }
 
-func TestAcquireRefusesSymlinkAndMissingDirectory(t *testing.T) {
+func TestAcquireFollowsSymlinksButAcquireNoFollowRefusesThem(t *testing.T) {
 	root := t.TempDir()
+	target := t.TempDir()
 	link := filepath.Join(root, "link")
-	if err := os.Symlink(t.TempDir(), link); err != nil {
+	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{link, filepath.Join(root, "missing")} {
-		if lock, err := Acquire(path); err == nil {
-			_ = lock.Release()
-			t.Fatalf("Acquire(%s) succeeded", path)
-		}
+	lock, err := Acquire(link)
+	if err != nil {
+		t.Fatalf("Acquire through a symlink: %v", err)
+	}
+	if _, err := Acquire(target); !errors.Is(err, ErrHeld) {
+		t.Fatalf("the symlink and its target are one lock; Acquire(target) = %v", err)
+	}
+	_ = lock.Release()
+	if lock, err := AcquireNoFollow(link); err == nil {
+		_ = lock.Release()
+		t.Fatal("AcquireNoFollow followed a symlink")
+	}
+	if lock, err := Acquire(filepath.Join(root, "missing")); err == nil {
+		_ = lock.Release()
+		t.Fatal("Acquire of a missing directory succeeded")
 	}
 }

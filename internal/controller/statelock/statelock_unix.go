@@ -10,10 +10,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Acquire opens dir and takes a non-blocking exclusive lock on it. It does not
-// follow a symlink at dir. It returns ErrHeld when another holder has it.
-func Acquire(dir string) (*Lock, error) {
-	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+// Acquire opens dir, following a symlink at it as earlier controllers did, and
+// takes a non-blocking exclusive lock on it. It returns ErrHeld when another
+// holder has it.
+func Acquire(dir string) (*Lock, error) { return acquire(dir, 0) }
+
+// AcquireNoFollow is Acquire for callers that must not act through a symlink at
+// dir, such as deleting the directory's contents.
+func AcquireNoFollow(dir string) (*Lock, error) { return acquire(dir, unix.O_NOFOLLOW) }
+
+func acquire(dir string, extra int) (*Lock, error) {
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|extra, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open state directory for locking: %w", err)
 	}

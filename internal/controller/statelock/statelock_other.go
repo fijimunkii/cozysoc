@@ -16,3 +16,6 @@ func Acquire(dir string) (*Lock, error) {
 	}
 	return &Lock{dir: file}, nil
 }
+
+// AcquireNoFollow is Acquire; this platform has no supported data deletion.
+func AcquireNoFollow(dir string) (*Lock, error) { return Acquire(dir) }

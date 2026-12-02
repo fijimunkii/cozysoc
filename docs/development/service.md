@@ -15,7 +15,8 @@ signed bundle, which v0.1 does not have.
 ```bash
 cozysoc service install [--state-dir PATH]
 cozysoc service status [--state-dir PATH]
-cozysoc service uninstall [--delete-data]
+cozysoc service uninstall
+cozysoc service erase-data [--state-dir PATH]
 ```
 
 All three are macOS-only, refuse to run as root and act only on the fixed label
@@ -90,51 +91,53 @@ Uninstall unloads the job, waits up to 30 seconds for launchd to confirm it is
 gone, and only then removes the definition file. If launchd does not confirm,
 the command fails and leaves the definition in place so it can be run again.
 
-By default it removes only the registration. It keeps the state directory, the executable,
-the log directory and any integration credentials in the login keychain, and
-prints their locations. It does not contact or change connected AdGuard Home or OPNsense
-systems. Running it with nothing registered changes nothing.
+It removes only the registration. It keeps the state directory, the executable,
+the log directory and any integration credentials in the login keychain, prints
+their locations, and prints the `erase-data` command for that state directory.
+It does not contact or change connected AdGuard Home or OPNsense systems.
+Running it with nothing registered changes nothing.
 
-`--delete-data` also deletes the controller's data: device history and labels,
-network enrollment, saved check settings and results, DNS query records read from
-AdGuard Home, and audit records. It deletes only the state directory named in the
-registration, and only the names a controller creates there (`config.json`,
-`cozysoc.db` and its SQLite `-journal`, `-wal` and `-shm` files,
-`controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
-`.controller-auth-DIGITS.tmp` temporary files), then the directory if nothing
-else is left in it. Anything else in that directory is kept and listed. It also
-deletes the service logs (`controller.log`, `controller.crash.log` and their
-`.1` generations) and the log directory if it is then empty. It keeps the
-executable.
+### Erase data
 
-Before it changes anything, it refuses, and changes nothing, when:
+`erase-data` deletes a stopped controller's data: device history and labels,
+network enrollment, saved check settings and results, DNS query records read
+from AdGuard Home, and audit records. It runs only when no service is
+registered, so run `uninstall` first; launchd then cannot start a controller
+during it. `--state-dir` defaults to the same directory as the other commands.
 
-- the registration's definition cannot be parsed, or its log path is not the
-  one install writes;
+It deletes only the names a controller creates in that directory
+(`config.json`, `cozysoc.db` and its SQLite `-journal`, `-wal` and `-shm`
+files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
+`.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
+the directory if nothing else is left in it. Anything else is kept and listed.
+It also deletes the service logs (`controller.log`, `controller.crash.log` and
+their `.1` generations) and the log directory if it is then empty. It does not
+touch the executable.
+
+It first takes the [state-directory lock](controller.md) that every controller
+holds while it runs, so no controller is running in the directory or can start
+there while it deletes, and makes every check through the directories it opened.
+It refuses, and changes nothing, when:
+
+- a service is still registered;
+- a controller answers for the directory, or holds its lock without answering,
+  such as one still starting or stopping;
 - the state or log directory is not a directory owned by the user (a symlink is
-  refused);
-- the state directory's `config.json` is missing, is a symlink, or is not a
-  valid Cozy SOC configuration by the controller's own strict rules;
+  refused), or changes while it is checked;
+- `config.json` is a symlink, is not a regular file, or is not a valid Cozy SOC
+  configuration by the controller's own strict rules;
+- the directory has Cozy SOC file names but no `config.json`; or
 - an AdGuard Home or OPNsense connection still has a saved credential. Deleting
   the configuration would leave that Keychain item behind, so run
-  `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` first; or
-- a controller answers for that directory and launchd does not report it as the
-  process it runs, including when launchd reports no process ID.
+  `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` first.
 
-It then stops the job and takes the [state-directory lock](controller.md) that
-every controller holds for its lifetime, so no controller is running in the
-directory or can start there while it deletes. A controller that holds the lock
-without answering, such as one still starting or shutting down, makes it stop.
-Under the lock it checks the configuration again, then deletes through the
-directories it opened and checked, so a path swapped for a symlink is not
-followed. `config.json` is deleted last. The registration's definition is
-removed only after the data is deleted: if anything fails, the controller stays
-stopped, the definition is kept and the command can be run again. Until then
-launchd starts the controller again at the next login. With nothing registered,
-`--delete-data` fails and changes nothing.
+A directory with no `config.json` and none of those names passes, so a deletion
+that stopped partway can be finished by running the command again. A missing
+state directory has nothing to delete; the logs are still deleted.
 
-The files are deleted normally. This is not a secure erase, and backups such as
-Time Machine may still hold copies.
+A controller from a version before the state-directory lock does not hold it;
+stop any such controller before erasing. The files are deleted normally. This is
+not a secure erase, and backups such as Time Machine may still hold copies.
 
 ## What the agent does not provide
 

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
@@ -18,25 +19,28 @@ import (
 
 const plainStateConfig = `{"schema_version":2,"log_level":"info"}`
 
-// writeStateFixture fills the fixture's state directory with the files a
-// controller creates, plus any extra names, and adds the other log files.
-func (f *serviceFixture) writeStateFixture(t *testing.T, configJSON string, extra ...string) []string {
+// newUninstalledFixture installs and uninstalls, leaving the logs install
+// created, and fills the state directory with the files a controller creates.
+func newUninstalledFixture(t *testing.T, configJSON string, extra ...string) *serviceFixture {
 	t.Helper()
+	f := newServiceFixture(t)
+	f.install(t)
+	var out bytes.Buffer
+	if err := f.env.uninstall(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(f.stateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	names := []string{"config.json", "cozysoc.db", "cozysoc.db-wal", "cozysoc.db-shm", "cozysoc.db-journal", "controller.auth", ".config-123.tmp", ".controller-auth-9.tmp"}
-	var paths []string
 	for _, name := range append(names, extra...) {
 		content := "x"
 		if name == "config.json" {
 			content = configJSON
 		}
-		path := filepath.Join(f.stateDir, name)
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(f.stateDir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		paths = append(paths, path)
 	}
 	log := f.env.logPath()
 	for _, path := range []string{log + ".1", serviceCrashPath(log), serviceCrashPath(log) + ".1"} {
@@ -44,34 +48,56 @@ func (f *serviceFixture) writeStateFixture(t *testing.T, configJSON string, extr
 			t.Fatal(err)
 		}
 	}
-	return paths
+	f.job.calls = nil
+	return f
 }
 
-func (f *serviceFixture) uninstallDeleting(t *testing.T) (string, error) {
+func (f *serviceFixture) erase(t *testing.T) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := f.env.uninstall(context.Background(), true, &out)
+	err := f.env.eraseData(context.Background(), f.stateDir, &out)
 	return out.String(), err
 }
 
-func TestServiceUninstallDeleteDataRemovesControllerFilesAndLogs(t *testing.T) {
+func listNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	sort.Strings(names)
+	return names
+}
+
+func TestServiceUninstallPointsToEraseData(t *testing.T) {
 	f := newServiceFixture(t)
 	f.install(t)
-	f.writeStateFixture(t, plainStateConfig)
-	out, err := f.uninstallDeleting(t)
-	if err != nil {
-		t.Fatalf("uninstall --delete-data: %v\n%s", err, out)
+	var out bytes.Buffer
+	if err := f.env.uninstall(context.Background(), &out); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Lstat(f.env.plistPath()); !errors.Is(err, os.ErrNotExist) || f.job.loaded {
-		t.Fatalf("registration remains: %v loaded=%v", err, f.job.loaded)
+	if want := "cozysoc service erase-data --state-dir " + f.stateDir; !strings.Contains(out.String(), want) {
+		t.Fatalf("uninstall output missing %q:\n%s", want, out.String())
+	}
+}
+
+func TestServiceEraseDataRemovesControllerFilesAndLogs(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig)
+	out, err := f.erase(t)
+	if err != nil {
+		t.Fatalf("erase-data: %v\n%s", err, out)
 	}
 	for _, path := range []string{f.stateDir, filepath.Dir(f.env.logPath())} {
 		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s survived --delete-data: %v", path, err)
+			t.Fatalf("%s survived erase-data: %v", path, err)
 		}
 	}
-	if _, err := os.Stat(f.executable); err != nil {
-		t.Fatalf("--delete-data removed the executable: %v", err)
+	if _, err := os.Stat(f.executable); err != nil || len(f.job.calls) != 0 {
+		t.Fatalf("erase-data touched the executable (%v) or launchd (%q)", err, f.job.calls)
 	}
 	for _, want := range []string{"Deleted the controller's data", f.stateDir, "AdGuard Home", "not a secure erase", "not contacted or changed"} {
 		if !strings.Contains(out, want) {
@@ -80,10 +106,8 @@ func TestServiceUninstallDeleteDataRemovesControllerFilesAndLogs(t *testing.T) {
 	}
 }
 
-func TestServiceUninstallDeleteDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
-	f := newServiceFixture(t)
-	f.install(t)
-	f.writeStateFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
+func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -91,19 +115,11 @@ func TestServiceUninstallDeleteDataKeepsWhatTheControllerDidNotCreate(t *testing
 	if err := os.WriteFile(other, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := f.uninstallDeleting(t)
+	out, err := f.erase(t)
 	if err != nil {
-		t.Fatalf("uninstall --delete-data: %v\n%s", err, out)
+		t.Fatalf("erase-data: %v\n%s", err, out)
 	}
-	entries, err := os.ReadDir(f.stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var left []string
-	for _, entry := range entries {
-		left = append(left, entry.Name())
-	}
-	sort.Strings(left)
+	left := listNames(t, f.stateDir)
 	if want := []string{".config-editor.tmp", "cozysoc.db-wal.d", "notes.txt"}; fmt.Sprint(left) != fmt.Sprint(want) {
 		t.Fatalf("state directory kept %q, want %q", left, want)
 	}
@@ -112,35 +128,59 @@ func TestServiceUninstallDeleteDataKeepsWhatTheControllerDidNotCreate(t *testing
 			t.Fatalf("output does not report keeping %s:\n%s", name, out)
 		}
 	}
-	if _, err := os.Stat(other); err != nil {
-		t.Fatalf("--delete-data removed another file in the log directory: %v", err)
-	}
-	if _, err := os.Lstat(f.env.logPath()); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("controller log survived: %v", err)
+	if fmt.Sprint(listNames(t, filepath.Dir(f.env.logPath()))) != "[other.log]" {
+		t.Fatalf("log directory = %q", listNames(t, filepath.Dir(f.env.logPath())))
 	}
 }
 
-func TestServiceUninstallDeleteDataRefusesBeforeChangingAnything(t *testing.T) {
+func TestServiceEraseDataFinishesAPartialDeletion(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig, "notes.txt")
+	// As if an earlier run deleted the controller's files and then stopped.
+	for _, name := range listNames(t, f.stateDir) {
+		if name != "notes.txt" {
+			if err := os.Remove(filepath.Join(f.stateDir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if out, err := f.erase(t); err != nil || !strings.Contains(out, "notes.txt") {
+		t.Fatalf("erase-data after a partial deletion = %v:\n%s", err, out)
+	}
+	if err := os.Remove(filepath.Join(f.stateDir, "notes.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.erase(t); err != nil {
+		t.Fatalf("erase-data on an empty state directory = %v:\n%s", err, out)
+	}
+	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("empty state directory survived: %v", err)
+	}
+}
+
+func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 	tests := []struct {
 		name  string
-		setup func(t *testing.T, f *serviceFixture)
+		setup func(t *testing.T) *serviceFixture
 		want  string
 	}{
-		{name: "saved credential", want: "adguard-disconnect", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"ref-1"}}]}`)
+		{name: "service still registered", want: "still registered", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			f.install(t)
+			f.job.calls = nil
+			return f
 		}},
-		{name: "another application's configuration", want: "not a valid Cozy SOC configuration", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, `{"theme":"dark"}`)
+		{name: "saved credential", want: "adguard-disconnect", setup: func(t *testing.T) *serviceFixture {
+			return newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"ref-1"}}]}`)
 		}},
-		{name: "unreadable configuration", want: "not a valid Cozy SOC configuration", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, `{not json`)
+		{name: "another application's configuration", want: "not a valid Cozy SOC configuration", setup: func(t *testing.T) *serviceFixture {
+			return newUninstalledFixture(t, `{"theme":"dark"}`)
 		}},
-		{name: "configuration is a symlink", want: "cannot be read", setup: func(t *testing.T, f *serviceFixture) {
+		{name: "configuration is a symlink", want: "cannot be read", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
 			target := filepath.Join(t.TempDir(), "config.json")
 			if err := os.WriteFile(target, []byte(plainStateConfig), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			f.writeStateFixture(t, plainStateConfig)
 			path := filepath.Join(f.stateDir, "config.json")
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
@@ -148,26 +188,39 @@ func TestServiceUninstallDeleteDataRefusesBeforeChangingAnything(t *testing.T) {
 			if err := os.Symlink(target, path); err != nil {
 				t.Fatal(err)
 			}
+			return f
 		}},
-		{name: "not a state directory", want: "does not look like a Cozy SOC state directory", setup: func(t *testing.T, f *serviceFixture) {
-			if err := os.MkdirAll(f.stateDir, 0o700); err != nil {
+		{name: "configuration is a named pipe", want: "not a regular file", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			path := filepath.Join(f.stateDir, "config.json")
+			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(f.stateDir, "cozysoc.db"), []byte("x"), 0o600); err != nil {
+			if err := syscall.Mkfifo(path, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			return f
 		}},
-		{name: "symlinked state directory", want: "not a directory owned by this user", setup: func(t *testing.T, f *serviceFixture) {
-			target := t.TempDir()
-			if err := os.WriteFile(filepath.Join(target, "config.json"), []byte(plainStateConfig), 0o600); err != nil {
+		{name: "controller files without a configuration", want: "does not look like a Cozy SOC state directory", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			if err := os.Remove(filepath.Join(f.stateDir, "config.json")); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(target, f.stateDir); err != nil {
-				t.Fatal(err)
-			}
+			return f
 		}},
-		{name: "symlinked log directory", want: "not a directory owned by this user", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, plainStateConfig)
+		{name: "symlinked state directory", want: "not a directory owned by this user", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			moved := filepath.Join(t.TempDir(), "state")
+			if err := os.Rename(f.stateDir, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(moved, f.stateDir); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}},
+		{name: "symlinked log directory", want: "not a directory owned by this user", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
 			logDir := filepath.Dir(f.env.logPath())
 			moved := filepath.Join(t.TempDir(), "logs")
 			if err := os.Rename(logDir, moved); err != nil {
@@ -176,41 +229,34 @@ func TestServiceUninstallDeleteDataRefusesBeforeChangingAnything(t *testing.T) {
 			if err := os.Symlink(moved, logDir); err != nil {
 				t.Fatal(err)
 			}
+			return f
 		}},
-		{name: "edited log path", want: "where install puts it", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, plainStateConfig)
-			def := serviceDefinition{Executable: f.executable, StateDir: f.stateDir, LogPath: filepath.Join(f.home, "Documents", "notes.log")}
-			plist, err := renderServicePlist(def)
+		{name: "controller answering", want: "is running for", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			f.foreignPID = 777
+			return f
+		}},
+		{name: "controller holding the lock without answering", want: "a controller holds", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			lock, err := statelock.Acquire(f.stateDir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(f.env.plistPath(), plist, 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}},
-		{name: "controller launchd does not manage", want: "launchd does not report it", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, plainStateConfig)
-			f.foreignPID = 777
-		}},
-		{name: "launchd reports no pid", want: "launchd does not report it", setup: func(t *testing.T, f *serviceFixture) {
-			f.writeStateFixture(t, plainStateConfig)
-			f.job.reportNoPID = true
+			t.Cleanup(func() { _ = lock.Release() })
+			return f
 		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			f := newServiceFixture(t)
-			f.install(t)
-			test.setup(t, f)
+			f := test.setup(t)
 			root := filepath.Dir(f.stateDir)
 			before := snapshotTree(t, root)
-			f.job.calls = nil
-			out, err := f.uninstallDeleting(t)
-			if err == nil || !strings.Contains(err.Error(), test.want) || !strings.Contains(err.Error(), "Nothing was changed") || out != "" {
-				t.Fatalf("uninstall --delete-data = %v:\n%s", err, out)
+			out, err := f.erase(t)
+			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, errNothingChanged) || out != "" {
+				t.Fatalf("erase-data = %v:\n%s", err, out)
 			}
-			if len(f.job.calls) != 0 || !f.job.loaded {
-				t.Fatalf("launchd changed: calls %q loaded=%v", f.job.calls, f.job.loaded)
+			if len(f.job.calls) != 0 {
+				t.Fatalf("launchd changed: calls %q", f.job.calls)
 			}
 			if after := snapshotTree(t, root); after != before {
 				t.Fatalf("files changed:\nbefore %s\nafter  %s", before, after)
@@ -219,47 +265,8 @@ func TestServiceUninstallDeleteDataRefusesBeforeChangingAnything(t *testing.T) {
 	}
 }
 
-func TestServiceUninstallDeleteDataWaitsForTheStateLockAndCanRunAgain(t *testing.T) {
-	f := newServiceFixture(t)
-	f.install(t)
-	f.writeStateFixture(t, plainStateConfig)
-	// A controller that does not answer, e.g. one still starting, holds the lock.
-	holder, err := statelock.Acquire(f.stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := snapshotTree(t, f.stateDir)
-	out, err := f.uninstallDeleting(t)
-	if err == nil || !strings.Contains(err.Error(), "still using") || !strings.Contains(err.Error(), "run `cozysoc service uninstall --delete-data` again") || out != "" {
-		t.Fatalf("uninstall --delete-data with the lock held = %v:\n%s", err, out)
-	}
-	if after := snapshotTree(t, f.stateDir); after != before {
-		t.Fatalf("data changed while the lock was held:\nbefore %s\nafter  %s", before, after)
-	}
-	if _, err := os.Lstat(f.env.plistPath()); err != nil {
-		t.Fatalf("definition removed although the data was kept: %v", err)
-	}
-	if err := holder.Release(); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := f.uninstallDeleting(t); err != nil || !strings.Contains(out, "Deleted the controller's data") {
-		t.Fatalf("second uninstall --delete-data = %v:\n%s", err, out)
-	}
-	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("state directory survived the retry: %v", err)
-	}
-}
-
-func TestServiceUninstallDeleteDataNeedsARegistration(t *testing.T) {
-	f := newServiceFixture(t)
-	out, err := f.uninstallDeleting(t)
-	if err == nil || !strings.Contains(err.Error(), "Nothing was changed") || len(f.job.calls) != 0 || out != "" {
-		t.Fatalf("uninstall --delete-data without a registration = %v, calls %q:\n%s", err, f.job.calls, out)
-	}
-}
-
 // snapshotTree records every path under root with its type and content or
-// symlink target, without following symlinks.
+// symlink target, without following symlinks or opening special files.
 func snapshotTree(t *testing.T, root string) string {
 	t.Helper()
 	var lines []string
@@ -267,7 +274,7 @@ func snapshotTree(t *testing.T, root string) string {
 		if err != nil {
 			return err
 		}
-		line := path
+		line := path + " " + entry.Type().String()
 		switch {
 		case entry.Type()&os.ModeSymlink != 0:
 			target, err := os.Readlink(path)

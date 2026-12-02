@@ -2,12 +2,12 @@
 
 package main
 
-import "errors"
+import (
+	"context"
+	"errors"
+	"io"
+)
 
-var errEraseUnsupported = errors.New("deleting controller data is implemented only on macOS")
-
-func (e serviceEnv) checkErasable(string, string) error { return errEraseUnsupported }
-
-func (e serviceEnv) eraseControllerData(string, string) ([]string, error) {
-	return nil, errEraseUnsupported
+func (e serviceEnv) eraseData(context.Context, string, io.Writer) error {
+	return errors.New("deleting controller data is implemented only on macOS")
 }

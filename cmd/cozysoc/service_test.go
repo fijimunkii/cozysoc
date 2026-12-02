@@ -299,7 +299,7 @@ func TestServiceUninstallRemovesOnlyTheRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
-	if err := f.env.uninstall(context.Background(), false, &out); err != nil {
+	if err := f.env.uninstall(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(f.env.plistPath()); !errors.Is(err, os.ErrNotExist) || f.job.loaded {
@@ -317,7 +317,7 @@ func TestServiceUninstallRemovesOnlyTheRegistration(t *testing.T) {
 	}
 	out.Reset()
 	f.job.calls = nil
-	if err := f.env.uninstall(context.Background(), false, &out); err != nil || !strings.Contains(out.String(), "Nothing was changed") || len(f.job.calls) != 0 {
+	if err := f.env.uninstall(context.Background(), &out); err != nil || !strings.Contains(out.String(), "Nothing was changed") || len(f.job.calls) != 0 {
 		t.Fatalf("second uninstall = %v, calls %q:\n%s", err, f.job.calls, out.String())
 	}
 }
@@ -327,7 +327,7 @@ func TestServiceUninstallKeepsDefinitionUntilLaunchdConfirmsStop(t *testing.T) {
 	f.install(t)
 	f.job.stuck = true
 	var out bytes.Buffer
-	err := f.env.uninstall(context.Background(), false, &out)
+	err := f.env.uninstall(context.Background(), &out)
 	if err == nil || !strings.Contains(err.Error(), "still registered") || out.Len() != 0 {
 		t.Fatalf("uninstall = %v:\n%s", err, out.String())
 	}

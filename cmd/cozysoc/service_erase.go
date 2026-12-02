@@ -13,8 +13,8 @@ import (
 )
 
 // controllerStateFiles are the fixed names a controller creates in its state
-// directory, in deletion order. config.json is deleted after them, last, so an
-// interrupted deletion still leaves the marker that lets the command run again.
+// directory, besides config.json, in deletion order. config.json is deleted
+// after them so an interrupted deletion leaves the marker until the end.
 var controllerStateFiles = []string{
 	storage.Filename + "-journal", storage.Filename + "-wal", storage.Filename + "-shm", storage.Filename,
 	localapi.AuthFilename, localapi.SocketFilename,
@@ -23,6 +23,18 @@ var controllerStateFiles = []string{
 // controllerTempFile matches os.CreateTemp names from the controller's atomic
 // config and session-secret writes: the pattern's * becomes decimal digits.
 var controllerTempFile = regexp.MustCompile(`^\.(config|controller-auth)-[0-9]+\.tmp$`)
+
+func isControllerStateName(name string) bool {
+	if name == config.Filename || controllerTempFile.MatchString(name) {
+		return true
+	}
+	for _, fixed := range controllerStateFiles {
+		if name == fixed {
+			return true
+		}
+	}
+	return false
+}
 
 // serviceLogNames are the files `serve --log-file LOG` writes beside LOG: the
 // bounded log, its previous generation, and the crash file with its previous run.
@@ -48,11 +60,11 @@ func credentialHolders(data []byte) ([]string, error) {
 	return ids, nil
 }
 
-func reportErasedData(out io.Writer, def serviceDefinition, kept []string) {
-	fmt.Fprintf(out, "Deleted the controller's data and configuration in %s and its logs in %s: device history and labels, network enrollment, saved check settings and results, DNS query records read from AdGuard Home, and audit records.\n", def.StateDir, filepath.Dir(def.LogPath))
+func reportErasedData(out io.Writer, stateDir, logDir string, kept []string) {
+	fmt.Fprintf(out, "Deleted the controller's data and configuration in %s and its service logs in %s: device history and labels, network enrollment, saved check settings and results, DNS query records read from AdGuard Home, and audit records.\n", stateDir, logDir)
 	if len(kept) > 0 {
-		fmt.Fprintf(out, "Kept in %s, because Cozy SOC did not create them: %s\n", def.StateDir, strings.Join(kept, ", "))
+		fmt.Fprintf(out, "Kept in %s, because Cozy SOC did not create them: %s\n", stateDir, strings.Join(kept, ", "))
 	}
-	fmt.Fprintf(out, "Kept: the executable %s. The files were deleted normally; this is not a secure erase of the disk, and backups such as Time Machine may still hold copies.\n", def.Executable)
+	fmt.Fprint(out, "The files were deleted normally; this is not a secure erase of the disk, and backups such as Time Machine may still hold copies. The cozysoc executable was not touched.\n")
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
 }
