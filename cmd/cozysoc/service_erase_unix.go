@@ -16,6 +16,7 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/config"
 	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
+	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
 // errNothingChanged marks a refusal made before anything was deleted. It ends
@@ -333,6 +334,24 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 	data, err := io.ReadAll(io.LimitReader(file, config.MaxConfigBytes+1))
 	if err != nil {
 		return false, nil, refuse("cannot read %s: %v", filepath.Join(stateDir, config.Filename), err)
+	}
+	// config.json alone is weak evidence: another tool's file could match the
+	// schema. A controller always creates cozysoc.db; without it, accept the
+	// directory only if everything in it is a name a controller creates, as
+	// after a deletion that stopped partway.
+	var dbStat unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), storage.Filename, &dbStat, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
+		names, listErr := listDir(int(dir.Fd()))
+		if listErr != nil {
+			return false, nil, refuse("cannot list %s: %v", stateDir, listErr)
+		}
+		for _, name := range names {
+			if !isControllerStateName(name) {
+				return false, nil, refuse("%s has no %s and holds %s, so it does not look like a Cozy SOC state directory; check the path", stateDir, storage.Filename, name)
+			}
+		}
+	} else if err != nil {
+		return false, nil, refuse("cannot inspect %s in %s: %v", storage.Filename, stateDir, err)
 	}
 	holders, err := credentialHolders(data)
 	if err != nil {

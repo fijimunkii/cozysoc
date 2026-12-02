@@ -160,6 +160,9 @@ It refuses, and changes nothing, when:
   configuration by the controller's own strict rules;
 - the directory has no `config.json` and is not empty, such as a parent of the
   state directory given by mistake;
+- the directory has no `cozysoc.db` and holds anything other than the names a
+  controller creates, since a matching `config.json` alone could be another
+  tool's file;
 - an AdGuard Home or OPNsense connection still has a saved credential. Deleting
   the configuration would leave that Keychain item behind. The message says how
   to remove it: start a controller for the directory with `cozysoc serve`, run

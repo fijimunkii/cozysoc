@@ -438,6 +438,18 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
+		{name: "directory with a matching config.json but no database", want: "has no cozysoc.db and holds state", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			parent := filepath.Join(t.TempDir(), "router-tools")
+			if err := os.MkdirAll(filepath.Join(parent, "state"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(parent, "config.json"), []byte(plainStateConfig), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.stateDir = parent
+			return f
+		}},
 		{name: "parent of the state directory", want: "has no config.json", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			f.stateDir = filepath.Dir(f.stateDir)

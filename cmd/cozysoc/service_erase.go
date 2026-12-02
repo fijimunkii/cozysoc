@@ -42,6 +42,20 @@ var controllerStateFiles = []string{
 // config and session-secret writes: the pattern's * becomes decimal digits.
 var controllerTempFile = regexp.MustCompile(`^\.(config|controller-auth)-[0-9]+\.tmp$`)
 
+// isControllerStateName reports whether name is one a controller creates in its
+// state directory.
+func isControllerStateName(name string) bool {
+	if name == config.Filename || controllerTempFile.MatchString(name) {
+		return true
+	}
+	for _, fixed := range controllerStateFiles {
+		if name == fixed {
+			return true
+		}
+	}
+	return false
+}
+
 // serviceLogNames are the files `serve --log-file LOG` writes beside LOG: the
 // bounded log, its previous generation, and the crash file with its previous run.
 func serviceLogNames(logPath string) []string {
@@ -96,7 +110,7 @@ func keychainNotice(holders []credentialHolder) string {
 			items = append(items, fmt.Sprintf("%s: account %s", h.ID, h.Ref))
 		}
 	}
-	return fmt.Sprintf("Left in your login keychain, as asked: credentials under the name %s, for %s. In Keychain Access, delete only these accounts; other Cozy SOC installations may use the same name. If a copy of this state directory is still in use, it uses these same accounts, so keep them for it.", secretstoreService, strings.Join(items, "; "))
+	return fmt.Sprintf("Left in your login keychain, as asked, if they are still there: credentials under the name %s, for %s. In Keychain Access, delete only these accounts; other Cozy SOC installations may use the same name. If a copy of this state directory is still in use, it uses these same accounts, so keep them for it.", secretstoreService, strings.Join(items, "; "))
 }
 
 func reportErasedData(out io.Writer, stateDir, logDir string, deletedLogs bool, kept []string) {
