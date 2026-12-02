@@ -85,8 +85,10 @@ var ipv4Keys = map[string]bool{
 	"ARPResolvedIPAddress": true, "ARPResolvedHardwareAddress": true, "AdditionalRoutes": true,
 }
 
-// linkKeys are the keys of an interface's published link state.
-var linkKeys = map[string]bool{"Active": true}
+// linkKeys are the keys of an interface's published link state; all are
+// booleans (Apple's KernelEventMonitor publishes Active and, for metered
+// links, Expensive).
+var linkKeys = map[string]bool{"Active": true, "Expensive": true}
 
 // parseDictionary reads `show KEY` output for a dictionary and returns its
 // top-level scalar values. Only keys in allowed are accepted; nested arrays
