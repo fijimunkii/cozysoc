@@ -339,11 +339,17 @@ func TestServiceEraseDataFinishesAPartialDeletion(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.stateDir, "cozysoc.db")); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := f.erase(t); err != nil || !strings.Contains(out, "Deleted the controller's data") {
+	// The interrupted run left its marker; Finder left .DS_Store.
+	for _, name := range []string{eraseMarker, ".DS_Store"} {
+		if err := os.WriteFile(filepath.Join(f.stateDir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out, err := f.erase(t); err != nil || !strings.Contains(out, "Deleted the controller's data") || !strings.Contains(out, ".DS_Store") {
 		t.Fatalf("erase-data with config.json left = %v:\n%s", err, out)
 	}
-	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("state directory survived: %v", err)
+	if left := listNames(t, f.stateDir); fmt.Sprint(left) != "[.DS_Store]" {
+		t.Fatalf("state directory kept %q, want only .DS_Store", left)
 	}
 
 	// Stopped after every file, before removing the directory itself.
@@ -438,7 +444,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
-		{name: "directory with a matching config.json but no database", want: "has no cozysoc.db and holds state", setup: func(t *testing.T) *serviceFixture {
+		{name: "directory with a matching config.json but no database", want: "has a config.json but no cozysoc.db", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			parent := filepath.Join(t.TempDir(), "router-tools")
 			if err := os.MkdirAll(filepath.Join(parent, "state"), 0o700); err != nil {
@@ -448,6 +454,18 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.stateDir = parent
+			return f
+		}},
+		{name: "folder holding only a matching config.json", want: "has a config.json but no cozysoc.db", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			other := filepath.Join(t.TempDir(), "other-tool")
+			if err := os.Mkdir(other, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(other, "config.json"), []byte(`{"schema_version":1,"log_level":"info"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.stateDir = other
 			return f
 		}},
 		{name: "parent of the state directory", want: "has no config.json", setup: func(t *testing.T) *serviceFixture {

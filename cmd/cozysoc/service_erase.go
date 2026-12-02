@@ -38,6 +38,11 @@ var controllerStateFiles = []string{
 	localapi.AuthFilename, localapi.SocketFilename,
 }
 
+// eraseMarker is written into a state directory before erase-data deletes
+// anything there and deleted last, so a rerun recognises a directory whose
+// database and config.json are already gone.
+const eraseMarker = ".cozysoc-erase-in-progress"
+
 // controllerTempFile matches os.CreateTemp names from the controller's atomic
 // config and session-secret writes: the pattern's * becomes decimal digits.
 var controllerTempFile = regexp.MustCompile(`^\.(config|controller-auth)-[0-9]+\.tmp$`)
@@ -45,7 +50,7 @@ var controllerTempFile = regexp.MustCompile(`^\.(config|controller-auth)-[0-9]+\
 // isControllerStateName reports whether name is one a controller creates in its
 // state directory.
 func isControllerStateName(name string) bool {
-	if name == config.Filename || controllerTempFile.MatchString(name) {
+	if name == config.Filename || name == eraseMarker || controllerTempFile.MatchString(name) {
 		return true
 	}
 	for _, fixed := range controllerStateFiles {

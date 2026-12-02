@@ -168,6 +168,13 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 	}
 
 	configDeleted := false
+	// Record that an erase is under way before deleting anything, so a rerun
+	// recognises this directory after the database and config.json are gone.
+	markerFD, err := unix.Openat(int(state.Dir().Fd()), eraseMarker, unix.O_WRONLY|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return refuse("cannot mark %s for erasing: %v", stateDir, err)
+	}
+	_ = unix.Close(markerFD)
 	// Checks are done. Logs go first and config.json last, so until the end a
 	// failure leaves config.json in place and running the command again
 	// finishes the deletion.
@@ -204,7 +211,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 	if err != nil {
 		return partial(err)
 	}
-	configDeleted = true // config.json is the last name removeIn deletes.
+	configDeleted = true // removeIn deletes config.json, then the marker, last.
 	if len(kept) == 0 {
 		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
 			return partial(err)
@@ -311,8 +318,30 @@ func (e serviceEnv) openOwnedDir(path string, flags int) (*os.File, error) {
 // passes only if it is empty, as after a deletion that stopped just before
 // removing the directory; it reports false then.
 func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, []credentialHolder, error) {
+	exists := func(name string) (bool, error) {
+		var st unix.Stat_t
+		err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, unix.ENOENT) {
+			return false, nil
+		}
+		return err == nil, err
+	}
+	// A controller always creates cozysoc.db, and an erase that stopped partway
+	// leaves its marker; config.json alone is weak evidence, since another
+	// tool's file could match the schema.
+	marked, err := exists(eraseMarker)
+	if err != nil {
+		return false, nil, refuse("cannot inspect %s: %v", stateDir, err)
+	}
+	hasDB, err := exists(storage.Filename)
+	if err != nil {
+		return false, nil, refuse("cannot inspect %s: %v", stateDir, err)
+	}
 	fd, err := unix.Openat(int(dir.Fd()), config.Filename, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
+		if marked {
+			return true, nil, nil // Finishing an erase that stopped after config.json.
+		}
 		names, listErr := listDir(int(dir.Fd()))
 		if listErr != nil {
 			return false, nil, refuse("cannot list %s: %v", stateDir, listErr)
@@ -331,27 +360,12 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 	if err != nil || !info.Mode().IsRegular() {
 		return false, nil, refuse("%s in %s is not a regular file", config.Filename, stateDir)
 	}
+	if !hasDB && !marked {
+		return false, nil, refuse("%s has a %s but no %s, so it does not look like a Cozy SOC state directory; check the path", stateDir, config.Filename, storage.Filename)
+	}
 	data, err := io.ReadAll(io.LimitReader(file, config.MaxConfigBytes+1))
 	if err != nil {
 		return false, nil, refuse("cannot read %s: %v", filepath.Join(stateDir, config.Filename), err)
-	}
-	// config.json alone is weak evidence: another tool's file could match the
-	// schema. A controller always creates cozysoc.db; without it, accept the
-	// directory only if everything in it is a name a controller creates, as
-	// after a deletion that stopped partway.
-	var dbStat unix.Stat_t
-	if err := unix.Fstatat(int(dir.Fd()), storage.Filename, &dbStat, unix.AT_SYMLINK_NOFOLLOW); errors.Is(err, unix.ENOENT) {
-		names, listErr := listDir(int(dir.Fd()))
-		if listErr != nil {
-			return false, nil, refuse("cannot list %s: %v", stateDir, listErr)
-		}
-		for _, name := range names {
-			if !isControllerStateName(name) {
-				return false, nil, refuse("%s has no %s and holds %s, so it does not look like a Cozy SOC state directory; check the path", stateDir, storage.Filename, name)
-			}
-		}
-	} else if err != nil {
-		return false, nil, refuse("cannot inspect %s in %s: %v", storage.Filename, stateDir, err)
 	}
 	holders, err := credentialHolders(data)
 	if err != nil {
@@ -362,7 +376,7 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 		for _, h := range holders {
 			ids = append(ids, h.ID)
 		}
-		return false, nil, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again; if a copy of this state directory is still in use, it shares these credentials, so leave them for it instead. If the controller cannot start, run erase-data with --leave-keychain-items and delete the items by hand", strings.Join(ids, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
+		return false, nil, refuse("the configuration of %s still refers to a credential in your login keychain, and deleting it would leave that item there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again; if a copy of this state directory is still in use, it shares these credentials, so leave them for it instead. If the controller cannot start, or you already removed the item, run erase-data with --leave-keychain-items", strings.Join(ids, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
 	return true, holders, nil
 }
@@ -455,7 +469,7 @@ func stateNamesInOrder(dir *os.File) ([]string, error) {
 		}
 	}
 	names = append(names, controllerStateFiles...)
-	return append(names, config.Filename), nil
+	return append(names, config.Filename, eraseMarker), nil
 }
 
 // removeIn unlinks the named entries inside dir, in order, without following

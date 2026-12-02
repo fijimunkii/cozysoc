@@ -160,9 +160,9 @@ It refuses, and changes nothing, when:
   configuration by the controller's own strict rules;
 - the directory has no `config.json` and is not empty, such as a parent of the
   state directory given by mistake;
-- the directory has no `cozysoc.db` and holds anything other than the names a
-  controller creates, since a matching `config.json` alone could be another
-  tool's file;
+- the directory has a `config.json` but neither `cozysoc.db` nor the marker of
+  an erase that stopped partway, since a matching `config.json` alone could be
+  another tool's file;
 - an AdGuard Home or OPNsense connection still has a saved credential. Deleting
   the configuration would leave that Keychain item behind. The message says how
   to remove it: start a controller for the directory with `cozysoc serve`, run
@@ -178,8 +178,12 @@ It refuses, and changes nothing, when:
   the printed retry command keeps the option; or
 - the command is interrupted before it deletes anything.
 
-It deletes the log files first and `config.json` last, so if it stops partway
-`config.json` is still there and running the command again finishes the job.
+Before deleting anything it writes a marker, `.cozysoc-erase-in-progress`, into
+the state directory. It deletes the log files first, then the controller's
+files with `config.json` and the marker last, so if it stops partway the marker
+is still there and running the command again finishes the job, even after the
+database or `config.json` is gone and other files such as Finder's `.DS_Store`
+remain.
 The one exception is a deletion that removed every file but not the directory:
 an empty directory is accepted and removed, and nothing else is touched. A
 missing state directory is refused, since it usually means a mistyped path (a
