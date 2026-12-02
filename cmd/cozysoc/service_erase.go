@@ -89,8 +89,11 @@ func keychainNotice(holders []credentialHolder) string {
 	return fmt.Sprintf("Left in your login keychain, as asked: credentials under the name %s, for %s. In Keychain Access, delete only these accounts; other Cozy SOC installations may use the same name. If a copy of this state directory is still in use, it uses these same accounts, so keep them for it.", secretstoreService, strings.Join(items, "; "))
 }
 
-func reportErasedData(out io.Writer, stateDir, logDir string, kept []string) {
-	fmt.Fprintf(out, "Deleted the controller's data and configuration in %s and its service log files in %s: device history and labels, network enrollment, saved check settings and results, DNS query records read from AdGuard Home, and audit records.\n", stateDir, logDir)
+func reportErasedData(out io.Writer, stateDir, logDir string, deletedLogs bool, kept []string) {
+	fmt.Fprintf(out, "Deleted the controller's data and configuration in %s: device history and labels, network enrollment, saved check settings and results, DNS query records read from AdGuard Home, and audit records.\n", stateDir)
+	if deletedLogs {
+		fmt.Fprintf(out, "Deleted its service log files in %s.\n", logDir)
+	}
 	if len(kept) > 0 {
 		fmt.Fprintf(out, "Kept in %s, because Cozy SOC did not create them: %s\n", stateDir, strings.Join(kept, ", "))
 	}

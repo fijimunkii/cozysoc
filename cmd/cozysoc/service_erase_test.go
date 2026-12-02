@@ -266,6 +266,22 @@ func TestServiceEraseDataKeepsTheKeychainAdviceAccurateWhenItStopsPartway(t *tes
 	}
 }
 
+func TestServiceEraseDataRefusesWhenErrorsGoToALogItWouldDelete(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig)
+	log, err := os.OpenFile(f.env.logPath(), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	saved := os.Stderr
+	os.Stderr = log
+	defer func() { os.Stderr = saved }()
+	var out bytes.Buffer
+	if err := f.env.eraseData(context.Background(), f.stateDir, false, &out); err == nil || !strings.Contains(err.Error(), "output or errors go to") {
+		t.Fatalf("erase-data with errors going to its own log = %v", err)
+	}
+}
+
 func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {

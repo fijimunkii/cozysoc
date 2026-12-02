@@ -125,14 +125,20 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		}()
 	}
 
-	// The output must survive the deletion, so it cannot be a log file that is
-	// about to be deleted.
+	// The output and errors must survive the deletion, so neither can be a log
+	// file that is about to be deleted.
+	streams := []*os.File{os.Stderr}
 	if outFile, ok := out.(*os.File); ok {
-		if outInfo, err := outFile.Stat(); err == nil {
-			for _, file := range held {
-				if logInfo, err := file.Stat(); err == nil && os.SameFile(outInfo, logInfo) {
-					return refuse("this command's output goes to %s, which it would delete; send it elsewhere", filepath.Join(logDir, file.Name()))
-				}
+		streams = append(streams, outFile)
+	}
+	for _, stream := range streams {
+		streamInfo, err := stream.Stat()
+		if err != nil {
+			continue
+		}
+		for _, file := range held {
+			if logInfo, err := file.Stat(); err == nil && os.SameFile(streamInfo, logInfo) {
+				return refuse("this command's output or errors go to %s, which it would delete; send them elsewhere", filepath.Join(logDir, file.Name()))
 			}
 		}
 	}
@@ -192,7 +198,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 			return partial(err)
 		}
 	}
-	reportErasedData(out, stateDir, logDir, kept)
+	reportErasedData(out, stateDir, logDir, len(held) > 0, kept)
 	if len(keptLogs) > 0 {
 		fmt.Fprintf(out, "Kept in %s, because they were not the regular log files locked at the start (a running controller may have created or replaced them, or they are links): %s\n", logDir, strings.Join(keptLogs, ", "))
 	}
