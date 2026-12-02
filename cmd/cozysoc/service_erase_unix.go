@@ -82,10 +82,6 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	if err != nil {
 		return refuse("cannot list %s: %v", stateDir, err)
 	}
-	if err := ctx.Err(); err != nil {
-		return refuse("interrupted: %v", err)
-	}
-
 	// If a service was installed while this ran, leave everything to it.
 	if registered, err := e.registered(ctx); err != nil {
 		return refuse("could not confirm that no service is registered: %v", err)
@@ -117,16 +113,17 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		}()
 	}
 
-	if err := ctx.Err(); err != nil {
-		return refuse("interrupted: %v", err)
-	}
-
 	// Name the keychain items before deleting config.json, the only record of
 	// them, so the notice survives a deletion that stops partway.
 	if len(state.orphaned) > 0 {
 		if _, err := fmt.Fprintln(out, keychainNotice(state.orphaned)); err != nil {
 			return refuse("could not write the list of keychain items to leave behind: %v", err)
 		}
+	}
+
+	// The last cancellation check, after anything that can block.
+	if err := ctx.Err(); err != nil {
+		return refuse("interrupted: %v", err)
 	}
 
 	// Checks are done. Logs go first and config.json last, so until the end a
@@ -281,7 +278,7 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 		for _, h := range holders {
 			ids = append(ids, h.ID)
 		}
-		return false, nil, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again. If the controller cannot start, run erase-data with --leave-keychain-items and delete the items by hand", strings.Join(ids, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
+		return false, nil, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again; if a copy of this state directory is still in use, it shares these credentials, so leave them for it instead. If the controller cannot start, run erase-data with --leave-keychain-items and delete the items by hand", strings.Join(ids, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
 	return true, holders, nil
 }

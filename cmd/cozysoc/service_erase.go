@@ -86,7 +86,7 @@ func keychainNotice(holders []credentialHolder) string {
 			items = append(items, fmt.Sprintf("%s: account %s", h.ID, h.Ref))
 		}
 	}
-	return fmt.Sprintf("Left in your login keychain, as asked: credentials under the name %s, for %s. In Keychain Access, delete only these accounts; other Cozy SOC installations may use the same name.", secretstoreService, strings.Join(items, "; "))
+	return fmt.Sprintf("Left in your login keychain, as asked: credentials under the name %s, for %s. In Keychain Access, delete only these accounts; other Cozy SOC installations may use the same name. If a copy of this state directory is still in use, it uses these same accounts, so keep them for it.", secretstoreService, strings.Join(items, "; "))
 }
 
 func reportErasedData(out io.Writer, stateDir, logDir string, kept []string) {

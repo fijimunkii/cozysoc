@@ -153,7 +153,9 @@ It refuses, and changes nothing, when:
   erases anyway. Before it deletes anything it names each item left behind by
   its Keychain name, `com.cozysoc.credentials.v1`, and its exact account, which
   only `config.json` records; delete only those accounts in Keychain Access,
-  since other installations use the same name. If the deletion stops partway,
+  since other installations use the same name. A copy of the state directory
+  that is still in use shares the same accounts, so keep them for it; the same
+  applies to disconnecting from the old directory. If the deletion stops partway,
   the printed retry command keeps the option; or
 - the command is interrupted before it deletes anything.
 
