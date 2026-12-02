@@ -440,10 +440,10 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 			recognized = err == nil
 		}
 	}
-	// Name the state directory in the erase hint only when it is certainly the
-	// one the registration ran: the job is not running, or the controller
-	// answering there is the process launchd reports.
-	confirmed := recognized && !loaded
+	// Name the state directory in the erase hint only when the controller
+	// answering there is the process launchd reports. A definition alone may be
+	// out of date, for example after an interrupted uninstall or a restore.
+	confirmed := false
 	if recognized && loaded && launchPID != 0 {
 		if current, probeErr := e.probe(ctx, def.StateDir); probeErr == nil && current.PID == launchPID {
 			confirmed = true
@@ -464,7 +464,7 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	if confirmed {
 		fmt.Fprintf(out, "  Controller data and configuration: %s\n  Executable: %s\n", def.StateDir, def.Executable)
 	} else if recognized {
-		fmt.Fprintf(out, "  Controller data and configuration in the state directory the service used. Its definition named %s, but the running controller did not confirm it, so the definition may be out of date\n  Executable: %s\n", def.StateDir, def.Executable)
+		fmt.Fprintf(out, "  Controller data and configuration in the state directory the service used. Its definition named %s, but no running controller confirmed it, so check that it is the directory you used\n  Executable: %s\n", def.StateDir, def.Executable)
 	} else {
 		fmt.Fprint(out, "  Controller data and configuration in the state directory the service used\n  The cozysoc executable\n")
 	}

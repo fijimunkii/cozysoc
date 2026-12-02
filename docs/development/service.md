@@ -94,10 +94,11 @@ the command fails and leaves the definition in place so it can be run again.
 It removes only the registration. It keeps the state directory, the executable,
 the log directory and any integration credentials in the login keychain, prints
 their locations, and prints the `erase-data` command for that state directory.
-It names the directory only when it can confirm it is the one the registration
-ran: the job was not running, or the controller answering there was the process
-launchd reported. Otherwise it says the definition's directory may be out of
-date and asks for the directory the service used.
+It names the directory only when the controller answering there was the
+process launchd reported for the job. Otherwise, for example when the job was
+already stopped by an interrupted uninstall, it shows the directory the
+definition names, asks you to check that it is the one you used, and leaves it
+out of the printed command.
 It does not contact or change connected AdGuard Home or OPNsense systems.
 Running it with nothing registered changes nothing.
 
@@ -142,14 +143,17 @@ It refuses, and changes nothing, when:
 - the command is interrupted before it deletes anything.
 
 It checks again that no service is registered just before it deletes the log
-files, and keeps them if one is, or if it cannot tell. A service registered in
-the instant between that check and the deletion can lose the log lines its
-controller wrote so far; its controller creates a new log file when it next
-starts.
+files, and keeps them if one is, or if it cannot tell. If a service is
+registered in the instant between that check and the deletion, its controller
+can go on writing to a deleted log file, so its log is lost until that
+controller restarts and creates a new one.
 
 A directory with no `config.json` and none of those names passes, so a deletion
 that stopped partway can be finished by running the command again. A missing
-state directory has nothing to delete; the logs are still deleted.
+state directory is refused, since it usually means a mistyped path (a quoted
+`~` is not expanded by the shell), and so is the service log directory given as
+the state directory. If deleting the log files fails after the state directory
+is gone, the error names the log files to delete by hand.
 
 Known limits: a controller from a version before the state-directory lock does
 not hold it, so stop any such controller before erasing. A controller locks its

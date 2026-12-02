@@ -94,7 +94,7 @@ func TestServiceUninstallPointsToEraseData(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(out.String(), "--state-dir '") || !strings.Contains(out.String(), "could not confirm") ||
-		strings.Contains(out.String(), "Controller data and configuration: ") || !strings.Contains(out.String(), "may be out of date") {
+		strings.Contains(out.String(), "Controller data and configuration: ") || !strings.Contains(out.String(), "check that it is the directory you used") {
 		t.Fatalf("uninstall presented an unconfirmed directory as the data location:\n%s", out.String())
 	}
 }
@@ -263,6 +263,24 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(f.stateDir, "COZYSOC.DB"), []byte("x"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			return f
+		}},
+		{name: "missing state directory", want: "does not exist", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			if err := os.RemoveAll(f.stateDir); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}},
+		{name: "state directory is the log directory", want: "is the service log directory", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			logDir := filepath.Dir(f.env.logPath())
+			for _, name := range listNames(t, logDir) {
+				if err := os.Remove(filepath.Join(logDir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.stateDir = logDir
 			return f
 		}},
 		{name: "symlinked state directory", want: "not a directory owned by this user", setup: func(t *testing.T) *serviceFixture {

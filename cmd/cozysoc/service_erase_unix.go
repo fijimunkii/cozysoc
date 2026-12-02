@@ -56,9 +56,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	if err != nil {
 		return err
 	}
-	if state != nil {
-		defer state.Release()
-	}
+	defer state.Release()
 	logDir := filepath.Dir(e.logPath())
 	logs, err := e.openOwnedDir(logDir, unix.O_NOFOLLOW)
 	if err != nil {
@@ -66,13 +64,16 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	}
 	if logs != nil {
 		defer logs.Close()
+		stateInfo, statErr := state.Dir().Stat()
+		logInfo, logErr := logs.Stat()
+		if statErr != nil || logErr != nil || os.SameFile(stateInfo, logInfo) {
+			return refuse("%s is the service log directory, not a state directory", stateDir)
+		}
 	}
 
-	var stateNames []string
-	if state != nil {
-		if stateNames, err = stateNamesInOrder(state.Dir()); err != nil {
-			return refuse("cannot list %s: %v", stateDir, err)
-		}
+	stateNames, err := stateNamesInOrder(state.Dir())
+	if err != nil {
+		return refuse("cannot list %s: %v", stateDir, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return refuse("interrupted: %v", err)
@@ -83,28 +84,30 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	partial := func(err error) error {
 		return fmt.Errorf("%w. Deletion stopped partway; run `cozysoc service erase-data --state-dir %s` again", err, shellQuote(stateDir))
 	}
-	var kept []string
-	if state != nil {
-		kept, err = removeIn(state.Dir(), stateDir, stateNames)
-		if err != nil {
+	kept, err := removeIn(state.Dir(), stateDir, stateNames)
+	if err != nil {
+		return partial(err)
+	}
+	if len(kept) == 0 {
+		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
 			return partial(err)
 		}
-		if len(kept) == 0 {
-			if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
-				return partial(err)
-			}
-		}
+	}
+	// The state directory may be gone now, so a failure with the logs is
+	// finished by hand rather than by running the command again.
+	logsPartial := func(err error) error {
+		return fmt.Errorf("%w. The data in %s is deleted; delete the remaining Cozy SOC log files in %s yourself", err, stateDir, logDir)
 	}
 	if logs != nil {
 		// The logs are shared by any controller the service runs. If a service
 		// was installed while this ran, leave them to it.
 		if registered, err := e.registered(ctx); err != nil {
-			return partial(fmt.Errorf("could not confirm that no service was registered during deletion, so the logs were kept: %w", err))
+			return logsPartial(fmt.Errorf("could not confirm that no service was registered during deletion, so the logs were kept: %w", err))
 		} else if registered {
-			return partial(errors.New("a Cozy SOC service was registered during deletion, so its logs were kept"))
+			return logsPartial(errors.New("a Cozy SOC service was registered during deletion, so its logs were kept"))
 		}
 		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
-			return partial(err)
+			return logsPartial(err)
 		}
 		// The log directory itself is kept: an install running at the same time
 		// may have just prepared it for its controller.
@@ -127,11 +130,12 @@ func (e serviceEnv) registered(ctx context.Context) (bool, error) {
 }
 
 // openStateDir locks stateDir and checks it is a Cozy SOC state directory with
-// no saved credential. It returns nil for a directory that does not exist.
+// no saved credential. A missing directory is refused, since it usually means
+// a mistyped path.
 func (e serviceEnv) openStateDir(stateDir string) (*statelock.Lock, error) {
 	before, err := os.Lstat(stateDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, refuse("%s does not exist; check the path (a quoted ~ is not expanded by the shell)", stateDir)
 	}
 	if err != nil {
 		return nil, refuse("cannot inspect %s: %v", stateDir, err)
