@@ -15,7 +15,7 @@ signed bundle, which v0.1 does not have.
 ```bash
 cozysoc service install [--state-dir PATH]
 cozysoc service status [--state-dir PATH]
-cozysoc service uninstall
+cozysoc service uninstall [--delete-data]
 ```
 
 All three are macOS-only, refuse to run as root and act only on the fixed label
@@ -90,10 +90,40 @@ Uninstall unloads the job, waits up to 30 seconds for launchd to confirm it is
 gone, and only then removes the definition file. If launchd does not confirm,
 the command fails and leaves the definition in place so it can be run again.
 
-It removes only the registration. It keeps the state directory, the executable,
+By default it removes only the registration. It keeps the state directory, the executable,
 the log directory and any integration credentials in the login keychain, and
 prints their locations. It does not contact or change connected AdGuard Home or OPNsense
 systems. Running it with nothing registered changes nothing.
+
+`--delete-data` also deletes the controller's data: device history, labels,
+network enrollment, check settings and history, and audit records. It deletes
+only the state directory named in the registration, and only the names a
+controller creates there (`config.json`, `cozysoc.db` and its SQLite `-wal`,
+`-shm` and `-journal` files, `controller.auth`, `controller.sock` and the
+controller's temporary files), then the directory if nothing else is left in it.
+Anything else in that directory is kept and listed. It also deletes the service
+logs (`controller.log`, `controller.crash.log` and their `.1` generations) and
+the log directory if it is then empty. It keeps the executable.
+
+Before it changes anything, it refuses, and changes nothing, when:
+
+- the registration's definition cannot be parsed, so the state directory is unknown;
+- the state directory is not a directory owned by the user (a symlink is refused)
+  or has no `config.json`;
+- `config.json` cannot be read, or an AdGuard Home or OPNsense connection still
+  has a saved credential. Deleting the configuration would leave that Keychain
+  item behind, so run `cozysoc adguard-disconnect` or
+  `cozysoc opnsense-disconnect` first; or
+- a controller that launchd does not manage is answering for that directory.
+
+After launchd confirms the controller stopped, it checks again that no
+controller answers and no credential was saved in the meantime. If either check
+fails, the registration is already gone and the data is kept; the error says
+what to delete by hand. With nothing registered, `--delete-data` fails and
+changes nothing.
+
+The files are deleted normally. This is not a secure erase, and backups such as
+Time Machine may still hold copies.
 
 ## What the agent does not provide
 

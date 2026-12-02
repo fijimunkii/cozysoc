@@ -7,7 +7,7 @@ Current modes:
 - `cozysoc serve` — independently managed controller process;
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
-- `cozysoc service install`, `status` and `uninstall` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md); and
+- `cozysoc service install`, `status` and `uninstall [--delete-data]` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md); and
 - `cozysoc dev` — **development-only** orchestration for the controller + web experience.
 
 The native external-router candidate uses `cozysoc opnsense-connect --endpoint

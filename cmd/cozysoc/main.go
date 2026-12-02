@@ -152,7 +152,7 @@ Usage:
   cozysoc web [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc service install [--state-dir PATH] (per-user launchd agent, macOS only, unsigned developer path)
   cozysoc service status [--state-dir PATH] (macOS only)
-  cozysoc service uninstall (macOS only)
+  cozysoc service uninstall [--delete-data] (macOS only)
   cozysoc coverage [--state-dir PATH]
   cozysoc adguard-connect [--state-dir PATH] --endpoint IP_ORIGIN [--username USER] (interactive macOS only)
   cozysoc adguard-status [--state-dir PATH]
