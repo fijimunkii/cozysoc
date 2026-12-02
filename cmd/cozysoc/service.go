@@ -410,7 +410,7 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	if err := e.checkUser(); err != nil {
 		return err
 	}
-	loaded, _, err := e.job.Query(ctx)
+	loaded, launchPID, err := e.job.Query(ctx)
 	if err != nil {
 		return err
 	}
@@ -435,6 +435,15 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 			recognized = err == nil
 		}
 	}
+	// Name the state directory in the erase hint only when it is certainly the
+	// one the registration ran: the job is not running, or the controller
+	// answering there is the process launchd reports.
+	confirmed := recognized && !loaded
+	if recognized && loaded && launchPID != 0 {
+		if current, probeErr := e.probe(ctx, def.StateDir); probeErr == nil && current.PID == launchPID {
+			confirmed = true
+		}
+	}
 	if loaded {
 		if err := e.unload(ctx); err != nil {
 			return err
@@ -454,12 +463,20 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
-	if recognized {
-		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", def.StateDir)
+	if confirmed {
+		fmt.Fprintf(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(def.StateDir))
 	} else {
-		fmt.Fprint(out, "To delete the controller's data and logs too, run: cozysoc service erase-data --state-dir STATE_DIR\n")
+		fmt.Fprint(out, "To delete the controller's data and logs too, run `cozysoc service erase-data --state-dir STATE_DIR` with the state directory the service used; this command could not confirm which one that was.\n")
 	}
 	return nil
+}
+
+// shellQuote quotes a path for pasting into a POSIX shell.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func (e serviceEnv) status(ctx context.Context, stateDirFlag string, out io.Writer) error {

@@ -34,9 +34,11 @@ func TestDevWaitsForAStartingControllerThatHoldsTheStateLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Release()
+	child := exitedDevChild(t)
+	<-child.done // Time the deadline from the exit, past the exit grace.
 	ctx, cancel := context.WithTimeout(context.Background(), devControllerExitGrace+700*time.Millisecond)
 	defer cancel()
-	_, _, err = waitForDevController(ctx, stateDir, exitedDevChild(t))
+	_, _, err = waitForDevController(ctx, stateDir, child)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("wait with another controller holding the lock = %v, want it still waiting at the deadline", err)
 	}

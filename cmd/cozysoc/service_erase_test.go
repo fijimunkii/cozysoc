@@ -75,13 +75,38 @@ func listNames(t *testing.T, dir string) []string {
 
 func TestServiceUninstallPointsToEraseData(t *testing.T) {
 	f := newServiceFixture(t)
+	f.stateDir = filepath.Join(filepath.Dir(f.stateDir), "Application Support", "cozysoc")
 	f.install(t)
 	var out bytes.Buffer
 	if err := f.env.uninstall(context.Background(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "cozysoc service erase-data --state-dir " + f.stateDir; !strings.Contains(out.String(), want) {
+	if want := "cozysoc service erase-data --state-dir '" + f.stateDir + "'"; !strings.Contains(out.String(), want) {
 		t.Fatalf("uninstall output missing %q:\n%s", want, out.String())
+	}
+
+	// The running job does not answer for the directory the definition names,
+	// so the definition may be stale: do not name a directory to erase.
+	f.install(t)
+	f.silent = true
+	out.Reset()
+	if err := f.env.uninstall(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "--state-dir '") || !strings.Contains(out.String(), "could not confirm") {
+		t.Fatalf("uninstall named an unconfirmed directory:\n%s", out.String())
+	}
+}
+
+func TestShellQuote(t *testing.T) {
+	for in, want := range map[string]string{
+		"/Users/a/state":                       "/Users/a/state",
+		"/Users/a/Library/Application Support": "'/Users/a/Library/Application Support'",
+		"/tmp/it's":                            `'/tmp/it'\''s'`,
+	} {
+		if got := shellQuote(in); got != want {
+			t.Fatalf("shellQuote(%q) = %s, want %s", in, got, want)
+		}
 	}
 }
 
@@ -162,7 +187,15 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 		name  string
 		setup func(t *testing.T) *serviceFixture
 		want  string
+		ctx   func() context.Context
 	}{
+		{name: "interrupted before deleting", want: "interrupted", setup: func(t *testing.T) *serviceFixture {
+			return newUninstalledFixture(t, plainStateConfig)
+		}, ctx: func() context.Context {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx
+		}},
 		{name: "service still registered", want: "still registered", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			f.install(t)
@@ -208,6 +241,18 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			}
 			return f
 		}},
+		{name: "case-folded controller file without a configuration", want: "does not look like a Cozy SOC state directory", setup: func(t *testing.T) *serviceFixture {
+			f := newUninstalledFixture(t, plainStateConfig)
+			for _, name := range listNames(t, f.stateDir) {
+				if err := os.Remove(filepath.Join(f.stateDir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(f.stateDir, "COZYSOC.DB"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return f
+		}},
 		{name: "symlinked state directory", want: "not a directory owned by this user", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			moved := filepath.Join(t.TempDir(), "state")
@@ -236,7 +281,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			f.foreignPID = 777
 			return f
 		}},
-		{name: "controller holding the lock without answering", want: "a controller holds", setup: func(t *testing.T) *serviceFixture {
+		{name: "controller holding the lock without answering", want: "holds the lock", setup: func(t *testing.T) *serviceFixture {
 			f := newUninstalledFixture(t, plainStateConfig)
 			lock, err := statelock.Acquire(f.stateDir)
 			if err != nil {
@@ -251,7 +296,13 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 			f := test.setup(t)
 			root := filepath.Dir(f.stateDir)
 			before := snapshotTree(t, root)
-			out, err := f.erase(t)
+			ctx := context.Background()
+			if test.ctx != nil {
+				ctx = test.ctx()
+			}
+			var buf bytes.Buffer
+			err := f.env.eraseData(ctx, f.stateDir, &buf)
+			out := buf.String()
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, errNothingChanged) || out != "" {
 				t.Fatalf("erase-data = %v:\n%s", err, out)
 			}

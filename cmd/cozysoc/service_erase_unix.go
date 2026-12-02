@@ -18,11 +18,12 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
 )
 
-// errNothingChanged marks a refusal made before anything was deleted.
-var errNothingChanged = errors.New("nothing was changed")
+// errNothingChanged marks a refusal made before anything was deleted. It ends
+// the message the user sees.
+var errNothingChanged = errors.New("Nothing was changed") //nolint:staticcheck // A sentence shown to the user.
 
 func refuse(format string, args ...any) error {
-	return fmt.Errorf("%s. Nothing was changed: %w", fmt.Sprintf(format, args...), errNothingChanged)
+	return fmt.Errorf("%s. %w", fmt.Sprintf(format, args...), errNothingChanged)
 }
 
 // eraseData deletes a stopped controller's data in stateDir and the service
@@ -34,11 +35,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	if err := e.checkUser(); err != nil {
 		return err
 	}
-	loaded, _, err := e.job.Query(ctx)
-	if err != nil {
+	if registered, err := e.registered(ctx); err != nil {
 		return err
-	}
-	if _, statErr := os.Lstat(e.plistPath()); loaded || !errors.Is(statErr, os.ErrNotExist) {
+	} else if registered {
 		return refuse("a Cozy SOC service is still registered; run `cozysoc service uninstall` first")
 	}
 	stateDir, err := resolveStateDir(stateDirFlag)
@@ -69,14 +68,24 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		defer logs.Close()
 	}
 
+	var stateNames []string
+	if state != nil {
+		if stateNames, err = stateNamesInOrder(state.Dir()); err != nil {
+			return refuse("cannot list %s: %v", stateDir, err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return refuse("interrupted: %v", err)
+	}
+
 	// Checks are done. From here a failure leaves a partial deletion, which
 	// the command can finish when run again.
 	partial := func(err error) error {
-		return fmt.Errorf("%w. Deletion stopped partway; run `cozysoc service erase-data --state-dir %s` again", err, stateDir)
+		return fmt.Errorf("%w. Deletion stopped partway; run `cozysoc service erase-data --state-dir %s` again", err, shellQuote(stateDir))
 	}
 	var kept []string
 	if state != nil {
-		kept, err = removeIn(state.Dir(), stateDir, stateNamesInOrder(state.Dir()))
+		kept, err = removeIn(state.Dir(), stateDir, stateNames)
 		if err != nil {
 			return partial(err)
 		}
@@ -87,6 +96,11 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		}
 	}
 	if logs != nil {
+		// The logs are shared by any controller the service runs. If a service
+		// was installed while this ran, leave them to it.
+		if registered, err := e.registered(ctx); err != nil || registered {
+			return partial(errors.New("a Cozy SOC service was registered during deletion, so its logs were kept"))
+		}
 		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
 			return partial(err)
 		}
@@ -97,6 +111,19 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 	}
 	reportErasedData(out, stateDir, logDir, kept)
 	return nil
+}
+
+// registered reports whether launchd has the job loaded or its definition exists.
+func (e serviceEnv) registered(ctx context.Context) (bool, error) {
+	loaded, _, err := e.job.Query(ctx)
+	if err != nil {
+		return false, err
+	}
+	_, statErr := os.Lstat(e.plistPath())
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return false, fmt.Errorf("inspect the service definition: %w", statErr)
+	}
+	return loaded || statErr == nil, nil
 }
 
 // openStateDir locks stateDir and checks it is a Cozy SOC state directory with
@@ -114,7 +141,7 @@ func (e serviceEnv) openStateDir(stateDir string) (*statelock.Lock, error) {
 	}
 	lock, err := statelock.AcquireNoFollow(stateDir)
 	if errors.Is(err, statelock.ErrHeld) {
-		return nil, refuse("a controller holds %s, perhaps one still starting or stopping; stop it first", stateDir)
+		return nil, refuse("another process holds the lock on %s: a controller, perhaps one still starting or stopping, or another erase-data; stop it or let it finish first", stateDir)
 	}
 	if err != nil {
 		return nil, refuse("cannot lock %s: %v", stateDir, err)
@@ -196,24 +223,26 @@ func checkStateConfig(dir *os.File, stateDir string) error {
 	}
 	if len(holders) > 0 {
 		sort.Strings(holders)
-		return refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Run `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` first", strings.Join(holders, " and "))
+		return refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
 	return nil
 }
 
 // stateNamesInOrder lists what to delete: temporary files, then the fixed
 // names, with config.json last.
-func stateNamesInOrder(dir *os.File) []string {
+func stateNamesInOrder(dir *os.File) ([]string, error) {
+	entries, err := listDir(int(dir.Fd()))
+	if err != nil {
+		return nil, err
+	}
 	var names []string
-	if entries, err := listDir(int(dir.Fd())); err == nil {
-		for _, name := range entries {
-			if controllerTempFile.MatchString(name) {
-				names = append(names, name)
-			}
+	for _, name := range entries {
+		if controllerTempFile.MatchString(name) {
+			names = append(names, name)
 		}
 	}
 	names = append(names, controllerStateFiles...)
-	return append(names, config.Filename)
+	return append(names, config.Filename), nil
 }
 
 // removeIn unlinks the named entries inside dir, in order, without following

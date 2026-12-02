@@ -24,12 +24,14 @@ var controllerStateFiles = []string{
 // config and session-secret writes: the pattern's * becomes decimal digits.
 var controllerTempFile = regexp.MustCompile(`^\.(config|controller-auth)-[0-9]+\.tmp$`)
 
+// isControllerStateName reports whether name is, or on a case-insensitive
+// volume such as default APFS would resolve to, a name a controller creates.
 func isControllerStateName(name string) bool {
-	if name == config.Filename || controllerTempFile.MatchString(name) {
+	if strings.EqualFold(name, config.Filename) || controllerTempFile.MatchString(strings.ToLower(name)) {
 		return true
 	}
 	for _, fixed := range controllerStateFiles {
-		if name == fixed {
+		if strings.EqualFold(name, fixed) {
 			return true
 		}
 	}

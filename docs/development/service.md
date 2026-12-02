@@ -94,6 +94,9 @@ the command fails and leaves the definition in place so it can be run again.
 It removes only the registration. It keeps the state directory, the executable,
 the log directory and any integration credentials in the login keychain, prints
 their locations, and prints the `erase-data` command for that state directory.
+It names the directory only when it can confirm it is the one the registration
+ran: the job was not running, or the controller answering there was the process
+launchd reported. Otherwise it asks for the directory the service used.
 It does not contact or change connected AdGuard Home or OPNsense systems.
 Running it with nothing registered changes nothing.
 
@@ -126,17 +129,26 @@ It refuses, and changes nothing, when:
   refused), or changes while it is checked;
 - `config.json` is a symlink, is not a regular file, or is not a valid Cozy SOC
   configuration by the controller's own strict rules;
-- the directory has Cozy SOC file names but no `config.json`; or
+- the directory has Cozy SOC file names but no `config.json`, comparing names
+  without case, as a case-insensitive volume resolves them;
 - an AdGuard Home or OPNsense connection still has a saved credential. Deleting
-  the configuration would leave that Keychain item behind, so run
-  `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` first.
+  the configuration would leave that Keychain item behind. The message says how
+  to remove it: start a controller for the directory with `cozysoc serve`, run
+  `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` with the same
+  `--state-dir`, stop the controller, and erase again; or
+- the command is interrupted before it deletes anything.
+
+If a service is registered while it runs, it keeps the shared log files.
 
 A directory with no `config.json` and none of those names passes, so a deletion
 that stopped partway can be finished by running the command again. A missing
 state directory has nothing to delete; the logs are still deleted.
 
-A controller from a version before the state-directory lock does not hold it;
-stop any such controller before erasing. The files are deleted normally. This is
+Known limits: a controller from a version before the state-directory lock does
+not hold it, so stop any such controller before erasing. A controller locks its
+state directory by path and then opens its files by path, so if the directory is
+renamed and replaced during the controller's startup, the controller can be
+using a directory it has not locked. The files are deleted normally. This is
 not a secure erase, and backups such as Time Machine may still hold copies.
 
 ## What the agent does not provide
