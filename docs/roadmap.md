@@ -23,7 +23,8 @@ retain access to upstream tools.
 The project is in v0.1 development. A developer controller, CLI and browser UI are
 available; there is no released desktop alpha or supported installer. Physical
 hardware, installed service lifetime, permissions, sleep/reboot, storage/resource
-budgets and release recovery controls require further validation. See the
+budgets and release recovery controls require further validation. The
+[v0.1 gate status](architecture/v0.1-gate-status.md) reports each gate. See the
 [README](../README.md) for available behavior and the [support matrix](architecture/support-matrix.md)
 for candidate platforms and capability prerequisites.
 

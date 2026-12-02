@@ -37,6 +37,8 @@ capability or platform-support claim.
 
 - [Testing](development/testing.md) defines verification scope and fixture isolation.
 - [Validation gates](architecture/validation-gates.md) define evidence requirements.
+- [v0.1 gate status](architecture/v0.1-gate-status.md) reports pass, partial,
+  fail, untested or open for each v0.1 release gate, with evidence.
 - [Storage workload](development/device-watch-storage-workload.md) records the
   production resource result and its reproducible measurement boundary.
 - [Batch adapter workload](development/device-watch-batch-adapter-workload.md)
