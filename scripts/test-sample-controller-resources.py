@@ -87,10 +87,31 @@ class SamplerTests(unittest.TestCase):
             self.assertEqual(stopped, "process-exited")
             self.assertEqual(len(samples), 1)
 
-    def test_cpu_time_stepping_back_counts_as_none(self):
-        fake = FakeProcess([Reading("a", 5.0, 1, False), Reading("a", 5.0, 1, False), Reading("a", 4.9, 1, False)])
-        samples, _ = run(fake, 5)
-        self.assertEqual(samples[0]["cpu_percent_one_core"], 0)
+    def test_cpu_time_stepping_back_is_not_counted_twice(self):
+        fake = FakeProcess([Reading("a", 5.0, 1, False), Reading("a", 5.0, 1, False), Reading("a", 4.9, 1, False), Reading("a", 5.0, 1, False)])
+        samples, _ = run(fake, 10)
+        self.assertEqual([s["cpu_percent_one_core"] for s in samples], [0, 0])
+
+    def test_linux_reader_treats_a_reaped_process_as_gone(self):
+        reader = sampler.LinuxReader.__new__(sampler.LinuxReader)
+        reader.proc, reader.ticks, reader.page = "/nonexistent-proc", 100, 4096
+        self.assertIsNone(reader(1))
+        original = sampler.open if hasattr(sampler, "open") else None
+        try:
+            def reaped(*_args, **_kwargs):
+                raise ProcessLookupError(3, "No such process")
+            sampler.open = reaped
+            self.assertIsNone(reader(1))
+        finally:
+            if original is None:
+                del sampler.open
+            else:
+                sampler.open = original
+
+    def test_rejects_out_of_range_pids(self):
+        for pid in ("0", str(2**32 + 1)):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                sampler.main(["--pid", pid, "--workload", "x"])
 
     def test_rejects_non_finite_settings(self):
         for flag in ("--duration", "--interval", "--warmup"):
@@ -113,6 +134,7 @@ class SamplerTests(unittest.TestCase):
                     record = json.load(handle)
             self.assertEqual(record["schema_version"], 2)
             self.assertEqual(record["stopped"], "completed")
+            self.assertIsNotNone(record["summary"], "no interval completed; the runner was paused for the whole run")
             self.assertGreaterEqual(record["summary"]["samples"], 1)
             self.assertGreater(record["summary"]["resident_mib"]["max"], 0)
             self.assertEqual(record["targets"]["resident_memory_mib_max"], 128)
@@ -123,8 +145,9 @@ class SamplerTests(unittest.TestCase):
     def test_platform_reader_sees_its_own_cpu(self):
         reader = sampler.default_reader()
         before = reader(os.getpid())
-        deadline = sampler.time.monotonic() + 0.3
-        while sampler.time.monotonic() < deadline:
+        # Driven by CPU time, so a descheduled runner only makes it take longer.
+        start = sampler.time.process_time()
+        while sampler.time.process_time() - start < 0.3:
             pass
         after = reader(os.getpid())
         self.assertEqual(before.identity, after.identity)

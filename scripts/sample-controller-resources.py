@@ -88,7 +88,8 @@ class LinuxReader:
         try:
             with open(f"{self.proc}/{pid}/stat", encoding="ascii", errors="replace") as handle:
                 text = handle.read()
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # ProcessLookupError (ESRCH): reaped between open and read.
             return None
         return parse_linux_stat(text, self.ticks, self.page)
 
@@ -143,6 +144,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
     previous_time = clock()
     if previous is None or previous.exited or previous.identity != first.identity:
         return [], "process-exited"
+    previous_cpu = previous.cpu_seconds
     deadline = previous_time + duration
     samples = []
     while True:
@@ -155,7 +157,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         if current is None or current.exited or current.identity != first.identity:
             return samples, "process-exited"
         elapsed = now - previous_time
-        cpu = current.cpu_seconds - previous.cpu_seconds
+        cpu = current.cpu_seconds - previous_cpu
         if elapsed <= 0:
             raise ValueError("the monotonic clock did not advance")
         samples.append({
@@ -164,7 +166,9 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             "cpu_percent_one_core": round(max(cpu, 0) / elapsed * 100, 3),
             "resident_mib": round(current.resident_bytes / 2**20, 2),
         })
-        previous, previous_time = current, now
+        # A reading that steps back is not a new baseline, or the next interval
+        # would count the same CPU time twice.
+        previous_cpu, previous_time = max(previous_cpu, current.cpu_seconds), now
 
 
 def summarize(samples):
@@ -202,8 +206,8 @@ def main(argv=None, reader=None):
     parser.add_argument("--warmup", type=non_negative_finite, default=0, help="seconds to wait before sampling (default 0)")
     parser.add_argument("--out", help="write the JSON record here instead of standard output")
     args = parser.parse_args(argv)
-    if args.pid <= 0:
-        parser.error("pid must be positive")
+    if not 0 < args.pid <= 2**31 - 1:
+        parser.error("pid must be a positive 32-bit process id")
 
     began = datetime.datetime.now(datetime.timezone.utc)
     try:
