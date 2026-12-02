@@ -295,7 +295,7 @@ func TestServiceEraseDataKeepsSharedLogsUnlessAsked(t *testing.T) {
 	if snapshotTree(t, filepath.Dir(f.env.logPath())) != logs {
 		t.Fatal("erase-data without --logs changed the shared service logs")
 	}
-	if !strings.Contains(out.String(), "were kept") || !strings.Contains(out.String(), "--logs") || strings.Contains(out.String(), "Deleted its service log files") {
+	if !strings.Contains(out.String(), "were kept") || !strings.Contains(out.String(), "delete controller.log, controller.log.1, controller.crash.log, controller.crash.log.1 there yourself") || strings.Contains(out.String(), "--logs") || strings.Contains(out.String(), "Deleted its service log files") {
 		t.Fatalf("output does not say the logs were kept:\n%s", out.String())
 	}
 }

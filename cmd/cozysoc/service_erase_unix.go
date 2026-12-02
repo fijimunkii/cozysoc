@@ -209,7 +209,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 	}
 	reportErasedData(out, stateDir, logDir, deletedLogs > 0, kept)
 	if !opts.Logs {
-		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. To delete them too, run the command again with --logs.\n", logDir)
+		// The state directory is gone now, so a rerun with --logs cannot reach
+		// the logs; name them instead.
+		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. If they belong to this controller, delete %s there yourself while no controller is running.\n", logDir, strings.Join(serviceLogNames(e.logPath()), ", "))
 	}
 	if len(keptLogs) > 0 {
 		fmt.Fprintf(out, "Kept in %s, because they were not the regular log files locked at the start (a running controller may have created or replaced them, or they are links): %s\n", logDir, strings.Join(keptLogs, ", "))
