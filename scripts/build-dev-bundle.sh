@@ -28,11 +28,10 @@ npm --prefix ui run build
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$stage/cozysoc" ./cmd/cozysoc
 if [[ $(uname -s) == Darwin ]]; then
   # The installed service runs the copy inside Cozy SOC.app (see
-  # scripts/make-macos-app.sh). Signing rewrites that copy, so put the signed
-  # executable back at the top level: `cozysoc service install` registers the
-  # app only when both are the same bytes.
+  # scripts/make-macos-app.sh). Signing the bundle rewrites only that copy's
+  # code signature; `cozysoc service install` matches it to the top-level
+  # executable by their shared Mach-O build UUID.
   bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app"
-  cp "$stage/Cozy SOC.app/Contents/MacOS/cozysoc" "$stage/cozysoc"
 fi
 mkdir -p "$stage/ui/dist"
 cp -R ui/dist/. "$stage/ui/dist/"

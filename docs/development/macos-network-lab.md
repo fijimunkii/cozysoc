@@ -102,11 +102,12 @@ flow, or change production privileges to imitate a passing test environment.
 
 A later diagnosis on a physical Mac, recorded below and in the
 [service guide](service.md#local-network-access), matches macOS Local Network
-privacy, which exempts Terminal but not launchd agents: a launchd-run sender
-reached a public address but got `EHOSTUNREACH` to the gateway until it ran from
-a LaunchServices-registered app the user allowed. That explains the launchd
-and direct-runner results here; this harness still records only the Terminal
-context.
+privacy, which exempts Terminal but not launchd agents: the same sender reached
+a public address from a shell but got `EHOSTUNREACH` to the gateway, and
+launchd-run copies got it too until one ran from a LaunchServices-registered
+app the user allowed. That is consistent with the launchd and direct-runner
+results here, which were not rerun; this harness still records only the
+Terminal context.
 
 Recorded on 2026-12-02 on an Apple Silicon Mac, macOS 27.2.1 (26B131), with a
 minimal ICMP echo sender built with Go 1.27.1:

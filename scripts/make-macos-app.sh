@@ -30,7 +30,10 @@ if [[ ! -f $executable || -L $executable || ! -x $executable ]]; then
 fi
 
 repo_root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+# `cozysoc service install` refuses group- or world-writable bundle paths.
+umask 022
 mkdir -p "$app/Contents/MacOS"
+chmod 0755 "$app" "$app/Contents" "$app/Contents/MacOS"
 cp "$repo_root/cmd/cozysoc/macos/Info.plist" "$app/Contents/Info.plist"
 cp "$executable" "$app/Contents/MacOS/cozysoc"
 chmod 0755 "$app/Contents/MacOS/cozysoc"

@@ -64,8 +64,11 @@ Install refuses, and registers nothing, when:
   is group- or world-writable;
 - a `Cozy SOC.app` is present but its directories, `Info.plist` or executable
   are symlinks, are owned by another user or are group- or world-writable; its
-  `Info.plist` differs from the one this build ships; or its executable is not
-  the same bytes as the `cozysoc` running install;
+  `Info.plist` differs from the one this build ships; or its executable does not
+  have the same Mach-O build UUID as the `cozysoc` running install;
+- a directory above the executable is not owned by the user or root, or is
+  group- or world-writable without being a root-owned sticky directory, so
+  someone else could replace the program before launchd starts it;
 - the executable is inside the temporary directory, as with `go run`;
 - a controller already answers for that state directory and launchd does not
   manage it; or
@@ -89,24 +92,30 @@ macOS lets a per-user launchd agent reach devices on the local network only
 with the user's Local Network permission, and it can ask for and remember that
 permission only for an app that LaunchServices knows
 ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
-Until then, traffic to the gateway or a local resolver fails with
-`EHOSTUNREACH` ("no route to host"), while traffic to the internet still
-works. Apple documents command-line tools run from Terminal as exempt, which
+Until then, on macOS 15 and later, traffic to the gateway or a local resolver
+fails with `EHOSTUNREACH` ("no route to host"), while traffic to the internet
+still works. Apple exempts traffic to the Mac's configured DNS server when it
+is on the local network, so a resolver check of that server can pass without
+the permission. Apple documents command-line tools run from Terminal as exempt, which
 is why the same checks pass when `serve` is started from Terminal.
 
 On macOS, `scripts/build-dev-bundle.sh` therefore adds a minimal `Cozy SOC.app`
 next to `cozysoc`. It holds the fixed `Info.plist` from
 `cmd/cozysoc/macos/Info.plist` (bundle identifier `com.cozysoc.controller` and a
 Local Network usage description) and a copy of the executable, and it is
-ad-hoc signed by `scripts/make-macos-app.sh`. The builder then copies the
-signed executable back to the top level, so the two are the same bytes.
+ad-hoc signed by `scripts/make-macos-app.sh`. Signing the bundle rewrites only
+the copy's code signature, so the two executables share their Mach-O build
+UUID (`LC_UUID`), which is also what Local Network privacy keys on, and the
+top-level one keeps a signature that verifies on its own.
 
 When install finds that app beside the executable (or runs from inside it), it:
 
-1. registers the app with LaunchServices (`lsregister -f`);
-2. runs the executable inside the app; and
-3. sets `AssociatedBundleIdentifiers` to `com.cozysoc.controller`, so macOS
-   attributes the agent's traffic to the app.
+1. runs the executable inside the app;
+2. sets `AssociatedBundleIdentifiers` to `com.cozysoc.controller`, so macOS
+   attributes the agent's traffic to the app; and
+3. after writing the definition and before bootstrapping it, registers the app
+   with LaunchServices (`lsregister -f`). A refusal before that point leaves
+   LaunchServices untouched.
 
 The first check that reaches the local network makes macOS ask whether Cozy SOC
 may find and connect to devices on your local network. The attempt that raised
@@ -118,8 +127,8 @@ LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
 
 Without the app (for example, a `go build` executable, or a bundle built on
-another platform), install still enables the checks but warns that macOS will
-block their local network traffic.
+another platform), install still enables the checks but warns that macOS 15
+and later can block their local network traffic.
 
 ### Status
 

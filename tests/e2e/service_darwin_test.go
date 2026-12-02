@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -91,7 +92,9 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil {
 		app := filepath.Join(filepath.Dir(resolved), "Cozy SOC.app")
 		if _, err := os.Stat(app); err == nil {
-			mustContain("definition", string(plist), "<string>"+filepath.Join(app, "Contents", "MacOS", "cozysoc")+"</string>\n    <string>serve</string>", "<key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.cozysoc.controller</string>")
+			var escaped strings.Builder
+			_ = xml.EscapeText(&escaped, []byte(filepath.Join(app, "Contents", "MacOS", "cozysoc")))
+			mustContain("definition", string(plist), "<string>"+escaped.String()+"</string>\n    <string>serve</string>", "<key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.cozysoc.controller</string>")
 			mustContain("install", output, "macOS app:  "+app)
 		} else if !strings.Contains(string(plist), "AssociatedBundleIdentifiers") {
 			mustContain("install", output, "No Cozy SOC.app was found")

@@ -86,6 +86,7 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 		tempDir:     filepath.Join(root, "tmp"),
 		executable:  func() (string, error) { return f.executable, nil },
 		ownedByUser: func(os.FileInfo) bool { return true },
+		ownedByRoot: fixtureOwnedByRoot,
 		job:         f.job,
 		probe: func(_ context.Context, stateDir string) (api.Status, error) {
 			switch {
@@ -109,6 +110,11 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 	}
 	return f
 }
+
+// fixtureOwnedByRoot reports real root ownership where the platform has it,
+// so system directories above the test's temporary directory pass the
+// ancestor check.
+var fixtureOwnedByRoot = func(os.FileInfo) bool { return false }
 
 func (f *serviceFixture) install(t *testing.T) string {
 	t.Helper()

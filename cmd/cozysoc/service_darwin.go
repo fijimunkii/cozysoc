@@ -39,6 +39,10 @@ func newServiceEnv() (serviceEnv, error) {
 			stat, ok := info.Sys().(*syscall.Stat_t)
 			return ok && int(stat.Uid) == uid
 		},
+		ownedByRoot: func(info os.FileInfo) bool {
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			return ok && stat.Uid == 0
+		},
 		job:          launchctlJob{domain: "gui/" + strconv.Itoa(uid)},
 		probe:        devControllerStatus,
 		registerApp:  registerWithLaunchServices,

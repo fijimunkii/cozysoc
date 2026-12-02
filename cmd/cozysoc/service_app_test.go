@@ -3,12 +3,27 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// fakeMachO is the smallest 64-bit Mach-O executable debug/macho reads: a
+// header and one LC_UUID load command whose bytes are all id.
+func fakeMachO(id byte, extra string) []byte {
+	var out bytes.Buffer
+	for _, v := range []uint32{0xfeedfacf, 0x0100000c, 0, 2, 1, 24, 0, 0} {
+		_ = binary.Write(&out, binary.LittleEndian, v)
+	}
+	_ = binary.Write(&out, binary.LittleEndian, uint32(machoLoadUUID))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(24))
+	out.Write(bytes.Repeat([]byte{id}, 16))
+	out.WriteString(extra)
+	return out.Bytes()
+}
 
 // addApp puts a Cozy SOC.app beside the fixture executable, as
 // scripts/build-dev-bundle.sh does on macOS, and returns its executable.
@@ -21,12 +36,12 @@ func (f *serviceFixture) addApp(t *testing.T) (bundle, inner string) {
 	if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), serviceAppInfoPlist, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(f.executable)
-	if err != nil {
+	// Same build, different signature bytes, as after signing the bundle.
+	if err := os.WriteFile(f.executable, fakeMachO(7, "linker signature"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	inner = filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
-	if err := os.WriteFile(inner, data, 0o755); err != nil {
+	if err := os.WriteFile(inner, fakeMachO(7, "bundle signature"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return bundle, inner
@@ -94,6 +109,29 @@ func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
 	}
 }
 
+func TestServiceAncestorCheckAcceptsRootStickyDirectories(t *testing.T) {
+	f := newServiceFixture(t)
+	root := t.TempDir()
+	sticky := filepath.Join(root, "shared")
+	if err := os.Mkdir(sticky, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sticky, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	f.env.ownedByUser = func(info os.FileInfo) bool { return info.Name() != "shared" }
+	f.env.ownedByRoot = func(info os.FileInfo) bool { return info.Name() == "shared" || fixtureOwnedByRoot(info) }
+	if err := f.env.checkAncestors(sticky); err != nil {
+		t.Fatalf("root-owned sticky directory refused: %v", err)
+	}
+	if err := os.Chmod(sticky, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.env.checkAncestors(sticky); err == nil {
+		t.Fatal("accepted a world-writable directory without the sticky bit")
+	}
+}
+
 func TestServiceInstallFromInsideTheAppRunsItInPlace(t *testing.T) {
 	f := newServiceFixture(t)
 	bundle, inner := f.addApp(t)
@@ -127,10 +165,27 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 		want   string
 	}{
 		"different build": {func(t *testing.T, _ *serviceFixture, _, inner string) {
-			if err := os.WriteFile(inner, []byte("#!/bin/sh\necho other\n"), 0o755); err != nil {
+			if err := os.WriteFile(inner, fakeMachO(8, ""), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}, "holds a different build"},
+		"not a Mach-O executable": {func(t *testing.T, _ *serviceFixture, _, inner string) {
+			if err := os.WriteFile(inner, []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "holds a different build"},
+		"no build UUID": {func(t *testing.T, f *serviceFixture, _, inner string) {
+			for _, path := range []string{f.executable, inner} {
+				if err := os.WriteFile(path, fakeMachO(0, ""), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "holds a different build"},
+		"group-writable bundle parent": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.Chmod(filepath.Dir(bundle), 0o770); err != nil {
+				t.Fatal(err)
+			}
+		}, "every directory above the executable must be owned by you or root"},
 		"edited Info.plist": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
 			edited := bytes.Replace(serviceAppInfoPlist, []byte(serviceBundleID), []byte("com.example.other"), 1)
 			if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), edited, 0o644); err != nil {
@@ -165,6 +220,10 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 		"app owned by someone else": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
 			f.env.ownedByUser = func(info os.FileInfo) bool { return info.Name() != filepath.Base(bundle) }
 		}, "real directories owned by you"},
+		"bundle parent owned by someone else": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			parent := filepath.Base(filepath.Dir(bundle))
+			f.env.ownedByUser = func(info os.FileInfo) bool { return info.Name() != parent }
+		}, "every directory above the executable must be owned by you or root"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newServiceFixture(t)

@@ -54,6 +54,7 @@ type serviceEnv struct {
 	tempDir     string
 	executable  func() (string, error)
 	ownedByUser func(os.FileInfo) bool
+	ownedByRoot func(os.FileInfo) bool
 	job         launchdJob
 	probe       func(ctx context.Context, stateDir string) (api.Status, error)
 	// registerApp tells LaunchServices about the app bundle, which macOS needs
@@ -411,18 +412,18 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	} else if running, probeErr := e.probe(ctx, stateDir); probeErr == nil {
 		return fmt.Errorf("a controller (pid %d) is already running for %s and is not managed by launchd; stop it first. Nothing was registered", running.PID, stateDir)
 	}
+	if err := e.writeDefinition(def, plist); err != nil {
+		return err
+	}
 	// Before launchd starts the controller, so its first local network
 	// operation can already be attributed to the app.
 	var registerErr error
 	if app.Bundle != "" {
 		registerErr = e.registerApp(ctx, app.Bundle)
 	}
-	if err := e.writeDefinition(def, plist); err != nil {
-		return err
-	}
 	if err := e.job.Bootstrap(ctx, e.plistPath()); err != nil {
 		_ = os.Remove(e.plistPath())
-		return fmt.Errorf("launchd refused the registration, so the definition was removed and nothing is registered: %w. If Cozy SOC is turned off under Login Items in System Settings, allow it there and run the command again", err)
+		return fmt.Errorf("launchd refused the registration, so the definition was removed and nothing is registered with launchd: %w. If Cozy SOC is turned off under Login Items in System Settings, allow it there and run the command again", err)
 	}
 	var (
 		status    api.Status
@@ -449,6 +450,9 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	fmt.Fprintf(out, "Registered the per-user launchd agent %s (unsigned developer path).\n", serviceLabel)
 	fmt.Fprintf(out, "  Definition: %s\n  Runs:       %s serve --state-dir %s\n  Log:        %s (at most %d MiB, plus one previous file)\n  Crash log:  %s\n", e.plistPath(), def.Executable, def.StateDir, def.LogPath, serviceLogMaxBytes>>20, serviceCrashPath(def.LogPath))
 	fmt.Fprint(out, "  Checks:     gateway, resolver and HTTPS checks are enabled; each run still needs your approval\n")
+	if app.Bundle != "" {
+		fmt.Fprintf(out, "  macOS app:  %s (%s)\n", app.Bundle, serviceBundleID)
+	}
 	if launchPID == status.PID {
 		fmt.Fprintf(out, "Controller is answering as pid %d, the process launchd reports for this agent.\n", status.PID)
 	} else {
@@ -466,11 +470,11 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 func writeLocalNetworkNotice(out io.Writer, app serviceApp, registerErr error) {
 	switch {
 	case app.Bundle == "":
-		fmt.Fprintf(out, "No %s was found next to this executable, so macOS blocks the service's traffic to your local network: gateway checks, and resolver or HTTPS checks of local addresses, fail with \"no route to host\". Install from a developer bundle built on macOS by scripts/build-dev-bundle.sh.\n", serviceAppName)
+		fmt.Fprintf(out, "No %s was found next to this executable. On macOS 15 and later, macOS can then block the service's traffic to your local network, so gateway checks, and resolver or HTTPS checks of local addresses, fail with \"no route to host\". Install from a developer bundle built on macOS by scripts/build-dev-bundle.sh.\n", serviceAppName)
 	case registerErr != nil:
-		fmt.Fprintf(out, "  macOS app:  %s (%s)\nLaunchServices did not register the app (%v), so macOS may block the service's traffic to your local network. Run the install again; if it keeps failing, open the app's folder in Finder once.\n", app.Bundle, serviceBundleID, registerErr)
+		fmt.Fprintf(out, "LaunchServices did not register the app (%v), so macOS may block the service's traffic to your local network. Run the install again; if it keeps failing, open the app's folder in Finder once.\n", registerErr)
 	default:
-		fmt.Fprintf(out, "  macOS app:  %s (%s)\nThe first check that reaches your local network makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. You can change this later in System Settings > Privacy & Security > Local Network. This ad-hoc signed developer build may need to be allowed again after you install a new build.\n", app.Bundle, serviceBundleID)
+		fmt.Fprint(out, "The first check that reaches your local network makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. You can change this later in System Settings > Privacy & Security > Local Network. This ad-hoc signed developer build may need to be allowed again after you install a new build.\n")
 	}
 }
 
@@ -597,7 +601,7 @@ func (e serviceEnv) status(ctx context.Context, stateDirFlag string, out io.Writ
 		if def.AppBundle {
 			fmt.Fprintf(out, "  macOS app: %s; Local Network access is granted in System Settings > Privacy & Security > Local Network\n", filepath.Dir(filepath.Dir(filepath.Dir(def.Executable))))
 		} else {
-			fmt.Fprintf(out, "  macOS app: none, so macOS blocks the service's traffic to your local network; reinstall from a bundle that has %s\n", serviceAppName)
+			fmt.Fprintf(out, "  macOS app: none, so macOS 15 and later can block the service's traffic to your local network; reinstall from a bundle that has %s\n", serviceAppName)
 		}
 		if info, statErr := os.Stat(def.Executable); statErr != nil || !info.Mode().IsRegular() {
 			fmt.Fprint(out, "  The executable is missing, so launchd cannot start the controller; reinstall from its current location\n")

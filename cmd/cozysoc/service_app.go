@@ -2,11 +2,10 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"debug/macho"
 	_ "embed"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 )
@@ -14,8 +13,10 @@ import (
 // macOS gives a per-user launchd agent Local Network access only through an
 // app that LaunchServices knows (Apple TN3179). Without one, sends to the
 // gateway or a local resolver fail with EHOSTUNREACH and no prompt appears. The
-// developer bundle therefore carries a minimal Cozy SOC.app whose executable is
-// the same bytes as the top-level cozysoc, and the service runs that copy.
+// developer bundle therefore carries a minimal Cozy SOC.app holding a copy of
+// the top-level cozysoc, and the service runs that copy. Signing the bundle
+// rewrites the copy's code signature, so install matches the two by their
+// Mach-O LC_UUID, the build identity Local Network privacy itself keys on.
 const (
 	serviceAppName     = "Cozy SOC.app"
 	serviceBundleID    = "com.cozysoc.controller"
@@ -45,10 +46,16 @@ func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
 	if filepath.Base(executable) == serviceAppExecName && filepath.Base(dir) == "MacOS" &&
 		filepath.Base(filepath.Dir(dir)) == "Contents" && filepath.Base(filepath.Dir(filepath.Dir(dir))) == serviceAppName {
 		bundle := filepath.Dir(filepath.Dir(dir))
+		if err := e.checkAncestors(filepath.Dir(bundle)); err != nil {
+			return serviceApp{}, err
+		}
 		if err := e.checkAppBundle(bundle); err != nil {
 			return serviceApp{}, err
 		}
 		return serviceApp{Bundle: bundle, Executable: executable}, nil
+	}
+	if err := e.checkAncestors(dir); err != nil {
+		return serviceApp{}, err
 	}
 	bundle := filepath.Join(dir, serviceAppName)
 	if _, err := os.Lstat(bundle); errors.Is(err, os.ErrNotExist) {
@@ -67,11 +74,9 @@ func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 		return serviceApp{}, fmt.Errorf("refusing to register %s: its executable must be a regular executable file owned by you and not group- or world-writable. Rebuild the bundle; nothing was registered", bundle)
 	}
-	same, err := sameFileContents(executable, inner)
-	if err != nil {
-		return serviceApp{}, err
-	}
-	if !same {
+	outer, outerErr := machoUUID(executable)
+	innerUUID, innerErr := machoUUID(inner)
+	if outerErr != nil || innerErr != nil || outer != innerUUID {
 		return serviceApp{}, fmt.Errorf("%s holds a different build from %s. Rebuild the bundle, or run install from the app's own executable; nothing was registered", bundle, executable)
 	}
 	return serviceApp{Bundle: bundle, Executable: inner}, nil
@@ -105,26 +110,45 @@ func (e serviceEnv) checkAppBundle(bundle string) error {
 	return nil
 }
 
-func sameFileContents(a, b string) (bool, error) {
-	digest := func(path string) ([]byte, error) {
-		f, err := os.Open(path)
+// checkAncestors refuses a bundle location that someone else could rename or
+// replace between these checks and a later launchd start: every directory from
+// dir up to the root must belong to the user or root and must not be group- or
+// world-writable, unless it is a root-owned sticky directory.
+func (e serviceEnv) checkAncestors(dir string) error {
+	for current := dir; ; current = filepath.Dir(current) {
+		info, err := os.Lstat(current)
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", path, err)
+			return fmt.Errorf("inspect %s: %w; nothing was registered", current, err)
 		}
-		defer f.Close()
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err != nil {
-			return nil, fmt.Errorf("read %s: %w", path, err)
+		root := e.ownedByRoot(info)
+		if !info.IsDir() || !(root || e.ownedByUser(info)) || (info.Mode().Perm()&0o022 != 0 && !(root && info.Mode()&os.ModeSticky != 0)) {
+			return fmt.Errorf("refusing to register the service from inside %s: every directory above the executable must be owned by you or root and not group- or world-writable; nothing was registered", current)
 		}
-		return h.Sum(nil), nil
+		if parent := filepath.Dir(current); parent == current {
+			return nil
+		}
 	}
-	da, err := digest(a)
+}
+
+const machoLoadUUID = 0x1b // LC_UUID
+
+// machoUUID returns the LC_UUID of a Mach-O executable.
+func machoUUID(path string) ([16]byte, error) {
+	var uuid [16]byte
+	f, err := macho.Open(path)
 	if err != nil {
-		return false, err
+		return uuid, fmt.Errorf("read %s as a Mach-O executable: %w", path, err)
 	}
-	db, err := digest(b)
-	if err != nil {
-		return false, err
+	defer f.Close()
+	for _, load := range f.Loads {
+		raw := load.Raw()
+		if len(raw) >= 24 && f.ByteOrder.Uint32(raw[0:4]) == machoLoadUUID {
+			copy(uuid[:], raw[8:24])
+			if uuid == ([16]byte{}) {
+				break
+			}
+			return uuid, nil
+		}
 	}
-	return bytes.Equal(da, db), nil
+	return [16]byte{}, fmt.Errorf("%s has no build UUID", path)
 }
