@@ -26,6 +26,7 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/opnsense"
 	"github.com/fijimunkii/cozysoc/internal/controller/secretstore"
+	"github.com/fijimunkii/cozysoc/internal/controller/statelock"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -156,6 +157,7 @@ Usage:
   cozysoc service install [--state-dir PATH] (per-user launchd agent, macOS only, unsigned developer path)
   cozysoc service status [--state-dir PATH] (macOS only)
   cozysoc service uninstall (macOS only)
+  cozysoc service erase-data --state-dir PATH [--logs] [--leave-keychain-items] (macOS only; after uninstall)
   cozysoc coverage [--state-dir PATH]
   cozysoc adguard-connect [--state-dir PATH] --endpoint IP_ORIGIN [--username USER] (interactive macOS only)
   cozysoc adguard-status [--state-dir PATH]
@@ -252,6 +254,22 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 	if err != nil {
 		return err
 	}
+	// Opening the log can wait for an erase; do not create the state directory
+	// if the controller was stopped meanwhile.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Hold the state directory for this controller's whole lifetime, before it
+	// reads configuration or opens storage, so a second controller or a data
+	// deletion cannot use the directory at the same time. Released last.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create state directory: %w", err)
+	}
+	stateLock, err := statelock.Acquire(dir)
+	if err != nil {
+		return err
+	}
+	defer stateLock.Release()
 
 	registry, err := capability.Builtins()
 	if err != nil {

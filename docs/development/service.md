@@ -16,6 +16,7 @@ signed bundle, which v0.1 does not have.
 cozysoc service install [--state-dir PATH]
 cozysoc service status [--state-dir PATH]
 cozysoc service uninstall
+cozysoc service erase-data --state-dir PATH [--logs] [--leave-keychain-items]
 ```
 
 All three are macOS-only, refuse to run as root and act only on the fixed label
@@ -91,9 +92,121 @@ gone, and only then removes the definition file. If launchd does not confirm,
 the command fails and leaves the definition in place so it can be run again.
 
 It removes only the registration. It keeps the state directory, the executable,
-the log directory and any integration credentials in the login keychain, and
-prints their locations. It does not contact or change connected AdGuard Home or OPNsense
-systems. Running it with nothing registered changes nothing.
+the log directory and any integration credentials in the login keychain, prints
+their locations, and prints the `erase-data` command for that state directory.
+It also says that adding `--logs` deletes the service logs, which hold the
+history of every state directory the service has run with.
+It names the directory only when the controller answering there was the
+process launchd reported for the job, resolving a symlink to the directory it
+points to, since `erase-data` refuses symlinks. Otherwise, for example when the job was
+already stopped by an interrupted uninstall, it shows the directory the
+definition names, asks you to check that it is the one you used, and leaves it
+out of the printed command.
+It does not contact or change connected AdGuard Home or OPNsense systems.
+Running it with nothing registered changes nothing.
+
+### Erase data
+
+`erase-data` deletes a stopped controller's data: device history and labels,
+network enrollment, saved check settings and results, DNS query records read
+from AdGuard Home, and audit records. It runs only when no service is
+registered, so run `uninstall` first; launchd then cannot start a controller
+during it. `--state-dir` is required and may not be empty: a deletion never
+falls back to the default directory.
+
+It deletes only the names a controller creates in that directory
+(`config.json`, `cozysoc.db` and its SQLite `-journal`, `-wal` and `-shm`
+files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
+`.controller-auth-DIGITS.tmp` temporary files), with `config.json` last, then
+the directory if nothing else is left in it. It deletes a name only when the
+directory lists exactly that name, and only as the kind of file a controller
+creates: a socket for `controller.sock`, a regular file otherwise. It refuses,
+changing nothing, when the state or log directory holds a file that the volume
+treats as one of these names under another spelling, such as `Config.json` or
+`Controller.log` on a case-insensitive volume: it checks whether each name
+resolves to a file the directory does not list under exactly that name. Anything else is kept and listed.
+It does not touch the executable.
+
+The service log files (`controller.log`, `controller.crash.log` and their `.1`
+generations) are shared by every controller run with the service's log path, so
+they are deleted only with `--logs`, which the command uninstall prints leaves
+out.
+Without it, the output names the log files to delete by hand if they belong to
+this controller, since the state directory is gone by then.
+With `--logs` it deletes those that exist when it starts and that it locks; a
+log file a controller creates or rotates while the command runs is left alone
+and named in the output. It keeps the log directory, which an install running at
+the same time may have just prepared, and refuses if its own output or errors
+go to one of those log files.
+
+If it refuses after printing the Keychain list, the error says to ignore that
+list, and if it stops partway before deleting `config.json`, to keep those items
+until a rerun finishes, since the configuration still uses them. The rerun
+command it prints keeps the options it was given.
+
+Every controller holds a shared lock on each log file it has open. A
+controller that starts while an erase holds the log files waits for it, up to 10
+seconds before it gives up with an error, and opens a new file if its log was
+deleted meanwhile. A controller stopped while it waits does not go on to create
+its state directory.
+
+It first takes the [state-directory lock](controller.md) that every controller
+holds while it runs, so no controller is running in the directory or can start
+there while it deletes, and makes every check through the directories it opened.
+It refuses, and changes nothing, when:
+
+- a service is still registered;
+- `--state-dir` contains `..`, which is resolved before any symlink in the path
+  is followed and so can name a different directory;
+- a controller answers for the directory, or holds its lock without answering,
+  such as one still starting or stopping;
+- the state or log directory is not a directory owned by the user (a symlink is
+  refused), or changes while it is checked;
+- `config.json` is a symlink, is not a regular file, or is not a valid Cozy SOC
+  configuration by the controller's own strict rules;
+- the directory has no `config.json` and is not empty, such as a parent of the
+  state directory given by mistake;
+- the directory has a `config.json` but neither `cozysoc.db` nor the marker of
+  an erase that stopped partway, since a matching `config.json` alone could be
+  another tool's file;
+- an AdGuard Home or OPNsense connection still has a saved credential. Deleting
+  the configuration would leave that Keychain item behind. The message says how
+  to remove it: start a controller for the directory with `cozysoc serve`, run
+  `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` with the same
+  `--state-dir`, stop the controller, and erase again. If the controller cannot
+  start, for example because its database is damaged, `--leave-keychain-items`
+  erases anyway. Before it deletes anything it names each item left behind by
+  its Keychain name, `com.cozysoc.credentials.v1`, and its exact account, which
+  only `config.json` records; delete only those accounts in Keychain Access,
+  since other installations use the same name. A copy of the state directory
+  that is still in use shares the same accounts, so keep them for it; the same
+  applies to disconnecting from the old directory. If the deletion stops partway,
+  the printed retry command keeps the option; or
+- the command is interrupted before it deletes anything.
+
+Before deleting anything it writes a marker, `.cozysoc-erase-in-progress`, into
+the state directory. It deletes the log files first, then the controller's
+files with `config.json` and the marker last, so if it stops partway the marker
+is still there and running the command again finishes the job, even after the
+database or `config.json` is gone and other files such as Finder's `.DS_Store`
+remain.
+The one exception is a deletion that removed every file but not the directory:
+an empty directory is accepted and removed, and nothing else is touched. A
+missing state directory is refused, since it usually means a mistyped path (a
+quoted `~` is not expanded by the shell), and so is the service log directory
+given as the state directory, with or without `--logs`. Just before deleting anything, after anything that
+can block such as writing the Keychain notice, it checks again that no service is
+registered and that it was not interrupted, and changes nothing otherwise.
+If a service is registered in the instant after that check, its controller can
+go on writing to a deleted log file, so its log is lost until that controller
+restarts and creates a new one.
+
+Known limits: a controller from a version before the state-directory lock does
+not hold it, so stop any such controller before erasing. A controller locks its
+state directory by path and then opens its files by path, so if the directory is
+renamed and replaced during the controller's startup, the controller can be
+using a directory it has not locked. The files are deleted normally. This is
+not a secure erase, and backups such as Time Machine may still hold copies.
 
 ## What the agent does not provide
 

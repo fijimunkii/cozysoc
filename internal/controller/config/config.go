@@ -198,3 +198,40 @@ func writeAtomic(path string, cfg Config) error {
 	}
 	return nil
 }
+
+// Parse decodes and validates config file contents without writing anything,
+// with the same strict rules a controller applies at startup. A schema 1 file
+// is returned as the configuration it migrates to.
+func Parse(data []byte) (Config, error) {
+	if len(data) > MaxConfigBytes {
+		return Config{}, fmt.Errorf("config exceeds %d bytes", MaxConfigBytes)
+	}
+	var header struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
+		return Config{}, fmt.Errorf("parse config header: %w", err)
+	}
+	switch header.SchemaVersion {
+	case 1:
+		var legacy configV1
+		if err := decodeStrict(data, &legacy); err != nil {
+			return Config{}, err
+		}
+		if err := validateLogLevel(legacy.LogLevel); err != nil {
+			return Config{}, err
+		}
+		return Config{SchemaVersion: CurrentSchemaVersion, LogLevel: legacy.LogLevel}, nil
+	case CurrentSchemaVersion:
+		var cfg Config
+		if err := decodeStrict(data, &cfg); err != nil {
+			return Config{}, err
+		}
+		if err := validate(cfg); err != nil {
+			return Config{}, err
+		}
+		return cfg, nil
+	default:
+		return Config{}, fmt.Errorf("unsupported config schema version %d; expected %d", header.SchemaVersion, CurrentSchemaVersion)
+	}
+}

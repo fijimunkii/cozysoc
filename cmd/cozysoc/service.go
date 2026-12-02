@@ -33,7 +33,8 @@ var errServiceUnsupported = errors.New("service registration is implemented only
 const serviceUsage = `usage:
   cozysoc service install [--state-dir PATH]
   cozysoc service status [--state-dir PATH]
-  cozysoc service uninstall`
+  cozysoc service uninstall
+  cozysoc service erase-data --state-dir PATH [--logs] [--leave-keychain-items]`
 
 // launchdJob is the whole launchd surface this command uses, for one fixed label
 // in the calling user's GUI domain.
@@ -72,9 +73,14 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.Fi
 	fs := flag.NewFlagSet("service "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	stateDir := ""
+	var erase eraseOptions
 	switch args[0] {
 	case "install", "status":
 		fs.StringVar(&stateDir, "state-dir", "", "controller state directory")
+	case "erase-data":
+		fs.StringVar(&stateDir, "state-dir", "", "controller state directory")
+		fs.BoolVar(&erase.LeaveKeychain, "leave-keychain-items", false, "erase even though integration credentials stay in the login keychain")
+		fs.BoolVar(&erase.Logs, "logs", false, "also delete the service log files, shared by every controller run as the service")
 	case "uninstall":
 	default:
 		return errors.New(serviceUsage)
@@ -85,6 +91,11 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.Fi
 	if fs.NArg() != 0 {
 		return fmt.Errorf("service %s takes flags only", args[0])
 	}
+	if args[0] == "erase-data" && stateDir == "" {
+		// Never fall back to the default directory for a deletion, for example
+		// when a script passes an unset variable.
+		return errors.New("service erase-data needs --state-dir PATH; it never assumes the default directory")
+	}
 	env, err := newServiceEnv()
 	if err != nil {
 		return err
@@ -94,6 +105,8 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr *os.Fi
 		return env.install(ctx, stateDir, stdout)
 	case "status":
 		return env.status(ctx, stateDir, stdout)
+	case "erase-data":
+		return env.eraseData(ctx, stateDir, erase, stdout)
 	default:
 		return env.uninstall(ctx, stdout)
 	}
@@ -401,11 +414,13 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	return nil
 }
 
+// uninstall removes only the registration. `service erase-data` deletes the
+// data separately, once nothing is registered.
 func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	if err := e.checkUser(); err != nil {
 		return err
 	}
-	loaded, _, err := e.job.Query(ctx)
+	loaded, launchPID, err := e.job.Query(ctx)
 	if err != nil {
 		return err
 	}
@@ -430,6 +445,27 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 			recognized = err == nil
 		}
 	}
+	// Name the state directory in the erase hint only when the controller
+	// answering there is the process launchd reports. A definition alone may be
+	// out of date, for example after an interrupted uninstall or a restore.
+	confirmed := false
+	eraseDir := def.StateDir
+	if recognized && loaded && launchPID != 0 {
+		// erase-data refuses a symlink, so resolve it now, while the controller
+		// that answered is still running there.
+		if resolved, err := filepath.EvalSymlinks(def.StateDir); err == nil {
+			eraseDir = resolved
+		}
+		if current, probeErr := e.probe(ctx, eraseDir); probeErr == nil && current.PID == launchPID {
+			confirmed = true
+		}
+		// erase-data refuses the service log directory as a state directory.
+		if stateInfo, err := os.Stat(eraseDir); err == nil {
+			if logInfo, err := os.Stat(filepath.Dir(e.logPath())); err == nil && os.SameFile(stateInfo, logInfo) {
+				confirmed = false
+			}
+		}
+	}
 	if loaded {
 		if err := e.unload(ctx); err != nil {
 			return err
@@ -442,14 +478,30 @@ func (e serviceEnv) uninstall(ctx context.Context, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "Removed the per-user launchd agent %s and its definition. The controller it ran has stopped.\n", serviceLabel)
 	fmt.Fprint(out, "Kept, because uninstall removes only the service registration:\n")
-	if recognized {
+	if confirmed {
 		fmt.Fprintf(out, "  Controller data and configuration: %s\n  Executable: %s\n", def.StateDir, def.Executable)
+	} else if recognized {
+		fmt.Fprintf(out, "  Controller data and configuration in the state directory the service used. Its definition named %s, but no running controller confirmed it, so check that it is the directory you used\n  Executable: %s\n", def.StateDir, def.Executable)
 	} else {
 		fmt.Fprint(out, "  Controller data and configuration in the state directory the service used\n  The cozysoc executable\n")
 	}
 	fmt.Fprintf(out, "  Logs: %s\n  Any integration credentials saved in your login keychain\n", filepath.Dir(e.logPath()))
 	fmt.Fprint(out, "Connected AdGuard Home or OPNsense systems were not contacted or changed.\n")
+	fmt.Fprintf(out, "Adding --logs to erase-data also deletes the service logs in %s. They hold the history of every state directory the service has run with, not only this one.\n", filepath.Dir(e.logPath()))
+	if confirmed {
+		fmt.Fprintf(out, "To delete the controller's data too, run: cozysoc service erase-data --state-dir %s\n", shellQuote(eraseDir))
+	} else {
+		fmt.Fprint(out, "To delete the controller's data too, run `cozysoc service erase-data --state-dir STATE_DIR` with the state directory the service used; this command could not confirm which one that was.\n")
+	}
 	return nil
+}
+
+// shellQuote quotes a path for pasting into a POSIX shell.
+func shellQuote(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func (e serviceEnv) status(ctx context.Context, stateDirFlag string, out io.Writer) error {
