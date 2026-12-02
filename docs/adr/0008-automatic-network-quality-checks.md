@@ -49,25 +49,41 @@ and the interface's link state with a typed dynamic-store read, or the system
 output. All of it is untrusted input: malformed, duplicate or ambiguous values
 are rejected.
 
-**Current attachment.** A signature counts only when all of these hold:
+**Current attachment.** The signature alone can be stale: when another
+network uses the same router address and acknowledges the old lease, the agent
+can keep the cached router MAC address. So the attachment counts as current
+only when all of these hold:
 
 - exactly one IPv4 service has the enrolled interface as both its
   `InterfaceName` and `ConfirmedInterfaceName`; none, or more than one, is
   ambiguous;
-- the service is configured by DHCP, its interface link is active, and its
-  `LeaseStartTime` is later than the kernel's last wake time
-  (`kern.waketime`) and than any time the scheduler has seen the link
-  inactive. The agent acquires or renews the lease after every wake and link
-  change, so a lease from before them may describe a network the Mac has left.
-  Static IPv4 configurations cannot use automatic checks; and
-- the signature's router is a private IPv4 address in an enrolled prefix.
+- the service is configured by DHCP and its interface link is active. Static
+  IPv4 configurations cannot use automatic checks;
+- the signature's router is a private IPv4 address in an enrolled prefix;
+- **positive router evidence:** the kernel's link-layer entry for the router
+  on the enrolled interface (read with a routing-socket `RTM_GET`, as route
+  inspection already does) has the signature's MAC address, carries the
+  kernel's router flag, and was last confirmed after the later of the last
+  wake and the last time the scheduler saw the link inactive. The kernel
+  confirms an entry only from the router's own replies on the current link,
+  and ordinary traffic through the router keeps it fresh. Its confirmation
+  time is derived from the entry's expiry and the kernel's ARP maximum age on
+  the kernel's uptime clock, and the last wake is read on the same clock, so
+  wall-clock changes cannot reorder them. An entry that cannot be dated this
+  way does not count; and
+- the service's `LeaseStartTime` is later than the last wake, as a further
+  check that the agent has reconfigured since then.
 
-**Routes.** Each layer's destination must route through the enrolled
-interface. The gateway must be on-link. A destination off the enrolled
-prefixes must have the signature's router as its next hop, so a VPN or another
-route that takes the destination is detected. The route evidence the executors
-already check before each send gains the next hop, so a route change during a
-run is detected too.
+**Routes.** Each layer's plan carries a route requirement: the gateway must be
+on-link; another destination inside the enrolled prefixes must be on-link or
+have the approved router as its next hop; a destination outside them must
+have the approved router as its next hop. A VPN or another route that takes
+the destination fails it. Both the unscoped route and the route for the
+interface-bound socket are checked. The requirement is checked by the
+coordinator's preflight in `Prepare`, again by the fresh preflight in `Run`,
+and at every send boundary the executors already guard (before each datagram,
+before connecting and before each TLS write), so a route change at any point
+stops the run.
 
 **Approval** requires a current attachment. The gateway target is the
 signature's router; automatic checks do not take another target. The
@@ -90,11 +106,14 @@ Approval is a two-step, controller-owned exchange, like a one-shot review:
    command or from the authenticated browser with its CSRF and same-origin
    protections. The controller establishes the current attachment, prepares
    the plans the cycle would run, and returns a disclosure with a review
-   token that expires after 60 seconds.
+   token that expires after 60 seconds. The token is bound, on the controller
+   side, to the reviewed fingerprint and signature digest.
 2. The user confirms by typing the displayed gateway address in Terminal, or
    with an explicit browser approval, which presents the token. The controller
    establishes the attachment and plans again and commits the authorization
-   only if their fingerprint equals the reviewed one.
+   only if both the fingerprint and the signature digest equal the reviewed
+   ones, in the same transaction that checks every referenced scope and
+   selection is still active.
 
 The disclosure shows:
 
@@ -137,14 +156,17 @@ authorize nothing on a schedule.
   either selection revokes it in the same transaction, by trigger.
 - Revocation and admission are serialized. The scheduler re-reads the active
   authorization immediately before each coordinator run while holding its
-  lock. A revocation commits first, then cancels the scheduler's ticket and
-  any run in progress, and returns once that run has drained.
-- A revocation is confirmed only when its row and audit commit. If they do
-  not, the command fails and says that automatic checks are still authorized;
-  the scheduler stops for the rest of that controller's lifetime, and the
-  user is asked to retry. Because every cycle must first commit its start
-  record (section 4), a store that cannot write also cannot start a cycle
-  after a restart.
+  lock. A revocation, or a scope or selection retirement, commits first, then
+  cancels the scheduler's ticket and any automatic run in progress, and
+  returns success only once that run has drained.
+- A revocation is confirmed only when its row and audit commit. Before trying,
+  the controller writes a durable stop marker in its state directory; the
+  scheduler never starts a cycle while the marker exists, including after a
+  restart, and the marker is removed only once the revocation commits. If the
+  revocation fails, the command says that automatic checks are stopped but not
+  yet revoked and asks the user to retry. If even the marker cannot be
+  written, the command fails, says that checks may still run, and the
+  scheduler stops for the rest of that controller's lifetime.
 - A revoked authorization is never revived. Turning checks on again creates a
   new one.
 
@@ -154,17 +176,19 @@ authorize nothing on a schedule.
   a time.
 - Timing uses the controller's suspend-aware clock. The first cycle is due
   after the coordinators' startup quiet minute, and each later one 15 minutes
-  after the previous cycle's recorded start. After a restart the previous
-  start is read from storage; if the wall clock is earlier than it, or the
-  elapsed time cannot otherwise be established, the next cycle waits a full
-  interval. After sleep the next due cycle runs once; missed cycles are not
-  caught up.
+  after the previous cycle's recorded start. Each start record carries the
+  boot session and a suspend-aware uptime reading. After a restart in the same
+  boot session the elapsed time is computed from those; otherwise, or when it
+  cannot be established, the next cycle waits a full interval. Wall-clock time
+  is never used for spacing. After sleep the next due cycle runs once; missed
+  cycles are not caught up.
 - A cycle commits a start record, with its cycle ID, before its first send.
   If that write fails, the cycle does not run.
-- A cycle has a 30-second deadline, passed to every read, `Prepare` and `Run`.
-  A layer is admitted only if the time left covers that check's operation
-  timeout; otherwise it is skipped. Terminal audits may finish after the
-  deadline.
+- A cycle has a 30-second deadline on the suspend-aware clock, passed to every
+  read, `Prepare` and `Run`, and checked at every send boundary as well,
+  because ordinary timers stop during sleep. A layer is admitted only if the
+  time left covers that check's operation timeout; otherwise it is skipped.
+  Terminal audits may finish after the deadline.
 - Each cycle runs gateway, then resolver, then HTTPS.
 - For each layer the scheduler uses the gated accessor the native consent
   sessions use, so a layer whose `--experimental-*` flag is off is skipped and
@@ -174,8 +198,9 @@ authorize nothing on a schedule.
   between cycles (for example after a DHCP renewal); each run's own preflight
   still requires it to belong to the enrolled prefixes and to stay fixed for
   that run.
-- If they match it calls `Run` with the fresh ticket; otherwise it discards
-  its own ticket. It never discards or waits for an interactive user's
+- If they match it calls `Run` with the fresh ticket; otherwise it releases
+  its own reservation at once with the coordinator's ticket-specific
+  `Discard`, added where a coordinator lacks one. It never discards or waits for an interactive user's
   ticket. A coordinator that is busy, or cooling down after another run, is
   skipped for this cycle. A pending browser preview holds no coordinator
   ticket, so the browser's approval can still find the coordinator busy. There
@@ -195,16 +220,18 @@ authorize nothing on a schedule.
   native and browser projections show which runs were automatic.
 - Each cycle's start record is completed by a summary of which layers ran or
   were skipped, and why.
-- The diagnosis finds each layer's latest run, by any retained phase, through
-  an indexed lookup by scope and layer in one read transaction, then validates
-  that run's phases and rejects ties. It no longer scans a bounded recent
-  window, so a schedule does not make it `history-incomplete`. The multi-run
-  history view keeps its limits.
-- **Automatic comparisons** use only the runs of one cycle, identified by a
-  validated authorization and cycle ID. **One-shot comparisons** keep the
-  existing rule and do not include automatic runs. A layer the cycle skipped
-  is reported as not measured; a layer it attempted without a terminal audit
-  is reported as unknown.
+- **Automatic comparisons** start from the latest committed cycle start
+  record, found through an index, and read that cycle's runs (by validated
+  authorization and cycle ID) and its summary in the same read transaction. A
+  cycle without a summary, for example after a crash, is unfinished: its
+  missing layers are unknown, not replaced by an earlier cycle's. A layer the
+  cycle skipped is reported as not measured; a layer it attempted without a
+  terminal audit is unknown.
+- **One-shot comparisons** keep the existing rule over one-shot runs only:
+  automatic runs are filtered out before each layer's latest run is chosen,
+  through an indexed lookup by scope and layer (by any retained phase, with
+  phase validation and tie rejection) instead of a bounded recent window. The
+  multi-run history view keeps its limits.
 - Automatic run audits and cycle records are kept for 30 days, not the
   180-day audit retention: about 96 cycles a day, or roughly 30,000 rows in 30
   days.
@@ -231,9 +258,10 @@ What limits it:
   current and match before every layer. Someone already on a network could
   spoof its router's MAC address, but that only lets them receive these few
   requests on their own network.
-- **Residual.** A change of network that keeps the interface, the source
-  address, the prefixes and the route, between the last attachment check and
-  a send a few seconds later, is not detected.
+- **Residual.** The kernel's router entry is the freshness evidence. A network
+  change that the scheduler does not see as a link drop, and that the kernel
+  does not reflect in that entry before a send, is not detected; so is a
+  router that answers with another router's MAC address.
 - **Fail closed.** Missing, stale or uncertain evidence stops sending, as
   SEC-034 requires.
 - **Volume.** Per cycle, at most three 40-byte ICMP requests, one DNS question
@@ -246,8 +274,9 @@ The threat model (TM-029) and SEC-023's status record this decision.
 
 ## Consequences
 
-- The coordinators gain a second caller. Apart from audit provenance and the
-  next hop in route evidence, they are unchanged.
+- The coordinators gain a second caller. They also gain audit provenance, a
+  route requirement checked in both preflights and at every send, a
+  suspend-aware send deadline, and a ticket-specific discard where missing.
 - New storage: the authorization table and its triggers, cycle records, an
   index for the latest-run lookup, and a retention class for automatic runs.
 - The documents that say the checks have no scheduler or unattended mode
