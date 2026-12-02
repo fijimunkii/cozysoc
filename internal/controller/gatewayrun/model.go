@@ -33,7 +33,7 @@ var (
 
 const (
 	Profile            = "gateway-icmp-v1"
-	EventSchemaVersion = 3
+	EventSchemaVersion = 4
 	RunInterval        = time.Minute
 	OperationTimeout   = 5 * time.Second
 	AuditTimeout       = time.Second
@@ -86,6 +86,19 @@ type Result struct {
 	Sample  *gatewayicmp.Sample
 }
 
+// Automatic identifies the standing authorization and cycle an automatic run
+// belongs to (ADR 0008). A run without it was approved by a person. Every
+// phase of one run carries the same value.
+type Automatic struct {
+	AuthorizationID string `json:"authorization_id"`
+	CycleID         string `json:"cycle_id"`
+}
+
+// Valid reports whether both identifiers are well formed.
+func (a Automatic) Valid() bool {
+	return idPattern.MatchString(a.AuthorizationID) && idPattern.MatchString(a.CycleID)
+}
+
 type Event struct {
 	SchemaVersion   int          `json:"schema_version"`
 	Measurement     *Measurement `json:"measurement,omitempty"`
@@ -105,6 +118,8 @@ type Event struct {
 	// timeline. Version 3 events carry it whenever the controller vouched for
 	// one; earlier versions never do.
 	Controller *runstamp.Stamp `json:"controller,omitempty"`
+	// Automatic is set on every phase of an automatic run, from version 4.
+	Automatic *Automatic `json:"automatic,omitempty"`
 }
 
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9._:-]{0,127}$`)
@@ -133,6 +148,10 @@ func ValidateEvent(e Event) error {
 	// Only version 3 records a controller stamp. An older event claiming one was
 	// not written by a controller that stamped its records.
 	if e.Controller != nil && (e.SchemaVersion < 3 || e.Controller.Validate() != nil) {
+		return ErrAudit
+	}
+	// Only version 4 records automatic provenance.
+	if e.Automatic != nil && (e.SchemaVersion < 4 || !e.Automatic.Valid()) {
 		return ErrAudit
 	}
 	if e.Measurement != nil {

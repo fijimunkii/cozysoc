@@ -33,6 +33,7 @@ type pendingReview struct {
 	expiresAt time.Time
 	deadline  time.Time // process-local monotonic deadline when available
 	runID     string
+	automatic *Automatic // set when an automatic run consumes the review
 }
 type Control struct {
 	mu           sync.Mutex
@@ -206,6 +207,21 @@ func (c *Control) Run(ctx context.Context, ticket Ticket, consent bool) (Result,
 	if !consent {
 		return Result{}, ErrConsent
 	}
+	return c.run(ctx, ticket, nil)
+}
+
+// RunAutomatic runs a reviewed ticket under a standing authorization (ADR 0008)
+// instead of a person's approval. It is otherwise identical to Run: the same
+// reservation, cooldown, revalidation, budgets and audits. Every audit of the
+// run records the authorization and cycle.
+func (c *Control) RunAutomatic(ctx context.Context, ticket Ticket, automatic Automatic) (Result, error) {
+	if !automatic.Valid() {
+		return Result{}, ErrConsent
+	}
+	return c.run(ctx, ticket, &automatic)
+}
+
+func (c *Control) run(ctx context.Context, ticket Ticket, automatic *Automatic) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
 	c.mu.Lock()
@@ -223,6 +239,7 @@ func (c *Control) Run(ctx context.Context, ticket Ticket, consent bool) (Result,
 		return Result{}, ErrReview
 	}
 	approved := *c.pending
+	approved.automatic = automatic
 	c.pending = nil // Consume even if now expired or canceled.
 	if !approved.live(start) {
 		c.mu.Unlock()
@@ -362,7 +379,7 @@ func (c *Control) record(ctx context.Context, p pendingReview, state, outcome, r
 	s := p.selection
 	event := Event{SchemaVersion: EventSchemaVersion, Measurement: auditMeasurement(sample), RunID: p.runID, State: state, Outcome: outcome, Reason: reason, At: now.Round(0).UTC(), Profile: Profile,
 		SelectionDigest: selectionDigest(s), ScopeID: s.Plan.Binding.ScopeID, InterfaceName: s.Plan.Binding.InterfaceName,
-		InterfaceIndex: s.Plan.Binding.InterfaceIndex, Target: s.Plan.Target.String(), Source: s.Source.String(), Controller: stamp}
+		InterfaceIndex: s.Plan.Binding.InterfaceIndex, Target: s.Plan.Target.String(), Source: s.Source.String(), Controller: stamp, Automatic: p.automatic}
 	if err := safeAudit(c.deps.Auditor, ctx, event); err != nil || ctx.Err() != nil {
 		c.mu.Lock()
 		defer c.mu.Unlock()

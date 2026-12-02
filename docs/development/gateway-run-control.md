@@ -74,10 +74,16 @@ IDs reject duplicate lifecycle rows. Events include a non-authorizing run ID,
 controller-selected scope/interface, numeric target/source, fixed profile, approved
 selection digest, phase/outcome, timestamp and fixed reason code. They contain no
 review ticket, credentials, raw diagnostics, packets or fabricated quality metrics.
-Version 3 events, written today, optionally carry the controller's stamp, and
+Version 4 events, written today, optionally carry the controller's stamp, and
 their terminal audits optionally attach the bounded measurement in the same
-SQLite write. Version 2 remains readable with measurements and no stamp, and
-version 1 as legacy execution-only evidence; see
+SQLite write. An automatic run (`RunAutomatic`, under a standing authorization;
+[ADR 0008](../adr/0008-automatic-network-quality-checks.md)) also carries an
+`automatic` block on every phase, naming its authorization and cycle, and its
+`authorized` row's actor is `controller` instead of `local-os-user`.
+`RunAutomatic` otherwise takes the same path as `Run`: the same ticket,
+reservation, cooldown, revalidation, budgets and audits. Version 3 remains
+readable with a stamp and no `automatic` block, version 2 with measurements and
+no stamp, and version 1 as legacy execution-only evidence; see
 [run measurements](gateway-run-measurements.md#durable-versioned-terminal-evidence).
 The selection digest binds canonical prefixes and all fixed budget values without
 copying a raw preflight payload into the audit record.

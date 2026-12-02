@@ -71,12 +71,16 @@ consent and starts cooldown but does not imply a permanent audit fault.
 
 Audit rows use the `resolver-run` kind with a unique run/phase ID. They contain the
 profile, immutable resolver/query configuration references, observer and normalized
-DNS evidence. Version 2 events, written today, also carry an optional `controller`
+DNS evidence. Version 3 events, written today, carry an optional `automatic`
+block on every phase of an automatic run (`RunAutomatic`; see
+[ADR 0008](../adr/0008-automatic-network-quality-checks.md)), naming its
+authorization and cycle; such a run's `authorized` row's actor is `controller`.
+Version 2 and 3 events also carry an optional `controller`
 stamp: the controller's lifetime, monotonic
 reading, gap count, paused time and gap threshold described under
 [health gaps](controller.md#health-gaps). Each event's wall-clock read is bracketed by two stamps: an `authorized` or `admitted` event carries the one before it and a `finished` event the one after, so a suspend around any event's wall-clock read is counted between the run's first and last stamps. If the two stamps are of different lifetimes or more than 100 ms apart (`runstamp.MaxStampBracket`), the event carries no stamp. It is absent when no stamp source is
-installed or the controller refuses one. Version 1 events remain readable and never
-carry a stamp; the outer row version matches the payload. They contain no selected endpoint, queried name, raw answer/packet,
+installed or the controller refuses one. Version 2 events remain readable and never carry an `automatic` block, and
+version 1 events never carry a stamp; the outer row version matches the payload. They contain no selected endpoint, queried name, raw answer/packet,
 ticket or arbitrary diagnostic text. Configuration owners must preserve immutable
 reference attribution separately; these rows cannot reconstruct deleted
 configuration or establish that a reference was never reused. Persistent

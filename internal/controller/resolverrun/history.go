@@ -32,6 +32,9 @@ type RetainedRun struct {
 	// change of lifetime between phases is a restart or clock reset.
 	AuthorizedAt, AdmittedAt, TerminalAt              time.Time
 	AuthorizationStamp, AdmissionStamp, TerminalStamp *runstamp.Stamp
+	// Automatic is the run's standing authorization and cycle, when every
+	// retained phase names the same one; nil for a run a person approved.
+	Automatic *Automatic
 }
 type HistoricalAssessment struct {
 	State, Confidence, Summary, NextStep string
@@ -44,12 +47,17 @@ func ValidRunID(id string) bool { return runPattern.MatchString(id) }
 // Selection/Observer/Reply field names and, when present, exactly the five
 // controller stamp fields. Unknown versions fail closed.
 func DecodeRetainedEvent(raw []byte) (Event, error) {
-	fields, err := historyObject(raw, []string{"schema_version", "run_id", "state", "at", "profile", "selection", "observer"}, []string{"outcome", "reason", "measurement", "controller"})
+	fields, err := historyObject(raw, []string{"schema_version", "run_id", "state", "at", "profile", "selection", "observer"}, []string{"outcome", "reason", "measurement", "controller", "automatic"})
 	if err != nil {
 		return Event{}, ErrHistory
 	}
 	if c, ok := fields["controller"]; ok {
 		if _, err := historyObject(c, []string{"lifetime", "elapsed_ns", "gap_count", "paused_ns", "threshold_ns"}, nil); err != nil {
+			return Event{}, ErrHistory
+		}
+	}
+	if a, ok := fields["automatic"]; ok {
+		if _, err := historyObject(a, []string{"authorization_id", "cycle_id"}, nil); err != nil {
 			return Event{}, ErrHistory
 		}
 	}
@@ -121,7 +129,7 @@ func DescribeRetainedRun(events []Event, asOf time.Time) (RetainedRun, error) {
 	phases := make(map[string]Event, 3)
 	latest := first.At
 	for _, e := range events {
-		if ValidateEvent(e) != nil || e.At.After(asOf) || e.RunID != first.RunID || e.SchemaVersion != first.SchemaVersion || e.Profile != first.Profile || e.Selection != first.Selection || e.Observer != first.Observer {
+		if ValidateEvent(e) != nil || e.At.After(asOf) || e.RunID != first.RunID || e.SchemaVersion != first.SchemaVersion || e.Profile != first.Profile || e.Selection != first.Selection || e.Observer != first.Observer || !sameAutomatic(e.Automatic, first.Automatic) {
 			return RetainedRun{}, ErrHistory
 		}
 		if _, ok := phases[e.State]; ok {
@@ -150,6 +158,10 @@ func DescribeRetainedRun(events []Event, asOf time.Time) (RetainedRun, error) {
 	out := RetainedRun{RunID: first.RunID, Profile: first.Profile, SchemaVersion: first.SchemaVersion, Selection: first.Selection, Observer: first.Observer, LastAuditAt: latest.Round(0).UTC(), AuthorizationRetained: authorized, AdmissionRetained: admitted, TerminalRetained: finished, Outcome: "unknown",
 		AuthorizedAt: auth.At, AdmittedAt: admit.At, TerminalAt: terminal.At,
 		AuthorizationStamp: runstamp.Clone(auth.Controller), AdmissionStamp: runstamp.Clone(admit.Controller), TerminalStamp: runstamp.Clone(terminal.Controller)}
+	if first.Automatic != nil {
+		a := *first.Automatic
+		out.Automatic = &a
+	}
 	if finished {
 		out.Outcome, out.Reason = terminal.Outcome, terminal.Reason
 		if terminal.Measurement != nil {
@@ -182,4 +194,13 @@ func DescribeRetainedRun(events []Event, asOf time.Time) (RetainedRun, error) {
 		out.Assessment.ExpectationMatched = &matched
 	}
 	return out, nil
+}
+
+// sameAutomatic requires every phase of a run to carry the same provenance,
+// or none.
+func sameAutomatic(a, b *Automatic) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }

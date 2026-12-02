@@ -180,7 +180,7 @@ func TestStampedEventDecodingIsExact(t *testing.T) {
 		t.Fatal("refused stamp must remain readable", err)
 	}
 	old := events[2]
-	old.SchemaVersion = EventSchemaVersion - 1
+	old.SchemaVersion = 1 // before controller stamps
 	legacy, _ := json.Marshal(old)
 	if ValidateEvent(old) == nil {
 		t.Fatal("a legacy event may not carry a stamp")

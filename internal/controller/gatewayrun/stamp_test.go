@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -182,7 +183,7 @@ func TestStampedEventDecodingIsExact(t *testing.T) {
 	if got, err := DecodeRetainedEvent(plain); err != nil || got.Controller != nil {
 		t.Fatal("refused stamp must remain readable", err)
 	}
-	legacy := strings.Replace(string(raw), `"schema_version":3`, `"schema_version":2`, 1)
+	legacy := strings.Replace(string(raw), `"schema_version":`+strconv.Itoa(EventSchemaVersion), `"schema_version":2`, 1)
 	for name, malformed := range map[string]string{
 		"legacy with stamp": legacy,
 		"extra key":         strings.Replace(string(raw), `"gap_count":2`, `"gap_count":2,"wall":1`, 1),
