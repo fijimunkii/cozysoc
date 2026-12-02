@@ -23,8 +23,10 @@ The v1 schema persists:
 - `CoverageSample` evidence envelopes;
 - `Finding` records plus observation evidence references;
 - security-relevant `AuditEvent` records;
-- ingestion checkpoints for safe restart/replay; and
-- storage/retention events so expired or dropped evidence is observable.
+- ingestion checkpoints for safe restart/replay;
+- storage/retention events so expired or dropped evidence is observable; and
+- standing authorizations for automatic network-quality checks and the cycles
+  they run (schema v8, below).
 
 `Activity` remains a query projection over observations and temporal device links. It is not stored as a second copy of the same event stream.
 
@@ -110,6 +112,36 @@ A device↔claim link is a separate temporal assertion with:
 - optional direct observation evidence.
 
 This makes DHCP reuse and merge/split corrections representable without rewriting the original claim. User labels live on the `Device`, not inside inferred hostname/service claims.
+
+## Automatic check authorizations
+
+Schema v8 adds the storage for automatic network-quality checks
+([ADR 0008](../adr/0008-automatic-network-quality-checks.md)). Nothing writes it
+yet; the scheduler and approval flow come later.
+
+- `automatic_check_authorizations` holds standing authorizations: scope,
+  optional resolver selection, gateway address, a per-authorization key, the
+  keyed digest of the network attachment (never the router's MAC address), the
+  reviewed fingerprint and the 15-minute interval. Triggers enforce that at
+  most one is active, that its scope and selection are active when it is
+  created, and that it is immutable apart from a one-way revocation. An
+  existing ID can never be inserted again, so `INSERT OR REPLACE` cannot
+  revive a revoked row. Rows are never deleted; at most 256 can ever exist.
+- Creation and revocation write `automatic-check-authorization` audits in the
+  same statement. Retiring the scope or the resolver selection revokes the
+  authorization in the retiring statement, with reason `scope-retired` or
+  `selection-retired` and the controller as actor. Every revocation renews
+  the row's audit expiry to the revocation time plus the audit retention it
+  was created with, so the revocation audit outlives an authorization that
+  stood longer than that retention.
+- `automatic_check_cycles` records each cycle's start (with the boot session
+  and suspend-aware uptime, for spacing cycles across restarts) before any
+  send, then its summary once; an existing cycle ID cannot be inserted again.
+  A start is accepted only for an active
+  authorization on an unretired scope. Cycle records use `standard` retention
+  and are pruned with the other expiring tables. The latest cycle is the most
+  recently inserted one, not the latest wall-clock start, so a clock step
+  cannot reorder cycles.
 
 ## Retention, database quota, and host-volume capacity
 
