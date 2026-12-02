@@ -65,6 +65,8 @@ jobs:
           COZYSOC_E2E_LAUNCHD: '1'
         run: |
           go build -o "${RUNNER_TEMP}/cozysoc-service/cozysoc" ./cmd/cozysoc
+          # Lay the service out as the developer bundle does on macOS.
+          bash scripts/make-macos-app.sh "${RUNNER_TEMP}/cozysoc-service/cozysoc" "${RUNNER_TEMP}/cozysoc-service/Cozy SOC.app"
           COZYSOC_E2E_BINARY="${RUNNER_TEMP}/cozysoc-service/cozysoc" \
             go test -v -count=1 -run '^TestServiceLaunchdLifecycle$' ./tests/e2e
 
