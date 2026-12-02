@@ -150,8 +150,11 @@ It refuses, and changes nothing, when:
   `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` with the same
   `--state-dir`, stop the controller, and erase again. If the controller cannot
   start, for example because its database is damaged, `--leave-keychain-items`
-  erases anyway and names the Keychain items (service
-  `com.cozysoc.credentials.v1`) to delete in Keychain Access; or
+  erases anyway. Before it deletes anything it names each item left behind by
+  its Keychain name, `com.cozysoc.credentials.v1`, and its exact account, which
+  only `config.json` records; delete only those accounts in Keychain Access,
+  since other installations use the same name. If the deletion stops partway,
+  the printed retry command keeps the option; or
 - the command is interrupted before it deletes anything.
 
 It deletes the log files first and `config.json` last, so if it stops partway

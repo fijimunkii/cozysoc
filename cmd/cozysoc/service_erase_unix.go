@@ -121,11 +121,21 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		return refuse("interrupted: %v", err)
 	}
 
+	// Name the keychain items before deleting config.json, the only record of
+	// them, so the notice survives a deletion that stops partway.
+	if len(state.orphaned) > 0 {
+		fmt.Fprintln(out, keychainNotice(state.orphaned))
+	}
+
 	// Checks are done. Logs go first and config.json last, so until the end a
 	// failure leaves config.json in place and running the command again
 	// finishes the deletion.
 	partial := func(err error) error {
-		return fmt.Errorf("%w. Deletion stopped partway; run `cozysoc service erase-data --state-dir %s` again", err, shellQuote(stateDir))
+		retry := "cozysoc service erase-data --state-dir " + shellQuote(stateDir)
+		if leaveKeychain {
+			retry += " --leave-keychain-items"
+		}
+		return fmt.Errorf("%w. Deletion stopped partway; run `%s` again", err, retry)
 	}
 	if logs != nil {
 		if _, err := removeIn(logs, logDir, serviceLogNames(e.logPath())); err != nil {
@@ -144,9 +154,6 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		}
 	}
 	reportErasedData(out, stateDir, logDir, kept)
-	if len(state.orphaned) > 0 {
-		fmt.Fprintf(out, "Left in your login keychain, as asked: the credentials of %s. In Keychain Access, delete the items whose name is %s.\n", strings.Join(state.orphaned, " and "), secretstoreService)
-	}
 	return nil
 }
 
@@ -170,9 +177,9 @@ func (e serviceEnv) registered(ctx context.Context) (bool, error) {
 type lockedState struct {
 	*statelock.Lock
 	hasConfig bool
-	// orphaned lists capabilities whose keychain credential is left behind
-	// because the user chose --leave-keychain-items.
-	orphaned []string
+	// orphaned lists the keychain credentials left behind because the user
+	// chose --leave-keychain-items.
+	orphaned []credentialHolder
 }
 
 func (e serviceEnv) openStateDir(stateDir string, leaveKeychain bool) (*lockedState, error) {
@@ -238,7 +245,7 @@ func (e serviceEnv) openOwnedDir(path string, flags int) (*os.File, error) {
 // controller configuration with no saved credential. A directory without one
 // passes only if it is empty, as after a deletion that stopped just before
 // removing the directory; it reports false then.
-func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, []string, error) {
+func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, []credentialHolder, error) {
 	fd, err := unix.Openat(int(dir.Fd()), config.Filename, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		names, listErr := listDir(int(dir.Fd()))
@@ -267,9 +274,12 @@ func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, 
 	if err != nil {
 		return false, nil, refuse("%s in %s is not a valid Cozy SOC configuration (%v)", config.Filename, stateDir, err)
 	}
-	sort.Strings(holders)
 	if len(holders) > 0 && !leaveKeychain {
-		return false, nil, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again. If the controller cannot start, run erase-data with --leave-keychain-items and delete the items by hand", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
+		var ids []string
+		for _, h := range holders {
+			ids = append(ids, h.ID)
+		}
+		return false, nil, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again. If the controller cannot start, run erase-data with --leave-keychain-items and delete the items by hand", strings.Join(ids, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
 	return true, holders, nil
 }

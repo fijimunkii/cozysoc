@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/config"
@@ -37,20 +39,51 @@ func serviceLogNames(logPath string) []string {
 	return []string{log, log + ".1", crash, crash + ".1"}
 }
 
+// credentialHolder is a capability whose configuration still references a
+// keychain credential. Ref is the item's account in the secret store's service.
+type credentialHolder struct {
+	ID  string
+	Ref string
+}
+
+// keychainRef accepts only the opaque reference forms Cozy SOC writes, so the
+// account shown to the user is never arbitrary file content.
+var keychainRef = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
 // credentialHolders returns the capabilities whose configuration still holds a
 // keychain reference. Deleting config.json would leave those keychain items.
-func credentialHolders(data []byte) ([]string, error) {
+func credentialHolders(data []byte) ([]credentialHolder, error) {
 	cfg, err := config.Parse(data)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	var holders []credentialHolder
 	for _, c := range cfg.Capabilities {
-		if raw, ok := c.Values["credential_ref"]; ok && strings.TrimSpace(string(raw)) != "null" {
-			ids = append(ids, c.ID)
+		raw, ok := c.Values["credential_ref"]
+		if !ok || strings.TrimSpace(string(raw)) == "null" {
+			continue
+		}
+		var ref string
+		if json.Unmarshal(raw, &ref) != nil || !keychainRef.MatchString(ref) {
+			ref = ""
+		}
+		holders = append(holders, credentialHolder{ID: c.ID, Ref: ref})
+	}
+	sort.Slice(holders, func(a, b int) bool { return holders[a].ID < holders[b].ID })
+	return holders, nil
+}
+
+// keychainNotice names the exact keychain items left behind.
+func keychainNotice(holders []credentialHolder) string {
+	var items []string
+	for _, h := range holders {
+		if h.Ref == "" {
+			items = append(items, fmt.Sprintf("%s (its reference could not be read; find it by its %s entries)", h.ID, secretstoreService))
+		} else {
+			items = append(items, fmt.Sprintf("%s: account %s", h.ID, h.Ref))
 		}
 	}
-	return ids, nil
+	return fmt.Sprintf("Left in your login keychain, as asked: credentials under the name %s, for %s. In Keychain Access, delete only these accounts; other Cozy SOC installations may use the same name.", secretstoreService, strings.Join(items, "; "))
 }
 
 func reportErasedData(out io.Writer, stateDir, logDir string, kept []string) {

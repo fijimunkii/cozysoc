@@ -153,7 +153,7 @@ func TestServiceEraseDataCanLeaveKeychainItemsWhenAsked(t *testing.T) {
 	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("state directory survived: %v", err)
 	}
-	for _, want := range []string{"Left in your login keychain", "opnsense", "com.cozysoc.credentials.v1"} {
+	for _, want := range []string{"Left in your login keychain", "opnsense: account ref-1", "com.cozysoc.credentials.v1", "delete only these accounts"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("output missing %q:\n%s", want, out.String())
 		}
