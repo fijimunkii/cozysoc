@@ -15,6 +15,10 @@ func NewInspector() Inspector {
 	return inspector{lookup: lookupSystem, readInterface: readSystemInterface, now: time.Now}
 }
 
+// NewNeighborReader reads neighbor entries with the same metadata-only
+// routing-socket query as route inspection.
+func NewNeighborReader() NeighborReader { return neighborReader{lookup: lookupSystem} }
+
 func lookupSystem(ctx context.Context, target netip.Addr) (observedRoute, error) {
 	if err := ctx.Err(); err != nil {
 		return observedRoute{}, err
