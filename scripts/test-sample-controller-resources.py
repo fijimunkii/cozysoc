@@ -114,11 +114,12 @@ class SamplerTests(unittest.TestCase):
 
     def test_summary_uses_reliable_samples_and_counts_the_rest(self):
         samples = [
-            {"cpu_percent_one_core": 1.0, "resident_mib": 10.0, "resident_exact": True, "reliable": True},
-            {"cpu_percent_one_core": 50.0, "resident_mib": 99.0, "resident_exact": False, "reliable": False},
+            {"cpu_percent_one_core": 1.0, "cpu_error_percent_one_core": 0.4, "resident_mib": 10.0, "resident_exact": True, "reliable": True},
+            {"cpu_percent_one_core": 50.0, "cpu_error_percent_one_core": 4.0, "resident_mib": 99.0, "resident_exact": False, "reliable": False},
         ]
         summary = sampler.summarize(samples)
         self.assertEqual((summary["samples"], summary["unreliable_samples_excluded"], summary["cpu_percent_one_core"]["max"]), (1, 1, 1.0))
+        self.assertEqual(summary["max_cpu_error_percent_one_core"], 0.4)
         # Memory does not depend on interval timing, so every reading counts.
         self.assertEqual((summary["resident_mib"]["max"], summary["resident_mib"]["last"], summary["resident_exact"]), (99.0, 99.0, False))
 
@@ -234,7 +235,7 @@ class SamplerTests(unittest.TestCase):
 
     def test_intervals_too_short_for_the_cpu_counter_are_not_reliable(self):
         class TickReader:
-            cpu_resolution_s = 0.01  # Linux clock ticks.
+            cpu_resolution_s = 0.01
             def __init__(self, fake):
                 self.fake = fake
             def __call__(self, pid):
@@ -245,6 +246,7 @@ class SamplerTests(unittest.TestCase):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
         samples, _ = sampler.sample(1, 5, 5, 0, TickReader(fake), clock=fake.clock, sleep=fake.sleep)
         self.assertEqual([s["reliable"] for s in samples], [True])
+        self.assertEqual(samples[0]["cpu_error_percent_one_core"], 0.2)
 
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)

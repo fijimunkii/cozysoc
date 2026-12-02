@@ -102,7 +102,9 @@ class LinuxReader:
         self.proc = proc
         self.ticks = os.sysconf("SC_CLK_TCK")
         self.page = os.sysconf("SC_PAGE_SIZE")
-        self.cpu_resolution_s = 1 / self.ticks
+        # User and system time are each truncated to a tick, so a reading can
+        # be off by up to two ticks.
+        self.cpu_resolution_s = 2 / self.ticks
 
     def _stat(self, pid):
         try:
@@ -201,8 +203,9 @@ MAX_UNCERTAINTY_SHARE = 0.05
 MIN_INTERVAL_SHARE = 0.5
 MAX_INTERVAL_SHARE = 1.5
 # The CPU counter's resolution is at most this share of an interval, so its
-# rounding moves a sample by no more than a quarter of a percent of one core.
-MAX_RESOLUTION_SHARE = 0.0025
+# rounding moves a sample by no more than half a percent of one core. Each
+# sample also records its own bound, cpu_error_percent_one_core.
+MAX_RESOLUTION_SHARE = 0.005
 
 
 def timed_read(reader, pid, clock):
@@ -262,6 +265,8 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             "resident_mib": round(current.resident_bytes / 2**20, 2),
             # Each end of the interval is known to within half its read window.
             "timing_uncertainty_s": round(uncertainty, 4),
+            # The CPU counter's rounding can move this sample by up to this much.
+            "cpu_error_percent_one_core": round(resolution / elapsed * 100, 3),
             "resident_exact": current.resident_exact,
             "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed
             and MIN_INTERVAL_SHARE * planned <= elapsed <= MAX_INTERVAL_SHARE * planned
@@ -285,6 +290,8 @@ def summarize(samples):
         "samples": len(reliable),
         "unreliable_samples_excluded": len(samples) - len(reliable),
         "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)} if cpu else None,
+        # A figure within this distance of a target is not on either side of it.
+        "max_cpu_error_percent_one_core": max(s["cpu_error_percent_one_core"] for s in reliable) if reliable else None,
         "resident_mib": {"samples": len(samples), "median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
         # False when Linux could not read smaps_rollup and the approximate stat
         # counter was used, which can be a few MiB low.

@@ -44,10 +44,13 @@ change in the process's cumulative user and system CPU time over each interval,
 divided by the elapsed monotonic time; each reading is the next interval's
 baseline, so no CPU time is left out. On macOS the times come from
 `proc_pid_rusage` at nanosecond resolution; on Linux from `/proc/PID/stat` in
-clock ticks, usually 10 ms, so keep the default 5-second interval there: a
-sample is left out of the CPU summary when the counter's resolution exceeds a
-quarter of a percent of its interval, which with 10 ms ticks means intervals
-under 4 seconds.
+clock ticks, usually 10 ms, so keep the default 5-second interval there. User
+and system time are each rounded down to a tick, so a Linux reading can be off
+by up to two ticks: 0.4% of one core over 5 seconds. Every sample records this
+bound as `cpu_error_percent_one_core`, the summary its maximum, and a sample
+whose bound exceeds half a percent (on Linux, an interval under 4 seconds) is
+left out of the CPU summary. A figure within that bound of a target is on
+neither side of it.
 Resident memory is `proc_pid_rusage`'s resident size on macOS and the exact
 `Rss` of `/proc/PID/smaps_rollup` on Linux; when Linux denies or lacks that
 file, the approximate `stat` counter is used and the record's `resident_exact`
