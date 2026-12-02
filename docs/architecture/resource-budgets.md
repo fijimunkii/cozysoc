@@ -53,7 +53,9 @@ misreported, so the sampler refuses to run, and it also refuses when it cannot
 tell. Each reading is timed at the
 midpoint of the clock reads just before and after it; every sample records that
 timing uncertainty, and a sample whose uncertainty exceeds 5% of its interval,
-or whose interval is under half the planned one (such as a short final tail),
+or whose interval is under half the planned one (such as a short final tail) or
+over one and a half times it (after the sampler was paused, which averages away
+bursts),
 is kept in the record but left out of the CPU summary, which counts it; memory
 is summarized over every sample, and still reported when no CPU sample is
 reliable. The duration is counted from the latest moment the baseline could have

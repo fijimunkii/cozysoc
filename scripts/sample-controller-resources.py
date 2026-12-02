@@ -187,8 +187,11 @@ def median(values):
 # interval are kept in the record but left out of the summary.
 MAX_UNCERTAINTY_SHARE = 0.05
 # An interval shorter than this share of the planned one, such as a final tail,
-# is too short for coarse CPU counters and is left out of the summary.
+# is too short for coarse CPU counters; one longer than the maximum share, after
+# the sampler was paused, averages away bursts the planned interval would show.
+# Both are left out of the CPU summary.
 MIN_INTERVAL_SHARE = 0.5
+MAX_INTERVAL_SHARE = 1.5
 
 
 def timed_read(reader, pid, clock):
@@ -248,7 +251,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             # Each end of the interval is known to within half its read window.
             "timing_uncertainty_s": round(uncertainty, 4),
             "resident_exact": current.resident_exact,
-            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed and elapsed >= MIN_INTERVAL_SHARE * planned,
+            "reliable": uncertainty <= MAX_UNCERTAINTY_SHARE * elapsed and MIN_INTERVAL_SHARE * planned <= elapsed <= MAX_INTERVAL_SHARE * interval,
         })
         # A reading that steps back is not a new baseline, or the next interval
         # would count the same CPU time twice.

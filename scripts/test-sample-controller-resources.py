@@ -197,6 +197,19 @@ class SamplerTests(unittest.TestCase):
         self.assertGreaterEqual(sum(s["elapsed_s"] for s in samples), 15 - 0.2)
         self.assertGreaterEqual(fake.now, 0.4 + 15)
 
+    def test_a_long_gap_after_a_pause_is_left_out_of_the_cpu_summary(self):
+        # The sampler is paused for two minutes during a 5 s interval; that
+        # interval would average away a burst, so it is not reliable.
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 2 + [Reading("a", 1.05, 1, False), Reading("a", 8.25, 1, False), Reading("a", 8.30, 1, False)])
+        original = fake.sleep
+        def sleep(seconds):
+            original(seconds)
+            if len(fake.sleeps) == 2:
+                fake.now += 120
+        samples, _ = sampler.sample(1, 15, 5, 0, fake.read, clock=fake.clock, sleep=sleep)
+        self.assertEqual([s["reliable"] for s in samples], [True, False])  # The pause also ran past the deadline.
+        self.assertEqual(sampler.summarize(samples)["unreliable_samples_excluded"], 1)
+
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
         samples, stopped = run(fake, 1)
