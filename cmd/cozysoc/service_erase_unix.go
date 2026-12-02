@@ -31,7 +31,7 @@ func refuse(format string, args ...any) error {
 // controller during it, and it holds the state-directory lock that every
 // controller holds while it runs. It makes every check through the directories
 // it opened and locked, before it deletes anything.
-func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.Writer) error {
+func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKeychain bool, out io.Writer) error {
 	if err := e.checkUser(); err != nil {
 		return err
 	}
@@ -59,7 +59,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		return refuse("a controller (pid %d) is running for %s; stop it first", current.PID, stateDir)
 	}
 
-	state, err := e.openStateDir(stateDir)
+	state, err := e.openStateDir(stateDir, leaveKeychain)
 	if err != nil {
 		return err
 	}
@@ -144,6 +144,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, out io.W
 		}
 	}
 	reportErasedData(out, stateDir, logDir, kept)
+	if len(state.orphaned) > 0 {
+		fmt.Fprintf(out, "Left in your login keychain, as asked: the credentials of %s. In Keychain Access, delete the items whose name is %s.\n", strings.Join(state.orphaned, " and "), secretstoreService)
+	}
 	return nil
 }
 
@@ -167,9 +170,12 @@ func (e serviceEnv) registered(ctx context.Context) (bool, error) {
 type lockedState struct {
 	*statelock.Lock
 	hasConfig bool
+	// orphaned lists capabilities whose keychain credential is left behind
+	// because the user chose --leave-keychain-items.
+	orphaned []string
 }
 
-func (e serviceEnv) openStateDir(stateDir string) (*lockedState, error) {
+func (e serviceEnv) openStateDir(stateDir string, leaveKeychain bool) (*lockedState, error) {
 	before, err := os.Lstat(stateDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, refuse("%s does not exist; check the path (a quoted ~ is not expanded by the shell)", stateDir)
@@ -192,12 +198,12 @@ func (e serviceEnv) openStateDir(stateDir string) (*lockedState, error) {
 		_ = lock.Release()
 		return nil, refuse("%s changed while it was being checked", stateDir)
 	}
-	hasConfig, err := checkStateConfig(lock.Dir(), stateDir)
+	hasConfig, orphaned, err := checkStateConfig(lock.Dir(), stateDir, leaveKeychain)
 	if err != nil {
 		_ = lock.Release()
 		return nil, err
 	}
-	return &lockedState{Lock: lock, hasConfig: hasConfig}, nil
+	return &lockedState{Lock: lock, hasConfig: hasConfig, orphaned: orphaned}, nil
 }
 
 // openOwnedDir opens a user-owned real directory and confirms the open
@@ -232,40 +238,40 @@ func (e serviceEnv) openOwnedDir(path string, flags int) (*os.File, error) {
 // controller configuration with no saved credential. A directory without one
 // passes only if it is empty, as after a deletion that stopped just before
 // removing the directory; it reports false then.
-func checkStateConfig(dir *os.File, stateDir string) (bool, error) {
+func checkStateConfig(dir *os.File, stateDir string, leaveKeychain bool) (bool, []string, error) {
 	fd, err := unix.Openat(int(dir.Fd()), config.Filename, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if errors.Is(err, unix.ENOENT) {
 		names, listErr := listDir(int(dir.Fd()))
 		if listErr != nil {
-			return false, refuse("cannot list %s: %v", stateDir, listErr)
+			return false, nil, refuse("cannot list %s: %v", stateDir, listErr)
 		}
 		if len(names) > 0 {
-			return false, refuse("%s has no %s, so it does not look like a Cozy SOC state directory; check the path (the default is ~/Library/Application Support/cozysoc)", stateDir, config.Filename)
+			return false, nil, refuse("%s has no %s, so it does not look like a Cozy SOC state directory; check the path (the default is ~/Library/Application Support/cozysoc)", stateDir, config.Filename)
 		}
-		return false, nil
+		return false, nil, nil
 	}
 	if err != nil {
-		return false, refuse("its %s cannot be read: %v", config.Filename, err)
+		return false, nil, refuse("its %s cannot be read: %v", config.Filename, err)
 	}
 	file := os.NewFile(uintptr(fd), config.Filename)
 	defer file.Close()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return false, refuse("%s in %s is not a regular file", config.Filename, stateDir)
+		return false, nil, refuse("%s in %s is not a regular file", config.Filename, stateDir)
 	}
 	data, err := io.ReadAll(io.LimitReader(file, config.MaxConfigBytes+1))
 	if err != nil {
-		return false, refuse("cannot read %s: %v", filepath.Join(stateDir, config.Filename), err)
+		return false, nil, refuse("cannot read %s: %v", filepath.Join(stateDir, config.Filename), err)
 	}
 	holders, err := credentialHolders(data)
 	if err != nil {
-		return false, refuse("%s in %s is not a valid Cozy SOC configuration (%v)", config.Filename, stateDir, err)
+		return false, nil, refuse("%s in %s is not a valid Cozy SOC configuration (%v)", config.Filename, stateDir, err)
 	}
-	if len(holders) > 0 {
-		sort.Strings(holders)
-		return false, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
+	sort.Strings(holders)
+	if len(holders) > 0 && !leaveKeychain {
+		return false, nil, refuse("%s still has a credential saved in your login keychain, and deleting the configuration would leave it there. Start a controller for this directory (`cozysoc serve --state-dir %s`), run `cozysoc adguard-disconnect --state-dir %s` or `cozysoc opnsense-disconnect --state-dir %s` in another terminal, stop the controller, then run erase-data again. If the controller cannot start, run erase-data with --leave-keychain-items and delete the items by hand", strings.Join(holders, " and "), shellQuote(stateDir), shellQuote(stateDir), shellQuote(stateDir))
 	}
-	return true, nil
+	return true, holders, nil
 }
 
 // lockLogsForDeletion takes an exclusive lock on each existing regular log file
@@ -380,7 +386,7 @@ func removeEmptyDir(dir *os.File, path string) error {
 		return fmt.Errorf("inspect %s: %w", path, err)
 	}
 	if !os.SameFile(opened, current) {
-		return fmt.Errorf("%s changed during deletion, so it was not removed", path)
+		return fmt.Errorf("%s was replaced by another directory during deletion, so it was not removed; check what is there now before running erase-data again", path)
 	}
 	return unix.Rmdir(path)
 }

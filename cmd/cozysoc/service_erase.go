@@ -12,6 +12,11 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
+// secretstoreService is the Keychain service name the macOS secret store uses
+// (internal/controller/secretstore, macOSKeychainService), shown to the user
+// when credentials are left behind.
+const secretstoreService = "com.cozysoc.credentials.v1"
+
 // controllerStateFiles are the fixed names a controller creates in its state
 // directory, besides config.json, in deletion order. config.json is deleted
 // after them so an interrupted deletion leaves the marker until the end.

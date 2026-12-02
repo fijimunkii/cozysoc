@@ -16,7 +16,7 @@ signed bundle, which v0.1 does not have.
 cozysoc service install [--state-dir PATH]
 cozysoc service status [--state-dir PATH]
 cozysoc service uninstall
-cozysoc service erase-data --state-dir PATH
+cozysoc service erase-data --state-dir PATH [--leave-keychain-items]
 ```
 
 All three are macOS-only, refuse to run as root and act only on the fixed label
@@ -148,7 +148,10 @@ It refuses, and changes nothing, when:
   the configuration would leave that Keychain item behind. The message says how
   to remove it: start a controller for the directory with `cozysoc serve`, run
   `cozysoc adguard-disconnect` or `cozysoc opnsense-disconnect` with the same
-  `--state-dir`, stop the controller, and erase again; or
+  `--state-dir`, stop the controller, and erase again. If the controller cannot
+  start, for example because its database is damaged, `--leave-keychain-items`
+  erases anyway and names the Keychain items (service
+  `com.cozysoc.credentials.v1`) to delete in Keychain Access; or
 - the command is interrupted before it deletes anything.
 
 It deletes the log files first and `config.json` last, so if it stops partway

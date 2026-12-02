@@ -56,7 +56,7 @@ func newUninstalledFixture(t *testing.T, configJSON string, extra ...string) *se
 func (f *serviceFixture) erase(t *testing.T) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := f.env.eraseData(context.Background(), f.stateDir, &out)
+	err := f.env.eraseData(context.Background(), f.stateDir, false, &out)
 	return out.String(), err
 }
 
@@ -140,6 +140,22 @@ func TestServiceEraseDataRemovesControllerFilesAndLogs(t *testing.T) {
 	for _, want := range []string{"Deleted the controller's data", f.stateDir, "AdGuard Home", "not a secure erase", "not contacted or changed"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestServiceEraseDataCanLeaveKeychainItemsWhenAsked(t *testing.T) {
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"opnsense","ownership":"external","desired":"enabled","values":{"credential_ref":"ref-1"}}]}`)
+	var out bytes.Buffer
+	if err := f.env.eraseData(context.Background(), f.stateDir, true, &out); err != nil {
+		t.Fatalf("erase-data --leave-keychain-items: %v\n%s", err, out.String())
+	}
+	if _, err := os.Lstat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state directory survived: %v", err)
+	}
+	for _, want := range []string{"Left in your login keychain", "opnsense", "com.cozysoc.credentials.v1"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
 		}
 	}
 }
@@ -366,7 +382,7 @@ func TestServiceEraseDataRefusesBeforeChangingAnything(t *testing.T) {
 				ctx = test.ctx()
 			}
 			var buf bytes.Buffer
-			err := f.env.eraseData(ctx, f.stateDir, &buf)
+			err := f.env.eraseData(ctx, f.stateDir, false, &buf)
 			out := buf.String()
 			if err == nil || !strings.Contains(err.Error(), test.want) || !errors.Is(err, errNothingChanged) || out != "" {
 				t.Fatalf("erase-data = %v:\n%s", err, out)
