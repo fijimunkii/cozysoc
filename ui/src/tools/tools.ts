@@ -12,6 +12,10 @@ const LIFECYCLE = new Set(["preflight", "install", "connect", "start", "enable",
 
 export interface ToolControllerStatus {
   controller_version: string;
+  // Cozy SOC has no signed release pipeline, so the only channel is an
+  // unsigned developer build. Controllers built before the field existed were
+  // developer builds too, so a missing value reads as one.
+  build_channel: "developer";
   started_at: string;
   config_schema_version: number;
   transport: "unix";
@@ -90,6 +94,7 @@ export function parseToolsSnapshot(statusRaw: unknown, capabilitiesRaw: unknown)
   const capabilities = object(capabilitiesRaw, "capability list");
   const parsedStatus: ToolControllerStatus = {
     controller_version: text(status.controller_version, "controller version", 128),
+    build_channel: status.build_channel === undefined ? "developer" : literal(status.build_channel, new Set(["developer"]), "controller build channel") as "developer",
     started_at: timestamp(status.started_at, "controller started_at"),
     config_schema_version: positiveInt(status.config_schema_version, "config schema version", 1_000_000),
     transport: literal(status.transport, new Set(["unix"]), "controller transport") as "unix",

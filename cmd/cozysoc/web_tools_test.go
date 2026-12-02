@@ -18,7 +18,7 @@ func TestWebStatusIsAuthenticatedReadOnlyAndMinimized(t *testing.T) {
 	handler := newWebHandler(host, testUIDir(t), testBootstrapToken, testSessionToken, func(context.Context) (coverageEnvelope, error) { return testCoverageEnvelope(), nil })
 	handler.loadStatus = func(context.Context) (api.Status, error) {
 		calls++
-		return api.Status{APIVersion: 1, ControllerVersion: "dev", PID: 4242, StartedAt: time.Unix(1_800_000_000, 0).UTC(), UptimeMS: 999, ConfigSchemaVersion: 1, Transport: "unix"}, nil
+		return api.Status{APIVersion: 1, ControllerVersion: "dev", BuildChannel: api.BuildChannelDeveloper, PID: 4242, StartedAt: time.Unix(1_800_000_000, 0).UTC(), UptimeMS: 999, ConfigSchemaVersion: 1, Transport: "unix"}, nil
 	}
 
 	unauth := httptest.NewRecorder()
@@ -52,7 +52,7 @@ func TestWebStatusIsAuthenticatedReadOnlyAndMinimized(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, authenticatedRequest(http.MethodGet, "http://"+host+"/api/status", nil))
 	body := response.Body.String()
-	if response.Code != http.StatusOK || calls != 1 || !strings.Contains(body, `"controller_version":"dev"`) {
+	if response.Code != http.StatusOK || calls != 1 || !strings.Contains(body, `"controller_version":"dev"`) || !strings.Contains(body, `"build_channel":"developer"`) {
 		t.Fatalf("status response status=%d calls=%d body=%s", response.Code, calls, body)
 	}
 	for _, forbidden := range []string{`"pid"`, `"uptime_ms"`, `"api_version"`, testBootstrapToken, testSessionToken} {
@@ -140,5 +140,11 @@ func TestWebCapabilitiesProjectsOnlyToolPresentationFields(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Fatalf("capabilities response exposed native-only detail %q: %s", forbidden, body)
 		}
+	}
+}
+
+func TestWebStatusReadsMissingBuildChannelAsDeveloper(t *testing.T) {
+	if got := projectWebStatus(api.Status{ControllerVersion: "dev", Transport: "unix"}).BuildChannel; got != api.BuildChannelDeveloper {
+		t.Fatalf("build channel = %q, want %q", got, api.BuildChannelDeveloper)
 	}
 }

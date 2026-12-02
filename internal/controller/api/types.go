@@ -64,9 +64,16 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// BuildChannelDeveloper marks an unsigned developer build. Cozy SOC has no
+// signed release pipeline yet, so every controller reports it.
+const BuildChannelDeveloper = "developer"
+
 type Status struct {
-	APIVersion          int       `json:"api_version"`
-	ControllerVersion   string    `json:"controller_version"`
+	APIVersion        int    `json:"api_version"`
+	ControllerVersion string `json:"controller_version"`
+	// BuildChannel says what kind of build is running. It is a label, not
+	// authentication: nothing signs or verifies it.
+	BuildChannel        string    `json:"build_channel"`
 	PID                 int       `json:"pid"`
 	StartedAt           time.Time `json:"started_at"`
 	UptimeMS            int64     `json:"uptime_ms"`

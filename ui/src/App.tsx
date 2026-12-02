@@ -235,7 +235,11 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   return (
     <div className="product-shell">
       <aside className="app-sidebar">
-        <div className="brand-lockup"><strong>Cozy SOC</strong><span>Local home security</span></div>
+        <div className="brand-lockup">
+          <strong>Cozy SOC</strong><span>Local home security</span>
+          {/* There is no signed release pipeline yet (#28): every build of this UI is a developer build. */}
+          <span className="build-channel">Unsigned developer build</span>
+        </div>
         <nav className="primary-nav" aria-label="Primary">
           <NavButton page="overview" current={page} onNavigate={setPage}>Overview</NavButton>
           <NavButton page="devices" current={page} onNavigate={setPage}>Devices</NavButton>

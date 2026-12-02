@@ -13,6 +13,7 @@ import (
 
 type webStatus struct {
 	ControllerVersion   string    `json:"controller_version"`
+	BuildChannel        string    `json:"build_channel"`
 	StartedAt           time.Time `json:"started_at"`
 	ConfigSchemaVersion int       `json:"config_schema_version"`
 	Transport           string    `json:"transport"`
@@ -158,8 +159,15 @@ func loadCapabilitiesFromController(ctx context.Context, stateDir string) (api.C
 }
 
 func projectWebStatus(status api.Status) webStatus {
+	// A controller built before the field existed omits it; every such build
+	// was an unsigned developer build.
+	channel := status.BuildChannel
+	if channel == "" {
+		channel = api.BuildChannelDeveloper
+	}
 	return webStatus{
 		ControllerVersion:   status.ControllerVersion,
+		BuildChannel:        channel,
 		StartedAt:           status.StartedAt.UTC(),
 		ConfigSchemaVersion: status.ConfigSchemaVersion,
 		Transport:           status.Transport,

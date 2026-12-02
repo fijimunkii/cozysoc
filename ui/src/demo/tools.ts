@@ -1,5 +1,6 @@
 export const demoStatusRaw = {
   controller_version: "synthetic-demo",
+  build_channel: "developer",
   started_at: "2026-09-09T22:30:00Z",
   config_schema_version: 1,
   transport: "unix",

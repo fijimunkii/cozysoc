@@ -49,6 +49,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	switch args[0] {
 	case "serve":
 		return runServe(ctx, args[1:], stdout, stderr)
+	case "version":
+		return runVersionCommand(args[1:], stdout)
 	case "dev":
 		return runDev(ctx, args[1:], stdout, stderr)
 	case "web":
@@ -147,6 +149,7 @@ func usageText() string {
 	return `cozysoc is the local Cozy SOC command-line entrypoint.
 
 Usage:
+  cozysoc version
   cozysoc serve [--state-dir PATH] [--log-file PATH] [--experimental-gateway-checks] [--experimental-resolver-checks] [--experimental-https-checks]
   cozysoc dev [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc web [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
@@ -493,6 +496,16 @@ func newLogger(w io.Writer, level string) *slog.Logger {
 		slogLevel = slog.LevelInfo
 	}
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slogLevel}))
+}
+
+// runVersionCommand prints this executable's version and build channel. It
+// does not contact a controller, which may be a different build.
+func runVersionCommand(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return fmt.Errorf("version takes no arguments")
+	}
+	_, err := fmt.Fprintf(stdout, "cozysoc %s\nBuild channel: %s. This is an unsigned developer build, not a signed or supported release.\n", buildVersion(), api.BuildChannelDeveloper)
+	return err
 }
 
 func buildVersion() string {
