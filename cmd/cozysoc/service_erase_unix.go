@@ -230,10 +230,10 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, opts era
 		}
 	}
 	reportErasedData(out, stateDir, logDir, deletedLogs > 0, kept)
-	if !opts.Logs && anyServiceLog(logDir, serviceLogNames(e.logPath())) {
+	if present := presentServiceLogs(logDir, serviceLogNames(e.logPath())); !opts.Logs && len(present) > 0 {
 		// The state directory is gone now, so a rerun with --logs cannot reach
 		// the logs; name them instead.
-		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. If they belong to this controller, delete %s there yourself while no controller is running.\n", logDir, strings.Join(serviceLogNames(e.logPath()), ", "))
+		fmt.Fprintf(out, "The service log files in %s were kept; they are shared by any controller run as the service. If they belong to this controller, delete %s there yourself while no controller is running.\n", logDir, strings.Join(present, ", "))
 	}
 	if len(keptLogs) > 0 {
 		fmt.Fprintf(out, "Kept in %s, because they were not the regular log files locked at the start (a running controller may have created or replaced them, or they are links): %s\n", logDir, strings.Join(keptLogs, ", "))
@@ -493,21 +493,22 @@ func removeLockedLogs(dir *os.File, path string, held []*os.File) (int, error) {
 	return deleted, nil
 }
 
-// anyServiceLog reports whether dir lists any of the service log files under
-// its exact name.
-func anyServiceLog(dir string, names []string) bool {
+// presentServiceLogs returns the service log files dir lists under their
+// exact names.
+func presentServiceLogs(dir string, names []string) []string {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return false
+		return nil
 	}
-	for _, entry := range entries {
-		for _, name := range names {
+	var present []string
+	for _, name := range names {
+		for _, entry := range entries {
 			if entry.Name() == name {
-				return true
+				present = append(present, name)
 			}
 		}
 	}
-	return false
+	return present
 }
 
 // aliasedName returns the first of names that resolves to a file in dir
