@@ -27,6 +27,12 @@ func TestServiceACLCheckReadsRealEntries(t *testing.T) {
 	if others, err := othersMayWriteACL(account.Username, odd); err != nil || others {
 		t.Fatalf("%s: others = %v, %v", odd, others, err)
 	}
+	// Home directories carry "group:everyone deny delete" by default.
+	if home, err := os.UserHomeDir(); err == nil {
+		if others, err := othersMayWriteACL(account.Username, home); err != nil || others {
+			t.Fatalf("home directory %s: others = %v, %v", home, others, err)
+		}
+	}
 	if _, err := othersMayWriteACL(account.Username, filepath.Join(dir, "missing")); err == nil {
 		t.Fatal("a missing path was not reported")
 	}

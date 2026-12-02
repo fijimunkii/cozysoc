@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -170,38 +171,36 @@ var aclWritePermissions = map[string]bool{
 
 // aclGrantsOthersWrite reads `ls -lde` output and reports whether any allow
 // entry gives a write-type permission to a principal other than user. Apple's
-// ls prints each entry as "N: PRINCIPAL [inherited] allow|deny PERMISSIONS",
-// where the principal may contain spaces, so the action and permissions are
-// read from the right. Deny entries, such as the default "group:everyone deny
-// delete" on a home directory, only remove access, and an only_inherit entry
-// applies to children created later, not to this path. Only an entry that is
-// exactly "user:USER" counts as the user's own: "user:USER inherited" could also
-// be another account whose name ends in " inherited", so it is treated as
-// someone else's. Only an entry that is
-// exactly "user:USER" counts as the user's own: "user:USER inherited" could also
-// be another account whose name ends in " inherited", so it is treated as
-// someone else's.
+// ls prints each entry on its own line as " N: PRINCIPAL[ inherited] allow|deny
+// PERMISSIONS", numbered from 0, and prints principal names unescaped, so they
+// can contain spaces or even newlines. The parser therefore fails closed: every
+// line after the first must be the next numbered entry in exactly that shape,
+// and anything else counts as a grant to someone else. The principal is
+// compared byte for byte; "user:USER inherited" counts as another account,
+// because a name ending in " inherited" prints the same way. Deny entries, such
+// as the default "group:everyone deny delete" on a home directory, only remove
+// access, and an only_inherit entry applies to children created later.
 func aclGrantsOthersWrite(output []byte, user string) bool {
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines[min(1, len(lines)):] {
-		// The principal is compared byte for byte: names may contain any
-		// whitespace, so nothing inside it is normalized.
-		index, rest, ok := strings.Cut(strings.TrimLeft(line, " "), ": ")
-		if !ok || index == "" || strings.Trim(index, "0123456789") != "" {
-			continue
-		}
+	lines := strings.Split(strings.TrimSuffix(string(output), "\n"), "\n")
+	for i, line := range lines[min(1, len(lines)):] {
+		rest, ok := strings.CutPrefix(line, " "+strconv.Itoa(i)+": ")
 		cut := strings.LastIndexByte(rest, ' ')
-		if cut < 0 {
-			continue
+		if !ok || cut < 0 {
+			return true
 		}
 		head, list := rest[:cut], rest[cut+1:]
 		principal, allow := strings.CutSuffix(head, " allow")
-		if !allow || principal == "user:"+user {
+		if !allow {
+			if _, deny := strings.CutSuffix(head, " deny"); !deny {
+				return true
+			}
 			continue
 		}
-		permissions := strings.Split(list, ",")
+		if principal == "user:"+user {
+			continue
+		}
 		inheritOnly, write := false, false
-		for _, permission := range permissions {
+		for _, permission := range strings.Split(list, ",") {
 			inheritOnly = inheritOnly || permission == "only_inherit"
 			write = write || aclWritePermissions[permission]
 		}
