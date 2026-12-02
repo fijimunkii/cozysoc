@@ -68,7 +68,9 @@ Install refuses, and registers nothing, when:
   have the same Mach-O build UUID as the `cozysoc` running install;
 - a directory above the executable is not owned by the user or root, or is
   group- or world-writable without being a root-owned sticky directory, so
-  someone else could replace the program before launchd starts it;
+  someone else could replace the program before launchd starts it; or an
+  access control entry on the executable, the app or a directory above them
+  lets another account write, delete, rename or take it over;
 - the executable is inside the temporary directory, as with `go run`;
 - a controller already answers for that state directory and launchd does not
   manage it; or
@@ -122,7 +124,13 @@ may find and connect to devices on your local network. The attempt that raised
 the prompt fails; choose **Allow** and run the check again. The choice appears
 in System Settings > Privacy & Security > Local Network. macOS identifies the
 app by its code signature, and an ad-hoc signature changes with every build,
-so a newly installed developer build may need to be allowed again. If
+so a newly installed developer build may need to be allowed again. To keep the
+permission across rebuilds, build with `COZYSOC_CODESIGN_IDENTITY` set to a
+code-signing identity in your keychain (for example a Developer ID Application
+or Apple Development identity listed by `security find-identity -v -p
+codesigning`); `make-macos-app.sh` then signs the app with it instead of
+ad-hoc. That is a local developer signature, not the project's release
+signing, which #28 still has to decide. If
 LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
 
@@ -275,7 +283,9 @@ not a secure erase, and backups such as Time Machine may still hold copies.
 - **No monitoring during sleep.** The controller records the gap; it cannot
   observe through it.
 - **No privilege.** The controller runs as the logged-in user with the same
-  access it has from a terminal.
+  file access it has from a terminal. macOS ties Keychain and Local Network
+  permissions to the code signature, so the app's ad-hoc signed copy can be
+  asked again for credentials a differently signed build saved.
 - **No update, repair or signature check.** Replacing the executable in place
   changes what the service runs at its next start.
 

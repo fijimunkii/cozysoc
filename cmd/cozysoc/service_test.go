@@ -59,6 +59,7 @@ type serviceFixture struct {
 	foreignPID  int
 	silent      bool
 	registered  []string
+	aclOpen     map[string]bool
 	registerErr error
 }
 
@@ -87,7 +88,10 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 		executable:  func() (string, error) { return f.executable, nil },
 		ownedByUser: func(os.FileInfo) bool { return true },
 		ownedByRoot: fixtureOwnedByRoot,
-		job:         f.job,
+		othersMayWrite: func(path string) (bool, error) {
+			return f.aclOpen[path], nil
+		},
+		job: f.job,
 		probe: func(_ context.Context, stateDir string) (api.Status, error) {
 			switch {
 			case stateDir != f.stateDir || f.silent:

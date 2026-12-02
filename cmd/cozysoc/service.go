@@ -55,8 +55,11 @@ type serviceEnv struct {
 	executable  func() (string, error)
 	ownedByUser func(os.FileInfo) bool
 	ownedByRoot func(os.FileInfo) bool
-	job         launchdJob
-	probe       func(ctx context.Context, stateDir string) (api.Status, error)
+	// othersMayWrite reports an access control entry that lets another
+	// account change the path, which the mode bits do not show.
+	othersMayWrite func(path string) (bool, error)
+	job            launchdJob
+	probe          func(ctx context.Context, stateDir string) (api.Status, error)
 	// registerApp tells LaunchServices about the app bundle, which macOS needs
 	// before it can attribute the agent's local network traffic to it.
 	registerApp  func(ctx context.Context, bundle string) error
@@ -174,6 +177,9 @@ func (e serviceEnv) resolveExecutable() (string, error) {
 	}
 	if info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 		return "", errors.New("refusing to register an executable that another user or group can replace; it must be owned by you and not group- or world-writable")
+	}
+	if err := e.refuseOthersWrite(path); err != nil {
+		return "", err
 	}
 	if temp, tempErr := filepath.EvalSymlinks(e.tempDir); tempErr == nil && temp != "" && pathWithin(path, temp) {
 		return "", errors.New("refusing to register a temporary executable (for example from `go run`); build or unpack cozysoc to a stable location first")
@@ -470,11 +476,11 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 func writeLocalNetworkNotice(out io.Writer, app serviceApp, registerErr error) {
 	switch {
 	case app.Bundle == "":
-		fmt.Fprintf(out, "No %s was found next to this executable. On macOS 15 and later, macOS can then block the service's traffic to your local network, so gateway checks, and resolver or HTTPS checks of local addresses, fail with \"no route to host\". Install from a developer bundle built on macOS by scripts/build-dev-bundle.sh.\n", serviceAppName)
+		fmt.Fprintf(out, "No %s was found next to this executable. On macOS 15 and later, macOS can then block the service's traffic to your local network, so gateway checks, and resolver or HTTPS checks of local addresses other than the Mac's configured DNS server, fail with \"no route to host\". Install from a developer bundle built on macOS by scripts/build-dev-bundle.sh.\n", serviceAppName)
 	case registerErr != nil:
 		fmt.Fprintf(out, "LaunchServices did not register the app (%v), so macOS may block the service's traffic to your local network. Run the install again; if it keeps failing, open the app's folder in Finder once.\n", registerErr)
 	default:
-		fmt.Fprint(out, "The first check that reaches your local network makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. You can change this later in System Settings > Privacy & Security > Local Network. This ad-hoc signed developer build may need to be allowed again after you install a new build.\n")
+		fmt.Fprint(out, "On macOS 15 and later, the first check that reaches your local network makes macOS ask whether Cozy SOC may find and connect to devices on it. Choose Allow, then run the check again; the attempt that raised the prompt fails. You can change this later in System Settings > Privacy & Security > Local Network. This ad-hoc signed developer build may need to be allowed again after you install a new build.\n")
 	}
 }
 

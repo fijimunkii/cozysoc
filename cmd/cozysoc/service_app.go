@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // macOS gives a per-user launchd agent Local Network access only through an
@@ -74,6 +75,9 @@ func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 		return serviceApp{}, fmt.Errorf("refusing to register %s: its executable must be a regular executable file owned by you and not group- or world-writable. Rebuild the bundle; nothing was registered", bundle)
 	}
+	if err := e.refuseOthersWrite(inner); err != nil {
+		return serviceApp{}, err
+	}
 	outer, outerErr := machoUUID(executable)
 	innerUUID, innerErr := machoUUID(inner)
 	if outerErr != nil || innerErr != nil || outer != innerUUID {
@@ -97,11 +101,17 @@ func (e serviceEnv) checkAppBundle(bundle string) error {
 		if !info.IsDir() || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 			return refuse("its directories must be real directories owned by you and not group- or world-writable")
 		}
+		if err := e.refuseOthersWrite(dir); err != nil {
+			return err
+		}
 	}
 	plist := filepath.Join(bundle, "Contents", "Info.plist")
 	info, err := os.Lstat(plist)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 		return refuse("its Info.plist must be a regular file owned by you and not group- or world-writable")
+	}
+	if err := e.refuseOthersWrite(plist); err != nil {
+		return err
 	}
 	data, err := os.ReadFile(plist)
 	if err != nil || !bytes.Equal(data, serviceAppInfoPlist) {
@@ -124,10 +134,58 @@ func (e serviceEnv) checkAncestors(dir string) error {
 		if !info.IsDir() || !(root || e.ownedByUser(info)) || (info.Mode().Perm()&0o022 != 0 && !(root && info.Mode()&os.ModeSticky != 0)) {
 			return fmt.Errorf("refusing to register the service from inside %s: every directory above the executable must be owned by you or root and not group- or world-writable; nothing was registered", current)
 		}
+		if err := e.refuseOthersWrite(current); err != nil {
+			return err
+		}
 		if parent := filepath.Dir(current); parent == current {
 			return nil
 		}
 	}
+}
+
+func (e serviceEnv) refuseOthersWrite(path string) error {
+	others, err := e.othersMayWrite(path)
+	if err != nil {
+		return fmt.Errorf("inspect the access controls on %s: %w; nothing was registered", path, err)
+	}
+	if others {
+		return fmt.Errorf("refusing to register the service: an access control entry on %s lets another account change it; nothing was registered", path)
+	}
+	return nil
+}
+
+// aclWritePermissions are the macOS ACL permissions that let a principal
+// replace, rename or take over a file or directory entry.
+var aclWritePermissions = map[string]bool{
+	"write": true, "append": true, "add_file": true, "add_subdirectory": true, "delete": true,
+	"delete_child": true, "writeattr": true, "writeextattr": true, "writesecurity": true, "chown": true,
+}
+
+// aclGrantsOthersWrite reads `ls -lde` output and reports whether any allow
+// entry gives a write-type permission to a principal other than user. Deny
+// entries, such as the default "group:everyone deny delete" on a home
+// directory, only remove access.
+func aclGrantsOthersWrite(output []byte, user string) bool {
+	lines := strings.Split(string(output), "\n")
+	for _, line := range lines[min(1, len(lines)):] {
+		fields := strings.Fields(line)
+		if len(fields) < 4 || !strings.HasSuffix(fields[0], ":") {
+			continue
+		}
+		allow := false
+		for _, field := range fields[2 : len(fields)-1] {
+			allow = allow || field == "allow"
+		}
+		if !allow || fields[1] == "user:"+user {
+			continue
+		}
+		for _, permission := range strings.Split(fields[len(fields)-1], ",") {
+			if aclWritePermissions[permission] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 const machoLoadUUID = 0x1b // LC_UUID

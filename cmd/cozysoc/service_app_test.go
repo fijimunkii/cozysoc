@@ -111,7 +111,10 @@ func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
 
 func TestServiceAncestorCheckAcceptsRootStickyDirectories(t *testing.T) {
 	f := newServiceFixture(t)
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	sticky := filepath.Join(root, "shared")
 	if err := os.Mkdir(sticky, 0o700); err != nil {
 		t.Fatal(err)
@@ -129,6 +132,27 @@ func TestServiceAncestorCheckAcceptsRootStickyDirectories(t *testing.T) {
 	}
 	if err := f.env.checkAncestors(sticky); err == nil {
 		t.Fatal("accepted a world-writable directory without the sticky bit")
+	}
+}
+
+func TestServiceACLParserFindsWriteGrantsToOthers(t *testing.T) {
+	header := "drwxr-xr-x+ 5 me staff 160 Dec  1 17:28 /Users/me/Applications\n"
+	for name, tc := range map[string]struct {
+		entries string
+		want    bool
+	}{
+		"no entries":               {"", false},
+		"home default deny":        {" 0: group:everyone deny delete\n", false},
+		"own allow":                {" 0: user:me allow add_file,delete_child\n", false},
+		"read-only grant to group": {" 0: group:staff allow list,search,readattr\n", false},
+		"write grant to user":      {" 0: user:bob allow add_file\n", true},
+		"inherited delete_child":   {" 0: group:everyone deny delete\n 1: group:staff inherited allow list,delete_child\n", true},
+		"takeover via chown":       {" 0: user:bob allow chown\n", true},
+		"writesecurity":            {" 0: group:admin allow writesecurity\n", true},
+	} {
+		if got := aclGrantsOthersWrite([]byte(header+tc.entries), "me"); got != tc.want {
+			t.Errorf("%s: aclGrantsOthersWrite = %v; want %v", name, got, tc.want)
+		}
 	}
 }
 
@@ -219,10 +243,21 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 		}, "real directories owned by you"},
 		"app owned by someone else": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
 			f.env.ownedByUser = func(info os.FileInfo) bool { return info.Name() != filepath.Base(bundle) }
+			f.env.ownedByRoot = func(info os.FileInfo) bool { return info.Name() != filepath.Base(bundle) && fixtureOwnedByRoot(info) }
 		}, "real directories owned by you"},
+		"ACL on the bundle": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			f.aclOpen = map[string]bool{bundle: true}
+		}, "lets another account change it"},
+		"ACL on the app executable": {func(t *testing.T, f *serviceFixture, _, inner string) {
+			f.aclOpen = map[string]bool{inner: true}
+		}, "lets another account change it"},
+		"ACL on a parent directory": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			f.aclOpen = map[string]bool{filepath.Dir(filepath.Dir(bundle)): true}
+		}, "lets another account change it"},
 		"bundle parent owned by someone else": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
 			parent := filepath.Base(filepath.Dir(bundle))
 			f.env.ownedByUser = func(info os.FileInfo) bool { return info.Name() != parent }
+			f.env.ownedByRoot = func(info os.FileInfo) bool { return info.Name() != parent && fixtureOwnedByRoot(info) }
 		}, "every directory above the executable must be owned by you or root"},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,10 @@ func newServiceEnv() (serviceEnv, error) {
 		return serviceEnv{}, fmt.Errorf("resolve the user home directory: %w", err)
 	}
 	uid := os.Geteuid()
+	account, err := user.Current()
+	if err != nil {
+		return serviceEnv{}, fmt.Errorf("resolve the current user: %w", err)
+	}
 	return serviceEnv{
 		euid:       uid,
 		home:       home,
@@ -42,6 +47,9 @@ func newServiceEnv() (serviceEnv, error) {
 		ownedByRoot: func(info os.FileInfo) bool {
 			stat, ok := info.Sys().(*syscall.Stat_t)
 			return ok && stat.Uid == 0
+		},
+		othersMayWrite: func(path string) (bool, error) {
+			return othersMayWriteACL(account.Username, path)
 		},
 		job:          launchctlJob{domain: "gui/" + strconv.Itoa(uid)},
 		probe:        devControllerStatus,
@@ -140,4 +148,18 @@ func registerWithLaunchServices(ctx context.Context, bundle string) error {
 		return fmt.Errorf("lsregister: %v (%s)", err, launchctlSummary(output))
 	}
 	return nil
+}
+
+// othersMayWriteACL lists the path's access control entries with the system ls,
+// the only ACL reader available without cgo, and checks them.
+func othersMayWriteACL(username, path string) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), launchctlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/bin/ls", "-lde", "--", path)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	output, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("/bin/ls: %w", err)
+	}
+	return aclGrantsOthersWrite(output, username), nil
 }

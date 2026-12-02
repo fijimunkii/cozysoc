@@ -20,6 +20,8 @@ if [[ -e $destination || -L $destination ]]; then
 fi
 
 cd "$repo_root"
+# `cozysoc service install` refuses group- or world-writable bundle paths.
+umask 022
 stage=$(mktemp -d "$destination.tmp.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
@@ -49,6 +51,13 @@ Source tree: $source_state
 Platform: $(go env GOOS)/$(go env GOARCH)
 Release support: none
 EOF
+if [[ -d "$stage/Cozy SOC.app" ]]; then
+  if [[ -n ${COZYSOC_CODESIGN_IDENTITY:-} ]]; then
+    echo "macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY, not a release signature" >> "$stage/BUILD-INFO.txt"
+  else
+    echo "macOS app signature: ad-hoc" >> "$stage/BUILD-INFO.txt"
+  fi
+fi
 python3 scripts/dev-bundle-metadata.py "$stage/cozysoc" ui/package-lock.json ui/node_modules "$stage"
 python3 scripts/dev-bundle-checksums.py create "$stage"
 python3 scripts/dev-bundle-checksums.py verify "$stage"

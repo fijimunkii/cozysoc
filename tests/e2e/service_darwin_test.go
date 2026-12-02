@@ -91,6 +91,9 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	mustContain("definition", string(plist), "<string>--experimental-gateway-checks</string>\n    <string>--experimental-resolver-checks</string>\n    <string>--experimental-https-checks</string>\n  </array>")
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil {
 		app := filepath.Join(filepath.Dir(resolved), "Cozy SOC.app")
+		if macos := filepath.Dir(resolved); filepath.Base(macos) == "MacOS" && filepath.Base(filepath.Dir(filepath.Dir(macos))) == "Cozy SOC.app" {
+			app = filepath.Dir(filepath.Dir(macos))
+		}
 		if _, err := os.Stat(app); err == nil {
 			var escaped strings.Builder
 			_ = xml.EscapeText(&escaped, []byte(filepath.Join(app, "Contents", "MacOS", "cozysoc")))
