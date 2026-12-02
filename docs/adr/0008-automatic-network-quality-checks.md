@@ -79,8 +79,7 @@ interface-bound socket are checked.
 **Where it is checked.** The attachment match and the route requirement are
 checked by the scheduler before each layer, by the coordinator's preflight in
 `Prepare`, again by the fresh preflight in `Run`, and at every send boundary
-the executors already guard: before each datagram, before connecting and
-before each TLS write. A failure at a send boundary cancels the run, closes
+the executors already guard: before each ICMP or DNS datagram is sent. A failure at a send boundary cancels the run, closes
 its transport and marks its sample incomplete. An automatic run also checks
 the attachment match, the route requirement and the cycle deadline once more
 after its last receive and before it records any result as usable, including
@@ -197,7 +196,8 @@ authorize nothing on a schedule.
   because ordinary timers stop during sleep. A layer is admitted only if the
   time left covers that check's operation timeout; otherwise it is skipped.
   Terminal audits may finish after the deadline.
-- Each cycle runs the gateway check, then the resolver check.
+- Each cycle runs the gateway check, then the resolver check if the
+  authorization includes a resolver selection.
 - **HTTPS is not part of automatic cycles yet.** The HTTPS check verifies
   certificates with the macOS platform verifier, whose SSL policy may fetch
   missing intermediate certificates through the system, outside the check's
@@ -254,7 +254,7 @@ authorize nothing on a schedule.
   phase validation and tie rejection) instead of a bounded recent window. The
   multi-run history view keeps its limits.
 - Automatic run audits and cycle records are kept for 30 days, not the
-  180-day audit retention: about 96 cycles a day, or roughly 30,000 rows in 30
+  180-day audit retention: about 96 cycles a day, or roughly 20,000 rows in 30
   days.
 
 ### 6. Visibility
