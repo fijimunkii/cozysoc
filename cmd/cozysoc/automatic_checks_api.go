@@ -76,7 +76,7 @@ func automaticDisclosure(r api.AutomaticReview) []string {
 	return append(lines,
 		"The kernel also sends ARP for these addresses. Each run uses the same limits and audits as a check you approve yourself.",
 		"The network match is best effort: if this Mac joins another network that reuses this router's address, macOS can keep reporting the old router, so checks can go to that network until macOS notices, and their results are recorded as this network's.",
-		"Checks stop when this Mac is not on this network. Turn them off at any time with `cozysoc automatic-checks off` or in the browser.",
+		"Checks stop when this Mac is not on this network. Turn them off at any time with `cozysoc automatic-checks off`.",
 	)
 }
 

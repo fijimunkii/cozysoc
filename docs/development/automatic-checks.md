@@ -87,5 +87,19 @@ authorization and cycle, and the controller as the approving actor; see
 - The browser does not show or control automatic checks yet.
 - The quality diagnosis does not yet compare the runs of one cycle as a unit.
 - History projections do not yet mark which runs were automatic.
-- A run on this Mac of the whole flow: approval, the Local Network prompt,
-  cycles and turning off (**Untested**).
+- Turning checks off on an installed service has unit coverage only; it has
+  not been exercised against a real installed controller (**Untested**).
+
+## Evidence
+
+One manual run on a macOS 27 MacBook Air (2026-12-02), not certification:
+the Developer ID-signed `Cozy SOC.app` installed as the user's launchd
+service, with Wi-Fi enrolled. `automatic-checks on` showed the review from
+the installed controller, which identified the router through the attachment
+reader, and approval by typing the gateway turned checks on. The first cycle
+ran about a minute later with no further prompt: a Local Network permission
+granted earlier to the same bundle identifier still applied to the rebuilt,
+re-signed app. The gateway run completed with three replies, and history
+retained it with the audit schema that records automatic provenance. This
+says nothing about other Macs, network types, sleep and wake, or a network
+that reuses the router's address.
