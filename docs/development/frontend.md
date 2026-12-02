@@ -47,9 +47,11 @@ State-changing browser endpoints require an additional mutation guard; the SameS
 
 - the HttpOnly web-session cookie authenticates;
 - the request method is `POST`;
-- `Origin` is present and exactly equals the current loopback origin;
-- `X-Cozy-CSRF` matches the independent process-local CSRF value using constant-time comparison; and
+- `Origin` appears exactly once and exactly equals the current loopback origin;
+- `X-Cozy-CSRF` appears exactly once and matches the independent process-local CSRF value using constant-time comparison; and
 - the endpoint-specific body/query/content-type contract validates before native controller access.
+
+A second `Origin` or `X-Cozy-CSRF` header on a mutation is ambiguous and is refused, even when both values match, so a conflicting value is never left unchecked. `POST /api/session` requires exactly one `Origin`, and reads accept a request with no `Origin` but not one with two. Every route that requires the web session refuses a request carrying more than one `cozysoc_session` cookie entry, malformed ones included. A JSON route requires exactly one `Content-Type` that parses as `application/json`, so a list such as `application/json, text/plain` is refused.
 
 The CSRF value is designed for in-memory frontend use only. It is not stored in a URL, localStorage, controller configuration, or the UDS credential file. Cross-origin requests cannot obtain it through a readable response, and unknown `/api/*` routes remain unavailable.
 

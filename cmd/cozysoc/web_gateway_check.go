@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"reflect"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
@@ -253,7 +252,7 @@ func decodeWebCheckBody(w http.ResponseWriter, r *http.Request, target any, chec
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", check+" requests take no query parameters")
 		return false
 	}
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", check+" requests require JSON")
 		return false
 	}

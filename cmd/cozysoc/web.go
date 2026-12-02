@@ -516,7 +516,15 @@ func (h *webHandler) requestAuthorityAllowed(r *http.Request) bool {
 	if r.Host != h.expectedHost {
 		return false
 	}
-	origin := r.Header.Get("Origin")
+	// No Origin is allowed for reads; more than one is ambiguous (SEC-004).
+	values := r.Header.Values("Origin")
+	if len(values) == 0 {
+		return true
+	}
+	if len(values) > 1 {
+		return false
+	}
+	origin := values[0]
 	if origin == "" {
 		return true
 	}
@@ -534,7 +542,7 @@ func (h *webHandler) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeWebError(w, http.StatusMethodNotAllowed, "method_not_allowed", "web session bootstrap requires POST")
 		return
 	}
-	if r.Header.Get("Origin") != "http://"+h.expectedHost {
+	if origin, ok := singleHeader(r, "Origin"); !ok || origin != "http://"+h.expectedHost {
 		writeWebError(w, http.StatusForbidden, "origin_required", "web session bootstrap requires the exact local origin")
 		return
 	}
@@ -542,8 +550,7 @@ func (h *webHandler) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "web session bootstrap does not accept query parameters")
 		return
 	}
-	contentType := strings.ToLower(r.Header.Get("Content-Type"))
-	if !strings.HasPrefix(contentType, "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "web session bootstrap requires JSON")
 		return
 	}
@@ -602,6 +609,21 @@ func (h *webHandler) consumeBootstrap(candidate string) bool {
 }
 
 func (h *webHandler) authenticated(r *http.Request) bool {
+	// More than one session cookie is ambiguous (SEC-004): authentication must
+	// not depend on which one the browser happened to send first. Count the raw
+	// entries, since Go's parser drops a malformed one before r.Cookie sees it.
+	entries := 0
+	for _, line := range r.Header.Values("Cookie") {
+		for _, part := range strings.Split(line, ";") {
+			name, _, _ := strings.Cut(part, "=")
+			if strings.TrimSpace(name) == webSessionCookie {
+				entries++
+			}
+		}
+	}
+	if entries != 1 {
+		return false
+	}
 	cookie, err := r.Cookie(webSessionCookie)
 	if err != nil || len(cookie.Value) != len(h.sessionToken) {
 		return false

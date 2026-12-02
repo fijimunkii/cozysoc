@@ -280,3 +280,98 @@ func TestWebMutationMapsTypedControllerErrors(t *testing.T) {
 func fmtControllerError(code string) error {
 	return &localapi.ResponseError{Code: code, Message: "test controller message"}
 }
+
+func TestWebMutationRefusesDuplicateSecurityHeaders(t *testing.T) {
+	handler := newMutationTestHandler(t)
+	for _, test := range []struct {
+		name  string
+		setup func(*http.Request)
+	}{
+		{name: "second origin", setup: func(r *http.Request) { r.Header.Add("Origin", "http://evil.example") }},
+		{name: "second matching origin", setup: func(r *http.Request) { r.Header.Add("Origin", "http://"+handler.expectedHost) }},
+		{name: "second csrf value", setup: func(r *http.Request) { r.Header.Add(webCSRFHeader, "wrong") }},
+		{name: "second matching csrf value", setup: func(r *http.Request) { r.Header.Add(webCSRFHeader, testCSRFToken) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			r := authenticatedRequest(http.MethodPost, "http://"+handler.expectedHost+"/api/device-watch/enable", nil)
+			r.Header.Set("Origin", "http://"+handler.expectedHost)
+			r.Header.Set(webCSRFHeader, testCSRFToken)
+			test.setup(r)
+			w := httptest.NewRecorder()
+			if handler.authorizeMutation(w, r) || w.Code != http.StatusForbidden {
+				t.Fatalf("authorizeMutation with %s = allowed, status %d", test.name, w.Code)
+			}
+		})
+	}
+	// The same request with one of each is allowed.
+	r := authenticatedRequest(http.MethodPost, "http://"+handler.expectedHost+"/api/device-watch/enable", nil)
+	r.Header.Set("Origin", "http://"+handler.expectedHost)
+	r.Header.Set(webCSRFHeader, testCSRFToken)
+	if !handler.authorizeMutation(httptest.NewRecorder(), r) {
+		t.Fatal("a request with one origin and one CSRF value was refused")
+	}
+}
+
+func TestWebSessionAndReadsRefuseDuplicateOrigins(t *testing.T) {
+	handler := newMutationTestHandler(t)
+	read := authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+	read.Header.Add("Origin", "http://"+handler.expectedHost)
+	read.Header.Add("Origin", "http://evil.example")
+	if handler.requestAuthorityAllowed(read) {
+		t.Fatal("a read with two Origin headers was allowed")
+	}
+	session := httptest.NewRequest(http.MethodPost, "http://"+handler.expectedHost+"/api/session", strings.NewReader(`{"bootstrap":"`+testBootstrapToken+`"}`))
+	session.Header.Set("Content-Type", "application/json")
+	session.Header.Add("Origin", "http://"+handler.expectedHost)
+	session.Header.Add("Origin", "http://"+handler.expectedHost)
+	w := httptest.NewRecorder()
+	handler.handleSession(w, session)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("session bootstrap with two Origin headers = %d, want 403", w.Code)
+	}
+}
+
+func TestWebRefusesDuplicateSessionCookiesAndContentTypes(t *testing.T) {
+	handler := newMutationTestHandler(t)
+	for _, second := range []string{testSessionToken, "stale"} {
+		r := authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+		r.AddCookie(&http.Cookie{Name: webSessionCookie, Value: second})
+		if handler.authenticated(r) {
+			t.Fatalf("a request with two session cookies (second %q) authenticated", second)
+		}
+	}
+	// A malformed second entry, which Go's cookie parser drops, still counts.
+	r := authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+	r.Header.Set("Cookie", r.Header.Get("Cookie")+`; cozysoc_session="unterminated`)
+	if handler.authenticated(r) {
+		t.Fatal("a request with a valid and a malformed session cookie authenticated")
+	}
+	// The same, with the malformed entry in a second Cookie header.
+	r = authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)
+	r.Header.Add("Cookie", `cozysoc_session="unterminated`)
+	if handler.authenticated(r) {
+		t.Fatal("a malformed session cookie in a second Cookie header was not counted")
+	}
+	if !handler.authenticated(authenticatedRequest(http.MethodGet, "http://"+handler.expectedHost+"/api/status", nil)) {
+		t.Fatal("a request with one session cookie did not authenticate")
+	}
+	for _, test := range []struct {
+		values []string
+		want   bool
+	}{
+		{values: []string{"application/json"}, want: true},
+		{values: []string{"application/json; charset=utf-8"}, want: true},
+		{values: []string{"application/json", "text/plain"}},
+		{values: []string{"application/json, text/plain"}},
+		{values: []string{"application/json-patch+json"}},
+		{values: nil},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		for _, value := range test.values {
+			r.Header.Add("Content-Type", value)
+		}
+		if got := isJSONRequest(r); got != test.want {
+			t.Fatalf("isJSONRequest(%q) = %v, want %v", test.values, got, test.want)
+		}
+	}
+}

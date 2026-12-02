@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
@@ -93,7 +92,7 @@ func (h *webHandler) handleDeviceSplitMutation(w http.ResponseWriter, r *http.Re
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "device splits do not accept query parameters")
 		return
 	}
-	if !strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "device splits require JSON")
 		return
 	}

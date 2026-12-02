@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
@@ -42,8 +41,7 @@ func (h *webHandler) handleDeviceLabel(w http.ResponseWriter, r *http.Request) {
 		writeWebError(w, http.StatusBadRequest, "query_not_allowed", "device label changes do not accept query parameters")
 		return
 	}
-	contentType := strings.ToLower(r.Header.Get("Content-Type"))
-	if !strings.HasPrefix(contentType, "application/json") {
+	if !isJSONRequest(r) {
 		writeWebError(w, http.StatusUnsupportedMediaType, "content_type_required", "device label changes require JSON")
 		return
 	}
