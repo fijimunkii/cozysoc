@@ -82,13 +82,23 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	if err != nil {
 		return refuse("cannot list %s: %v", stateDir, err)
 	}
-	// If a service was installed while this ran, leave everything to it.
-	if registered, err := e.registered(ctx); err != nil {
-		return refuse("could not confirm that no service is registered: %v", err)
-	} else if registered {
-		return refuse("a Cozy SOC service was registered while this ran")
+	// finalCheck runs last, after anything that can block: if a service was
+	// installed or the command was stopped meanwhile, delete nothing.
+	finalCheck := func() error {
+		if registered, err := e.registered(ctx); err != nil {
+			return refuse("could not confirm that no service is registered: %v", err)
+		} else if registered {
+			return refuse("a Cozy SOC service was registered while this ran")
+		}
+		if err := ctx.Err(); err != nil {
+			return refuse("interrupted: %v", err)
+		}
+		return nil
 	}
 	if !state.hasConfig {
+		if err := finalCheck(); err != nil {
+			return err
+		}
 		// Only an empty directory gets here: a deletion that stopped after
 		// removing every file. Everything else, logs included, is already gone.
 		if err := removeEmptyDir(state.Dir(), stateDir); err != nil {
@@ -121,9 +131,8 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		}
 	}
 
-	// The last cancellation check, after anything that can block.
-	if err := ctx.Err(); err != nil {
-		return refuse("interrupted: %v", err)
+	if err := finalCheck(); err != nil {
+		return err
 	}
 
 	// Checks are done. Logs go first and config.json last, so until the end a

@@ -165,8 +165,9 @@ The one exception is a deletion that removed every file but not the directory:
 an empty directory is accepted and removed, and nothing else is touched. A
 missing state directory is refused, since it usually means a mistyped path (a
 quoted `~` is not expanded by the shell), and so is the service log directory
-given as the state directory. Just before deleting anything it checks again that
-no service is registered, and changes nothing if one is or if it cannot tell.
+given as the state directory. Just before deleting anything, after anything that
+can block such as writing the Keychain notice, it checks again that no service is
+registered and that it was not interrupted, and changes nothing otherwise.
 If a service is registered in the instant after that check, its controller can
 go on writing to a deleted log file, so its log is lost until that controller
 restarts and creates a new one.

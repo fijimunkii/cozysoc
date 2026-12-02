@@ -176,6 +176,27 @@ func TestServiceEraseDataStopsIfTheKeychainNoticeCannotBeWritten(t *testing.T) {
 	}
 }
 
+// registeringWriter registers a service while the keychain notice is written,
+// as a reinstall in another terminal could while a full pipe blocks the write.
+type registeringWriter struct{ f *serviceFixture }
+
+func (w registeringWriter) Write(p []byte) (int, error) {
+	w.f.job.loaded = true
+	return len(p), nil
+}
+
+func TestServiceEraseDataStopsIfAServiceRegistersDuringTheNotice(t *testing.T) {
+	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
+	before := snapshotTree(t, filepath.Dir(f.stateDir))
+	err := f.env.eraseData(context.Background(), f.stateDir, true, registeringWriter{f})
+	if err == nil || !strings.Contains(err.Error(), "registered while this ran") || !errors.Is(err, errNothingChanged) {
+		t.Fatalf("erase-data with a registration during the notice = %v", err)
+	}
+	if after := snapshotTree(t, filepath.Dir(f.stateDir)); after != before {
+		t.Fatal("erase-data deleted data after a service registered")
+	}
+}
+
 func TestServiceEraseDataKeepsWhatTheControllerDidNotCreate(t *testing.T) {
 	f := newUninstalledFixture(t, plainStateConfig, "notes.txt", ".config-editor.tmp")
 	if err := os.Mkdir(filepath.Join(f.stateDir, "cozysoc.db-wal.d"), 0o700); err != nil {
