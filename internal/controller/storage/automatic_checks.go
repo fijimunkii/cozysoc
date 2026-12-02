@@ -42,7 +42,7 @@ type AutomaticAuthorization struct {
 	ScopeID             string
 	ResolverSelectionID string // empty when the resolver check is not included
 	Gateway             netip.Addr
-	AttachmentKey       [32]byte
+	AttachmentKey       [32]byte `json:"-"`
 	AttachmentDigest    [32]byte
 	Fingerprint         [32]byte
 	Interval            time.Duration
@@ -117,7 +117,9 @@ func (s *Store) RevokeAutomaticAuthorization(ctx context.Context, id string) err
 		return ErrAutomaticAuthorization
 	}
 	result, err := s.conn.ExecContext(ctx, `UPDATE automatic_check_authorizations
- SET revoked_at_ns = max(?, created_at_ns), revoked_reason = 'user' WHERE id = ? AND revoked_at_ns IS NULL`, now.UnixNano(), id)
+ SET revoked_at_ns = max(?1, created_at_ns), revoked_reason = 'user',
+ audit_expires_at_ns = max(?1, created_at_ns) + (audit_expires_at_ns - created_at_ns)
+ WHERE id = ?2 AND revoked_at_ns IS NULL`, now.UnixNano(), id)
 	if err != nil {
 		return wrapWrite("revoke automatic check authorization", err)
 	}
@@ -265,8 +267,9 @@ func (s *Store) FinishAutomaticCycle(ctx context.Context, id string, summary jso
 	return nil
 }
 
-// LatestAutomaticCycle returns the most recent cycle start for one scope and
-// authorization. Ties on the start time are rejected rather than guessed.
+// LatestAutomaticCycle returns the most recently committed cycle start for one
+// scope and authorization. It orders by insertion, not by the wall-clock start
+// time, so a clock step cannot make an older cycle look like the latest.
 func (s *Store) LatestAutomaticCycle(ctx context.Context, scopeID, authorizationID string) (AutomaticCycle, bool, error) {
 	if s == nil || s.gatewayHistoryDB == nil || scopeID == "" || authorizationID == "" {
 		return AutomaticCycle{}, false, ErrAutomaticCycle
@@ -274,7 +277,7 @@ func (s *Store) LatestAutomaticCycle(ctx context.Context, scopeID, authorization
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	rows, err := s.gatewayHistoryDB.QueryContext(ctx, `SELECT id, authorization_id, scope_id, started_at_ns, boot_session, uptime_ns, finished_at_ns, summary
- FROM automatic_check_cycles WHERE scope_id = ? AND authorization_id = ? ORDER BY started_at_ns DESC, id LIMIT 2`, scopeID, authorizationID)
+ FROM automatic_check_cycles WHERE scope_id = ? AND authorization_id = ? ORDER BY rowid DESC LIMIT 1`, scopeID, authorizationID)
 	if err != nil {
 		return AutomaticCycle{}, false, ErrAutomaticCycle
 	}
@@ -301,9 +304,6 @@ func (s *Store) LatestAutomaticCycle(ctx context.Context, scopeID, authorization
 	}
 	if len(found) == 0 {
 		return AutomaticCycle{}, false, nil
-	}
-	if len(found) == 2 && found[0].StartedAt.Equal(found[1].StartedAt) {
-		return AutomaticCycle{}, false, ErrAutomaticCycle
 	}
 	return found[0], true, nil
 }

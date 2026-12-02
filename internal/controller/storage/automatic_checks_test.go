@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 )
@@ -226,5 +227,116 @@ func TestAutomaticCycles(t *testing.T) {
 	}
 	if counts, err := s.PruneExpired(ctx, time.Now().Add(31*24*time.Hour), 100); err != nil || counts["automatic_check_cycles"] != 1 {
 		t.Fatalf("prune = %v, %v", counts, err)
+	}
+}
+
+func TestRevocationAuditOutlivesALongStandingAuthorization(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	start := time.Now().UTC()
+	s.now = func() time.Time { return start }
+	selection, err := s.CreateResolverConfiguration(ctx, "scope.home", resolverSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := selection.Disclosure().Selection.ID
+	retention := s.limits.Retention["audit"]
+	for name, revoke := range map[string]func(string) error{
+		"user": func(authorization string) error { return s.RevokeAutomaticAuthorization(ctx, authorization) },
+		"selection retired": func(string) error {
+			return s.RetireResolverConfiguration(ctx, id)
+		},
+	} {
+		s.now = func() time.Time { return start }
+		created, err := s.CreateAutomaticAuthorization(ctx, automaticAuthorization(id))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		revokedAt := start.Add(retention + 20*24*time.Hour)
+		s.now = func() time.Time { return revokedAt }
+		if err := revoke(created.ID); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var expires int64
+		if err := s.conn.QueryRowContext(ctx, `SELECT expires_at_ns FROM audit_events WHERE id = ?`,
+			"audit.automatic-check-authorization."+created.ID+".revoked").Scan(&expires); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if want := revokedAt.Add(retention).UnixNano(); expires != want {
+			t.Fatalf("%s: revocation audit expires %v, want %v", name, time.Unix(0, expires), time.Unix(0, want))
+		}
+		if _, err := s.PruneExpired(ctx, revokedAt.Add(time.Second), 100); err != nil {
+			t.Fatal(err)
+		}
+		var kept int
+		if err := s.conn.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE id = ?`,
+			"audit.automatic-check-authorization."+created.ID+".revoked").Scan(&kept); err != nil || kept != 1 {
+			t.Fatalf("%s: revocation audit pruned (%d, %v)", name, kept, err)
+		}
+	}
+	if _, err := s.conn.ExecContext(ctx, `UPDATE automatic_check_authorizations SET audit_expires_at_ns = audit_expires_at_ns + 1`); err == nil {
+		t.Fatal("changed a revoked authorization's audit expiry")
+	}
+}
+
+func TestReplaceCannotReviveAuthorizationsOrReopenCycles(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	a, err := s.CreateAutomaticAuthorization(ctx, automaticAuthorization(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle, err := s.StartAutomaticCycle(ctx, AutomaticCycle{AuthorizationID: a.ID, ScopeID: "scope.home", BootSession: "boot-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FinishAutomaticCycle(ctx, cycle.ID, json.RawMessage(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.conn.ExecContext(ctx, `INSERT OR REPLACE INTO automatic_check_cycles
+ (id, authorization_id, scope_id, started_at_ns, boot_session, uptime_ns, expires_at_ns)
+ SELECT id, authorization_id, scope_id, started_at_ns + 1, 'boot-2', 0, expires_at_ns FROM automatic_check_cycles WHERE id = ?`, cycle.ID); err == nil {
+		t.Fatal("replaced a finished cycle with an unfinished one")
+	}
+	if err := s.FinishAutomaticCycle(ctx, cycle.ID, json.RawMessage(`{}`)); !errors.Is(err, ErrAutomaticCycle) {
+		t.Fatalf("finished a cycle twice: err = %v", err)
+	}
+	if err := s.RevokeAutomaticAuthorization(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.conn.ExecContext(ctx, `INSERT OR REPLACE INTO automatic_check_authorizations
+ (id, scope_id, resolver_selection_id, gateway, attachment_key, attachment_digest, fingerprint, interval_ns, created_at_ns, audit_expires_at_ns)
+ SELECT id, scope_id, resolver_selection_id, gateway, attachment_key, attachment_digest, fingerprint, interval_ns, created_at_ns, audit_expires_at_ns
+ FROM automatic_check_authorizations WHERE id = ?`, a.ID); err == nil {
+		t.Fatal("replaced a revoked authorization with an active one")
+	}
+	if _, ok, err := s.ActiveAutomaticAuthorization(ctx); err != nil || ok {
+		t.Fatalf("active after replace attempt: ok=%v err=%v", ok, err)
+	}
+	if encoded, err := json.Marshal(a); err != nil || strings.Contains(string(encoded), "AttachmentKey") {
+		t.Fatalf("JSON includes the attachment key: %s, %v", encoded, err)
+	}
+}
+
+func TestLatestCycleFollowsCommitOrderAcrossAClockStep(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	start := time.Now().UTC()
+	s.now = func() time.Time { return start }
+	a, err := s.CreateAutomaticAuthorization(ctx, automaticAuthorization(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartAutomaticCycle(ctx, AutomaticCycle{AuthorizationID: a.ID, ScopeID: "scope.home", BootSession: "boot-1", Uptime: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return start.Add(-24 * time.Hour) }
+	later, err := s.StartAutomaticCycle(ctx, AutomaticCycle{AuthorizationID: a.ID, ScopeID: "scope.home", BootSession: "boot-1", Uptime: 2 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, ok, err := s.LatestAutomaticCycle(ctx, "scope.home", a.ID)
+	if err != nil || !ok || latest.ID != later.ID {
+		t.Fatalf("latest after a backward clock step = %+v, %v, %v; want %s", latest, ok, err, later.ID)
 	}
 }

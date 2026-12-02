@@ -329,11 +329,13 @@ CREATE TABLE automatic_check_authorizations (
  created_at_ns INTEGER NOT NULL CHECK (created_at_ns > 0),
  revoked_at_ns INTEGER CHECK (revoked_at_ns IS NULL OR revoked_at_ns >= created_at_ns),
  revoked_reason TEXT CHECK (revoked_reason IS NULL OR revoked_reason IN ('user', 'scope-retired', 'selection-retired')),
- audit_expires_at_ns INTEGER NOT NULL,
- CHECK ((revoked_at_ns IS NULL) = (revoked_reason IS NULL))
+ audit_expires_at_ns INTEGER NOT NULL CHECK (audit_expires_at_ns > created_at_ns),
+ CHECK ((revoked_at_ns IS NULL) = (revoked_reason IS NULL)),
+ CHECK (revoked_at_ns IS NULL OR audit_expires_at_ns > revoked_at_ns)
 ) STRICT;
 CREATE TRIGGER automatic_check_authorization_insert_guard BEFORE INSERT ON automatic_check_authorizations BEGIN
  SELECT CASE WHEN (SELECT count(*) FROM automatic_check_authorizations) >= 256
+ OR EXISTS (SELECT 1 FROM automatic_check_authorizations WHERE id = NEW.id)
  OR EXISTS (SELECT 1 FROM automatic_check_authorizations WHERE revoked_at_ns IS NULL)
  OR NEW.revoked_at_ns IS NOT NULL
  OR NOT EXISTS (SELECT 1 FROM network_scopes WHERE id = NEW.scope_id AND kind = 'lan' AND retired_at_ns IS NULL)
@@ -346,7 +348,8 @@ CREATE TRIGGER automatic_check_authorization_update_guard BEFORE UPDATE ON autom
  OR NEW.resolver_selection_id IS NOT OLD.resolver_selection_id OR NEW.gateway != OLD.gateway
  OR NEW.attachment_key != OLD.attachment_key OR NEW.attachment_digest != OLD.attachment_digest
  OR NEW.fingerprint != OLD.fingerprint OR NEW.interval_ns != OLD.interval_ns
- OR NEW.created_at_ns != OLD.created_at_ns OR NEW.audit_expires_at_ns != OLD.audit_expires_at_ns
+ OR NEW.created_at_ns != OLD.created_at_ns
+ OR NEW.audit_expires_at_ns != NEW.revoked_at_ns + (OLD.audit_expires_at_ns - OLD.created_at_ns)
  OR OLD.revoked_at_ns IS NOT NULL OR NEW.revoked_at_ns IS NULL
  THEN RAISE(ABORT, 'automatic check authorization is immutable') END;
 END;
@@ -369,12 +372,14 @@ CREATE TRIGGER automatic_check_authorization_revoked AFTER UPDATE ON automatic_c
 END;
 CREATE TRIGGER automatic_check_authorization_scope_retired AFTER UPDATE OF retired_at_ns ON network_scopes
  WHEN OLD.retired_at_ns IS NULL AND NEW.retired_at_ns IS NOT NULL BEGIN
- UPDATE automatic_check_authorizations SET revoked_at_ns = max(NEW.retired_at_ns, created_at_ns), revoked_reason = 'scope-retired'
+ UPDATE automatic_check_authorizations SET revoked_at_ns = max(NEW.retired_at_ns, created_at_ns), revoked_reason = 'scope-retired',
+  audit_expires_at_ns = max(NEW.retired_at_ns, created_at_ns) + (audit_expires_at_ns - created_at_ns)
  WHERE scope_id = NEW.id AND revoked_at_ns IS NULL;
 END;
 CREATE TRIGGER automatic_check_authorization_selection_retired AFTER UPDATE OF retired_at_ns ON resolver_configurations
  WHEN OLD.retired_at_ns IS NULL AND NEW.retired_at_ns IS NOT NULL BEGIN
- UPDATE automatic_check_authorizations SET revoked_at_ns = max(NEW.retired_at_ns, created_at_ns), revoked_reason = 'selection-retired'
+ UPDATE automatic_check_authorizations SET revoked_at_ns = max(NEW.retired_at_ns, created_at_ns), revoked_reason = 'selection-retired',
+  audit_expires_at_ns = max(NEW.retired_at_ns, created_at_ns) + (audit_expires_at_ns - created_at_ns)
  WHERE resolver_selection_id = NEW.id AND revoked_at_ns IS NULL;
 END;
 CREATE TABLE automatic_check_cycles (
@@ -389,10 +394,11 @@ CREATE TABLE automatic_check_cycles (
  expires_at_ns INTEGER NOT NULL,
  CHECK ((finished_at_ns IS NULL) = (summary IS NULL))
 ) STRICT;
-CREATE INDEX automatic_check_cycles_latest ON automatic_check_cycles(scope_id, authorization_id, started_at_ns DESC, id);
+CREATE INDEX automatic_check_cycles_latest ON automatic_check_cycles(scope_id, authorization_id);
 CREATE INDEX automatic_check_cycles_expiry ON automatic_check_cycles(expires_at_ns, id);
 CREATE TRIGGER automatic_check_cycle_insert_guard BEFORE INSERT ON automatic_check_cycles BEGIN
  SELECT CASE WHEN NEW.finished_at_ns IS NOT NULL
+ OR EXISTS (SELECT 1 FROM automatic_check_cycles WHERE id = NEW.id)
  OR NOT EXISTS (SELECT 1 FROM automatic_check_authorizations a JOIN network_scopes n ON n.id = a.scope_id
   WHERE a.id = NEW.authorization_id AND a.scope_id = NEW.scope_id AND a.revoked_at_ns IS NULL AND n.retired_at_ns IS NULL)
  THEN RAISE(ABORT, 'automatic check authorization is not active') END;
