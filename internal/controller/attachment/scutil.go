@@ -184,13 +184,12 @@ func serviceFrom(values map[string]string) (Service, error) {
 }
 
 // linkActiveFrom reads the Link dictionary: the link is active only when
-// Active is TRUE and the interface is not detaching. Every value must be a
-// boolean scutil prints, or the read fails.
+// Active is TRUE and the interface is not detaching. Every key that is
+// present must hold a boolean scutil prints; an empty or nested value fails
+// the read.
 func linkActiveFrom(values map[string]string) (bool, error) {
-	for _, key := range []string{"Active", "Expensive", "Detaching"} {
-		switch values[key] {
-		case "TRUE", "FALSE", "":
-		default:
+	for key, value := range values {
+		if !linkKeys[key] || value != "TRUE" && value != "FALSE" {
 			return false, ErrUnavailable
 		}
 	}
