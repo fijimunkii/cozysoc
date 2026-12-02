@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -92,6 +95,21 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	}
 	mustContain("status", output, fmt.Sprintf("launchd: loaded, pid %d", first), "the launchd-managed process", "not network coverage")
 
+	// Closing the browser UI must not stop the installed service. Open and close
+	// `cozysoc web` twice against the launchd-managed controller and check that
+	// the same process keeps answering.
+	uiDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(uiDir, "index.html"), []byte(`<!doctype html><div id="root"></div>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for round := 1; round <= 2; round++ {
+		readCoverageThroughWeb(t, binary, stateDir, uiDir)
+		if pid, ok := statusPID(); !ok || pid != first {
+			output, _ = service("status")
+			t.Fatalf("closing web (round %d) changed the controller: pid %d answering=%v, want %d\n%s", round, pid, ok, first, output)
+		}
+	}
+
 	// A crash right after start is the slow case: launchd waits out its
 	// ten-second throttle before starting the replacement.
 	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
@@ -113,6 +131,11 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 		t.Fatalf("status after restart: %v: %s", err, output)
 	}
 	mustContain("status after restart", output, fmt.Sprintf("launchd: loaded, pid %d", second), "the launchd-managed process")
+	// A web UI opened after launchd's restart reaches the replacement controller.
+	readCoverageThroughWeb(t, binary, stateDir, uiDir)
+	if pid, ok := statusPID(); !ok || pid != second {
+		t.Fatalf("closing web after restart changed the controller: pid %d answering=%v, want %d", pid, ok, second)
+	}
 
 	output, err = service("uninstall")
 	if err != nil {
@@ -131,4 +154,47 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 		t.Fatalf("status after uninstall: %v: %s", err, output)
 	}
 	mustContain("status after uninstall", output, "not installed", "launchd: not loaded", "not answering")
+}
+
+// readCoverageThroughWeb starts `cozysoc web`, opens a browser session with its
+// one-time bootstrap token, reads coverage through it and stops it with an
+// interrupt, as closing the UI does.
+func readCoverageThroughWeb(t *testing.T, binary, stateDir, uiDir string) {
+	t.Helper()
+	web := startWeb(t, binary, stateDir, uiDir)
+	rootURL, origin, bootstrap := parseWebReadyURL(t, waitForWebReady(t, web))
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Timeout: 5 * time.Second, Jar: jar}
+	request, err := http.NewRequest(http.MethodPost, rootURL+"api/session", strings.NewReader(`{"bootstrap":"`+bootstrap+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", origin)
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("establish web session: %v\n%s", err, web.logs())
+	}
+	_, _ = io.Copy(io.Discard, response.Body)
+	_ = response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("web session status = %d, want 204\n%s", response.StatusCode, web.logs())
+	}
+	response, err = client.Get(rootURL + "api/coverage")
+	if err != nil {
+		t.Fatalf("read coverage through web: %v\n%s", err, web.logs())
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var coverage processCoverageEnvelope
+	if response.StatusCode != http.StatusOK || json.Unmarshal(body, &coverage) != nil || coverage.AsOf.IsZero() || len(coverage.Reports) == 0 {
+		t.Fatalf("web coverage status=%d body=%s\n%s", response.StatusCode, body, web.logs())
+	}
+	stopWithInterrupt(t, web)
 }
