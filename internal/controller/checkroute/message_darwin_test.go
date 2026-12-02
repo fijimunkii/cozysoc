@@ -185,3 +185,49 @@ func TestDarwinDecoderKeepsTheNeighborLinkAddress(t *testing.T) {
 		t.Fatalf("neighborFrom = %v, %v", got, err)
 	}
 }
+
+func TestScopedRequestNamesTheInterface(t *testing.T) {
+	b, err := getScopedRequest(netip.MustParseAddr("192.0.2.1"), 123, 456, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flags := binary.LittleEndian.Uint32(b[8:]); flags&syscall.RTF_IFSCOPE == 0 {
+		t.Fatalf("scoped request flags = %#x; want RTF_IFSCOPE", flags)
+	}
+	if index := binary.LittleEndian.Uint16(b[4:]); index != 7 {
+		t.Fatalf("scoped request index = %d; want 7", index)
+	}
+	u, err := getRequest(netip.MustParseAddr("192.0.2.1"), 123, 456)
+	if err != nil || binary.LittleEndian.Uint32(u[8:])&syscall.RTF_IFSCOPE != 0 {
+		t.Fatalf("unscoped request is scoped: %v", err)
+	}
+	for _, scope := range []int{-1, 65536} {
+		if _, err := getScopedRequest(netip.MustParseAddr("192.0.2.1"), 123, 456, scope); err == nil {
+			t.Errorf("scope %d accepted", scope)
+		}
+	}
+}
+
+func TestRouteReaderReturnsBothHops(t *testing.T) {
+	onLink := observedRoute{name: "en0", index: 11, linkIndex: 11}
+	via := observedRoute{name: "en0", index: 11, gateway: netip.MustParseAddr("192.168.1.1")}
+	r := routeReader{
+		lookup: func(context.Context, netip.Addr) (observedRoute, error) { return via, nil },
+		scoped: func(_ context.Context, _ netip.Addr, scope int) (observedRoute, error) {
+			if scope != 11 {
+				return observedRoute{}, errors.New("wrong scope")
+			}
+			return onLink, nil
+		},
+	}
+	u, s, err := r.Route(context.Background(), netip.MustParseAddr("192.0.2.53"), 11)
+	if err != nil || u.Gateway != via.gateway || s.Gateway.IsValid() || s.InterfaceIndex != 11 {
+		t.Fatalf("Route = %+v, %+v, %v", u, s, err)
+	}
+	if _, _, err := r.Route(context.Background(), netip.MustParseAddr("fd00::1"), 11); !errors.Is(err, ErrMismatch) {
+		t.Fatalf("IPv6 target: err = %v", err)
+	}
+	if _, _, err := (routeReader{}).Route(context.Background(), netip.MustParseAddr("192.0.2.53"), 11); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("no lookup: err = %v", err)
+	}
+}

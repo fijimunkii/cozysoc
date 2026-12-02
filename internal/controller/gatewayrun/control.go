@@ -207,21 +207,23 @@ func (c *Control) Run(ctx context.Context, ticket Ticket, consent bool) (Result,
 	if !consent {
 		return Result{}, ErrConsent
 	}
-	return c.run(ctx, ticket, nil)
+	return c.run(ctx, ticket, nil, nil)
 }
 
 // RunAutomatic runs a reviewed ticket under a standing authorization (ADR 0008)
 // instead of a person's approval. It is otherwise identical to Run: the same
 // reservation, cooldown, revalidation, budgets and audits. Every audit of the
-// run records the authorization and cycle.
-func (c *Control) RunAutomatic(ctx context.Context, ticket Ticket, automatic Automatic) (Result, error) {
-	if !automatic.Valid() {
+// run records the authorization and cycle. guard is required: it is checked
+// after the fresh preflight (a failure blocks the run before admission), and
+// the sender checks it at every send and before reporting a complete sample.
+func (c *Control) RunAutomatic(ctx context.Context, ticket Ticket, automatic Automatic, guard func(context.Context) error) (Result, error) {
+	if !automatic.Valid() || guard == nil {
 		return Result{}, ErrConsent
 	}
-	return c.run(ctx, ticket, &automatic)
+	return c.run(ctx, ticket, &automatic, guard)
 }
 
-func (c *Control) run(ctx context.Context, ticket Ticket, automatic *Automatic) (Result, error) {
+func (c *Control) run(ctx context.Context, ticket Ticket, automatic *Automatic, guard func(context.Context) error) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, OperationTimeout)
 	defer cancel()
 	c.mu.Lock()
@@ -299,6 +301,15 @@ func (c *Control) run(ctx context.Context, ticket Ticket, automatic *Automatic) 
 	}
 	if !sameSelection(approved.selection, fresh) {
 		return finish("blocked", "selection-changed", ErrPreflight)
+	}
+	if guard != nil {
+		if err := guard(ctx); err != nil {
+			if ctx.Err() != nil {
+				return finish("canceled", "canceled", ctx.Err())
+			}
+			return finish("blocked", "preflight-unavailable", ErrPreflight)
+		}
+		fresh.Guard = guard
 	}
 	if err := c.record(ctx, approved, "admitted", "", "", nil); err != nil {
 		return Result{}, err

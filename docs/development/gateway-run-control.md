@@ -80,6 +80,9 @@ SQLite write. An automatic run (`RunAutomatic`, under a standing authorization;
 [ADR 0008](../adr/0008-automatic-network-quality-checks.md)) also carries an
 `automatic` block on every phase, naming its authorization and cycle, and its
 `authorized` row's actor is `controller` instead of `local-os-user`.
+`RunAutomatic` requires a guard, which it checks after the fresh preflight (a
+failure blocks the run before admission, as `preflight-unavailable`) and hands
+to the sender; see [the sender](gateway-icmp-sender.md#automatic-run-guard).
 `RunAutomatic` otherwise takes the same path as `Run`: the same ticket,
 reservation, cooldown, revalidation, budgets and audits. Version 3 remains
 readable with a stamp and no `automatic` block, version 2 with measurements and

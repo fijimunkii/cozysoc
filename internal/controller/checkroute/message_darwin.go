@@ -15,7 +15,13 @@ const routeVersion = 5
 const routeGet = 4
 
 func getRequest(target netip.Addr, pid, seq uint32) ([]byte, error) {
-	if !target.IsValid() || target.Is4In6() || target.Zone() != "" || pid == 0 || seq == 0 {
+	return getScopedRequest(target, pid, seq, 0)
+}
+
+// getScopedRequest asks for the route an interface-bound socket on scope uses
+// (RTF_IFSCOPE with the interface index); scope 0 is the unscoped route.
+func getScopedRequest(target netip.Addr, pid, seq uint32, scope int) ([]byte, error) {
+	if !target.IsValid() || target.Is4In6() || target.Zone() != "" || pid == 0 || seq == 0 || scope < 0 || scope > 65535 {
 		return nil, ErrUnavailable
 	}
 	var address route.Addr
@@ -24,8 +30,13 @@ func getRequest(target netip.Addr, pid, seq uint32) ([]byte, error) {
 	} else {
 		address = &route.Inet6Addr{IP: target.As16()}
 	}
-	// Unscoped RTM_GET only. Do not force an interface to override the OS route.
+	// Route inspection uses the unscoped RTM_GET, so it never forces an
+	// interface to override the OS route. A scoped query only reads the route
+	// an interface-bound socket would use; it changes nothing.
 	m := route.RouteMessage{Version: syscall.RTM_VERSION, Type: syscall.RTM_GET, ID: uintptr(pid), Seq: int(seq), Addrs: []route.Addr{syscall.RTAX_DST: address, syscall.RTAX_IFP: &route.LinkAddr{}}}
+	if scope > 0 {
+		m.Flags, m.Index = syscall.RTF_IFSCOPE, scope
+	}
 	b, err := m.Marshal()
 	if err != nil || len(b) > maxRouteMessageBytes {
 		return nil, ErrUnavailable

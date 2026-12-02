@@ -47,6 +47,11 @@ type Selection struct {
 	Plan            resolverplan.Plan
 	RouteObservedAt time.Time
 	RouteFreshUntil time.Time
+	// Guard is set only on an automatic run's selection, after its fresh
+	// preflight (ADR 0008). The sender checks it with every route check and
+	// before it reports a usable result. Preflight never sets it; it is
+	// process-local and never audited.
+	Guard func(context.Context) error
 }
 
 // Preflight resolves an opaque configured selection ID locally, never via DNS.

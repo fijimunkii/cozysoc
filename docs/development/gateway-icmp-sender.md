@@ -54,6 +54,15 @@ Network Extension policy, same-binding network reuse, and queued kernel/link
 behavior require owned-lab validation. TTL 1 is an additional limit, not proof
 that a target is the gateway or that all traffic stays inside an authorized LAN.
 
+### Automatic-run guard
+
+An automatic run ([ADR 0008](../adr/0008-automatic-network-quality-checks.md))
+adds a process-local `Guard` to its request. The sender calls it with every
+route check, so before the socket opens and before each send, and once more
+after the last receive window before it reports the sample complete. A failing
+guard ends the run with `ErrBinding` and an incomplete sample, never a usable
+one. One-shot runs carry no guard and are unchanged.
+
 ## Traffic and receive limits
 
 The fixed profile permits at most three forty-byte ICMP echo requests: an
