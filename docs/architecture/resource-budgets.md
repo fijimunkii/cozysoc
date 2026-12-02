@@ -55,8 +55,10 @@ midpoint of the clock reads just before and after it; every sample records that
 timing uncertainty, and a sample whose uncertainty exceeds 5% of its interval,
 or whose interval is under half the planned one (such as a short final tail),
 is kept in the record but left out of the CPU summary, which counts it; memory
-is summarized over every sample. The run completes only once a reading starts at
-or after the end of the duration. A run with
+is summarized over every sample, and still reported when no CPU sample is
+reliable. The duration is counted from the latest moment the baseline could have
+been read, and the run completes only once a reading starts after it ends, so
+the measured span is never shorter than requested. A run with
 no reliable sample reports `no-reliable-samples` and exits non-zero, as does a
 run that stops early because the process exits, becomes a zombie or its PID is
 reused (its kernel start time changes). The record carries the host, the

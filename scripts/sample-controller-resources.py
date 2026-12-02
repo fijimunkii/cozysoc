@@ -121,9 +121,10 @@ class LinuxReader:
         # Read stat again: the process may have exited, or its PID been reused,
         # while smaps_rollup was read. Only a match keeps the exact RSS.
         after = self._stat(pid)
-        if after is None or after.identity != before.identity or after.exited:
-            if after is not None:
-                after.resident_exact = False
+        if after is None or after.identity != before.identity:
+            # The process read first is gone; whatever has its PID now is not it.
+            return None
+        if after.exited:
             return after
         if exact is None:
             after.resident_exact = False
@@ -212,7 +213,10 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
     if previous is None or previous.exited or previous.identity != first.identity:
         return [], "process-exited"
     previous_cpu = previous.cpu_seconds
-    deadline = previous_time + duration
+    # Count the duration from the latest moment the baseline could have been
+    # captured, and finish only on a reading that started after the deadline,
+    # so the measured span is never shorter than the duration.
+    deadline = previous_time + previous_window / 2 + duration
     planned = min(interval, duration)
     samples = []
     while True:
@@ -253,17 +257,17 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
 
 def summarize(samples):
     """Summarize CPU over the reliable samples and memory over all of them, since
-    a memory reading does not depend on the interval's timing. None if no
-    sample is reliable."""
-    reliable = [s for s in samples if s["reliable"]]
-    if not reliable:
+    a memory reading does not depend on the interval's timing. CPU is None when
+    no sample is reliable; the whole summary is None with no samples at all."""
+    if not samples:
         return None
+    reliable = [s for s in samples if s["reliable"]]
     cpu = [s["cpu_percent_one_core"] for s in reliable]
     rss = [s["resident_mib"] for s in samples]
     return {
         "samples": len(reliable),
         "unreliable_samples_excluded": len(samples) - len(reliable),
-        "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)},
+        "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)} if cpu else None,
         "resident_mib": {"samples": len(samples), "median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
         # False when Linux could not read smaps_rollup and the approximate stat
         # counter was used, which can be a few MiB low.
@@ -308,7 +312,7 @@ def main(argv=None, reader=None):
         print(f"error: {error}", file=sys.stderr)
         return 1
     summary = summarize(samples)
-    if stopped == "completed" and summary is None:
+    if stopped == "completed" and (summary is None or summary["cpu_percent_one_core"] is None):
         stopped = "no-reliable-samples"
     record = {
         "schema_version": SCHEMA_VERSION,

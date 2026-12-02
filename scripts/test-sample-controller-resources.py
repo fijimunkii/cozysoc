@@ -107,7 +107,8 @@ class SamplerTests(unittest.TestCase):
         samples, stopped = run(fake, 10)
         self.assertEqual(stopped, "completed")
         self.assertEqual([s["reliable"] for s in samples], [False, False])
-        self.assertIsNone(sampler.summarize(samples))
+        self.assertIsNone(sampler.summarize(samples)["cpu_percent_one_core"])
+        self.assertEqual(sampler.summarize(samples)["resident_mib"]["samples"], 2)
         # Every interval is baselined on the previous reading: none is skipped.
         self.assertAlmostEqual(sum(s["cpu_percent_one_core"] * s["elapsed_s"] / 100 for s in samples), 0.10, places=3)
 
@@ -170,8 +171,7 @@ class SamplerTests(unittest.TestCase):
                 reading = reader(7)
             finally:
                 del sampler.open
-            self.assertEqual((reading.identity, reading.resident_exact), (999, False))
-            self.assertNotEqual(reading.resident_bytes, 2048 * 1024)
+            self.assertIsNone(reading, "the process read first is gone")
 
             os.remove(os.path.join(proc, "7", "stat"))
             self.assertIsNone(reader(7))
@@ -187,6 +187,15 @@ class SamplerTests(unittest.TestCase):
         samples, stopped = sampler.sample(1, 1, 0.41, 0, fake.read, clock=fake.clock, sleep=original)
         self.assertEqual(stopped, "completed")
         self.assertEqual(len(samples), 2)
+
+    def test_a_delayed_baseline_does_not_shorten_the_run(self):
+        # The baseline read takes 0.4 s; the measured span must still cover the
+        # whole duration from the latest moment the baseline was captured.
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 6, read_delays=[0, 0.4])
+        samples, stopped = run(fake, 15)
+        self.assertEqual(stopped, "completed")
+        self.assertGreaterEqual(sum(s["elapsed_s"] for s in samples), 15 - 0.2)
+        self.assertGreaterEqual(fake.now, 0.4 + 15)
 
     def test_short_runs_stay_short(self):
         fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
