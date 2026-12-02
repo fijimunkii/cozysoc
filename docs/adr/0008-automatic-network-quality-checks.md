@@ -61,8 +61,8 @@ learn or refresh it.
 **Match.** The attachment matches only when:
 
 - exactly one IPv4 service has the enrolled interface as both its
-  `InterfaceName` and `ConfirmedInterfaceName`; none, or more than one, is
-  ambiguous;
+  `InterfaceName` and `ConfirmedInterfaceName`; none means the Mac is not
+  attached, and more than one is ambiguous;
 - the interface link is active;
 - the signature's router is a private IPv4 address in an enrolled prefix, and
   the keyed digest of the signature equals the authorization's; and
