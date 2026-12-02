@@ -50,7 +50,11 @@ by up to two ticks: 0.4% of one core over 5 seconds. Every sample records this
 bound as `cpu_error_percent_one_core`, the summary its maximum, and a sample
 whose bound exceeds half a percent (on Linux, an interval under 4 seconds) is
 left out of the CPU summary. A figure within that bound of a target is on
-neither side of it.
+neither side of it. The bound covers the counters' rounding only: both kernels
+also credit a running thread's CPU time a little late, by up to a few
+milliseconds per thread on Linux, so a sample can lag the true figure by more
+than its bound when many threads are busy. This affects any tool that reads
+these counters; for a close call, repeat the run with a longer interval.
 Resident memory is `proc_pid_rusage`'s resident size on macOS and the exact
 `Rss` of `/proc/PID/smaps_rollup` on Linux; when Linux denies or lacks that
 file, the approximate `stat` counter is used and the record's `resident_exact`

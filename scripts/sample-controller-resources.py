@@ -262,7 +262,8 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
             "elapsed_s": round(elapsed, 3),
             # A small backward step in reported CPU time counts as none.
             "cpu_percent_one_core": round(max(cpu, 0) / elapsed * 100, 3),
-            "resident_mib": round(current.resident_bytes / 2**20, 2),
+            # Four places keep a single 4 KiB page visible against a MiB target.
+            "resident_mib": round(current.resident_bytes / 2**20, 4),
             # Each end of the interval is known to within half its read window.
             "timing_uncertainty_s": round(uncertainty, 4),
             # The CPU counter's rounding can move this sample by up to this much.
@@ -292,7 +293,7 @@ def summarize(samples):
         "cpu_percent_one_core": {"median": round(median(cpu), 3), "p95": round(percentile(cpu, 0.95), 3), "max": max(cpu)} if cpu else None,
         # A figure within this distance of a target is not on either side of it.
         "max_cpu_error_percent_one_core": max(s["cpu_error_percent_one_core"] for s in reliable) if reliable else None,
-        "resident_mib": {"samples": len(samples), "median": round(median(rss), 2), "max": max(rss), "last": rss[-1]},
+        "resident_mib": {"samples": len(samples), "median": round(median(rss), 4), "max": max(rss), "last": rss[-1]},
         # False when Linux could not read smaps_rollup and the approximate stat
         # counter was used, which can be a few MiB low.
         "resident_exact": all(s["resident_exact"] for s in samples),
