@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -189,7 +190,7 @@ func TestServiceEraseDataStopsIfAServiceRegistersDuringTheNotice(t *testing.T) {
 	f := newUninstalledFixture(t, `{"schema_version":2,"log_level":"info","capabilities":[{"id":"adguard-home","ownership":"external","desired":"enabled","values":{"credential_ref":"adguard/0a1b2c"}}]}`)
 	before := snapshotTree(t, filepath.Dir(f.stateDir))
 	err := f.env.eraseData(context.Background(), f.stateDir, true, registeringWriter{f})
-	if err == nil || !strings.Contains(err.Error(), "registered while this ran") || !errors.Is(err, errNothingChanged) {
+	if err == nil || !strings.Contains(err.Error(), "registered while this ran") || !errors.Is(err, errNothingChanged) || !strings.Contains(err.Error(), "Ignore the keychain list above") {
 		t.Fatalf("erase-data with a registration during the notice = %v", err)
 	}
 	if after := snapshotTree(t, filepath.Dir(f.stateDir)); after != before {
@@ -216,11 +217,31 @@ func TestServiceEraseDataKeepsALogCreatedAfterItsLockScan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.env.eraseData(context.Background(), f.stateDir, true, loggingWriter{f.env.logPath()}); err != nil {
+	var out bytes.Buffer
+	if err := f.env.eraseData(context.Background(), f.stateDir, true, io.MultiWriter(loggingWriter{f.env.logPath()}, &out)); err != nil {
 		t.Fatalf("erase-data: %v", err)
+	}
+	if !strings.Contains(out.String(), "Kept in "+logDir) || !strings.Contains(out.String(), "controller.log") {
+		t.Fatalf("output does not name the log it kept:\n%s", out.String())
 	}
 	if data, err := os.ReadFile(f.env.logPath()); err != nil || string(data) != "new controller" {
 		t.Fatalf("erase-data deleted a log created after its lock scan: %q, %v", data, err)
+	}
+}
+
+func TestServiceEraseDataRefusesToWriteIntoALogItWouldDelete(t *testing.T) {
+	f := newUninstalledFixture(t, plainStateConfig)
+	out, err := os.OpenFile(f.env.logPath(), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	before := snapshotTree(t, filepath.Dir(f.stateDir))
+	if err := f.env.eraseData(context.Background(), f.stateDir, false, out); err == nil || !strings.Contains(err.Error(), "which it would delete") {
+		t.Fatalf("erase-data writing into its own log = %v", err)
+	}
+	if after := snapshotTree(t, filepath.Dir(f.stateDir)); after != before {
+		t.Fatal("erase-data changed files")
 	}
 }
 

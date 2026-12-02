@@ -112,6 +112,7 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	// Each holds a shared lock on its open log files; take them exclusively
 	// for the deletion, and refuse if any is in use.
 	var held []*os.File
+	var keptLogs []string
 	if logs != nil {
 		held, err = lockLogsForDeletion(logs, logDir, serviceLogNames(e.logPath()))
 		if err != nil {
@@ -124,6 +125,18 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		}()
 	}
 
+	// The output must survive the deletion, so it cannot be a log file that is
+	// about to be deleted.
+	if outFile, ok := out.(*os.File); ok {
+		if outInfo, err := outFile.Stat(); err == nil {
+			for _, file := range held {
+				if logInfo, err := file.Stat(); err == nil && os.SameFile(outInfo, logInfo) {
+					return refuse("this command's output goes to %s, which it would delete; send it elsewhere", filepath.Join(logDir, file.Name()))
+				}
+			}
+		}
+	}
+
 	// Name the keychain items before deleting config.json, the only record of
 	// them, so the notice survives a deletion that stops partway.
 	if len(state.orphaned) > 0 {
@@ -133,6 +146,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 	}
 
 	if err := finalCheck(); err != nil {
+		if len(state.orphaned) > 0 {
+			return fmt.Errorf("%w. Ignore the keychain list above: the configuration was kept and still uses those credentials", err)
+		}
 		return err
 	}
 
@@ -150,6 +166,14 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		if err := removeLockedLogs(logs, logDir, held); err != nil {
 			return partial(err)
 		}
+		// A controller can create or rotate log files while this runs; those
+		// are its own, so they stay and are named.
+		for _, name := range serviceLogNames(e.logPath()) {
+			var st unix.Stat_t
+			if err := unix.Fstatat(int(logs.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+				keptLogs = append(keptLogs, name)
+			}
+		}
 		// The log directory itself is kept: an install running at the same time
 		// may have just prepared it for its controller.
 	}
@@ -163,6 +187,9 @@ func (e serviceEnv) eraseData(ctx context.Context, stateDirFlag string, leaveKey
 		}
 	}
 	reportErasedData(out, stateDir, logDir, kept)
+	if len(keptLogs) > 0 {
+		fmt.Fprintf(out, "Kept in %s, because a running controller created or replaced them during the erase: %s\n", logDir, strings.Join(keptLogs, ", "))
+	}
 	return nil
 }
 

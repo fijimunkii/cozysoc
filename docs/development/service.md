@@ -119,7 +119,10 @@ files, `controller.auth`, `controller.sock`, and `.config-DIGITS.tmp` /
 the directory if nothing else is left in it. Anything else is kept and listed.
 It also deletes the service log files (`controller.log`, `controller.crash.log`
 and their `.1` generations) that exist when it starts and that it locks; a log
-file a controller creates while the command runs is left alone. It keeps the log directory, which an install
+file a controller creates or rotates while the command runs is left alone and
+named in the output. It refuses if its own output goes to one of those log
+files. If it refuses after printing the Keychain list, the error says to ignore
+that list, since the configuration still uses those credentials. It keeps the log directory, which an install
 running at the same time may have just prepared, and does not touch the
 executable.
 
