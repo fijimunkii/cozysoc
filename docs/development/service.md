@@ -137,4 +137,6 @@ already notes that recovery is subject to service-manager backoff.
 Not exercised, and still required by #56: reboot and login, sleep/resume,
 network-interface change, registration denied through System Settings, UI
 close/reopen against the installed service, resource measurements and a
-sustained run. This single run is not that evidence.
+sustained run. This single run is not that evidence. The CI launchd test opens
+and closes a scripted `cozysoc web` process against the installed agent (see
+[testing](testing.md)); closing a real browser window is still unrecorded.
