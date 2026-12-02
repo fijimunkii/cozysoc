@@ -133,6 +133,28 @@ def median(values):
     return (ordered[middle - 1] + ordered[middle]) / 2
 
 
+# A reading is timed by the clock read just before and just after it. If the
+# sampler is paused for longer than this between the two, the reading is taken
+# again, so a pause cannot shift CPU time into a shorter interval.
+MAX_READ_WINDOW = 0.05
+READ_ATTEMPTS = 3
+
+
+def timed_read(reader, pid, clock):
+    """Return a reading and the midpoint of the clock reads around it."""
+    best = None
+    for _ in range(READ_ATTEMPTS):
+        before = clock()
+        reading = reader(pid)
+        after = clock()
+        window = after - before
+        if best is None or window < best[2]:
+            best = (reading, (before + after) / 2, window)
+        if reading is None or window <= MAX_READ_WINDOW:
+            break
+    return best[0], best[1]
+
+
 def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=time.sleep):
     """Collect interval samples. Stops early if the process exits or is replaced."""
     first = reader(pid)
@@ -140,8 +162,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         raise ProcessLookupError(f"no running process {pid}")
     if warmup > 0:
         sleep(warmup)
-    previous = reader(pid)
-    previous_time = clock()
+    previous, previous_time = timed_read(reader, pid, clock)
     if previous is None or previous.exited or previous.identity != first.identity:
         return [], "process-exited"
     previous_cpu = previous.cpu_seconds
@@ -154,8 +175,7 @@ def sample(pid, duration, interval, warmup, reader, clock=time.monotonic, sleep=
         # Always take at least one full interval, even if the duration has
         # already passed, so a completed run has a summary.
         sleep(min(interval, remaining) if samples else interval)
-        current = reader(pid)
-        now = clock()
+        current, now = timed_read(reader, pid, clock)
         if current is None or current.exited or current.identity != first.identity:
             return samples, "process-exited"
         elapsed = now - previous_time

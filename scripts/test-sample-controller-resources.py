@@ -23,12 +23,17 @@ Reading = sampler.Reading
 class FakeProcess:
     """Replays readings against a fake clock."""
 
-    def __init__(self, readings):
+    def __init__(self, readings, read_delays=()):
         self.readings = list(readings)
+        self.read_delays = list(read_delays)
         self.now = 0.0
         self.sleeps = []
 
     def read(self, _pid):
+        # A delay before the snapshot models a pause between the clock read
+        # and the counter capture.
+        if self.read_delays:
+            self.now += self.read_delays.pop(0)
         return self.readings.pop(0) if self.readings else None
 
     def clock(self):
@@ -81,9 +86,20 @@ class SamplerTests(unittest.TestCase):
         self.assertEqual(len(samples), 2)
 
     def test_takes_one_interval_even_if_the_duration_has_passed(self):
-        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3)
-        samples, stopped = run(fake, 1e-9)
+        # The baseline read itself takes longer than the whole duration.
+        fake = FakeProcess([Reading("a", 1.0, 1, False)] * 3, read_delays=[0, 0.01])
+        samples, stopped = run(fake, 1e-3)
         self.assertEqual((stopped, len(samples), fake.sleeps), ("completed", 1, [5]))
+
+    def test_a_pause_during_a_read_is_read_again(self):
+        # Identity, then a baseline read paused for 0.5 s before its snapshot,
+        # retried promptly, then 0.05 s of CPU over a 5 s interval.
+        fake = FakeProcess(
+            [Reading("a", 10.0, 1, False), Reading("a", 10.5, 1, False), Reading("a", 10.5, 1, False), Reading("a", 10.55, 1, False)],
+            read_delays=[0, 0.5, 0, 0],
+        )
+        samples, _ = run(fake, 5)
+        self.assertEqual([s["cpu_percent_one_core"] for s in samples], [1.0])
 
     def test_refuses_an_existing_output_file_before_sampling(self):
         with tempfile.NamedTemporaryFile() as existing, contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
