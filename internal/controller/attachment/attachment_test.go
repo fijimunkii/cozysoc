@@ -198,9 +198,15 @@ func TestParseServiceListAndDictionary(t *testing.T) {
 	if active, aerr := linkActiveFrom(link); err != nil || aerr != nil || !active {
 		t.Fatalf("metered link = %v, %v, %v", active, err, aerr)
 	}
-	link, _ = parseDictionary("<dictionary> {\n  Active : maybe\n}\n", linkKeys)
-	if _, err := linkActiveFrom(link); err == nil {
-		t.Fatal("accepted a malformed link state")
+	for _, bad := range []string{"  Active : maybe\n", "  Active : TRUE\n  Expensive : maybe\n", "  Active : TRUE\n  Detaching : 1\n"} {
+		link, _ = parseDictionary("<dictionary> {\n"+bad+"}\n", linkKeys)
+		if _, err := linkActiveFrom(link); err == nil {
+			t.Fatalf("accepted a malformed link state %q", bad)
+		}
+	}
+	link, err = parseDictionary("<dictionary> {\n  Active : TRUE\n  Detaching : TRUE\n}\n", linkKeys)
+	if active, aerr := linkActiveFrom(link); err != nil || aerr != nil || active {
+		t.Fatalf("detaching link = %v, %v, %v; want inactive", active, err, aerr)
 	}
 }
 

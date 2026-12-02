@@ -96,6 +96,7 @@ func runScutil(ctx context.Context, command string) (string, error) {
 	if strings.ContainsAny(command, "\n\r\x00") {
 		return "", ErrUnavailable
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, scutilTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, scutilPath)
@@ -105,8 +106,10 @@ func runScutil(ctx context.Context, command string) (string, error) {
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil || out.overflow {
-		if ctx.Err() != nil {
-			return "", ctx.Err()
+		// The caller's cancellation propagates; scutil's own time limit is
+		// an unavailable reading, like any other failed run.
+		if parent.Err() != nil {
+			return "", parent.Err()
 		}
 		return "", ErrUnavailable
 	}

@@ -86,9 +86,9 @@ var ipv4Keys = map[string]bool{
 }
 
 // linkKeys are the keys of an interface's published link state; all are
-// booleans (Apple's KernelEventMonitor publishes Active and, for metered
-// links, Expensive).
-var linkKeys = map[string]bool{"Active": true, "Expensive": true}
+// booleans (Apple's KernelEventMonitor publishes Active, Expensive for
+// metered links and Detaching while an interface is being removed).
+var linkKeys = map[string]bool{"Active": true, "Expensive": true, "Detaching": true}
 
 // parseDictionary reads `show KEY` output for a dictionary and returns its
 // top-level scalar values. Only keys in allowed are accepted; nested arrays
@@ -183,15 +183,18 @@ func serviceFrom(values map[string]string) (Service, error) {
 	return s, nil
 }
 
-// linkActiveFrom reads the Link dictionary's Active value.
+// linkActiveFrom reads the Link dictionary: the link is active only when
+// Active is TRUE and the interface is not detaching. Every value must be a
+// boolean scutil prints, or the read fails.
 func linkActiveFrom(values map[string]string) (bool, error) {
-	switch values["Active"] {
-	case "TRUE":
-		return true, nil
-	case "FALSE", "":
-		return false, nil
+	for _, key := range []string{"Active", "Expensive", "Detaching"} {
+		switch values[key] {
+		case "TRUE", "FALSE", "":
+		default:
+			return false, ErrUnavailable
+		}
 	}
-	return false, ErrUnavailable
+	return values["Active"] == "TRUE" && values["Detaching"] != "TRUE", nil
 }
 
 func itoa(i int) string {

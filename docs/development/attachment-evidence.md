@@ -17,14 +17,17 @@ It sends no packets and never asks the kernel to resolve an address:
 - the IPv4 services in macOS's dynamic store
   (`State:/Network/Service/<id>/IPv4`): `InterfaceName`,
   `ConfirmedInterfaceName`, `Router` and `NetworkSignature`;
-- the interface's link state (`State:/Network/Interface/<name>/Link`); and
+- the interface's link state (`State:/Network/Interface/<name>/Link`), which
+  must be `Active` and not `Detaching`, with only boolean values; and
 - the kernel's neighbor entry for the router, through the same metadata-only
   routing-socket `RTM_GET` that route inspection uses
   (`checkroute.NeighborReader`).
 
 The dynamic store is read by running `/usr/sbin/scutil` with one fixed command
 on standard input: no shell, a fixed environment, a two-second timeout and at
-most 64 KiB of output, enforced by a buffer that only accepts capped writes. Service identifiers and interface names are validated
+most 64 KiB of output, enforced by a buffer that only accepts capped writes.
+A run that times out reads as unavailable; only the caller's own cancellation
+is returned as such. Service identifiers and interface names are validated
 before they are used in a command.
 
 ## Match
