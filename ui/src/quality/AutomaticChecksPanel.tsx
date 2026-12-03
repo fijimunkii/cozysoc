@@ -85,7 +85,9 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
       if (decision.status) setView({ kind: "status", data: decision.status });
       setNotice({ text: decision.outcome === "approved" ? "Automatic checks are on. The first cycle runs in about a minute." : "Declined. Nothing changed.", alert: false });
     }, (error) => {
-      if (definite(error, ["unsupported", "unavailable"])) setNotice({ text: /not turned on/.test(error.message) ? error.message : `${error.message} Automatic checks were not turned on.`, alert: true });
+      // The server says checks are already on: the status shown is stale.
+      if (error instanceof SetupRequestError && error.code === "not_approved") { setView({ kind: "idle" }); setNotice({ text: `${error.message} Read the status to see the current approval.`, alert: true }); }
+      else if (definite(error, ["unsupported", "unavailable"])) setNotice({ text: /not turned on/.test(error.message) ? error.message : `${error.message} Automatic checks were not turned on.`, alert: true });
       else if (!approve) setNotice({ text: "The decline could not be confirmed. The review was not used to turn checks on.", alert: true });
       else unknown();
     });
@@ -95,7 +97,8 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
     setView({ kind: "status", data: status });
     setNotice({ text: "Automatic checks are off. Each check needs its own approval again.", alert: false });
   }, (error) => {
-    if (definite(error, ["unsupported"])) setNotice({ text: error.message, alert: true });
+    if (error instanceof SetupRequestError && error.code === "not_on") { setView({ kind: "idle" }); setNotice({ text: `${error.message}. Read the status to see the current state.`, alert: true }); }
+    else if (definite(error, ["unsupported"])) setNotice({ text: error.message, alert: true });
     else if (error instanceof SetupRequestError && error.code === "stop_incomplete") { setView({ kind: "idle" }); setNotice({ text: error.message, alert: true }); }
     else unknown();
   });

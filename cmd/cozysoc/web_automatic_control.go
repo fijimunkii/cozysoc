@@ -194,7 +194,7 @@ func (h *webHandler) handleAutomaticConfirm(w http.ResponseWriter, r *http.Reque
 	pending := h.automaticReview
 	if pending == nil || len(pending.id) != len(input.ReviewID) || subtle.ConstantTimeCompare([]byte(pending.id), []byte(input.ReviewID)) != 1 || !time.Now().Before(pending.expiresAt) {
 		h.automaticReviewMu.Unlock()
-		writeWebError(w, http.StatusConflict, "review_expired", "the review is unavailable or expired; automatic checks were not turned on")
+		writeWebError(w, http.StatusConflict, "review_expired", "the review is unavailable or expired; it was not used")
 		return
 	}
 	h.automaticReview = nil // A decision consumes the review before any controller call.

@@ -129,4 +129,17 @@ describe("automatic checks controls", () => {
     await read();
     expect(screen.queryByRole("button", { name: /Review automatic checks|Turn off/ })).toBeNull();
   });
+  it("clears a status the server contradicts", async () => {
+    const c = client({ decideAutomatic: vi.fn(async () => { throw new SetupRequestError("not_approved", "automatic checks are already on; turn them off first", 409); }),
+      turnOffAutomatic: vi.fn(async () => { throw new SetupRequestError("not_on", "automatic checks are not on", 409); }) });
+    const { unmount } = render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
+    expect(screen.getByRole("alert").textContent).toContain("already on");
+    expect(screen.queryByText("Off")).toBeNull();
+    unmount();
+    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={c} />);
+    await read(); await click("Turn off automatic checks");
+    expect(screen.getByRole("alert").textContent).toContain("not on");
+    expect(screen.queryByText("On")).toBeNull();
+  });
 });
