@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutomaticChecksPanel } from "./AutomaticChecksPanel";
 import type { AutomaticControlClient, AutomaticReview, AutomaticStatus } from "./automatic-checks";
+import { SetupRequestError } from "../setup/setup";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -86,14 +87,42 @@ describe("automatic checks controls", () => {
     expect(screen.getByText("Declined. Nothing changed.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Review automatic checks" })).toBeTruthy();
   });
-  it("turns checks off and reports failures without guessing", async () => {
-    const c = client({ turnOffAutomatic: vi.fn().mockRejectedValueOnce(new Error("automatic checks are stopped, but turning them off has not finished; try again")).mockResolvedValueOnce(off) });
-    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={c} />);
+  it("turns checks off and reports an unfinished stop without guessing", async () => {
+    const c = client({ turnOffAutomatic: vi.fn().mockRejectedValueOnce(new SetupRequestError("stop_incomplete", "automatic checks are stopped, but turning them off has not finished; try again.", 503)).mockResolvedValueOnce(off) });
+    const load = vi.fn(async () => on);
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
     await read(); await click("Turn off automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("has not finished");
-    await click("Turn off automatic checks");
+    expect(screen.queryByText("On")).toBeNull();
+    await read("Read automatic-check status"); await click("Turn off automatic checks");
     expect(screen.getByText(/Automatic checks are off/)).toBeTruthy();
     expect(screen.getByText("Off")).toBeTruthy();
+  });
+  it("calls an approval whose result was lost unknown, and offers nothing until status is read", async () => {
+    for (const error of [new Error("Unable to reach the local Cozy SOC web service."), new SetupRequestError("status_unknown", "read the status", 503), new SetupRequestError("invalid_response", "Automatic-check status is invalid.", 200)]) {
+      const c = client({ decideAutomatic: vi.fn(async () => { throw error; }) });
+      const { unmount } = render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+      await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
+      expect(screen.getByRole("alert").textContent).toContain("The result is unknown");
+      expect(screen.queryByText("Off")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Review automatic checks|Turn (on|off) automatic checks/ })).toBeNull();
+      unmount();
+    }
+  });
+  it("calls a lost turn-off unknown", async () => {
+    const c = client({ turnOffAutomatic: vi.fn(async () => { throw new Error("Unable to reach the local Cozy SOC web service."); }) });
+    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={c} />);
+    await read(); await click("Turn off automatic checks");
+    expect(screen.getByRole("alert").textContent).toContain("The result is unknown");
+    expect(screen.queryByText("On")).toBeNull();
+  });
+  it("reports a refused approval as definite and keeps the status", async () => {
+    const c = client({ decideAutomatic: vi.fn(async () => { throw new SetupRequestError("review_changed", "the network changed since the review; automatic checks were not turned on", 409); }) });
+    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
+    expect(screen.getByRole("alert").textContent).toContain("were not turned on");
+    expect(screen.getByText("Off")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review automatic checks" })).toBeTruthy();
   });
   it("offers no approval when the controller cannot run automatic checks", async () => {
     render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => ({ state: "off" as const, reason: "unavailable" as const, resolver_included: false }))} control={client()} />);

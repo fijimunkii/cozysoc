@@ -17,7 +17,6 @@ type AutomaticChecksHandler interface {
 	AutomaticStatus(context.Context) (api.AutomaticStatus, error)
 }
 
-// PublicError carries a fixed, controller-authored message a client may show.
 // PublicError is an automatic-check failure the caller may see. Code is a
 // stable identifier for programs such as the web process; it defaults to
 // "unavailable".

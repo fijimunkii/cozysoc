@@ -89,7 +89,7 @@ func projectWebAutomaticReview(r api.AutomaticReview, now time.Time) (webAutomat
 	if r.SchemaVersion != 1 || !automaticTokenPattern.MatchString(r.Token) || r.ScopeID == "" || r.Resolver != nil ||
 		r.IntervalSeconds != int(storage.AutomaticCheckInterval/time.Second) || !qualityWebInterfacePattern.MatchString(r.InterfaceName) ||
 		!r.ExpiresAt.After(now) || r.ExpiresAt.After(now.Add(automaticReviewLifetime+time.Second)) ||
-		networkquality.ValidateGatewayPreviewTarget(r.Gateway) != nil || len(r.Prefixes) == 0 || len(r.Prefixes) > 8 {
+		networkquality.ValidateGatewayPreviewTarget(r.Gateway) != nil || len(r.Prefixes) == 0 || len(r.Prefixes) > 32 {
 		return webAutomaticReview{}, invalid
 	}
 	gateway := netip.MustParseAddr(r.Gateway)
@@ -218,8 +218,8 @@ func (h *webHandler) handleAutomaticConfirm(w http.ResponseWriter, r *http.Reque
 			writeWebError(w, http.StatusConflict, "review_expired", "the review expired or was replaced; automatic checks were not turned on")
 		case localapi.AutomaticReviewChanged, localapi.AutomaticNotAttached:
 			writeWebError(w, http.StatusConflict, "review_changed", "the network changed since the review; automatic checks were not turned on")
-		case localapi.AutomaticAlreadyOn, localapi.AutomaticInactive:
-			writeWebError(w, http.StatusConflict, "not_approved", "automatic checks are already on, or the enrolled network is no longer active")
+		case localapi.AutomaticAlreadyOn:
+			writeWebError(w, http.StatusConflict, "not_approved", "automatic checks are already on; turn them off first")
 		default:
 			// The controller may have committed the approval before failing.
 			writeWebError(w, http.StatusServiceUnavailable, "status_unknown", "read the automatic-check status to see whether checks are on")
@@ -247,8 +247,9 @@ func (h *webHandler) handleAutomaticOff(w http.ResponseWriter, r *http.Request) 
 		writeWebError(w, http.StatusServiceUnavailable, "unavailable", "automatic checks are unavailable")
 		return
 	}
-	// Turning off waits for a run in progress to finish.
-	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
+	// The controller stops a run in progress before it answers; a slower answer
+	// is reported as unknown.
+	ctx, cancel := context.WithTimeout(r.Context(), webRequestTimeout)
 	defer cancel()
 	native, err := h.revokeAutomatic(ctx)
 	if err != nil || ctx.Err() != nil {
@@ -258,7 +259,7 @@ func (h *webHandler) handleAutomaticOff(w http.ResponseWriter, r *http.Request) 
 		case localapi.AutomaticNotOn:
 			writeWebError(w, http.StatusConflict, "not_on", "automatic checks are not on")
 		case localapi.AutomaticStopIncomplete:
-			writeWebError(w, http.StatusServiceUnavailable, "stop_incomplete", "automatic checks are stopped, but turning them off has not finished; try again")
+			writeWebError(w, http.StatusServiceUnavailable, "stop_incomplete", "automatic checks are stopped, but turning them off has not finished; try again. Until it succeeds, they may resume if the controller restarts.")
 		default:
 			writeWebError(w, http.StatusServiceUnavailable, "status_unknown", "read the automatic-check status to see whether checks are off")
 		}

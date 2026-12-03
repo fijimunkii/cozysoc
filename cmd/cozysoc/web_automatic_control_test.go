@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
+	"github.com/fijimunkii/cozysoc/internal/controller/attachment"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
+	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
 const testAutomaticToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -179,7 +181,10 @@ func TestWebAutomaticErrorsMapToFixedCodes(t *testing.T) {
 		{"review failure", "review", automaticControlFake{reviewErr: errors.New("private")}, 503, "unavailable"},
 		{"expired at controller", "confirm", automaticControlFake{confirmErr: native(localapi.AutomaticReviewExpired)}, 409, "review_expired"},
 		{"changed", "confirm", automaticControlFake{confirmErr: native(localapi.AutomaticReviewChanged)}, 409, "review_changed"},
-		{"inactive", "confirm", automaticControlFake{confirmErr: native(localapi.AutomaticInactive)}, 409, "not_approved"},
+		{"already on", "confirm", automaticControlFake{confirmErr: native(localapi.AutomaticAlreadyOn)}, 409, "not_approved"},
+		// Storage reports an insert it could not confirm the same way as a
+		// refused one, so the approval may have been saved.
+		{"inactive", "confirm", automaticControlFake{confirmErr: native(localapi.AutomaticInactive)}, 503, "status_unknown"},
 		{"confirm unknown", "confirm", automaticControlFake{confirmErr: errors.New("private")}, 503, "status_unknown"},
 		{"confirm bad status", "confirm", automaticControlFake{status: api.AutomaticStatus{SchemaVersion: 9}}, 503, "status_unknown"},
 		{"not on", "off", automaticControlFake{revokeErr: native(localapi.AutomaticNotOn)}, 409, "not_on"},
@@ -264,5 +269,43 @@ func TestWebAutomaticControlReachesTheRealNativeMethods(t *testing.T) {
 	var response *localapi.ResponseError
 	if !errors.As(err, &response) || response.Code != localapi.AutomaticUnsupported {
 		t.Fatalf("native revoke = %s, %v", native, err)
+	}
+}
+
+func TestWebAutomaticExpiredReviewNeverReachesTheController(t *testing.T) {
+	fake := &automaticControlFake{review: nativeAutomaticReview(), status: automaticStatusFixture()}
+	h := automaticControlHandler(t, fake)
+	id := automaticReviewID(t, h)
+	h.automaticReviewMu.Lock()
+	h.automaticReview.expiresAt = time.Now().Add(-time.Millisecond)
+	h.automaticReviewMu.Unlock()
+	if w := automaticPost(t, h, "confirm", `{"review_id":"`+id+`","approve":true}`); w.Code != http.StatusConflict || len(fake.confirmed) != 0 {
+		t.Fatalf("expired review %d, %d confirms", w.Code, len(fake.confirmed))
+	}
+	// An expired review no longer blocks a new one.
+	h.automaticReviewMu.Lock()
+	h.automaticReview = &webAutomaticReviewState{id: id, token: testAutomaticToken, expiresAt: time.Now().Add(-time.Millisecond)}
+	h.automaticReviewMu.Unlock()
+	if automaticReviewID(t, h) == id {
+		t.Fatal("reused the expired review ID")
+	}
+}
+
+func TestAutomaticErrorsCarryStableCodes(t *testing.T) {
+	for err, code := range map[error]string{
+		errAutomaticActive:                localapi.AutomaticAlreadyOn,
+		errAutomaticReview:                localapi.AutomaticReviewExpired,
+		errAutomaticChanged:               localapi.AutomaticReviewChanged,
+		errAutomaticNotActive:             localapi.AutomaticNotOn,
+		errAutomaticStopped:               localapi.AutomaticStopIncomplete,
+		errAutomaticUnsaved:               localapi.AutomaticStopIncomplete,
+		attachment.ErrMismatch:            localapi.AutomaticNotAttached,
+		storage.ErrAutomaticAuthorization: localapi.AutomaticInactive,
+		errors.New("private"):             "",
+	} {
+		var public localapi.PublicError
+		if !errors.As(publicAutomaticError(err), &public) || public.Code != code || strings.Contains(public.Message, "private") {
+			t.Errorf("%v -> %+v, want code %q", err, public, code)
+		}
 	}
 }

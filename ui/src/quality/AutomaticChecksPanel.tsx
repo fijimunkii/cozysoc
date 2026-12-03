@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticLayer, type AutomaticReason, type AutomaticReview, type AutomaticStatus, type AutomaticStatusLoader } from "./automatic-checks";
+import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
 import "./gateway-history.css";
 
@@ -13,7 +14,12 @@ const reasonCopy: Record<AutomaticReason, string> = {
 };
 const layerCopy: Record<AutomaticLayer, string> = { ran: "Completed", skipped: "Did not complete", disabled: "Disabled in this controller", "not-included": "Not included" };
 
-const failure = (error: unknown, fallback: string) => error instanceof Error && error.message ? error.message : fallback;
+// Only these answers mean the request certainly changed nothing (or, for
+// stop_incomplete, exactly what it says). Anything else, such as a lost
+// connection or an unreadable answer, leaves the outcome unknown.
+const definite = (error: unknown, codes: string[]): error is SetupRequestError =>
+  error instanceof SetupRequestError && (codes.includes(error.code) || (error.status >= 400 && error.status < 500));
+const unknownOutcome = "The result is unknown: automatic checks may or may not have changed. Read the status before trying again.";
 const when = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 
 export function AutomaticChecksPanel({ mode, load = loadAutomaticStatusFromWeb, control }: { mode: "live" | "demo"; load?: AutomaticStatusLoader; control?: AutomaticControlClient }) {
@@ -61,24 +67,38 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
       }
     }
   }
-  async function act(run: () => Promise<void>, fallback: string) {
+  async function act(run: () => Promise<void>, onError: (error: unknown) => void) {
     if (busy || control === undefined) return;
     setBusy(true); setNotice(null);
-    try { await run(); } catch (error) { setNotice({ text: failure(error, fallback), alert: true }); } finally { setBusy(false); }
+    try { await run(); } catch (error) { onError(error); } finally { setBusy(false); }
   }
-  const startReview = () => act(async () => { setReview(await control!.reviewAutomatic()); }, "The automatic-check review is unavailable.");
-  const decide = (approve: boolean) => act(async () => {
+  // An unknown outcome clears the status shown, so the card never offers an
+  // action based on a state that may no longer hold.
+  const unknown = () => { setView({ kind: "idle" }); setNotice({ text: unknownOutcome, alert: true }); };
+  const startReview = () => act(async () => { setReview(await control!.reviewAutomatic()); },
+    (error) => setNotice({ text: error instanceof SetupRequestError ? error.message : "The automatic-check review is unavailable.", alert: true }));
+  const decide = (approve: boolean) => {
     const pending = review; setReview(null);
-    if (pending === null) return;
-    const decision = await control!.decideAutomatic(pending.review_id, approve);
-    if (decision.status) setView({ kind: "status", data: decision.status });
-    setNotice({ text: decision.outcome === "approved" ? "Automatic checks are on. The first cycle runs in about a minute." : "Declined. Nothing changed.", alert: false });
-  }, "Read the status to see whether automatic checks are on.");
+    if (pending === null) return Promise.resolve();
+    return act(async () => {
+      const decision = await control!.decideAutomatic(pending.review_id, approve);
+      if (decision.status) setView({ kind: "status", data: decision.status });
+      setNotice({ text: decision.outcome === "approved" ? "Automatic checks are on. The first cycle runs in about a minute." : "Declined. Nothing changed.", alert: false });
+    }, (error) => {
+      if (definite(error, ["unsupported", "unavailable"])) setNotice({ text: /not turned on/.test(error.message) ? error.message : `${error.message} Automatic checks were not turned on.`, alert: true });
+      else if (!approve) setNotice({ text: "The decline could not be confirmed. The review was not used to turn checks on.", alert: true });
+      else unknown();
+    });
+  };
   const turnOff = () => act(async () => {
     const status = await control!.turnOffAutomatic(); setReview(null);
     setView({ kind: "status", data: status });
     setNotice({ text: "Automatic checks are off. Each check needs its own approval again.", alert: false });
-  }, "Read the status to see whether automatic checks are off.");
+  }, (error) => {
+    if (definite(error, ["unsupported"])) setNotice({ text: error.message, alert: true });
+    else if (error instanceof SetupRequestError && error.code === "stop_incomplete") { setView({ kind: "idle" }); setNotice({ text: error.message, alert: true }); }
+    else unknown();
+  });
   const status = view.kind === "status" ? view.data : null;
   return <section className="product-card gateway-history" aria-labelledby="automatic-checks-title">
     <p className="eyebrow">Network quality · automatic checks</p><h2 id="automatic-checks-title">Automatic checks</h2>
