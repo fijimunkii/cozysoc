@@ -58,8 +58,10 @@ func (row resolverAuditRow) event() (resolverrun.Event, error) {
 		return resolverrun.Event{}, resolverrun.ErrHistory
 	}
 	e, err := resolverrun.DecodeRetainedEvent([]byte(row.payload.String))
+	// A person approves a one-shot run; a standing authorization's automatic
+	// run is authorized by the controller (ADR 0008).
 	actor := "controller"
-	if e.State == "authorized" {
+	if e.State == "authorized" && e.Automatic == nil {
 		actor = "local-os-user"
 	}
 	if err != nil || row.version != e.SchemaVersion || row.at != e.At.UnixNano() || row.actor != actor ||

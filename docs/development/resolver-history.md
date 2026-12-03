@@ -65,7 +65,11 @@ loading unrelated payloads, and uses the existing timestamp/primary-key indexes.
 Exact JSON decoding rejects duplicate, case-variant, unknown, null and unsupported
 schema fields, including nested selection, observer and reply records, and the
 optional `controller` stamp, which must have exactly its five fields, be valid and
-appear only on version 2 events. Envelope
+appear only on version 2 and later events, and the optional `automatic` block,
+which must have exactly its two identifiers and appear only on version 3
+events. Every retained phase of a run must carry the same `automatic` block or
+none, and the `authorized` actor is `controller` for an automatic run and
+`local-os-user` otherwise. Envelope
 identity, actor, schema and timestamps must agree with decoded events; all retained
 siblings must agree on configuration/observer and phase ordering, and, for their stamps,
 consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns. Native retained runs keep each phase's

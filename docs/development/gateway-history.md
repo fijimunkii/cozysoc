@@ -68,7 +68,11 @@ subject to current scope and retention. An older sibling outside the scan/window
 can therefore be retained without fabricating an absent lifecycle phase.
 
 Persisted envelopes and payloads must agree on ID, schema version, actor and
-original audit time. Exact unique schema fields, provenance/digest consistency,
+original audit time. The `authorized` actor is `local-os-user`, or `controller`
+for an automatic run. A version 4 event's optional `automatic` block must have
+exactly its two identifiers, and every retained phase of a run must carry the
+same one or none; native retained runs keep it. Older versions cannot carry
+one. Exact unique schema fields, provenance/digest consistency,
 phase order and measurement chronology are validated. A version 3 event's optional
 `controller` stamp must have exactly its five fields and be valid, and consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns; older versions
 cannot carry one. Native retained runs keep each phase's time and stamp for the

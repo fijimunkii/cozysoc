@@ -26,8 +26,10 @@ func (s *Store) InsertGatewayRunAudit(ctx context.Context, event gatewayrun.Even
 	if err != nil {
 		return gatewayrun.ErrAudit
 	}
+	// A person approves a one-shot run; a standing authorization's automatic
+	// run is authorized by the controller (ADR 0008).
 	actor := "controller"
-	if event.State == "authorized" {
+	if event.State == "authorized" && event.Automatic == nil {
 		actor = "local-os-user"
 	}
 	return s.InsertAuditEvent(ctx, domain.AuditEvent{
