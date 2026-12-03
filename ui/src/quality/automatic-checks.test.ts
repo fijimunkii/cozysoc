@@ -13,9 +13,14 @@ describe("automatic-check status browser contract", () => {
       { state: "off", reason: "unavailable", resolver_included: false },
       { ...automaticFixture(), state: "paused", reason: "not-attached" },
       { state: "paused", reason: "storage-unavailable", resolver_included: false },
-      { ...automaticFixture(), state: "stopped", reason: "stop-unsaved" },
+      { ...automaticFixture(), state: "stopped", reason: "stop-incomplete" },
       { state: "on", gateway: "192.168.1.1", resolver_included: true },
       { ...automaticFixture(), resolver_included: true, last_cycle: { gateway: "skipped", resolver: "skipped" } },
+      { ...automaticFixture(), state: "paused", reason: "storage-unavailable" },
+      { ...automaticFixture(), state: "paused", reason: "clock-unavailable" },
+      { ...automaticFixture(), last_cycle: { gateway: "disabled", resolver: "not-included" } },
+      { ...automaticFixture(), resolver_included: true, last_cycle: { gateway: "ran", resolver: "ran" } },
+      { ...automaticFixture(), resolver_included: true, last_cycle: { gateway: "ran", resolver: "disabled" } },
     ];
     for (const raw of cases) expect(parseAutomaticStatus(structuredClone(raw))).toEqual(raw);
   });
@@ -34,6 +39,12 @@ describe("automatic-check status browser contract", () => {
     "resolver ran without approval": (v) => { v.last_cycle = { gateway: "ran", resolver: "ran" }; },
     "bad time": (v) => { v.last_cycle_at = "2026-02-30T12:00:00Z"; },
     "non-boolean flag": (v) => { v.resolver_included = "no"; },
+    "stopped without gateway": (v) => { v.state = "stopped"; v.reason = "stop-incomplete"; delete v.gateway; delete v.last_cycle; delete v.last_cycle_at; },
+    "stop reason while on": (v) => { v.reason = "stop-incomplete"; },
+    "off with a DNS check": (v) => { for (const k of Object.keys(v)) delete v[k]; Object.assign(v, { state: "off", resolver_included: true }); },
+    "unreadable storage with a DNS check": (v) => { for (const k of Object.keys(v)) delete v[k]; Object.assign(v, { state: "paused", reason: "storage-unavailable", resolver_included: true }); },
+    "non-private gateway": (v) => { v.gateway = "172.32.0.1"; },
+    "cycle without time": (v) => { delete v.last_cycle_at; },
   };
   for (const [name, edit] of Object.entries(edits)) it(`rejects ${name}`, () => {
     const v = structuredClone(automaticFixture()) as unknown as Record<string, unknown>; edit(v);

@@ -6,12 +6,12 @@ import "./gateway-history.css";
 type View = { kind: "idle" | "loading" | "error" } | { kind: "status"; data: AutomaticStatus };
 const reasonCopy: Record<AutomaticReason, string> = {
   unavailable: "This controller cannot run automatic checks. They need the macOS controller.",
-  "not-attached": "This Mac is not on the approved network, so nothing is sent. Checks resume when it is.",
+  "not-attached": "The controller could not confirm that this Mac is on the approved network, so nothing was sent. It checks again at the next cycle.",
   "clock-unavailable": "The controller could not read its clock, so no cycle ran. It tries again at the next cycle.",
   "storage-unavailable": "The controller could not read or write its database, so no cycle ran. It tries again at the next cycle.",
-  "stop-unsaved": "Checks are stopped, but turning them off was not saved. Run cozysoc automatic-checks off again.",
+  "stop-incomplete": "Checks are stopped, but turning them off has not finished. Run cozysoc automatic-checks off again.",
 };
-const layerCopy: Record<AutomaticLayer, string> = { ran: "Ran", skipped: "Skipped", disabled: "Disabled in this controller", "not-included": "Not included" };
+const layerCopy: Record<AutomaticLayer, string> = { ran: "Completed", skipped: "Did not complete", disabled: "Disabled in this controller", "not-included": "Not included" };
 
 export function AutomaticChecksPanel({ mode, load = loadAutomaticStatusFromWeb }: { mode: "live" | "demo"; load?: AutomaticStatusLoader }) {
   if (mode === "demo") return <section className="product-card gateway-history" aria-labelledby="automatic-checks-title">
@@ -80,9 +80,9 @@ function StatusDetails({ data }: { data: AutomaticStatus }) {
     {data.gateway ? <dl className="local-quality-facts">
       <div><dt>Approved gateway</dt><dd>{data.gateway}</dd></div>
       <div><dt>DNS check</dt><dd>{data.resolver_included ? "One saved DNS check runs after the gateway check" : "Not included"}</dd></div>
-      <div><dt>Last cycle</dt><dd>{data.last_cycle_at ? <time dateTime={data.last_cycle_at}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(data.last_cycle_at))}</time> : "None yet since the controller started"}</dd></div>
+      <div><dt>Last cycle</dt><dd>{data.last_cycle_at ? <time dateTime={data.last_cycle_at}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(data.last_cycle_at))}</time> : "None yet for this approval since the controller started"}</dd></div>
       {data.last_cycle ? <div><dt>Last cycle results</dt><dd>Gateway: {layerCopy[data.last_cycle.gateway]} · DNS: {layerCopy[data.last_cycle.resolver]}</dd></div> : null}
     </dl> : null}
-    {data.last_cycle ? <p>"Ran" means the check was attempted; read the gateway and DNS history for what it measured.</p> : null}
+    {data.last_cycle ? <p>"Completed" means the check ran to the end; read the gateway and DNS history for what it measured. "Did not complete" covers a check that was skipped, blocked or failed.</p> : null}
   </>;
 }

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
+	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
 func automaticStatusFixture() api.AutomaticStatus {
@@ -126,10 +128,22 @@ func TestWebAutomaticStatusProjectsEveryState(t *testing.T) {
 		"stop not saved": {func(s *api.AutomaticStatus) {
 			s.State, s.Reason = "stopped", "turning off did not finish; turn off again"
 		},
-			`{"state":"stopped","reason":"stop-unsaved","gateway":"192.168.1.1","resolver_included":false,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"ran","resolver":"not-included"}}`},
+			`{"state":"stopped","reason":"stop-incomplete","gateway":"192.168.1.1","resolver_included":false,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"ran","resolver":"not-included"}}`},
 		"resolver included, no cycle yet": {func(s *api.AutomaticStatus) {
 			s.ResolverSelectionID, s.LastCycleAt, s.LastCycle = "selection.0123456789abcdef0123456789abcdef", nil, nil
 		}, `{"state":"on","gateway":"192.168.1.1","resolver_included":true}`},
+		"storage paused with an authorization": {func(s *api.AutomaticStatus) { s.State, s.Reason = "paused", "storage-unavailable" },
+			`{"state":"paused","reason":"storage-unavailable","gateway":"192.168.1.1","resolver_included":false,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"ran","resolver":"not-included"}}`},
+		"clock paused": {func(s *api.AutomaticStatus) { s.State, s.Reason = "paused", "clock-unavailable" },
+			`{"state":"paused","reason":"clock-unavailable","gateway":"192.168.1.1","resolver_included":false,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"ran","resolver":"not-included"}}`},
+		"gateway disabled": {func(s *api.AutomaticStatus) { s.LastCycle["gateway"] = "disabled" },
+			`{"state":"on","gateway":"192.168.1.1","resolver_included":false,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"disabled","resolver":"not-included"}}`},
+		"resolver ran": {func(s *api.AutomaticStatus) {
+			s.ResolverSelectionID, s.LastCycle = "selection.0123456789abcdef0123456789abcdef", map[string]string{"gateway": "ran", "resolver": "ran"}
+		}, `{"state":"on","gateway":"192.168.1.1","resolver_included":true,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"ran","resolver":"ran"}}`},
+		"resolver disabled": {func(s *api.AutomaticStatus) {
+			s.ResolverSelectionID, s.LastCycle = "selection.0123456789abcdef0123456789abcdef", map[string]string{"gateway": "ran", "resolver": "disabled"}
+		}, `{"state":"on","gateway":"192.168.1.1","resolver_included":true,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"ran","resolver":"disabled"}}`},
 		"resolver skipped": {func(s *api.AutomaticStatus) {
 			s.ResolverSelectionID, s.LastCycle = "selection.0123456789abcdef0123456789abcdef", map[string]string{"gateway": "skipped", "resolver": "skipped"}
 		}, `{"state":"on","gateway":"192.168.1.1","resolver_included":true,"last_cycle_at":"2026-12-03T21:54:09.665314Z","last_cycle":{"gateway":"skipped","resolver":"skipped"}}`},
@@ -211,5 +225,30 @@ func TestWebAutomaticStatusReadsTheRealNativeMethod(t *testing.T) {
 	web.ServeHTTP(w, r)
 	if w.Code != 200 || w.Body.String() != `{"state":"off","reason":"unavailable","resolver_included":false}`+"\n" {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// The last cycle belongs to the authorization that ran it. After checks are
+// turned off and approved again with a different DNS choice, the new status
+// carries no cycle until its own first one, and the browser can read it.
+func TestStatusReportsOnlyTheCurrentAuthorizationsCycle(t *testing.T) {
+	a := newAutomaticChecks(automaticDeps{})
+	a.lastAt, a.last, a.lastAuth = time.Date(2026, 12, 3, 21, 54, 9, 0, time.UTC), map[string]string{"gateway": "ran", "resolver": "ran"}, "automatic-checks.old"
+	current := storage.AutomaticAuthorization{ID: "automatic-checks.new", ScopeID: "scope.home", Gateway: netip.MustParseAddr("192.168.1.1")}
+	status := projectAutomaticStatus(a.statusLocked(current, true))
+	if status.LastCycleAt != nil || status.LastCycle != nil {
+		t.Fatalf("reported an earlier authorization's cycle: %+v", status)
+	}
+	if _, err := projectWebAutomaticStatus(status); err != nil {
+		t.Fatalf("browser rejected the status: %v", err)
+	}
+	a.lastAuth = current.ID
+	a.last = map[string]string{"gateway": "ran", "resolver": "not-included"}
+	status = projectAutomaticStatus(a.statusLocked(current, true))
+	if status.LastCycle["gateway"] != "ran" || status.LastCycleAt == nil {
+		t.Fatalf("lost the current authorization's cycle: %+v", status)
+	}
+	if _, err := projectWebAutomaticStatus(status); err != nil {
+		t.Fatalf("browser rejected the status: %v", err)
 	}
 }

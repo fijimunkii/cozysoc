@@ -86,10 +86,12 @@ func projectWebAutomaticStatus(native api.AutomaticStatus) (webAutomaticStatus, 
 		}
 	case "stopped":
 		// The controller's reason is prose; the browser gets a fixed code.
+		// Stopped means turning off has not finished, whether or not the stop
+		// marker was saved.
 		if native.Reason == "" {
 			return webAutomaticStatus{}, errWebAutomaticStatus
 		}
-		out.Reason = "stop-unsaved"
+		out.Reason = "stop-incomplete"
 	default:
 		return webAutomaticStatus{}, errWebAutomaticStatus
 	}

@@ -15,7 +15,7 @@ describe("automatic checks panel", () => {
     expect(load).not.toHaveBeenCalled(); await read();
     expect(screen.getByText("On")).toBeTruthy();
     expect(screen.getByText("192.168.1.1")).toBeTruthy();
-    expect(screen.getByText("Gateway: Ran · DNS: Not included")).toBeTruthy();
+    expect(screen.getByText("Gateway: Completed · DNS: Not included")).toBeTruthy();
     expect(container.querySelector('time[datetime="2026-12-03T21:54:09.665314Z"]')).toBeTruthy();
     act(() => { vi.advanceTimersByTime(20 * 60 * 1000); window.dispatchEvent(new Event("focus")); });
     expect(load).toHaveBeenCalledTimes(1);
@@ -24,13 +24,26 @@ describe("automatic checks panel", () => {
   it("explains pauses, stops and off", async () => {
     const load = vi.fn()
       .mockResolvedValueOnce({ ...on, state: "paused", reason: "not-attached" })
-      .mockResolvedValueOnce({ ...on, state: "stopped", reason: "stop-unsaved" })
+      .mockResolvedValueOnce({ ...on, state: "stopped", reason: "stop-incomplete" })
       .mockResolvedValueOnce({ state: "off", resolver_included: false });
     render(<AutomaticChecksPanel mode="live" load={load} />);
-    await read(); expect(screen.getByText(/not on the approved network, so nothing is sent/)).toBeTruthy();
-    await read("Refresh status"); expect(screen.getByText(/turning them off was not saved/)).toBeTruthy();
+    await read(); expect(screen.getByText(/could not confirm that this Mac is on the approved network/)).toBeTruthy();
+    await read("Refresh status"); expect(screen.getByText(/turning them off has not finished/)).toBeTruthy();
     await read("Refresh status"); expect(screen.getByText(/No standing approval is active/)).toBeTruthy();
     expect(screen.queryByText("Approved gateway")).toBeNull();
+  });
+  it("explains the other pauses and an included DNS check", async () => {
+    const load = vi.fn()
+      .mockResolvedValueOnce({ ...on, state: "paused", reason: "clock-unavailable" })
+      .mockResolvedValueOnce({ state: "paused", reason: "storage-unavailable", resolver_included: false })
+      .mockResolvedValueOnce({ state: "off", reason: "unavailable", resolver_included: false })
+      .mockResolvedValueOnce({ ...on, resolver_included: true, last_cycle: { gateway: "ran", resolver: "skipped" } });
+    render(<AutomaticChecksPanel mode="live" load={load} />);
+    await read(); expect(screen.getByText(/could not read its clock/)).toBeTruthy();
+    await read("Refresh status"); expect(screen.getByText(/could not read or write its database/)).toBeTruthy();
+    await read("Refresh status"); expect(screen.getByText(/cannot run automatic checks/)).toBeTruthy();
+    await read("Refresh status"); expect(screen.getByText("One saved DNS check runs after the gateway check")).toBeTruthy();
+    expect(screen.getByText("Gateway: Completed · DNS: Did not complete")).toBeTruthy();
   });
   it("contains errors and makes no read in demo mode", async () => {
     const load = vi.fn(async () => { throw new Error("private detail"); });

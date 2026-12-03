@@ -157,6 +157,7 @@ type automaticChecks struct {
 	paused    string
 	lastAt    time.Time
 	last      map[string]string
+	lastAuth  string // the authorization whose cycle lastAt and last describe
 	nextDue   time.Duration
 	haveDue   bool
 }
@@ -591,7 +592,11 @@ func (a *automaticChecks) statusLocked(auth storage.AutomaticAuthorization, ok b
 		return AutomaticStatus{State: "off"}
 	}
 	s := AutomaticStatus{State: "on", AuthorizationID: auth.ID, ScopeID: auth.ScopeID, Gateway: auth.Gateway.String(),
-		ResolverID: auth.ResolverSelectionID, LastCycleAt: a.lastAt, LastCycle: maps(a.last)}
+		ResolverID: auth.ResolverSelectionID}
+	// A cycle of an earlier authorization says nothing about this one.
+	if a.lastAuth == auth.ID {
+		s.LastCycleAt, s.LastCycle = a.lastAt, maps(a.last)
+	}
 	switch {
 	case a.stopped:
 		s.State, s.Reason = "stopped", "turning off did not finish; turn off again"
@@ -733,7 +738,7 @@ func (a *automaticChecks) cycle(ctx context.Context, auth storage.AutomaticAutho
 	_ = a.deps.Store.FinishAutomaticCycle(context.WithoutCancel(ctx), record.ID, raw)
 	wall := time.Now().UTC()
 	a.mu.Lock()
-	a.paused, a.lastAt, a.last = "", wall, summary
+	a.paused, a.lastAt, a.last, a.lastAuth = "", wall, summary, auth.ID
 	a.mu.Unlock()
 }
 

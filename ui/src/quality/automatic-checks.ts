@@ -1,7 +1,7 @@
 // Read-only status of automatic checks (ADR 0008). It carries no approval
 // material; turning checks on or off happens with `cozysoc automatic-checks`.
 export type AutomaticState = "off" | "on" | "paused" | "stopped";
-export type AutomaticReason = "unavailable" | "not-attached" | "clock-unavailable" | "storage-unavailable" | "stop-unsaved";
+export type AutomaticReason = "unavailable" | "not-attached" | "clock-unavailable" | "storage-unavailable" | "stop-incomplete";
 export type AutomaticLayer = "ran" | "skipped" | "disabled" | "not-included";
 export interface AutomaticStatus {
   state: AutomaticState; reason?: AutomaticReason; gateway?: string; resolver_included: boolean;
@@ -36,9 +36,9 @@ export function parseAutomaticStatus(raw: unknown): AutomaticStatus {
   const state = choice(v.state, ["off", "on", "paused", "stopped"] as const);
   if (typeof v.resolver_included !== "boolean") return invalid();
   const out: AutomaticStatus = { state, resolver_included: v.resolver_included };
-  if (Object.hasOwn(v, "reason")) out.reason = choice(v.reason, ["unavailable", "not-attached", "clock-unavailable", "storage-unavailable", "stop-unsaved"] as const);
+  if (Object.hasOwn(v, "reason")) out.reason = choice(v.reason, ["unavailable", "not-attached", "clock-unavailable", "storage-unavailable", "stop-incomplete"] as const);
   const allowedReasons: Record<AutomaticState, (AutomaticReason | undefined)[]> = {
-    off: [undefined, "unavailable"], on: [undefined], paused: ["not-attached", "clock-unavailable", "storage-unavailable"], stopped: ["stop-unsaved"],
+    off: [undefined, "unavailable"], on: [undefined], paused: ["not-attached", "clock-unavailable", "storage-unavailable"], stopped: ["stop-incomplete"],
   };
   if (!allowedReasons[state].includes(out.reason)) return invalid();
   if (Object.hasOwn(v, "gateway")) out.gateway = privateIPv4(v.gateway);

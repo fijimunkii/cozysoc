@@ -43,12 +43,14 @@ Overview's **Automatic checks** card reads `GET /api/network-quality/automatic`
 only when asked, with no polling. The route takes no query or body. It returns
 the state (`off`, `on`, `paused` or `stopped`), a fixed reason code
 (`unavailable`, `not-attached`, `clock-unavailable`, `storage-unavailable` or
-`stop-unsaved`), the approved gateway, whether a DNS check is included, and
-the last cycle's time and per-layer result (`ran`, `skipped`, `disabled` or
-`not-included`). It carries no authorization, scope or selection identifier.
+`stop-incomplete`), the approved gateway, whether a DNS check is included, and
+the last cycle's time and per-layer result (`ran` for a run that completed,
+`skipped` for one that did not, `disabled` or `not-included`). It carries no authorization, scope or selection identifier.
 The web process validates the controller's answer against these values and
 reports the card unavailable for anything else. The last cycle is kept in
-memory, so it is absent after the controller restarts until the next cycle.
+memory and reported only for the authorization whose cycle it was, so it is
+absent after the controller restarts, or after checks are approved again,
+until the next cycle.
 The card cannot turn checks on or off; it names the commands. It reports the
 schedule, not network health or coverage.
 
