@@ -8,6 +8,13 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 async function read(name = "Read DNS history") { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
 describe("retained history panel", () => {
+  it("says who approved each run", async () => {
+    const data = resolverHistoryFixture(); data.runs.push({ ...data.runs[0]!, run_id: "b".repeat(32), approval: "automatic" });
+    render(<ResolverHistoryPanel mode="live" load={vi.fn(async () => data)} />); await read();
+    expect(screen.getByText("One-shot check, approved by you")).toBeTruthy();
+    expect(screen.getByText("Automatic check, under your standing approval of automatic checks")).toBeTruthy();
+    expect(screen.getAllByText(/· Automatic$/)).toHaveLength(1);
+  });
   it("reads manually, keeps original times and never treats refresh or focus as another check", async () => {
     const load = vi.fn(async () => resolverHistoryFixture());
     const { container } = render(<ResolverHistoryPanel mode="live" load={load} />);

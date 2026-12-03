@@ -13,7 +13,14 @@ describe("gateway history browser contract", () => {
     const empty = historyFixture(); empty.enrolled = false; empty.runs = [];
     expect(parseGatewayHistory(empty)).toEqual(empty);
   });
+  it("keeps who approved each run", () => {
+    const automatic = historyFixture(); automatic.runs[0]!.approval = "automatic";
+    expect(parseGatewayHistory(automatic).runs[0]?.approval).toBe("automatic");
+    expect(parseGatewayHistory(historyFixture()).runs[0]?.approval).toBe("one-shot");
+  });
   const edits: Record<string, (v: GatewayHistory) => void> = {
+    "missing approval": (v) => { delete (v.runs[0] as Partial<GatewayHistory["runs"][number]>).approval; },
+    "unknown approval": (v) => { (v.runs[0] as { approval: string }).approval = "standing"; },
     "unenrolled records": (v) => { v.enrolled = false; },
     "unbounded runs": (v) => { v.runs = Array.from({ length: 21 }, () => v.runs[0]!); },
     "duplicate ids": (v) => { v.runs.push(v.runs[0]!); },

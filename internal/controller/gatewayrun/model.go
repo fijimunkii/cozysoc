@@ -34,9 +34,12 @@ var (
 const (
 	Profile            = "gateway-icmp-v1"
 	EventSchemaVersion = 4
-	RunInterval        = time.Minute
-	OperationTimeout   = 5 * time.Second
-	AuditTimeout       = time.Second
+	// AutomaticSchemaVersion is the first audit version that can carry
+	// automatic provenance.
+	AutomaticSchemaVersion = 4
+	RunInterval            = time.Minute
+	OperationTimeout       = 5 * time.Second
+	AuditTimeout           = time.Second
 )
 
 // Selection is produced by a trusted preflight, not decoded from a review DTO.
@@ -154,7 +157,7 @@ func ValidateEvent(e Event) error {
 		return ErrAudit
 	}
 	// Only version 4 records automatic provenance.
-	if e.Automatic != nil && (e.SchemaVersion < 4 || !e.Automatic.Valid()) {
+	if e.Automatic != nil && (e.SchemaVersion < AutomaticSchemaVersion || !e.Automatic.Valid()) {
 		return ErrAudit
 	}
 	if e.Measurement != nil {

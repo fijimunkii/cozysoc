@@ -1,3 +1,4 @@
+import type { HistoryApproval } from "./gateway-history";
 export type ResolverEvidence = "unknown" | "not-measured" | "incomplete" | "timeout" | "transport-failure" | "answer" | "nxdomain" | "no-data" | "refused" | "server-failure" | "format-error" | "not-implemented" | "other-response-error" | "referral" | "truncated" | "unclassified-response";
 export type ResolverOutcome = "unknown" | "completed" | "blocked" | "canceled" | "failed" | "indeterminate";
 export interface ResolverMeasurement {
@@ -10,6 +11,7 @@ export interface ResolverHistoryRun {
   authorization_retained: boolean; admission_retained: boolean; terminal_retained: boolean;
   outcome: ResolverOutcome; evidence: ResolverEvidence; confidence: "unknown" | "limited";
   expectation_matched?: boolean; measurement?: ResolverMeasurement;
+  approval: HistoryApproval;
 }
 export interface ResolverHistory {
   enrolled: boolean; as_of: string; since: string; truncated: boolean; scan_truncated: boolean; runs: ResolverHistoryRun[];
@@ -66,7 +68,7 @@ export function parseResolverHistory(raw: unknown): ResolverHistory {
     (!out.enrolled && (v.runs.length !== 0 || out.truncated || out.scan_truncated))) return invalid();
   const seen = new Set<string>();
   for (const rawRun of v.runs) {
-    const r = object(rawRun, ["run_id", "selection", "interface_name", "interface_index", "last_audit_at", "authorization_retained", "admission_retained", "terminal_retained", "outcome", "evidence", "confidence"], ["measurement", "expectation_matched"]);
+    const r = object(rawRun, ["run_id", "selection", "interface_name", "interface_index", "last_audit_at", "authorization_retained", "admission_retained", "terminal_retained", "outcome", "evidence", "confidence", "approval"], ["measurement", "expectation_matched"]);
     const s = object(r.selection, ["id", "resolver_id", "query_id", "family", "transport", "query_type", "expect"]);
     if (typeof r.run_id !== "string" || !/^[0-9a-f]{32}$/.test(r.run_id) || seen.has(r.run_id) ||
       typeof r.interface_name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(r.interface_name)) return invalid();
@@ -76,7 +78,7 @@ export function parseResolverHistory(raw: unknown): ResolverHistory {
       last_audit_at: timestamp(r.last_audit_at), authorization_retained: bool(r.authorization_retained), admission_retained: bool(r.admission_retained), terminal_retained: bool(r.terminal_retained),
       outcome: choice(r.outcome, ["unknown", "completed", "blocked", "canceled", "failed", "indeterminate"]),
       evidence: choice(r.evidence, ["unknown", "not-measured", "incomplete", "timeout", "transport-failure", "answer", "nxdomain", "no-data", "refused", "server-failure", "format-error", "not-implemented", "other-response-error", "referral", "truncated", "unclassified-response"]),
-      confidence: choice(r.confidence, ["unknown", "limited"]) };
+      confidence: choice(r.confidence, ["unknown", "limited"]), approval: choice(r.approval, ["one-shot", "automatic"]) };
     if (run.interface_index === 0 || nanos(run.last_audit_at) < nanos(out.since) || nanos(run.last_audit_at) > nanos(out.as_of) ||
       (!run.authorization_retained && !run.admission_retained && !run.terminal_retained)) return invalid();
     if (Object.hasOwn(r, "measurement")) run.measurement = measurement(r.measurement, run.last_audit_at);

@@ -45,6 +45,16 @@ type GatewayHistoryRun struct {
 	Reason                string                      `json:"reason,omitempty"`
 	Measurement           *GatewayRunMeasurement      `json:"measurement,omitempty"`
 	Assessment            GatewayHistoricalAssessment `json:"assessment"`
+	// Automatic names the standing authorization and cycle of an automatic
+	// run (ADR 0008). It is absent for a run a person approved.
+	Automatic *HistoryAutomatic `json:"automatic,omitempty"`
+}
+
+// HistoryAutomatic identifies the standing authorization and cycle a retained
+// automatic run belongs to. It grants no authority to run anything.
+type HistoryAutomatic struct {
+	AuthorizationID string `json:"authorization_id"`
+	CycleID         string `json:"cycle_id"`
 }
 
 type GatewayHistoricalAssessment struct {

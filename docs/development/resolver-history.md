@@ -69,7 +69,9 @@ appear only on version 2 and later events, and the optional `automatic` block,
 which must have exactly its two identifiers and appear only on version 3
 events. Every retained phase of a run must carry the same `automatic` block or
 none, and the `authorized` actor is `controller` for an automatic run and
-`local-os-user` otherwise. Envelope
+`local-os-user` otherwise. A native history run includes that block as
+`automatic` (`authorization_id`, `cycle_id`) and omits it for a run a person
+approved. Envelope
 identity, actor, schema and timestamps must agree with decoded events; all retained
 siblings must agree on configuration/observer and phase ordering, and, for their stamps,
 consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns. Native retained runs keep each phase's
@@ -95,7 +97,12 @@ The Go projection revalidates the latest retained phase with the resolver histor
 validator and derives the historical result again at the original sample end.
 It excludes native prose, failure reasons, scope/sensor IDs and all private query
 settings. Immutable references, interface, family, question type and recorded
-expectation remain available to correlate a historical check.
+expectation remain available to correlate a historical check. Each run's
+`approval` is `one-shot` (a person approved it) or `automatic` (it ran under
+the standing approval of [automatic checks](automatic-checks.md)); the
+authorization and cycle identifiers are not exposed, and an `automatic` block
+on an audit version that cannot carry one fails the read. The card shows who
+approved each run.
 
 The TypeScript parser requires bounded fields, valid original times, compatible
 execution/result/response-code combinations and correct optional expectation

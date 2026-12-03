@@ -82,13 +82,16 @@ Authorizations and cycle records are described in
 same three audits as one-shot runs, with an `automatic` block naming the
 authorization and cycle, and the controller as the approving actor; see
 [gateway run control](gateway-run-control.md) and
-[resolver run control](resolver-run-control.md).
+[resolver run control](resolver-run-control.md). The native history commands
+show that block on each automatic run, and the browser history marks the run
+`automatic` without its identifiers.
 
 ## Not yet covered
 
-- The browser does not show or control automatic checks yet.
+- The browser's gateway and DNS history mark which runs were automatic
+  ([gateway history](gateway-history.md), [resolver history](resolver-history.md)),
+  but the browser cannot show the schedule or turn checks on or off yet.
 - The quality diagnosis does not yet compare the runs of one cycle as a unit.
-- History projections do not yet mark which runs were automatic.
 - Turning checks off on an installed service has unit coverage only; it has
   not been exercised against a real installed controller (**Untested**).
 

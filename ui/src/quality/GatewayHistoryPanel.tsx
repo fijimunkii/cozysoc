@@ -88,13 +88,14 @@ function HistoryDetails({ data }: { data: GatewayHistory }) {
 function RunDetails({ run }: { run: HistoryRun }) {
   const copy = evidenceCopy[run.evidence], m = run.measurement;
   return <details>
-    <summary><strong>{run.target} · {copy.title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} /></span></summary>
+    <summary><strong>{run.target} · {copy.title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} />{run.approval === "automatic" ? " · Automatic" : ""}</span></summary>
     <p>{copy.explanation}</p>
     <dl className="local-quality-facts">
       <div><dt>Historical source</dt><dd>This controller · {run.source} via {run.interface_name} (index {run.interface_index})</dd></div>
       <div><dt>Execution outcome</dt><dd>{outcomeCopy[run.outcome]} · separate from connectivity</dd></div>
       <div><dt>Assessment confidence</dt><dd>{run.confidence === "limited" ? "Limited to this historical target sample" : "Unknown — no complete measurement"}</dd></div>
       <div><dt>Last retained record</dt><dd><HistoryTime value={run.last_audit_at} /></dd></div>
+      <div><dt>Approval</dt><dd>{run.approval === "automatic" ? "Automatic check, under your standing approval of automatic checks" : "One-shot check, approved by you"}</dd></div>
       <div><dt>Retained records</dt><dd>Approval: {run.authorization_retained ? "retained" : "missing"}; run start: {run.admission_retained ? "retained" : "missing"}; result: {run.terminal_retained ? "retained" : "missing"}</dd></div>
       {m ? <>
         <div><dt>Sample completeness</dt><dd>{m.complete ? "Complete" : "Incomplete"}</dd></div>

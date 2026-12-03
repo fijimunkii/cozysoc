@@ -42,6 +42,8 @@ type ResolverHistoryRun struct {
 	Reason                string                       `json:"reason,omitempty"`
 	Measurement           *ResolverRunMeasurement      `json:"measurement,omitempty"`
 	Assessment            ResolverHistoricalAssessment `json:"assessment"`
+	// Automatic is absent for a run a person approved (see GatewayHistoryRun).
+	Automatic *HistoryAutomatic `json:"automatic,omitempty"`
 }
 type ResolverHistorySelection struct {
 	ID         string `json:"id"`

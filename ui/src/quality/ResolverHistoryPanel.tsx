@@ -84,7 +84,7 @@ function HistoryDetails({ data }: { data: ResolverHistory }) {
 function RunDetails({ run }: { run: ResolverHistoryRun }) {
   const m = run.measurement, title = run.terminal_retained ? titles[run.evidence] : "Outcome unknown";
   return <details>
-    <summary><strong>{run.selection.query_type} · {title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} /></span></summary>
+    <summary><strong>{run.selection.query_type} · {title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} />{run.approval === "automatic" ? " · Automatic" : ""}</span></summary>
     {!run.terminal_retained ? <p>No final record is retained. This may reflect interruption, an in-flight check, or retention. Missing records do not prove nothing was sent and do not authorize a retry.</p> : !m ? <p>A final execution record is retained without a usable DNS measurement.</p> : null}
     {run.evidence === "timeout" ? <p>The request was accepted, but no matching reply arrived before the bounded timeout. Filtering, resolver behavior, or the path may explain it; this alone cannot establish an internet outage.</p> : null}
     {m?.exchange === "response-received" ? <p>The selected resolver sent a matching DNS reply during this sample. A negative or error reply is still a response; it does not measure packet loss or prove answer correctness.</p> : null}
@@ -97,6 +97,7 @@ function RunDetails({ run }: { run: ResolverHistoryRun }) {
       <div><dt>Execution outcome</dt><dd>{outcomeCopy[run.outcome]} · separate from DNS result</dd></div>
       <div><dt>Assessment confidence</dt><dd>{run.confidence === "limited" ? "Limited to this historical query sample" : "Unknown"}</dd></div>
       <div><dt>Last retained record</dt><dd><HistoryTime value={run.last_audit_at} /></dd></div>
+      <div><dt>Approval</dt><dd>{run.approval === "automatic" ? "Automatic check, under your standing approval of automatic checks" : "One-shot check, approved by you"}</dd></div>
       <div><dt>Retained records</dt><dd>Approval: {run.authorization_retained ? "retained" : "missing"}; run start: {run.admission_retained ? "retained" : "missing"}; result: {run.terminal_retained ? "retained" : "missing"}</dd></div>
       {m ? <>
         <div><dt>Sample started</dt><dd><HistoryTime value={m.started_at} /></dd></div>

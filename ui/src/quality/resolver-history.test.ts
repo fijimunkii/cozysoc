@@ -15,7 +15,14 @@ describe("resolver history boundary", () => {
     const empty = fixture(); empty.enrolled = false; empty.runs = []; expect(parseResolverHistory(empty)).toEqual(empty);
     const failed = fixture(); failed.runs[0]!.outcome = "failed"; expect(parseResolverHistory(failed)).toEqual(failed);
   });
+  it("keeps who approved each run", () => {
+    const automatic = fixture(); automatic.runs[0]!.approval = "automatic";
+    expect(parseResolverHistory(automatic).runs[0]?.approval).toBe("automatic");
+    expect(parseResolverHistory(fixture()).runs[0]?.approval).toBe("one-shot");
+  });
   const edits: Record<string, (v: ResolverHistory) => void> = {
+    "missing approval": (v) => { delete (v.runs[0] as Partial<ResolverHistory["runs"][number]>).approval; },
+    "unknown approval": (v) => { (v.runs[0] as { approval: string }).approval = "standing"; },
     "scope absent": v => { v.enrolled = false; }, "window": v => { v.since = v.as_of; },
     "invalid date": v => { v.as_of = "2026-02-30T12:00:00Z"; }, "duplicates": v => { v.runs.push(v.runs[0]!); },
     "oversize": v => { v.runs = Array(21).fill(v.runs[0]); }, "bad reference": v => { v.runs[0]!.selection.id = "<img>"; },

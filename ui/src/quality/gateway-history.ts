@@ -1,4 +1,7 @@
 export type HistoryEvidence = "missing-terminal" | "execution-only" | "no-measurement" | "incomplete" | "all-replied" | "some-replies" | "no-replies";
+// "one-shot": a person approved this run; "automatic": it ran under the
+// standing approval of automatic checks.
+export type HistoryApproval = "one-shot" | "automatic";
 export type HistoryOutcome = "unknown" | "completed" | "blocked" | "canceled" | "failed" | "indeterminate";
 export interface HistoryMeasurement {
   started_at: string; completed_at?: string; send_calls: number; accepted_requests: number;
@@ -8,6 +11,7 @@ export interface HistoryRun {
   run_id: string; interface_name: string; interface_index: number; target: string; source: string;
   last_audit_at: string; authorization_retained: boolean; admission_retained: boolean; terminal_retained: boolean;
   outcome: HistoryOutcome; evidence: HistoryEvidence; confidence: "unknown" | "limited"; measurement?: HistoryMeasurement;
+  approval: HistoryApproval;
 }
 export interface GatewayHistory {
   enrolled: boolean; as_of: string; since: string; truncated: boolean; scan_truncated: boolean; runs: HistoryRun[];
@@ -65,7 +69,7 @@ export function parseGatewayHistory(raw: unknown): GatewayHistory {
     (!result.enrolled && (v.runs.length !== 0 || result.truncated || result.scan_truncated))) return invalid();
   const seen = new Set<string>();
   for (const rawRun of v.runs) {
-    const r = object(rawRun, ["run_id", "interface_name", "interface_index", "target", "source", "last_audit_at", "authorization_retained", "admission_retained", "terminal_retained", "outcome", "evidence", "confidence"], ["measurement"]);
+    const r = object(rawRun, ["run_id", "interface_name", "interface_index", "target", "source", "last_audit_at", "authorization_retained", "admission_retained", "terminal_retained", "outcome", "evidence", "confidence", "approval"], ["measurement"]);
     if (typeof r.run_id !== "string" || !/^[0-9a-f]{32}$/.test(r.run_id) || seen.has(r.run_id) ||
       typeof r.interface_name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(r.interface_name)) return invalid();
     seen.add(r.run_id);
@@ -73,9 +77,11 @@ export function parseGatewayHistory(raw: unknown): GatewayHistory {
     if (outcome !== "unknown" && outcome !== "completed" && outcome !== "blocked" && outcome !== "canceled" && outcome !== "failed" && outcome !== "indeterminate") return invalid();
     if (evidence !== "missing-terminal" && evidence !== "execution-only" && evidence !== "no-measurement" && evidence !== "incomplete" && evidence !== "all-replied" && evidence !== "some-replies" && evidence !== "no-replies") return invalid();
     if (confidence !== "unknown" && confidence !== "limited") return invalid();
+    const approval = r.approval;
+    if (approval !== "one-shot" && approval !== "automatic") return invalid();
     const run: HistoryRun = { run_id: r.run_id, interface_name: r.interface_name, interface_index: integer(r.interface_index, 2147483647),
       target: ipv4(r.target), source: ipv4(r.source), last_audit_at: timestamp(r.last_audit_at), authorization_retained: bool(r.authorization_retained),
-      admission_retained: bool(r.admission_retained), terminal_retained: bool(r.terminal_retained), outcome, evidence, confidence };
+      admission_retained: bool(r.admission_retained), terminal_retained: bool(r.terminal_retained), outcome, evidence, confidence, approval };
     if (run.interface_index === 0 || run.source === run.target || nanos(run.last_audit_at) < nanos(result.since) || nanos(run.last_audit_at) > nanos(result.as_of) ||
       (!run.authorization_retained && !run.admission_retained && !run.terminal_retained)) return invalid();
     if (Object.hasOwn(r, "measurement")) run.measurement = measurement(r.measurement, run.last_audit_at);
