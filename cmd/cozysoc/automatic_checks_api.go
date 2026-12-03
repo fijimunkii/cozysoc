@@ -25,21 +25,28 @@ func publicAutomaticError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, errAutomaticActive), errors.Is(err, errAutomaticReview), errors.Is(err, errAutomaticChanged),
-		errors.Is(err, errAutomaticNotActive), errors.Is(err, errAutomaticStopped), errors.Is(err, errAutomaticUnsaved):
-		return localapi.PublicError{Message: err.Error()}
+	case errors.Is(err, errAutomaticActive):
+		return localapi.PublicError{Code: localapi.AutomaticAlreadyOn, Message: err.Error()}
+	case errors.Is(err, errAutomaticReview):
+		return localapi.PublicError{Code: localapi.AutomaticReviewExpired, Message: err.Error()}
+	case errors.Is(err, errAutomaticChanged):
+		return localapi.PublicError{Code: localapi.AutomaticReviewChanged, Message: err.Error()}
+	case errors.Is(err, errAutomaticNotActive):
+		return localapi.PublicError{Code: localapi.AutomaticNotOn, Message: err.Error()}
+	case errors.Is(err, errAutomaticStopped), errors.Is(err, errAutomaticUnsaved):
+		return localapi.PublicError{Code: localapi.AutomaticStopIncomplete, Message: err.Error()}
 	case errors.Is(err, attachment.ErrNotAttached), errors.Is(err, attachment.ErrMismatch), errors.Is(err, attachment.ErrAmbiguous),
 		errors.Is(err, attachment.ErrUnavailable), errors.Is(err, attachment.ErrUnsupported):
-		return localapi.PublicError{Message: "this Mac is not attached to the enrolled network through an IPv4 router that macOS identifies; automatic checks need one"}
+		return localapi.PublicError{Code: localapi.AutomaticNotAttached, Message: "this Mac is not attached to the enrolled network through an IPv4 router that macOS identifies; automatic checks need one"}
 	case errors.Is(err, storage.ErrAutomaticAuthorization):
-		return localapi.PublicError{Message: "the enrolled network or the resolver selection is no longer active, or automatic checks are already on"}
+		return localapi.PublicError{Code: localapi.AutomaticInactive, Message: "the enrolled network or the resolver selection is no longer active, or automatic checks are already on"}
 	}
 	return localapi.PublicError{Message: "automatic checks are unavailable"}
 }
 
 func (h *controllerAPIHandler) AutomaticReview(ctx context.Context, p api.AutomaticReviewParams) (api.AutomaticReview, error) {
 	if h.automatic == nil {
-		return api.AutomaticReview{}, localapi.PublicError{Message: "automatic checks need the macOS controller"}
+		return api.AutomaticReview{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "automatic checks need the macOS controller"}
 	}
 	r, err := h.automatic.Review(ctx, p.ResolverSelectionID)
 	if err != nil {
@@ -82,7 +89,7 @@ func automaticDisclosure(r api.AutomaticReview) []string {
 
 func (h *controllerAPIHandler) AutomaticConfirm(ctx context.Context, p api.AutomaticConfirmParams) (api.AutomaticStatus, error) {
 	if h.automatic == nil {
-		return api.AutomaticStatus{}, localapi.PublicError{Message: "automatic checks need the macOS controller"}
+		return api.AutomaticStatus{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "automatic checks need the macOS controller"}
 	}
 	s, err := h.automatic.Confirm(ctx, p.Token)
 	if err != nil {
@@ -93,7 +100,7 @@ func (h *controllerAPIHandler) AutomaticConfirm(ctx context.Context, p api.Autom
 
 func (h *controllerAPIHandler) AutomaticRevoke(ctx context.Context) (api.AutomaticStatus, error) {
 	if h.automatic == nil {
-		return api.AutomaticStatus{}, localapi.PublicError{Message: "automatic checks need the macOS controller"}
+		return api.AutomaticStatus{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "automatic checks need the macOS controller"}
 	}
 	if err := h.automatic.Revoke(ctx); err != nil {
 		return api.AutomaticStatus{}, publicAutomaticError(err)

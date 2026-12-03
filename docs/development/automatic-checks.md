@@ -35,7 +35,9 @@ The same four operations are native local API methods:
 require the verified OS identity and the session secret, take only exact
 fields, and accept no target, budget, interval or attachment evidence from the
 caller. Approval needs the single-use token of a review the controller
-issued.
+issued. Failures carry a stable code (`review_expired`, `review_changed`,
+`already_on`, `not_on`, `stop_incomplete`, `not_attached`, `inactive`,
+`unsupported` or `unavailable`) beside a message.
 
 ## In the browser
 
@@ -51,8 +53,29 @@ reports the card unavailable for anything else. The last cycle is kept in
 memory and reported only for the authorization whose cycle it was, so it is
 absent after the controller restarts, or after checks are approved again,
 until the next cycle.
-The card cannot turn checks on or off; it names the commands. It reports the
-schedule, not network health or coverage.
+It reports the schedule, not network health or coverage.
+
+The card can also turn checks on and off, through three POST routes with the
+browser's session, CSRF token and same-origin checks and an exact JSON body:
+
+- `POST /api/network-quality/automatic/review` (`{}`) asks the controller for
+  a gateway-only review. The web process keeps the controller's token and
+  returns a random review ID with the gateway, interface, prefixes, interval
+  and expiry, from which the card writes the disclosure, including the
+  residual risk. It accepts only a review the controller could have issued
+  (a private gateway inside the prefixes, the 15-minute interval, an expiry
+  within 60 seconds) and holds one pending review at a time.
+- `POST /api/network-quality/automatic/confirm`
+  (`{"review_id": …, "approve": true|false}`) consumes the review before any
+  controller call. Declining sends nothing; approving presents the token and
+  returns the new status.
+- `POST /api/network-quality/automatic/off` (`{}`) turns checks off and
+  returns the new status.
+
+Controller failures become fixed codes. When an approval or turning off may
+or may not have taken effect, the answer is `status_unknown` and the card asks
+for a status read. A DNS check can be added only with
+`cozysoc automatic-checks on --resolver`.
 
 ## What the controller checks
 
@@ -105,10 +128,7 @@ show that block on each automatic run, and the browser history marks the run
 
 ## Not yet covered
 
-- The browser shows the schedule and marks automatic runs in the gateway and
-  DNS history ([gateway history](gateway-history.md),
-  [resolver history](resolver-history.md)), but cannot turn checks on or off
-  yet (ADR 0008 §2 allows both).
+- The browser cannot include a DNS check in an approval.
 - The quality diagnosis does not yet compare the runs of one cycle as a unit.
 
 ## Evidence

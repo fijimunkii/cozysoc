@@ -34,7 +34,7 @@ import { type HTTPSCheckClient } from "./quality/https-check";
 import { type GatewayCheckClient } from "./quality/gateway-check";
 import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader } from "./quality/gateway-history";
 import { AutomaticChecksPanel } from "./quality/AutomaticChecksPanel";
-import { loadAutomaticStatusFromWeb, type AutomaticStatusLoader } from "./quality/automatic-checks";
+import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticStatusLoader } from "./quality/automatic-checks";
 import { LocalConnectionPanel } from "./quality/LocalConnectionPanel";
 import { loadLocalQualityFromWeb, type LocalQualityLoader } from "./quality/local-quality";
 import { SetupPanel } from "./setup/SetupPanel";
@@ -91,6 +91,7 @@ export interface AppProps {
   loadLocalQuality?: LocalQualityLoader;
   loadGatewayHistory?: GatewayHistoryLoader;
   loadAutomaticStatus?: AutomaticStatusLoader;
+  automaticControlClient?: AutomaticControlClient;
   loadHTTPSHistory?: HTTPSHistoryLoader;
   loadResolverHistory?: ResolverHistoryLoader;
   loadQualityDiagnosis?: QualityDiagnosisLoader;
@@ -105,7 +106,7 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
   tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "Capability ownership, operating state, support evidence, and resource limits without turning a running process into a protection claim." },
 };
 
-export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb }: AppProps) {
+export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
@@ -133,6 +134,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const liveDeviceCorrectionClient = deviceCorrectionClient ?? defaultMutationClient;
   const liveDeviceSplitClient = deviceSplitClient ?? defaultMutationClient;
   const liveGatewayCheckClient = gatewayCheckClient ?? defaultMutationClient;
+  const liveAutomaticControlClient = automaticControlClient ?? defaultMutationClient;
   const liveResolverCheckClient = resolverCheckClient ?? defaultMutationClient;
   const liveHTTPSCheckClient = httpsCheckClient ?? defaultMutationClient;
   const liveResolverSettingsClient = resolverSettingsClient ?? defaultMutationClient;
@@ -280,7 +282,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             <ResolverCheckPanel key={`resolver-check-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} client={liveResolverCheckClient} />
             {view.mode === "live" ? <HTTPSSettingsPanel client={liveHTTPSSettingsClient} /> : null}
             <HTTPSCheckPanel key={`https-check-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} client={liveHTTPSCheckClient} />
-            <AutomaticChecksPanel key={`automatic-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadAutomaticStatus} />
+            <AutomaticChecksPanel key={`automatic-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
             <QualityDiagnosisPanel key={`diagnosis-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadQualityDiagnosis} />
             <HTTPSHistoryPanel key={`https-history-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadHTTPSHistory} />
             <ResolverHistoryPanel key={`resolver-history-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadResolverHistory} />

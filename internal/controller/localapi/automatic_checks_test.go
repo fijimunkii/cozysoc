@@ -3,6 +3,7 @@ package localapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -88,5 +89,19 @@ func TestAutomaticErrorsShowOnlyPublicMessages(t *testing.T) {
 	_, err = client.CallWithParams(context.Background(), api.MethodAutomaticStatus, struct{}{})
 	if err == nil || strings.Contains(err.Error(), "deadline") || !strings.Contains(err.Error(), "automatic checks are unavailable") {
 		t.Fatalf("internal error leaked or missing: %v", err)
+	}
+}
+
+func TestAutomaticErrorCodesPassOnlyWhenKnown(t *testing.T) {
+	h := &automaticTestHandler{}
+	s := startMutationTestServer(t, h)
+	client := NewClient(s.stateDir)
+	for code, want := range map[string]string{AutomaticNotOn: AutomaticNotOn, AutomaticReviewChanged: AutomaticReviewChanged, "": AutomaticUnavailable, "made_up": AutomaticUnavailable} {
+		h.err = PublicError{Code: code, Message: "automatic checks are not on"}
+		_, err := client.CallWithParams(context.Background(), api.MethodAutomaticRevoke, struct{}{})
+		var response *ResponseError
+		if !errors.As(err, &response) || response.Code != want || response.Message != "automatic checks are not on" {
+			t.Errorf("code %q: %v", code, err)
+		}
 	}
 }

@@ -83,3 +83,34 @@ export const loadAutomaticStatusFromWeb: AutomaticStatusLoader = async (signal) 
     reader.releaseLock();
   }
 };
+
+// Browser approval and turning off (ADR 0008 §2). The review carries no
+// approval token: the web process keeps it, and one decision consumes the
+// review ID.
+export interface AutomaticReview {
+  review_id: string; expires_at: string; gateway: string; interface_name: string; prefixes: string[]; interval_minutes: number;
+}
+export interface AutomaticDecision { outcome: "declined" | "approved"; status?: AutomaticStatus }
+export interface AutomaticControlClient {
+  reviewAutomatic(): Promise<AutomaticReview>;
+  decideAutomatic(reviewID: string, approve: boolean): Promise<AutomaticDecision>;
+  turnOffAutomatic(): Promise<AutomaticStatus>;
+}
+export const automaticReviewIDPattern = /^[A-Za-z0-9_-]{43}$/;
+
+export function parseAutomaticReview(raw: unknown): AutomaticReview {
+  const v = object(raw, ["review_id", "expires_at", "gateway", "interface_name", "prefixes", "interval_minutes"]);
+  if (typeof v.review_id !== "string" || !automaticReviewIDPattern.test(v.review_id) ||
+    typeof v.interface_name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/.test(v.interface_name) ||
+    v.interval_minutes !== 15 || !Array.isArray(v.prefixes) || v.prefixes.length === 0 || v.prefixes.length > 32 ||
+    v.prefixes.some((p) => typeof p !== "string" || !/^[0-9a-f.:]{2,39}\/\d{1,3}$/.test(p))) return invalid();
+  return { review_id: v.review_id, expires_at: timestamp(v.expires_at), gateway: privateIPv4(v.gateway), interface_name: v.interface_name,
+    prefixes: [...(v.prefixes as string[])], interval_minutes: 15 };
+}
+
+export function parseAutomaticDecision(raw: unknown): AutomaticDecision {
+  const v = object(raw, ["outcome"], ["status"]);
+  if (v.outcome === "declined" && !Object.hasOwn(v, "status")) return { outcome: "declined" };
+  if (v.outcome === "approved" && Object.hasOwn(v, "status")) return { outcome: "approved", status: parseAutomaticStatus(v.status) };
+  return invalid();
+}
