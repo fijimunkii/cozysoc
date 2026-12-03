@@ -1,0 +1,107 @@
+# Automatic network-quality checks
+
+Automatic checks run the gateway check, and optionally one saved resolver
+check, every 15 minutes under one standing approval instead of a typed
+approval per run. The decision, its security tradeoff and its residual risk
+are in [ADR 0008](../adr/0008-automatic-network-quality-checks.md). This page
+describes how to use them and what the controller does.
+
+They are available on macOS, in a controller started with the check flags; the
+installed service passes them ([service guide](service.md)). HTTPS checks are
+not part of automatic cycles yet (ADR 0008 §4).
+
+## Commands
+
+```text
+cozysoc automatic-checks status [--state-dir PATH]
+cozysoc automatic-checks on [--state-dir PATH] [--resolver SELECTION_ID]
+cozysoc automatic-checks off [--state-dir PATH]
+```
+
+- `on` needs a foreground terminal, like the one-shot check. It asks the
+  controller for a review, shows exactly what would be sent every 15 minutes,
+  including the residual risk, and asks you to type the gateway address. Any
+  other input, end of input or the review's 60-second expiry declines. There
+  is no `--yes`.
+- `--resolver` adds one saved IPv4 resolver selection (see `resolver-save`).
+- `off` stops automatic checks and revokes the approval. It cancels a run in
+  progress and returns once that run has finished.
+- `status` reports `off`, `on`, `paused` (with a reason such as `not-attached`
+  or `storage-unavailable`) or `stopped`, the approved gateway and resolver,
+  and what the last cycle did. It reports the schedule, not network coverage.
+
+The same four operations are native local API methods:
+`network-quality.automatic-review`, `-confirm`, `-revoke` and `-status`. They
+require the verified OS identity and the session secret, take only exact
+fields, and accept no target, budget, interval or attachment evidence from the
+caller. Approval needs the single-use token of a review the controller
+issued.
+
+## What the controller checks
+
+At approval, the controller reads the network attachment
+([attachment evidence](attachment-evidence.md)): the enrolled interface's
+single IPv4 service, the router's address and MAC address as macOS's network
+signature and the kernel's neighbor entry report them. The gateway target is
+that router. The authorization stores a keyed digest of the attachment and a
+fingerprint of every reviewed field (scope, interface, prefixes, target,
+resolver settings, profiles, limits and interval). Approving commits only if
+the attachment and fingerprint are still the reviewed ones and nothing was
+stopped or retired since the review.
+
+Every 15 minutes, by the suspend-aware clock:
+
+1. The controller re-establishes the attachment. If this Mac is not on the
+   approved network, nothing is sent and the status is `paused`.
+2. It commits a cycle start record before anything is sent.
+3. It prepares the gateway check through the same gated coordinator a
+   one-shot check uses, checks the fresh plan against the fingerprint, and
+   runs it with the authorization and cycle recorded on every audit. The
+   check's flag must be on; otherwise the layer is reported `disabled`.
+4. If the gateway check completed, it does the same for the resolver check.
+5. It records which layers ran or were skipped, and why.
+
+Before every datagram, and once more before a result counts, each run checks
+the cycle's 30-second deadline, the attachment digest, and its route: the
+gateway must be on-link, and a resolver must be on-link or reached through
+the approved router, on both the unscoped and the interface-scoped route.
+A failure ends the run with no usable result. There is no retry; a cycle due
+during sleep runs once after wake.
+
+Turning checks off, or retiring the network or the resolver selection, stops
+admission and cancels a run in progress before anything is written. During a
+retirement, no layer or cycle is admitted until the retiring write is done; if
+it fails, checks resume at the next due cycle. If the
+revocation cannot be saved, a stop marker in the state directory keeps checks
+stopped across restarts until `off` succeeds.
+
+## Storage and audits
+
+Authorizations and cycle records are described in
+[storage](storage.md#automatic-check-authorizations). Automatic runs write the
+same three audits as one-shot runs, with an `automatic` block naming the
+authorization and cycle, and the controller as the approving actor; see
+[gateway run control](gateway-run-control.md) and
+[resolver run control](resolver-run-control.md).
+
+## Not yet covered
+
+- The browser does not show or control automatic checks yet.
+- The quality diagnosis does not yet compare the runs of one cycle as a unit.
+- History projections do not yet mark which runs were automatic.
+- Turning checks off on an installed service has unit coverage only; it has
+  not been exercised against a real installed controller (**Untested**).
+
+## Evidence
+
+One manual run on a macOS 27 MacBook Air (2026-12-02), not certification:
+the Developer ID-signed `Cozy SOC.app` installed as the user's launchd
+service, with Wi-Fi enrolled. `automatic-checks on` showed the review from
+the installed controller, which identified the router through the attachment
+reader, and approval by typing the gateway turned checks on. The first cycle
+ran about a minute later with no further prompt: a Local Network permission
+granted earlier to the same bundle identifier still applied to the rebuilt,
+re-signed app. The gateway run completed with three replies, and history
+retained it with the audit schema that records automatic provenance. This
+says nothing about other Macs, network types, sleep and wake, or a network
+that reuses the router's address.

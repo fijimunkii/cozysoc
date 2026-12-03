@@ -702,6 +702,16 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = value
+	case api.MethodAutomaticReview, api.MethodAutomaticConfirm, api.MethodAutomaticRevoke, api.MethodAutomaticStatus:
+		if !identity.Verified {
+			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")
+			return
+		}
+		value, ok := s.automaticChecks(ctx, conn, request)
+		if !ok {
+			return
+		}
+		result = value
 	case api.MethodResolverSave, api.MethodResolverList, api.MethodResolverRetire, api.MethodResolverPlan:
 		if !identity.Verified {
 			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")

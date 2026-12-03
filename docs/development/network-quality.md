@@ -104,12 +104,13 @@ paths disabled.
 
 `cozysoc serve` enables these paths only with its `--experimental-*` flags. The
 installed service passes all three, so in the installed alpha the checks are
-available and each run still needs its own approval. To reach the gateway or a
+available and each run needs its own approval, unless the user turns on
+[automatic checks](automatic-checks.md) under one standing approval. To reach the gateway or a
 local resolver, the service also needs the user's macOS Local Network
 permission, which it can receive only when it runs from `Cozy SOC.app`; see
 [Local Network access](service.md#local-network-access). Automatic checks under
-one standing approval are designed in [ADR 0008](../adr/0008-automatic-network-quality-checks.md);
-their [attachment evidence](attachment-evidence.md) reader is the first part. Physical-network, VPN,
+one standing approval are designed in [ADR 0008](../adr/0008-automatic-network-quality-checks.md)
+and described in [automatic checks](automatic-checks.md). Physical-network, VPN,
 sleep/resume and sustained resource gates remain open before broader support
 claims.
 

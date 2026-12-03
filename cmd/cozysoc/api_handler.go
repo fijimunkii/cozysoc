@@ -86,6 +86,7 @@ type opnsenseCollectionControl interface {
 type controllerAPIHandler struct {
 	controller             *core.Controller
 	gatewayRuns            gatewayRunLifecycle
+	automatic              *automaticChecks // nil unless started; see startAutomaticChecks
 	resolverRuns           resolverRunLifecycle
 	httpsRuns              httpsRunLifecycle
 	httpsRouteInspector    httpsroute.Inspector
@@ -715,6 +716,13 @@ func (h *controllerAPIHandler) RetireNetwork(ctx context.Context, params api.Net
 	if !deviceIDPattern.MatchString(params.ScopeID) {
 		return api.NetworkRetireResult{}, localapi.ErrInvalidMutation
 	}
+	// Stop automatic checks first; the retirement's trigger then revokes their
+	// authorization in the retiring statement (ADR 0008).
+	release, err := h.automatic.BeforeRetirement(ctx)
+	if err != nil {
+		return api.NetworkRetireResult{}, err
+	}
+	defer release()
 	return h.deviceWatch.RetireScope(ctx, params.ScopeID)
 }
 

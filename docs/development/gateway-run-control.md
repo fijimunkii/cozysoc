@@ -9,8 +9,8 @@ startup cannot initiate checks; the [local browser flow](browser-gateway-check.m
 requires a separate short-lived review and explicit approval. Existing
 `network-quality-plan` responses remain read-only previews and grant no consent.
 The [measurement integration](gateway-run-measurements.md) preserves measured
-terminal audits. There is no scheduler, automatic probing, generic execution API
-or capability lifecycle mutation.
+terminal audits. There is no generic execution API or capability lifecycle
+mutation. The only scheduled caller is [automatic checks](automatic-checks.md), through `RunAutomatic`.
 
 ## Authority lives in the controller, not the returned preview
 

@@ -2,8 +2,9 @@
 
 Related to #14 and #29. This adds the first authenticated native review / explicit
 consent / measured-result exchange through the controller-owned coordinator.
-It is **off by default**, with no automatic check, scheduler, new dependency,
-or general-purpose execution API. The [local browser flow](browser-gateway-check.md)
+It is **off by default**, with no new dependency or general-purpose execution API.
+Scheduled runs exist only as [automatic checks](automatic-checks.md), which use the same coordinator
+under one standing approval instead of this per-run session. The [local browser flow](browser-gateway-check.md)
 uses this same connection-bound session after separate on-screen approval.
 
 ## Explicit experimental boundary

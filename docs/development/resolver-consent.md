@@ -102,4 +102,5 @@ review before the native call and rejects a fresh native review if the selected
 settings, binding, source, forwarding flag or budget changed. Controller admission
 and auditing remain authoritative. If a response is lost after approval, traffic
 may have been sent; inspect retained history and do not automatically retry.
-The browser cannot save/retire settings or schedule checks.
+The browser cannot save/retire settings or schedule checks; scheduling exists only as
+[automatic checks](automatic-checks.md), approved separately.

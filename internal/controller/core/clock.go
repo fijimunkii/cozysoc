@@ -121,3 +121,9 @@ func (c hostClock) elapsed() (time.Duration, bool) {
 	elapsed, ok := c.Elapsed()
 	return elapsed, ok && elapsed >= 0
 }
+
+// HostElapsed reads this platform's suspend-aware monotonic clock (the same
+// source health-gap detection uses). It keeps advancing while the host is
+// suspended, so callers can space work in real elapsed time across sleep. The
+// origin is arbitrary but fixed for one boot.
+func HostElapsed() (time.Duration, bool) { return readHostElapsed() }

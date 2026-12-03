@@ -102,6 +102,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return runHTTPSCommand(ctx, args[0], args[1:], stdout, stderr)
 	case "resolver-save", "resolver-list", "resolver-retire", "resolver-plan":
 		return runResolverCommand(ctx, args[0], args[1:], stdout, stderr)
+	case "automatic-checks":
+		return runAutomaticChecksCommand(ctx, args[1:], stdout, stderr)
 	case "network-quality-check":
 		return runGatewayCheckCommand(ctx, args[1:], stdout, stderr)
 	case "network-quality-history":
@@ -189,6 +191,7 @@ Usage:
   cozysoc resolver-plan [--state-dir PATH] SELECTION_ID
   cozysoc network-quality-plan [--state-dir PATH] TARGET_IPV4
   cozysoc network-quality-check [--state-dir PATH] TARGET_IPV4  (experimental, interactive macOS only)
+  cozysoc automatic-checks status|on|off [--state-dir PATH] [--resolver SELECTION_ID]  (macOS; "on" is interactive)
   cozysoc device-watch-coverage [--state-dir PATH]
   cozysoc diagnostics-preview [--state-dir PATH]
   cozysoc device-watch-enable [--state-dir PATH]
@@ -423,6 +426,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		}
 		logger.Info("https_runs_drained")
 	}()
+
+	// Automatic checks stop before the coordinators drain (defers run last in,
+	// first out), so no automatic run starts during shutdown.
+	stopAutomatic := apiHandler.startAutomaticChecks(ctx, dir)
+	defer stopAutomatic()
 
 	logger.Info("controller_started",
 		"version", controller.Version(),
