@@ -37,6 +37,21 @@ fields, and accept no target, budget, interval or attachment evidence from the
 caller. Approval needs the single-use token of a review the controller
 issued.
 
+## In the browser
+
+Overview's **Automatic checks** card reads `GET /api/network-quality/automatic`
+only when asked, with no polling. The route takes no query or body. It returns
+the state (`off`, `on`, `paused` or `stopped`), a fixed reason code
+(`unavailable`, `not-attached`, `clock-unavailable`, `storage-unavailable` or
+`stop-unsaved`), the approved gateway, whether a DNS check is included, and
+the last cycle's time and per-layer result (`ran`, `skipped`, `disabled` or
+`not-included`). It carries no authorization, scope or selection identifier.
+The web process validates the controller's answer against these values and
+reports the card unavailable for anything else. The last cycle is kept in
+memory, so it is absent after the controller restarts until the next cycle.
+The card cannot turn checks on or off; it names the commands. It reports the
+schedule, not network health or coverage.
+
 ## What the controller checks
 
 At approval, the controller reads the network attachment
@@ -88,9 +103,10 @@ show that block on each automatic run, and the browser history marks the run
 
 ## Not yet covered
 
-- The browser's gateway and DNS history mark which runs were automatic
-  ([gateway history](gateway-history.md), [resolver history](resolver-history.md)),
-  but the browser cannot show the schedule or turn checks on or off yet.
+- The browser shows the schedule and marks automatic runs in the gateway and
+  DNS history ([gateway history](gateway-history.md),
+  [resolver history](resolver-history.md)), but cannot turn checks on or off
+  yet (ADR 0008 §2 allows both).
 - The quality diagnosis does not yet compare the runs of one cycle as a unit.
 
 ## Evidence
