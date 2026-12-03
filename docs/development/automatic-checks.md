@@ -92,8 +92,6 @@ show that block on each automatic run, and the browser history marks the run
   ([gateway history](gateway-history.md), [resolver history](resolver-history.md)),
   but the browser cannot show the schedule or turn checks on or off yet.
 - The quality diagnosis does not yet compare the runs of one cycle as a unit.
-- Turning checks off on an installed service has unit coverage only; it has
-  not been exercised against a real installed controller (**Untested**).
 
 ## Evidence
 
@@ -105,6 +103,7 @@ reader, and approval by typing the gateway turned checks on. The first cycle
 ran about a minute later with no further prompt: a Local Network permission
 granted earlier to the same bundle identifier still applied to the rebuilt,
 re-signed app. The gateway run completed with three replies, and history
-retained it with the audit schema that records automatic provenance. This
-says nothing about other Macs, network types, sleep and wake, or a network
-that reuses the router's address.
+retained it with the audit schema that records automatic provenance. The next
+day, `automatic-checks off` against that installed controller returned `off`,
+and `status` then reported `off`. This says nothing about other Macs, network
+types, sleep and wake, or a network that reuses the router's address.
