@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadAutomaticStatusFromWeb, parseAutomaticStatus, type AutomaticStatus } from "./automatic-checks";
+import { loadAutomaticStatusFromWeb, parseAutomaticDecision, parseAutomaticReview, parseAutomaticStatus, type AutomaticReview, type AutomaticStatus } from "./automatic-checks";
 
 function automaticFixture(): AutomaticStatus {
   return { state: "on", gateway: "192.168.1.1", resolver_included: false, last_cycle_at: "2026-12-03T21:54:09.665314Z", last_cycle: { gateway: "ran", resolver: "not-included" } };
@@ -62,6 +62,33 @@ describe("automatic-check status browser contract", () => {
       new Response(JSON.stringify(automaticFixture()), { headers: { "Content-Type": "text/html" } })]) {
       vi.stubGlobal("fetch", vi.fn(async () => response));
       await expect(loadAutomaticStatusFromWeb(new AbortController().signal)).rejects.toThrow();
+    }
+  });
+});
+
+describe("automatic-check approval contract", () => {
+  const review: AutomaticReview = { review_id: "r".repeat(43), expires_at: "2026-12-03T22:00:00Z", gateway: "192.168.1.1", interface_name: "en0", prefixes: ["192.168.1.0/24", "fe80::/64"], interval_minutes: 15 };
+  it("accepts a review and both decisions", () => {
+    expect(parseAutomaticReview(structuredClone(review))).toEqual(review);
+    expect(parseAutomaticDecision({ outcome: "declined" })).toEqual({ outcome: "declined" });
+    expect(parseAutomaticDecision({ outcome: "approved", status: automaticFixture() })).toEqual({ outcome: "approved", status: automaticFixture() });
+  });
+  const edits: Record<string, (v: Record<string, unknown>) => void> = {
+    "a token": (v) => { v.token = "0".repeat(64); },
+    "short review ID": (v) => { v.review_id = "short"; },
+    "other interval": (v) => { v.interval_minutes = 1; },
+    "public gateway": (v) => { v.gateway = "8.8.8.8"; },
+    "no prefixes": (v) => { v.prefixes = []; },
+    "hostile prefix": (v) => { v.prefixes = ["<img>"]; },
+    "hostile interface": (v) => { v.interface_name = "<script>"; },
+  };
+  for (const [name, edit] of Object.entries(edits)) it(`rejects a review with ${name}`, () => {
+    const v = structuredClone(review) as unknown as Record<string, unknown>; edit(v);
+    expect(() => parseAutomaticReview(v)).toThrow();
+  });
+  it("rejects contradictory decisions", () => {
+    for (const raw of [{ outcome: "declined", status: automaticFixture() }, { outcome: "approved" }, { outcome: "on" }, { outcome: "approved", status: { state: "on" } }]) {
+      expect(() => parseAutomaticDecision(raw)).toThrow();
     }
   });
 });

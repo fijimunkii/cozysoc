@@ -1,6 +1,7 @@
 import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClient } from "../quality/gateway-check";
 import { parseResolverSelections, parseResolverReview, parseResolverResult, type ResolverCheckClient, type ResolverSelection, type ResolverSettings } from "../quality/resolver-check";
 import { parseHTTPSSelections, parseHTTPSReview, parseHTTPSResult, type HTTPSCheckClient, type HTTPSSelection, type HTTPSSettings } from "../quality/https-check";
+import { automaticReviewIDPattern, parseAutomaticDecision, parseAutomaticReview, parseAutomaticStatus, type AutomaticControlClient } from "../quality/automatic-checks";
 import { maxWebErrorJSONBytes, readBoundedWebJSON } from "../web-json";
 
 const maxCandidates = 64;
@@ -187,7 +188,7 @@ export async function loadDeviceSplitsFromWeb(): Promise<DeviceSplitList> {
   return parseDeviceSplitList(await readJSON(response, "Device split response"));
 }
 
-export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient {
+export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient {
   let csrfToken: string | undefined;
 
   async function csrf(): Promise<string> {
@@ -275,6 +276,16 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
       const result = parseDeviceSplitResult(await mutate("/api/devices/unsplit", { observation_id: observationID }));
       if (result.observation_id !== observationID || result.source_device_id !== undefined || result.target_device_id !== undefined) throw new SetupRequestError("invalid_response", "Device split undo did not match the reviewed correction.");
       return result;
+    },
+    async reviewAutomatic() {
+      return parseAutomaticReview(await mutate("/api/network-quality/automatic/review", {}));
+    },
+    async decideAutomatic(reviewID: string, approve: boolean) {
+      if (!automaticReviewIDPattern.test(reviewID)) throw new SetupRequestError("invalid_request", "Automatic-check review is invalid or expired.");
+      return parseAutomaticDecision(await mutate("/api/network-quality/automatic/confirm", { review_id: reviewID, approve }));
+    },
+    async turnOffAutomatic() {
+      return parseAutomaticStatus(await mutate("/api/network-quality/automatic/off", {}));
     },
     async reviewGateway(target: string) {
       return parseGatewayCheckReview(await mutate("/api/network-quality/gateway/review", { target }));

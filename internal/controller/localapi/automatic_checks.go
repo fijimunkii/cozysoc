@@ -18,7 +18,27 @@ type AutomaticChecksHandler interface {
 }
 
 // PublicError carries a fixed, controller-authored message a client may show.
-type PublicError struct{ Message string }
+// PublicError is an automatic-check failure the caller may see. Code is a
+// stable identifier for programs such as the web process; it defaults to
+// "unavailable".
+type PublicError struct{ Code, Message string }
+
+// Automatic-check error codes.
+const (
+	AutomaticUnavailable    = "unavailable"
+	AutomaticUnsupported    = "unsupported"
+	AutomaticReviewExpired  = "review_expired"
+	AutomaticReviewChanged  = "review_changed"
+	AutomaticAlreadyOn      = "already_on"
+	AutomaticNotOn          = "not_on"
+	AutomaticStopIncomplete = "stop_incomplete"
+	AutomaticNotAttached    = "not_attached"
+	AutomaticInactive       = "inactive"
+)
+
+var automaticCodes = map[string]bool{AutomaticUnavailable: true, AutomaticUnsupported: true, AutomaticReviewExpired: true,
+	AutomaticReviewChanged: true, AutomaticAlreadyOn: true, AutomaticNotOn: true, AutomaticStopIncomplete: true,
+	AutomaticNotAttached: true, AutomaticInactive: true}
 
 func (e PublicError) Error() string { return e.Message }
 
@@ -61,12 +81,15 @@ func (s *Server) automaticChecks(ctx context.Context, conn net.Conn, request api
 		result, err = handler.AutomaticStatus(ctx)
 	}
 	if err != nil {
-		message := "automatic checks are unavailable"
+		code, message := AutomaticUnavailable, "automatic checks are unavailable"
 		var public PublicError
 		if errors.As(err, &public) {
 			message = public.Message
+			if automaticCodes[public.Code] {
+				code = public.Code
+			}
 		}
-		s.writeError(conn, request.ID, "unavailable", message)
+		s.writeError(conn, request.ID, code, message)
 		return nil, false
 	}
 	return result, true
