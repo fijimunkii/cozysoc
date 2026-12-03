@@ -47,6 +47,9 @@ type Selection struct {
 	Source          netip.Addr
 	RouteObservedAt time.Time
 	RouteFreshUntil time.Time
+	// Guard is set only on an automatic run's selection, after its fresh
+	// preflight; see gatewayicmp.Request.Guard. Preflight never sets it.
+	Guard func(context.Context) error
 }
 
 type Preflight func(context.Context, netip.Addr) (Selection, error)

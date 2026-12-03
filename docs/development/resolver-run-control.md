@@ -75,6 +75,9 @@ DNS evidence. Version 3 events, written today, carry an optional `automatic`
 block on every phase of an automatic run (`RunAutomatic`; see
 [ADR 0008](../adr/0008-automatic-network-quality-checks.md)), naming its
 authorization and cycle; such a run's `authorized` row's actor is `controller`.
+`RunAutomatic` requires a guard, checked after the fresh preflight (a failure
+blocks the run before admission) and at every route check in
+[the sender](resolver-udp-sender.md#automatic-run-guard).
 Version 2 and 3 events also carry an optional `controller`
 stamp: the controller's lifetime, monotonic
 reading, gap count, paused time and gap threshold described under

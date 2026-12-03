@@ -169,6 +169,18 @@ func (s *Sender) ExecuteResolver(ctx context.Context, r resolverrun.Request) (m 
 		if !r.Selection.Plan.SameSelection(fresh.Plan) || !fresh.Plan.Current(after) || !validTime(fresh.RouteObservedAt) || fresh.RouteObservedAt.Before(before.Round(0)) || fresh.RouteObservedAt.After(after.Round(0)) || fresh.RouteObservedAt.After(fresh.Plan.Disclosure().CreatedAt) || !fresh.RouteFreshUntil.Equal(fresh.RouteObservedAt.Add(resolverplan.ReviewLifetime)) || !fresh.RouteFreshUntil.After(after) {
 			return ErrBinding
 		}
+		// An automatic run's guard (ADR 0008) joins every route check,
+		// including the ones after the last receive, before any result counts.
+		if r.Selection.Guard != nil {
+			if err := r.Selection.Guard(ctx); err != nil {
+				// Keep a deadline or cancellation distinguishable, as the
+				// route lookup's errors are.
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return ErrBinding
+			}
+		}
 		return nil
 	}
 	if e := checkRoute(); e != nil {

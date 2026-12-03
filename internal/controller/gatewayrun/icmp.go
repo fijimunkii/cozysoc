@@ -25,5 +25,5 @@ func (e icmpExecutor) ExecuteGateway(ctx context.Context, s Selection) (gatewayi
 	// Preserve the exact original context/deadline, and do not share the review's
 	// prefix slice. No reconstruction from an untrusted DTO or derived authority.
 	s = copySelection(s)
-	return e.sender.Measure(ctx, gatewayicmp.Request{Plan: s.Plan, Source: s.Source})
+	return e.sender.Measure(ctx, gatewayicmp.Request{Plan: s.Plan, Source: s.Source, Guard: s.Guard})
 }

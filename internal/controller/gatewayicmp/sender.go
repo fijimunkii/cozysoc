@@ -42,6 +42,11 @@ const (
 type Request struct {
 	Plan   networkquality.GatewayCheckPlan
 	Source netip.Addr
+	// Guard, when set, is checked with every route check (before the socket
+	// opens and before each send) and once more before a sample is reported
+	// complete. Automatic runs use it for their network-attachment, next-hop
+	// and deadline checks (ADR 0008). It is process-local and never audited.
+	Guard func(context.Context) error
 }
 
 // Sample is not a network-wide verdict. SendCalls includes an uncertain failed
@@ -223,6 +228,16 @@ func (s *Sender) Measure(ctx context.Context, request Request) (sample Sample, e
 			!e.freshUntil.Equal(e.observedAt.Add(networkquality.GatewayReviewLifetime)) || !e.freshUntil.After(after.Round(0)) {
 			return ErrBinding
 		}
+		if r.Guard != nil {
+			if err := r.Guard(ctx); err != nil {
+				// Keep a deadline or cancellation distinguishable, as the
+				// route lookup's errors are.
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return ErrBinding
+			}
+		}
 		return nil
 	}
 	// Refuse mismatched/unavailable routes before creating even a data socket.
@@ -334,6 +349,14 @@ func (s *Sender) Measure(ctx context.Context, request Request) (sample Sample, e
 				totalRTT += now.Sub(sentAt)
 				break
 			}
+		}
+	}
+	// A guarded (automatic) run checks the route and its guard once more
+	// before the sample counts, so a measurement is not attributed to the
+	// approved network after the match was lost during the receive windows.
+	if r.Guard != nil {
+		if err := checkRoute(); err != nil {
+			return sample, err
 		}
 	}
 	end, err := clock()

@@ -19,7 +19,16 @@ func NewInspector() Inspector {
 // routing-socket query as route inspection.
 func NewNeighborReader() NeighborReader { return neighborReader{lookup: lookupSystem} }
 
+// NewRouteReader reads current routes with the same metadata-only query.
+func NewRouteReader() RouteReader {
+	return routeReader{lookup: lookupSystem, scoped: lookupSystemScoped}
+}
+
 func lookupSystem(ctx context.Context, target netip.Addr) (observedRoute, error) {
+	return lookupSystemScoped(ctx, target, 0)
+}
+
+func lookupSystemScoped(ctx context.Context, target netip.Addr, scope int) (observedRoute, error) {
 	if err := ctx.Err(); err != nil {
 		return observedRoute{}, err
 	}
@@ -33,7 +42,7 @@ func lookupSystem(ctx context.Context, target netip.Addr) (observedRoute, error)
 	}
 	seq := binary.LittleEndian.Uint32(nonce[:])&0x7fffffff | 1
 	pid := uint32(os.Getpid())
-	request, err := getRequest(target, pid, seq)
+	request, err := getScopedRequest(target, pid, seq, scope)
 	if err != nil {
 		return observedRoute{}, err
 	}

@@ -73,6 +73,15 @@ socket; no claim of comprehensive VPN, split-DNS or physical IPv6 support follow
 A sleeping process cannot keep observing, and wall/deadline checks invalidate work
 after resumption rather than treating the missing interval as a completed timeout.
 
+## Automatic-run guard
+
+An automatic run ([ADR 0008](../adr/0008-automatic-network-quality-checks.md))
+carries a process-local `Guard` on its selection. The sender calls it with
+every route check: before the socket opens, before the send, and after the
+last receive on both the timeout and the response paths, before either counts.
+A failing guard returns `ErrBinding` with no usable exchange. One-shot runs
+carry no guard and are unchanged.
+
 ## Test evidence and remaining integration
 
 Unit/race tests exercise matching, budgets, no-retry send failures, route/source
