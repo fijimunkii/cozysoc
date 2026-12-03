@@ -11,7 +11,7 @@ describe("retained history panel", () => {
   it("says who approved each run", async () => {
     const data = resolverHistoryFixture(); data.runs.push({ ...data.runs[0]!, run_id: "b".repeat(32), approval: "automatic" });
     render(<ResolverHistoryPanel mode="live" load={vi.fn(async () => data)} />); await read();
-    expect(screen.getByText("One-shot check, approved by you")).toBeTruthy();
+    expect(screen.getByText("One-shot check, approved by a person in Terminal or the browser")).toBeTruthy();
     expect(screen.getByText("Automatic check, under your standing approval of automatic checks")).toBeTruthy();
     expect(screen.getAllByText(/· Automatic$/)).toHaveLength(1);
   });

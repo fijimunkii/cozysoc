@@ -101,8 +101,8 @@ expectation remain available to correlate a historical check. Each run's
 `approval` is `one-shot` (a person approved it) or `automatic` (it ran under
 the standing approval of [automatic checks](automatic-checks.md)); the
 authorization and cycle identifiers are not exposed, and an `automatic` block
-on an audit version that cannot carry one fails the read. The card shows who
-approved each run.
+on an audit version before 3 or with malformed identifiers fails the read. Each
+record shows who approved it, and the summary line marks automatic runs.
 
 The TypeScript parser requires bounded fields, valid original times, compatible
 execution/result/response-code combinations and correct optional expectation
@@ -122,4 +122,4 @@ and Unix process tests cover this path with synthetic evidence and active checks
 disabled. Browser history shares the existing read-only SQLite pool and does not
 change storage or the native send/consent path.
 
-A successful live read also permits an explicit preview and local download of version 1 `cozysoc-resolver-history` JSON. Export revalidates that exact browser snapshot, including original window, read time, references and both truncation flags. It contains interface and saved-selection references, but no private query name, resolver address or raw answer. Preview and save do not read the controller or send a query; refreshing clears the old preview. It is a bounded list, not complete history or a backup, and demo mode has no export.
+A successful live read also permits an explicit preview and local download of version 1 `cozysoc-resolver-history` JSON. Each exported run includes its `approval`. Export revalidates that exact browser snapshot, including original window, read time, references and both truncation flags. It contains interface and saved-selection references, but no private query name, resolver address or raw answer. Preview and save do not read the controller or send a query; refreshing clears the old preview. It is a bounded list, not complete history or a backup, and demo mode has no export.

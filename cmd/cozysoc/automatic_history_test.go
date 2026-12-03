@@ -103,8 +103,7 @@ func TestWebHistoryRejectsInvalidProvenance(t *testing.T) {
 		gatewayVersion, resolverVersion int
 		automatic                       api.HistoryAutomatic
 	}{
-		// The first audit versions that can carry provenance are 4 and 3.
-		"older audit version":     {gatewayrun.AutomaticSchemaVersion - 1, resolverrun.EventSchemaVersion - 1, valid},
+		"older audit version":     {gatewayrun.AutomaticSchemaVersion - 1, resolverrun.AutomaticSchemaVersion - 1, valid},
 		"malformed authorization": {gatewayrun.EventSchemaVersion, resolverrun.EventSchemaVersion, api.HistoryAutomatic{AuthorizationID: "Not Valid", CycleID: testCycleID}},
 		"missing cycle":           {gatewayrun.EventSchemaVersion, resolverrun.EventSchemaVersion, api.HistoryAutomatic{AuthorizationID: testAuthorizationID}},
 	} {

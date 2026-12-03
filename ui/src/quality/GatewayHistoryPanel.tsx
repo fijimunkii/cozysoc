@@ -71,7 +71,7 @@ function LiveHistoryPanel({ load }: { load: GatewayHistoryLoader }) {
     <button type="button" className="primary-action" disabled={view.kind === "loading"} onClick={() => { void readHistory(); }}>
       {view.kind === "error" ? "Retry history read" : view.kind === "history" ? "Refresh history list" : "Read gateway history"}
     </button>
-    <p className="gateway-history-limits">These are historical ICMP checks of a selected private IPv4 target, whose gateway role is unverified. They do not measure current connectivity, DNS, whole-network quality, security, or monitoring coverage. A new check requires a separate review and one-shot approval through the experimental browser flow or native command.</p>
+    <p className="gateway-history-limits">These are historical ICMP checks of a selected private IPv4 target, whose gateway role is unverified. They do not measure current connectivity, DNS, whole-network quality, security, or monitoring coverage. A new check requires a separate review and one-shot approval through the experimental browser flow or native command, unless automatic checks are on under their own standing approval (<code>cozysoc automatic-checks</code>).</p>
   </section>;
 }
 function HistoryDetails({ data }: { data: GatewayHistory }) {
@@ -95,8 +95,8 @@ function RunDetails({ run }: { run: HistoryRun }) {
       <div><dt>Execution outcome</dt><dd>{outcomeCopy[run.outcome]} · separate from connectivity</dd></div>
       <div><dt>Assessment confidence</dt><dd>{run.confidence === "limited" ? "Limited to this historical target sample" : "Unknown — no complete measurement"}</dd></div>
       <div><dt>Last retained record</dt><dd><HistoryTime value={run.last_audit_at} /></dd></div>
-      <div><dt>Approval</dt><dd>{run.approval === "automatic" ? "Automatic check, under your standing approval of automatic checks" : "One-shot check, approved by you"}</dd></div>
-      <div><dt>Retained records</dt><dd>Approval: {run.authorization_retained ? "retained" : "missing"}; run start: {run.admission_retained ? "retained" : "missing"}; result: {run.terminal_retained ? "retained" : "missing"}</dd></div>
+      <div><dt>Approval</dt><dd>{run.approval === "automatic" ? "Automatic check, under your standing approval of automatic checks" : "One-shot check, approved by a person in Terminal or the browser"}</dd></div>
+      <div><dt>Retained records</dt><dd>Authorization: {run.authorization_retained ? "retained" : "missing"}; run start: {run.admission_retained ? "retained" : "missing"}; result: {run.terminal_retained ? "retained" : "missing"}</dd></div>
       {m ? <>
         <div><dt>Sample completeness</dt><dd>{m.complete ? "Complete" : "Incomplete"}</dd></div>
         <div><dt>Sample started</dt><dd><HistoryTime value={m.started_at} /></dd></div>
