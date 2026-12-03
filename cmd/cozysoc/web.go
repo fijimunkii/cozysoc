@@ -84,6 +84,7 @@ type webHandler struct {
 	loadHTTPSHistory       func(context.Context) (api.HTTPSHistory, error)
 	loadResolverHistory    func(context.Context) (api.ResolverHistory, error)
 	loadQualityDiagnosis   func(context.Context) (api.QualityDiagnosis, error)
+	loadAutomaticStatus    func(context.Context) (api.AutomaticStatus, error)
 	loadGatewayPlan        gatewayPlanLoader
 	runGatewayCheck        gatewayCheckRunner
 	gatewayReviewMu        sync.Mutex
@@ -264,6 +265,7 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	configureWebResolverHistory(handler, dir)
 	configureWebHTTPSHistory(handler, dir)
 	configureWebQualityDiagnosis(handler, dir)
+	configureWebAutomaticStatus(handler, dir)
 	configureWebControllerPauses(handler, dir)
 	configureWebGatewayCheck(handler, dir)
 	configureWebResolverCheck(handler, dir)
@@ -487,6 +489,8 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleResolverRun(w, r)
 	case "/api/network-quality/history":
 		h.handleGatewayHistory(w, r)
+	case "/api/network-quality/automatic":
+		h.handleAutomaticStatus(w, r)
 	case "/api/network-quality/gateway/review":
 		h.handleGatewayReview(w, r)
 	case "/api/network-quality/gateway/run":

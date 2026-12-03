@@ -1,0 +1,85 @@
+// Read-only status of automatic checks (ADR 0008). It carries no approval
+// material; turning checks on or off happens with `cozysoc automatic-checks`.
+export type AutomaticState = "off" | "on" | "paused" | "stopped";
+export type AutomaticReason = "unavailable" | "not-attached" | "clock-unavailable" | "storage-unavailable" | "stop-incomplete";
+export type AutomaticLayer = "ran" | "skipped" | "disabled" | "not-included";
+export interface AutomaticStatus {
+  state: AutomaticState; reason?: AutomaticReason; gateway?: string; resolver_included: boolean;
+  last_cycle_at?: string; last_cycle?: { gateway: Exclude<AutomaticLayer, "not-included">; resolver: AutomaticLayer };
+}
+export type AutomaticStatusLoader = (signal: AbortSignal) => Promise<AutomaticStatus>;
+
+function invalid(): never { throw new Error("Automatic-check status is invalid."); }
+function object(value: unknown, required: string[], optional: string[] = []): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return invalid();
+  const v = value as Record<string, unknown>;
+  if (required.some((key) => !Object.hasOwn(v, key)) || Object.keys(v).some((key) => !required.includes(key) && !optional.includes(key))) return invalid();
+  return v;
+}
+function choice<T extends string>(value: unknown, choices: readonly T[]): T {
+  return typeof value === "string" && choices.includes(value as T) ? value as T : invalid();
+}
+function timestamp(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(value) ||
+    !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 19) !== value.slice(0, 19)) return invalid();
+  return value;
+}
+function privateIPv4(value: unknown): string {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)) return invalid();
+  const parts = value.split(".").map(Number);
+  if (parts.some((v) => v > 255) || !(parts[0] === 10 || (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31) || (parts[0] === 192 && parts[1] === 168))) return invalid();
+  return value;
+}
+
+export function parseAutomaticStatus(raw: unknown): AutomaticStatus {
+  const v = object(raw, ["state", "resolver_included"], ["reason", "gateway", "last_cycle_at", "last_cycle"]);
+  const state = choice(v.state, ["off", "on", "paused", "stopped"] as const);
+  if (typeof v.resolver_included !== "boolean") return invalid();
+  const out: AutomaticStatus = { state, resolver_included: v.resolver_included };
+  if (Object.hasOwn(v, "reason")) out.reason = choice(v.reason, ["unavailable", "not-attached", "clock-unavailable", "storage-unavailable", "stop-incomplete"] as const);
+  const allowedReasons: Record<AutomaticState, (AutomaticReason | undefined)[]> = {
+    off: [undefined, "unavailable"], on: [undefined], paused: ["not-attached", "clock-unavailable", "storage-unavailable"], stopped: ["stop-incomplete"],
+  };
+  if (!allowedReasons[state].includes(out.reason)) return invalid();
+  if (Object.hasOwn(v, "gateway")) out.gateway = privateIPv4(v.gateway);
+  // Off, and storage that cannot be read, report no approved checks.
+  const detailless = state === "off" || (state === "paused" && out.reason === "storage-unavailable" && out.gateway === undefined);
+  if (detailless) {
+    if (out.gateway !== undefined || out.resolver_included || Object.hasOwn(v, "last_cycle_at") || Object.hasOwn(v, "last_cycle")) return invalid();
+    return out;
+  }
+  if (out.gateway === undefined || Object.hasOwn(v, "last_cycle_at") !== Object.hasOwn(v, "last_cycle")) return invalid();
+  if (Object.hasOwn(v, "last_cycle_at")) {
+    out.last_cycle_at = timestamp(v.last_cycle_at);
+    const c = object(v.last_cycle, ["gateway", "resolver"]);
+    const gateway = choice(c.gateway, ["ran", "skipped", "disabled"] as const);
+    const resolver = choice(c.resolver, ["ran", "skipped", "disabled", "not-included"] as const);
+    if ((resolver === "not-included") === out.resolver_included) return invalid();
+    out.last_cycle = { gateway, resolver };
+  }
+  return out;
+}
+
+export const loadAutomaticStatusFromWeb: AutomaticStatusLoader = async (signal) => {
+  const response = await fetch("/api/network-quality/automatic", { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal });
+  if (!response.ok || response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" || !response.body) {
+    await response.body?.cancel();
+    throw new Error("Automatic-check status is unavailable.");
+  }
+  const reader = response.body.getReader(), decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0, text = "";
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > 4096) invalid();
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    text += decoder.decode();
+    return parseAutomaticStatus(JSON.parse(text) as unknown);
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+};
