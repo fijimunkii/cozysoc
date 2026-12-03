@@ -241,12 +241,16 @@ func TestRevocationAuditOutlivesALongStandingAuthorization(t *testing.T) {
 	}
 	id := selection.Disclosure().Selection.ID
 	retention := s.limits.Retention["audit"]
-	for name, revoke := range map[string]func(string) error{
-		"user": func(authorization string) error { return s.RevokeAutomaticAuthorization(ctx, authorization) },
-		"selection retired": func(string) error {
-			return s.RetireResolverConfiguration(ctx, id)
-		},
+	// Retiring the selection must come last: no authorization can be created
+	// on a retired selection.
+	for _, tc := range []struct {
+		name   string
+		revoke func(string) error
+	}{
+		{"user", func(authorization string) error { return s.RevokeAutomaticAuthorization(ctx, authorization) }},
+		{"selection retired", func(string) error { return s.RetireResolverConfiguration(ctx, id) }},
 	} {
+		name, revoke := tc.name, tc.revoke
 		s.now = func() time.Time { return start }
 		created, err := s.CreateAutomaticAuthorization(ctx, automaticAuthorization(id))
 		if err != nil {
