@@ -38,6 +38,8 @@ type webResolverHistoryRun struct {
 	Confidence            string                       `json:"confidence"`
 	ExpectationMatched    *bool                        `json:"expectation_matched,omitempty"`
 	Measurement           *webResolverMeasurement      `json:"measurement,omitempty"`
+	// Approval is "one-shot" or "automatic", as for gateway history.
+	Approval string `json:"approval"`
 }
 type webResolverMeasurement struct {
 	StartedAt               time.Time `json:"started_at"`
@@ -90,6 +92,13 @@ func projectWebResolverHistory(native api.ResolverHistory) (webResolverHistory, 
 		e := resolverrun.Event{SchemaVersion: r.AuditSchemaVersion, RunID: r.RunID, Profile: r.Profile, At: r.LastAuditAt,
 			Selection: nq.ResolverSelection{ID: r.Selection.ID, ResolverID: r.Selection.ResolverID, QueryID: r.Selection.QueryID, Family: nq.AddressFamily(r.Selection.Family), Transport: nq.DNSTransport(r.Selection.Transport), QueryType: nq.DNSQueryType(r.Selection.QueryType), Expect: nq.DNSExpectation(r.Selection.Expect)},
 			Observer:  nq.Observer{ScopeID: r.Observer.ScopeID, SensorID: r.Observer.SensorID, InterfaceName: r.Observer.InterfaceName, InterfaceIndex: r.Observer.InterfaceIndex}}
+		approval := "one-shot"
+		if a := r.Automatic; a != nil {
+			// DescribeRetainedRun below rejects it on an older audit version or
+			// with malformed identifiers.
+			e.Automatic = &resolverrun.Automatic{AuthorizationID: a.AuthorizationID, CycleID: a.CycleID}
+			approval = "automatic"
+		}
 		if r.TerminalRetained {
 			e.State, e.Outcome, e.Reason = "finished", r.Outcome, r.Reason
 			if r.Measurement != nil {
@@ -112,7 +121,7 @@ func projectWebResolverHistory(native api.ResolverHistory) (webResolverHistory, 
 		}
 		item := webResolverHistoryRun{RunID: r.RunID, Selection: r.Selection, InterfaceName: r.Observer.InterfaceName, InterfaceIndex: r.Observer.InterfaceIndex,
 			LastAuditAt: r.LastAuditAt.UTC(), AuthorizationRetained: r.AuthorizationRetained, AdmissionRetained: r.AdmissionRetained, TerminalRetained: r.TerminalRetained,
-			Outcome: r.Outcome, Evidence: derived.Assessment.State, Confidence: derived.Assessment.Confidence, ExpectationMatched: derived.Assessment.ExpectationMatched}
+			Outcome: r.Outcome, Evidence: derived.Assessment.State, Confidence: derived.Assessment.Confidence, ExpectationMatched: derived.Assessment.ExpectationMatched, Approval: approval}
 		if m := derived.Measurement; m != nil {
 			item.Measurement = &webResolverMeasurement{StartedAt: m.StartedAt.UTC(), CompletedAt: m.CompletedAt.UTC(), Exchange: string(m.Exchange), Request: string(m.Request), ResponseTimeNanoseconds: m.ResponseTimeNanoseconds}
 			if m.Reply != nil {

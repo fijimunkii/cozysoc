@@ -109,6 +109,9 @@ func (h *controllerAPIHandler) GatewayHistory(ctx context.Context, params api.Ga
 			loss := *r.Assessment.ReplyLossPercent
 			item.Assessment.ReplyLossPercent = &loss
 		}
+		if r.Automatic != nil {
+			item.Automatic = &api.HistoryAutomatic{AuthorizationID: r.Automatic.AuthorizationID, CycleID: r.Automatic.CycleID}
+		}
 		out.Runs = append(out.Runs, item)
 	}
 	return out, nil

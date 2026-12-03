@@ -30,9 +30,12 @@ var (
 const (
 	Profile            = resolverplan.Profile
 	EventSchemaVersion = 3
-	RunInterval        = time.Minute
-	OperationTimeout   = 5 * time.Second
-	AuditTimeout       = time.Second
+	// AutomaticSchemaVersion is the first audit version that can carry
+	// automatic provenance.
+	AutomaticSchemaVersion = 3
+	RunInterval            = time.Minute
+	OperationTimeout       = 5 * time.Second
+	AuditTimeout           = time.Second
 )
 
 var idPattern = regexp.MustCompile(`^[a-z0-9]+(?:[._-][a-z0-9]+)*$`)
@@ -132,8 +135,7 @@ func ValidateEvent(e Event) error {
 	if e.Controller != nil && (e.SchemaVersion < 2 || e.Controller.Validate() != nil) {
 		return ErrAudit
 	}
-	// Only version 3 records automatic provenance.
-	if e.Automatic != nil && (e.SchemaVersion < 3 || !e.Automatic.Valid()) {
+	if e.Automatic != nil && (e.SchemaVersion < AutomaticSchemaVersion || !e.Automatic.Valid()) {
 		return ErrAudit
 	}
 	snapshot := nq.ResolverSnapshot{Observer: e.Observer, Selections: []nq.ResolverSelection{e.Selection}, AsOf: e.At, WindowStart: e.At, Freshness: time.Second}

@@ -2,7 +2,7 @@ import type { GatewayHistory, HistoryEvidence, HistoryRun } from "./gateway-hist
 // Synthetic retained records. No network checks are executed to create fixtures.
 export function historyFixture(evidence: HistoryEvidence = "all-replied"): GatewayHistory {
   const run: HistoryRun = { run_id: "a".repeat(32), interface_name: "en0", interface_index: 7, target: "192.168.50.1", source: "192.168.50.23",
-    last_audit_at: "2026-09-12T11:59:59Z", authorization_retained: true, admission_retained: true, terminal_retained: true,
+    last_audit_at: "2026-09-12T11:59:59Z", approval: "one-shot", authorization_retained: true, admission_retained: true, terminal_retained: true,
     outcome: "completed", evidence, confidence: "limited", measurement: { started_at: "2026-09-12T11:59:56Z", completed_at: "2026-09-12T11:59:59Z",
       send_calls: 3, accepted_requests: 3, replies: 3, timeouts: 0, complete: true, mean_rtt_ns: 0 } };
   if (evidence === "missing-terminal" || evidence === "execution-only" || evidence === "no-measurement") {

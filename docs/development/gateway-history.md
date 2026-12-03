@@ -71,8 +71,9 @@ Persisted envelopes and payloads must agree on ID, schema version, actor and
 original audit time. The `authorized` actor is `local-os-user`, or `controller`
 for an automatic run. A version 4 event's optional `automatic` block must have
 exactly its two identifiers, and every retained phase of a run must carry the
-same one or none; native retained runs keep it. Older versions cannot carry
-one. Exact unique schema fields, provenance/digest consistency,
+same one or none; native retained runs keep it, and the history command shows
+it as `automatic` (`authorization_id`, `cycle_id`), omitted for a run a person
+approved. Older versions cannot carry one. Exact unique schema fields, provenance/digest consistency,
 phase order and measurement chronology are validated. A version 3 event's optional
 `controller` stamp must have exactly its five fields and be valid, and consecutive stamped phases of one lifetime must agree in phase order. A change of lifetime between phases, from a restart or a reset monotonic clock, is allowed, but a lifetime once left never returns; older versions
 cannot carry one. Native retained runs keep each phase's time and stamp for the
@@ -124,10 +125,10 @@ physical Wi-Fi/NIC behavior and actual sleep/resume require separate validation.
 
 ## Shared browser history
 
-Overview's **Recent network checks** panel performs a manual, authenticated read of `GET /api/network-quality/history`. The route takes no query parameters or body and exposes only the recent list for the controller-selected enrolled scope. It has no execution or consent path. The browser projection omits native guidance, scope IDs, audit payloads and approval material.
+Overview's **Recent network checks** panel performs a manual, authenticated read of `GET /api/network-quality/history`. The route takes no query parameters or body and exposes only the recent list for the controller-selected enrolled scope. It has no execution or consent path. The browser projection omits native guidance, scope IDs, audit payloads and approval material. Each run's `approval` is `one-shot` (a person approved it) or `automatic` (it ran under the standing approval of [automatic checks](automatic-checks.md)); the authorization and cycle identifiers are not exposed, and an `automatic` block on an audit version before 4 or with malformed identifiers fails the read. Each record shows who approved it, and the summary line marks automatic runs.
 
 The list retains the original 24-hour window, 20-run limit and 256-audit scan bound, with separate truncation notices. Each expandable record shows its original sample/audit time, historical source/interface, execution outcome, retained phases, assessment confidence and safe next step. Complete ICMP samples may show reply loss and measured RTT; partial and absent samples keep these metrics unknown. Legacy execution-only records and missing terminal records remain explicit. A run reference can still be used with the native history command to read an older retained run; the browser list does not extend retention.
 
 Reading or refreshing history sends no probes and never turns an earlier result into current connectivity. Requests are bounded and canceled when the panel unmounts; synthetic demo mode performs no live history read. Malformed data and controller/session failures produce a local unavailable state without exposing raw errors or replacing other evidence views.
 
-After a successful live read, the user can review and save version 1 `cozysoc-gateway-history` JSON for exactly that browser snapshot. Export revalidates the bounded projection and preserves the original window, read time, run references and both truncation flags. The file can contain private target/source IPv4 addresses and interface details. Saving the preview is local and does not read the controller or run a check. A refreshed list requires a new preview. This is neither complete history nor a backup; demo mode has no export.
+After a successful live read, the user can review and save version 1 `cozysoc-gateway-history` JSON for exactly that browser snapshot. Each exported run includes its `approval`. Export revalidates the bounded projection and preserves the original window, read time, run references and both truncation flags. The file can contain private target/source IPv4 addresses and interface details. Saving the preview is local and does not read the controller or run a check. A refreshed list requires a new preview. This is neither complete history nor a backup; demo mode has no export.

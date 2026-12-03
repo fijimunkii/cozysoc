@@ -2,7 +2,7 @@ import type { ResolverHistory, ResolverEvidence } from "./resolver-history";
 export function resolverHistoryFixture(evidence: ResolverEvidence = "answer"): ResolverHistory {
   const value: ResolverHistory = { enrolled: true, as_of: "2026-09-12T12:00:00Z", since: "2026-09-11T12:00:00Z", truncated: false, scan_truncated: false,
     runs: [{ run_id: "a".repeat(32), selection: { id: "selection.test", resolver_id: "resolver.test", query_id: "query.test", family: "ipv4", transport: "udp", query_type: "AAAA", expect: "answer" },
-      interface_name: "en0", interface_index: 7, last_audit_at: "2026-09-12T11:59:59Z", authorization_retained: true, admission_retained: true, terminal_retained: true,
+      interface_name: "en0", interface_index: 7, last_audit_at: "2026-09-12T11:59:59Z", approval: "one-shot", authorization_retained: true, admission_retained: true, terminal_retained: true,
       outcome: "completed", evidence, confidence: "limited", measurement: { started_at: "2026-09-12T11:59:56Z", completed_at: "2026-09-12T11:59:59Z", exchange: "response-received", request: "accepted", rcode: 0, response_time_ns: 0 } }] };
   const r = value.runs[0]!, m = r.measurement!;
   if (evidence === "unknown") { r.terminal_retained = false; r.outcome = "unknown"; r.confidence = "unknown"; delete r.measurement; }

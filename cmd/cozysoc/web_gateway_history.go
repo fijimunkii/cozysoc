@@ -40,6 +40,10 @@ type webGatewayHistoryRun struct {
 	Evidence              string                 `json:"evidence"`
 	Confidence            string                 `json:"confidence"`
 	Measurement           *webHistoryMeasurement `json:"measurement,omitempty"`
+	// Approval says whether a person approved this run ("one-shot") or it ran
+	// under the standing approval of automatic checks ("automatic"). The
+	// authorization and cycle identifiers are not exposed.
+	Approval string `json:"approval"`
 }
 
 type webHistoryMeasurement struct {
@@ -101,6 +105,14 @@ func projectWebGatewayHistory(native api.GatewayHistory) (webGatewayHistory, err
 			return invalid()
 		}
 		seen[r.RunID] = true
+		approval := "one-shot"
+		if a := r.Automatic; a != nil {
+			if r.AuditSchemaVersion < gatewayrun.AutomaticSchemaVersion ||
+				!(gatewayrun.Automatic{AuthorizationID: a.AuthorizationID, CycleID: a.CycleID}).Valid() {
+				return invalid()
+			}
+			approval = "automatic"
+		}
 		evidence, state, confidence := "missing-terminal", "unknown", "unknown"
 		if !r.TerminalRetained {
 			if r.Outcome != "unknown" || r.Measurement != nil {
@@ -124,7 +136,7 @@ func projectWebGatewayHistory(native api.GatewayHistory) (webGatewayHistory, err
 		}
 		item := webGatewayHistoryRun{RunID: r.RunID, InterfaceName: r.InterfaceName, InterfaceIndex: r.InterfaceIndex,
 			Target: r.Target, Source: r.Source, LastAuditAt: r.LastAuditAt.UTC(), AuthorizationRetained: r.AuthorizationRetained,
-			AdmissionRetained: r.AdmissionRetained, TerminalRetained: r.TerminalRetained, Outcome: r.Outcome}
+			AdmissionRetained: r.AdmissionRetained, TerminalRetained: r.TerminalRetained, Outcome: r.Outcome, Approval: approval}
 		if m := r.Measurement; m != nil {
 			if gatewayrun.ValidateMeasurement(gatewayrun.Measurement(*m), r.LastAuditAt) != nil ||
 				(r.Outcome != "completed" && r.Outcome != "canceled" && r.Outcome != "failed") || (r.Outcome == "failed" && m.Complete) {
