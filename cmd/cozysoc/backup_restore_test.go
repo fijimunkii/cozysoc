@@ -360,3 +360,37 @@ func TestBackupRestoreCLIRefusesBadFilesBeforeContactingController(t *testing.T)
 		}
 	}
 }
+
+type inputCapturingRestoreStore struct {
+	*fakeDeviceStore
+	input storage.BackupRestoreInput
+}
+
+func (s *inputCapturingRestoreStore) PlanBackupRestore(_ context.Context, in storage.BackupRestoreInput) (storage.BackupRestorePlan, error) {
+	s.input = in
+	return storage.BackupRestorePlan{}, nil
+}
+
+func (s *inputCapturingRestoreStore) ApplyBackupRestore(_ context.Context, in storage.BackupRestoreInput) (storage.BackupRestorePlan, error) {
+	s.input = in
+	return storage.BackupRestorePlan{Applied: true}, nil
+}
+
+// The controller lets the plan skip saved checks for an enrolled network the
+// save path refuses, and reporting after an apply never fails on it.
+func TestBackupRestoreNeverReportsFailureAfterAnApply(t *testing.T) {
+	h, _ := restoreTargetHandler(t)
+	stub := &inputCapturingRestoreStore{fakeDeviceStore: &fakeDeviceStore{}}
+	h.store = stub
+	if _, err := h.ApplyBackupRestore(context.Background(), restoreSourceFile(t)); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := domain.NetworkScope{ID: "scope.old", Kind: "lan", Metadata: json.RawMessage(`{"device_watch":{"interface_name":"en0","interface_index":0,"prefixes":[]}}`)}
+	if stub.input.UsableForChecks == nil || stub.input.UsableForChecks(unreadable) {
+		t.Fatal("an unreadable enrollment was usable for saved checks")
+	}
+	result, err := projectBackupRestore(backup.Content{}, storage.BackupRestorePlan{Applied: true, Scope: &unreadable})
+	if err != nil || result.Mode != "applied" || result.CurrentEnrollment != nil {
+		t.Fatalf("applied result = %+v, %v", result, err)
+	}
+}

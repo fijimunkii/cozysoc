@@ -254,10 +254,18 @@ shown and compared, never applied.
   limit. The device bounds keep it there on ordinary state; a very large state
   fails rather than returning a partial backup.
 - **Restore time and the write lock.** A restore has 15 seconds. Apply holds
-  the database write lock while it plans and writes; other writers wait up to
-  SQLite's five-second busy timeout, so a very large apply can make a
-  concurrent write fail and be retried. A restore that runs out of time is
-  rolled back.
+  the database write lock while it plans and writes. A single-statement write
+  elsewhere waits up to SQLite's five-second busy timeout; a transaction that
+  has already read, such as a label edit, fails at once instead, and is not
+  retried: Device Watch collects again on its next cycle, but a user's edit must
+  be made again. A restore that runs out of time before committing is rolled
+  back. If the commit happens but the reply is lost, the command reports a
+  timeout; run the preview again to see the restored state (labels then read
+  as unchanged and checks as already saved).
+- **The enrolled network.** Saved checks are restored only into an enrolled
+  network whose stored settings the save path accepts; otherwise they are
+  skipped with a reason, as `resolver-save` would refuse them. Labels do not
+  depend on it.
 - **Unmatched labels are not kept.** A label for a device this state has not
   seen yet is reported and dropped; restore it again after Device Watch has
   seen the device. There is no pending-label store (ADR 0009, Consequences).

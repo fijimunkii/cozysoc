@@ -57,11 +57,14 @@ const (
 
 // Fixed reasons. They never carry a household value.
 const (
-	RestoreReasonNoEnrollment   = "no-enrollment"
-	RestoreReasonNoMatch        = "no-match"
-	RestoreReasonSeveralDevices = "several-devices"
-	RestoreReasonSharedDevice   = "shared-device"
-	RestoreReasonSettingsLimit  = "settings-limit"
+	RestoreReasonNoEnrollment = "no-enrollment"
+	// The enrolled network's stored binding is not one a saved check can
+	// use today; the normal save path refuses it the same way.
+	RestoreReasonInvalidEnrollment = "invalid-enrollment"
+	RestoreReasonNoMatch           = "no-match"
+	RestoreReasonSeveralDevices    = "several-devices"
+	RestoreReasonSharedDevice      = "shared-device"
+	RestoreReasonSettingsLimit     = "settings-limit"
 )
 
 // BackupRestoreMatch says how a saved label found its device.
@@ -78,6 +81,9 @@ type BackupRestoreInput struct {
 	Devices   []BackupDevice
 	Resolvers []resolverplan.Configuration
 	HTTPS     []httpsplan.Configuration
+	// UsableForChecks reports whether saved checks can be created in the
+	// enrolled scope, as the normal save path decides; nil allows any scope.
+	UsableForChecks func(domain.NetworkScope) bool
 }
 
 // BackupRestoreLabel is the decision for one saved label.
@@ -249,9 +255,10 @@ func normalizeBackupRestoreInput(input BackupRestoreInput) (BackupRestoreInput, 
 		return BackupRestoreInput{}, ErrBackupRestoreInput
 	}
 	out := BackupRestoreInput{
-		Devices:   make([]BackupDevice, 0, len(input.Devices)),
-		Resolvers: make([]resolverplan.Configuration, 0, len(input.Resolvers)),
-		HTTPS:     make([]httpsplan.Configuration, 0, len(input.HTTPS)),
+		Devices:         make([]BackupDevice, 0, len(input.Devices)),
+		Resolvers:       make([]resolverplan.Configuration, 0, len(input.Resolvers)),
+		HTTPS:           make([]httpsplan.Configuration, 0, len(input.HTTPS)),
+		UsableForChecks: input.UsableForChecks,
 	}
 	seenDevices := map[string]bool{}
 	for _, device := range input.Devices {
@@ -332,6 +339,15 @@ func planBackupRestore(ctx context.Context, tx *sql.Tx, now time.Time, input Bac
 	plan.Scope = &scope
 	if plan.Labels, err = planRestoreLabels(ctx, tx, now, scope.ID, input.Devices); err != nil {
 		return BackupRestorePlan{}, err
+	}
+	if input.UsableForChecks != nil && !input.UsableForChecks(scope) {
+		for _, config := range input.Resolvers {
+			plan.Resolvers = append(plan.Resolvers, BackupRestoreResolver{Configuration: config, Outcome: RestoreOutcomeSkipped, Reason: RestoreReasonInvalidEnrollment})
+		}
+		for _, config := range input.HTTPS {
+			plan.HTTPS = append(plan.HTTPS, BackupRestoreHTTPS{Configuration: config, Outcome: RestoreOutcomeSkipped, Reason: RestoreReasonInvalidEnrollment})
+		}
+		return plan, nil
 	}
 	if plan.Resolvers, err = planRestoreResolvers(ctx, tx, scope.ID, input.Resolvers); err != nil {
 		return BackupRestorePlan{}, err

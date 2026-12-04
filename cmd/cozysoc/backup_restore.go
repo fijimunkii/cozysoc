@@ -16,6 +16,7 @@ import (
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/backup"
 	"github.com/fijimunkii/cozysoc/internal/controller/devicewatch"
+	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
@@ -66,6 +67,12 @@ func (h *controllerAPIHandler) backupRestore(ctx context.Context, data []byte, a
 	input, err := backupRestoreInput(file.Content)
 	if err != nil {
 		return api.BackupRestoreResult{}, fmt.Errorf("%w: %w", localapi.ErrInvalidMutation, err)
+	}
+	// Saved checks need a binding the save path accepts; decided inside the
+	// plan, so nothing can fail after an apply commits.
+	input.UsableForChecks = func(scope domain.NetworkScope) bool {
+		_, err := devicewatch.ParseScopeBinding(scope)
+		return err == nil
 	}
 	var plan storage.BackupRestorePlan
 	if apply {
@@ -123,12 +130,12 @@ func projectBackupRestore(content backup.Content, plan storage.BackupRestorePlan
 	if content.Enrollment != nil {
 		result.File.Enrollment = &api.BackupEnrollment{InterfaceName: content.Enrollment.InterfaceName, Prefixes: slices.Clone(content.Enrollment.Prefixes)}
 	}
+	// After an apply this runs on committed state, so it must not fail: an
+	// enrolled network it cannot read is shown as unknown.
 	if plan.Scope != nil {
-		binding, err := devicewatch.ParseScopeBinding(*plan.Scope)
-		if err != nil {
-			return api.BackupRestoreResult{}, errors.New("enrolled network is invalid")
+		if binding, err := devicewatch.ParseScopeBinding(*plan.Scope); err == nil {
+			result.CurrentEnrollment = &api.BackupEnrollment{InterfaceName: binding.InterfaceName, Prefixes: slices.Clone(binding.Prefixes)}
 		}
-		result.CurrentEnrollment = &api.BackupEnrollment{InterfaceName: binding.InterfaceName, Prefixes: slices.Clone(binding.Prefixes)}
 	}
 	result.EnrollmentDiffers = !sameBackupEnrollment(result.File.Enrollment, result.CurrentEnrollment)
 	for _, item := range plan.Labels {
@@ -388,6 +395,8 @@ func formatChecks(b *strings.Builder, title, verb string, lines []checkLine) {
 			switch line.reason {
 			case storage.RestoreReasonNoEnrollment:
 				suffix = ": no network is enrolled"
+			case storage.RestoreReasonInvalidEnrollment:
+				suffix = ": the enrolled network's settings can't be read; re-enroll it, then restore again"
 			case storage.RestoreReasonSettingsLimit:
 				suffix = ": the saved-check limits (16 active, 256 ever saved) would be exceeded"
 			}

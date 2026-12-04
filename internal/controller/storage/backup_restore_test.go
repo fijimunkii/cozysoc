@@ -508,3 +508,31 @@ func TestBackupRestoreRefusesInvalidInput(t *testing.T) {
 		}
 	}
 }
+
+// A scope the save path cannot use for checks still takes labels, but its
+// saved checks are skipped in the plan, so nothing can fail after the commit.
+func TestBackupRestoreSkipsChecksForAnUnusableEnrollment(t *testing.T) {
+	store, saved := restoreMatchingFixture(t)
+	ctx := context.Background()
+	input := BackupRestoreInput{Devices: saved, Resolvers: []resolverplan.Configuration{resolverSettings()}, HTTPS: []httpsplan.Configuration{httpsSettings()},
+		UsableForChecks: func(domain.NetworkScope) bool { return false }}
+	before := readRestoreState(t, store)
+	plan, err := store.ApplyBackupRestore(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Scope == nil || plan.Resolvers[0].Outcome != RestoreOutcomeSkipped || plan.Resolvers[0].Reason != RestoreReasonInvalidEnrollment ||
+		plan.HTTPS[0].Outcome != RestoreOutcomeSkipped || plan.HTTPS[0].Reason != RestoreReasonInvalidEnrollment {
+		t.Fatalf("plan = %+v %+v", plan.Resolvers, plan.HTTPS)
+	}
+	restored := 0
+	for _, item := range plan.Labels {
+		if item.Outcome == RestoreOutcomeRestore {
+			restored++
+		}
+	}
+	if restored == 0 {
+		t.Fatal("labels were not restored")
+	}
+	assertOnlyRestoreWrites(t, before, readRestoreState(t, store), restored, 0, 0)
+}
