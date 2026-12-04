@@ -360,9 +360,11 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 			return DeviceDeletionStep{}, ctx.Err()
 		}
 		// Contention is not a stuck deletion: nothing was recorded, and the
-		// next attempt is left to the caller without backoff.
+		// next attempt is left to the caller without backoff. The step names
+		// the deletion, so a caller can escalate one that is always busy
+		// with MarkDeviceDeletionContended.
 		if isSQLiteBusy(err) {
-			return DeviceDeletionStep{}, deviceDeletionBusy(err)
+			return step, deviceDeletionBusy(err)
 		}
 		class := classifyDeviceDeletionError(err)
 		if markErr := markDeviceDeletionStuck(ctx, writer.conn, work.deviceID, class, now); markErr != nil {
@@ -377,6 +379,32 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 		step.State = DeviceDeletionComplete
 	}
 	return step, nil
+}
+
+// MarkDeviceDeletionContended records a pending or stuck deletion whose steps
+// keep failing because the database is busy as stuck, with the storage error
+// class and the normal backoff, so it stops holding up the deletions behind
+// it. The caller decides when contention has lasted long enough. A busy
+// database here returns ErrDeviceDeletionBusy and records nothing.
+func (s *Store) MarkDeviceDeletionContended(ctx context.Context, deviceID string) error {
+	if s == nil || s.conn == nil || s.now == nil {
+		return fmt.Errorf("storage is unavailable")
+	}
+	if err := validateQueryID("device id", deviceID); err != nil {
+		return err
+	}
+	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	if err != nil {
+		return deviceDeletionBusy(fmt.Errorf("open device deletion writer: %w", err))
+	}
+	defer writer.Close()
+	if err := markDeviceDeletionStuck(ctx, writer.conn, deviceID, DeviceDeletionStorageError, s.now().Round(0).UTC()); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrDeviceDeletionNotFound
+		}
+		return deviceDeletionBusy(fmt.Errorf("mark contended device deletion: %w", err))
+	}
+	return nil
 }
 
 // ListDeviceDeletions reports pending and stuck deletions, then recently

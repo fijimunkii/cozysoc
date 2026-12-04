@@ -866,7 +866,7 @@ func TestDeviceDeletionStepIsBusyNotStuckWhenAReaderHoldsTheDatabase(t *testing.
 	}
 	step, err := s.RunDeviceDeletionStep(ctx, "")
 	_ = reader.Rollback()
-	if !errors.Is(err, ErrDeviceDeletionBusy) || errors.Is(err, ErrDeviceDeletionStuck) || step.Found {
+	if !errors.Is(err, ErrDeviceDeletionBusy) || errors.Is(err, ErrDeviceDeletionStuck) || step.DeviceID != "device.fixture" || step.Done {
 		t.Fatalf("step = %+v %v", step, err)
 	}
 	list, _, err := s.ListDeviceDeletions(ctx)
@@ -877,4 +877,77 @@ func TestDeviceDeletionStepIsBusyNotStuckWhenAReaderHoldsTheDatabase(t *testing.
 		t.Fatal("busy step committed")
 	}
 	runDeletionToCompletion(t, s, "")
+}
+
+// The read-only pool waits out a commit instead of failing at once, so status
+// and previews do not fail while the deletion worker commits a step.
+func TestReadOnlySnapshotWaitsForACommitInProgress(t *testing.T) {
+	s, _, _ := deletionFixture(t)
+	ctx := context.Background()
+	dsn, err := sqliteFileURI(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	conn, err := other.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// An exclusive lock is what a committing writer holds.
+	if _, err := conn.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_, err := conn.ExecContext(ctx, `COMMIT`)
+		released <- err
+	}()
+	start := time.Now()
+	if _, _, err := s.ListDeviceDeletions(ctx); err != nil {
+		t.Fatal("read failed during a commit", err)
+	}
+	if waited := time.Since(start); waited < 250*time.Millisecond {
+		t.Fatal("read did not wait for the lock", waited)
+	}
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A caller escalates a deletion that is always busy: it becomes stuck with
+// the normal backoff, so the next due deletion is picked first.
+func TestContendedDeviceDeletionIsMarkedStuck(t *testing.T) {
+	s, db, now := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db,
+		deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"),
+		deletionRecord(2, "device.other", otherMAC, "192.168.50.20"))
+	for _, id := range []string{"device.fixture", "device.other"} {
+		if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkDeviceDeletionContended(ctx, "device.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	list, _, err := s.ListDeviceDeletions(ctx)
+	if err != nil || len(list) != 2 || list[0].DeviceID != "device.fixture" || list[0].State != DeviceDeletionStuck ||
+		list[0].ErrorClass != DeviceDeletionStorageError || list[0].Attempts != 1 || !list[0].NextAttemptAt.Equal(now.Add(deviceDeletionBaseBackoff)) {
+		t.Fatalf("status = %+v %v", list, err)
+	}
+	steps := runDeletionToCompletion(t, s, "")
+	if steps[len(steps)-1].DeviceID != "device.other" {
+		t.Fatal("the contended deletion still held up the next one", steps)
+	}
+	for _, id := range []string{"device.other", "device.unknown"} {
+		if err := s.MarkDeviceDeletionContended(ctx, id); !errors.Is(err, ErrDeviceDeletionNotFound) {
+			t.Fatal(id, err)
+		}
+	}
 }
