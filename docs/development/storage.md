@@ -113,6 +113,8 @@ A device↔claim link is a separate temporal assertion with:
 
 This makes DHCP reuse and merge/split corrections representable without rewriting the original claim. User labels live on the `Device`, not inside inferred hostname/service claims.
 
+A device with `retired_at_ns` set is being deleted, and every reader treats it as gone whatever time it is asked about: device lists, detail, activity, scope membership and Device Watch matching exclude it in both storage formats. Ingestion never links new evidence to it, the arrival inbox hides findings whose evidence links only to retired devices, acknowledgement refuses them, and backups skip it.
+
 ## Automatic check authorizations
 
 Schema v8 adds the storage for automatic network-quality checks
@@ -189,6 +191,8 @@ restoring free space to the host volume.
 
 ## Privacy
 
+Every writer connection sets SQLite `secure_delete`, so pages freed by deletion or retention are overwritten. Pages freed by earlier versions, rollback-journal blocks, filesystem snapshots and backups can still hold copies; this is not forensic erasure.
+
 Normalized JSON envelopes are capped at 64 KiB. The v1 schema has no full-packet/PCAP column and the product contract forbids adapters from storing raw packet payloads through generic observation metadata. Future diagnostic packet capture, if added, must be a separately consented, bounded path under #30 rather than an accidental use of the normalized event store.
 
 Secret bytes do not belong in this database. Credential-bearing capability fields remain opaque references to the secret-store boundary.
@@ -226,6 +230,12 @@ over the installed schema. Other observation kinds keep their existing storage
 path. The #150 storage design decision is complete; the full live-controller
 resource measurement remains an untested #29 validation gate.
 
+Schema 9 adds the `device_deletions` table for [device deletion](../adr/0010-device-deletion.md).
+A pending or stuck record keeps the device's hardware addresses (at most 64);
+completion clears them and keeps the device ID and counts until the audit
+retention expires. Upgrades from schema 8 preserve existing rows, and a
+conflicting object rolls back the whole migration.
+
 ## Mixed-format maintenance and reserved deletion boundary
 
 The mixed-format adapter has an owned, quota-configured retention pass that
@@ -242,3 +252,9 @@ These operations validate selected batch evidence and derived indexes, rebuild
 them transactionally and require owner rollback on any error. They are not wired
 to a live controller or UI action. See the [mixed deletion
 contracts](evidence-batch-codec.md#transactional-mixed-device-deletion).
+
+Store-owned device deletion previews, accepts, steps and lists a deletion that
+removes the device with its identifying evidence in bounded transactions, each
+on its own pinned writer. No controller worker, native method, CLI or browser
+action uses it yet. See [bounded device
+deletion](evidence-batch-codec.md#bounded-device-deletion-with-its-evidence).

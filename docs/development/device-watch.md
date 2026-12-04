@@ -204,7 +204,7 @@ incidents. Those controls remain #18 work.
 
 The IP claim is never used by itself to reconnect a device identity, preventing DHCP/address reuse from merging unrelated devices.
 
-MAC continuity is treated as an inference. If exactly one device has matching retained MAC evidence within the previous seven days, the new observation extends that device's temporal evidence chain. If no device matches, Device Watch creates a new candidate Device. If multiple devices match, the current claims remain preserved but unlinked and the result stays ambiguous rather than selecting a winner.
+MAC continuity is treated as an inference. If exactly one device has matching retained MAC evidence within the previous seven days, the new observation extends that device's temporal evidence chain. If no device matches, Device Watch creates a new candidate Device. If multiple devices match, the current claims remain preserved but unlinked and the result stays ambiguous rather than selecting a winner. A device whose deletion has been accepted never matches and never receives a new link; a sighting that would link to it is stored unlinked and removed by the deletion.
 
 A locally administered/private MAC receives lower inference confidence than a globally administered address. Scoped user corrections can group two Device records or separate one retained neighbor observation that was inferred into the wrong Device. Neither correction deletes the original observations, claims, or inferred links. The original association remains visible in detail, and undo restores the earlier projection. A shared MAC after a split stays ambiguous for future automatic matching.
 
