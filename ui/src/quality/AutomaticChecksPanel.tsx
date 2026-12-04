@@ -15,10 +15,12 @@ const reasonCopy: Record<AutomaticReason, string> = {
 const layerCopy: Record<AutomaticLayer, string> = { ran: "Completed", skipped: "Did not complete", disabled: "Disabled in this controller", "not-included": "Not included" };
 
 // Only these answers mean the request certainly changed nothing (or, for
-// stop_incomplete, exactly what it says). Anything else, such as a lost
-// connection or an unreadable answer, leaves the outcome unknown.
+// stop_incomplete, exactly what it says). A request that was never sent, such
+// as when the session token could not be read, changed nothing either.
+// Anything else, such as a lost connection or an unreadable answer, leaves the
+// outcome unknown.
 const definite = (error: unknown, codes: string[]): error is SetupRequestError =>
-  error instanceof SetupRequestError && (codes.includes(error.code) || (error.status >= 400 && error.status < 500));
+  error instanceof SetupRequestError && (error.notSent || codes.includes(error.code) || (error.status >= 400 && error.status < 500));
 const unknownOutcome = "The result is unknown: automatic checks may or may not have changed. Read the status before trying again.";
 const when = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 

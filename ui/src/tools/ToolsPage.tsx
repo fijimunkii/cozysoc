@@ -7,6 +7,8 @@ import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
 import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
+import { DeviceDeletionStatus } from "../devices/DeviceDeletionPanel";
+import type { DeviceDeletionStatusLoader } from "../devices/deletion";
 import "./tools.css";
 
 export interface ToolsPageProps {
@@ -16,11 +18,12 @@ export interface ToolsPageProps {
   mode?: "live" | "demo";
   onRetryStorage?: () => void;
   onNavigate: (page: "devices" | "activity" | "coverage") => void;
+  loadDeletions?: DeviceDeletionStatusLoader | undefined;
   retentionClient?: RetentionSettingsClient | undefined;
   loadRetention?: RetentionSettingsLoader | undefined;
 }
 
-export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, retentionClient, loadRetention }: ToolsPageProps) {
+export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, loadDeletions, retentionClient, loadRetention }: ToolsPageProps) {
   // The retention control first appears with the storage overview. Once shown
   // it stays, so a failed overview re-read after a change does not take its
   // result or unknown-outcome notice with it.
@@ -52,6 +55,8 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
         </>}
         {showRetention ? <RetentionSettingsPanel client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
       </section>
+
+      {mode === "live" ? <DeviceDeletionStatus className="product-card device-deletion-status" headingLevel={2} load={loadDeletions} /> : null}
 
       <AdGuardStatusPanel mode={mode} />
       <OPNsenseStatusPanel mode={mode} />
@@ -99,7 +104,7 @@ function StorageFacts({ storage }: { storage: StorageOverview }) {
     </dl>
     <p>Device Watch batches can retain identity claims after an observation expires. Counts do not include controller settings, Keychain secrets, user-saved exports, transient files or data held by connected services.</p>
     <p>Device Watch uses short-lived retention for coverage samples and standard retention for neighbor observations and their IP/MAC identity claims. Its current collector does not use the ephemeral class. Enrollment, label and identity-correction actions, and network checks you approved one at a time, use audit retention; automatic checks use standard retention.</p>
-    <p>These evidence deadlines do not delete saved network enrollment, sensor registrations, device labels, identity corrections, check settings, or controller configuration. A JSON file you choose to save is outside Cozy SOC's retention cleanup. Full deletion and backup/restore controls are still in development.</p>
+    <p>These evidence deadlines do not delete saved network enrollment, sensor registrations, device labels, identity corrections, check settings, or controller configuration. A JSON file you choose to save is outside Cozy SOC's retention cleanup. To delete one device and the evidence that identifies it, open its evidence on Devices; other deletion controls are still in development.</p>
     <p>Database quota and host-volume space are separate limits. Volume availability includes space used by other applications; the database figures do not.</p>
   </>;
 }

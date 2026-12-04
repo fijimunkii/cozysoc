@@ -101,3 +101,31 @@
   .device-detail-header .presence-pill, .evidence-heading > span { display: inline-flex; margin-top: 10px; }
   .device-detail-presence dl, .evidence-facts, .evidence-provenance dl { grid-template-columns: 1fr; }
 }
+
+.device-deletion-card, .device-deletion-notice, .product-card.device-deletion-status { min-width: 0; padding: 24px 28px; overflow-wrap: anywhere; }
+.device-deletion-card h3, .device-deletion-notice h2 { margin: 0; }
+.device-deletion-card p, .device-deletion-notice p, .device-deletion-status p { max-width: 760px; line-height: 1.6; color: #62675e; }
+.device-deletion-review { margin-top: 12px; padding-top: 14px; border-top: 1px solid #ebe8df; }
+.device-deletion-review h4 { margin: 0 0 10px; }
+.device-deletion-review h5 { margin: 16px 0 6px; font-size: .9rem; }
+.device-deletion-facts { display: grid; gap: 8px; margin: 0; }
+.device-deletion-facts div { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 10px; }
+.device-deletion-facts dt { color: #5f645a; font-size: .82rem; font-weight: 700; }
+.device-deletion-facts dd { margin: 0; min-width: 0; }
+.device-deletion-facts code { display: inline-block; margin-right: 8px; }
+.device-deletion-list { max-width: 760px; margin: 0; padding-left: 1.2rem; color: #4f544c; line-height: 1.55; }
+.device-deletion-list li + li { margin-top: 6px; }
+.device-deletion-confirm { display: grid; gap: 8px; margin-top: 18px; max-width: 420px; }
+.device-deletion-confirm label { font-size: .85rem; font-weight: 700; color: #565b52; }
+.device-deletion-confirm input { width: 100%; box-sizing: border-box; border: 1px solid #c9c7be; border-radius: 10px; background: #fff; color: #2b2f29; padding: 9px 10px; font: inherit; }
+.device-deletion-confirm input:focus-visible { outline: 3px solid rgba(61, 94, 69, .22); outline-offset: 2px; border-color: #647867; }
+.device-deletion-hint { margin: 0; font-size: .82rem; }
+.device-deletion-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.device-deletion-actions button { max-width: 100%; white-space: normal; }
+.device-deletion-status { margin-top: 14px; min-width: 0; }
+.device-deletion-mark { display: inline-flex; margin-top: 6px; padding: 3px 8px; border-radius: 999px; background: #f6e7e3; color: #7d403b; font-size: .74rem; font-weight: 700; }
+.device-deletion-status h2, .device-deletion-status h3 { margin: 0 0 6px; }
+@media (max-width: 720px) {
+  .device-deletion-card, .device-deletion-notice, .product-card.device-deletion-status { padding: 20px 18px; }
+  .device-deletion-facts div { grid-template-columns: 1fr; gap: 2px; }
+}

@@ -116,6 +116,20 @@ describe("automatic checks controls", () => {
     expect(screen.getByRole("alert").textContent).toContain("The result is unknown");
     expect(screen.queryByText("On")).toBeNull();
   });
+  it("reports an approval or turn-off that was never sent as definite", async () => {
+    const notSent = () => new SetupRequestError("controller_unavailable", "Unable to reach the local Cozy SOC web service; nothing was sent.", 0, true);
+    const c = client({ decideAutomatic: vi.fn(async () => { throw notSent(); }) });
+    const { unmount } = render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
+    expect(screen.getByRole("alert").textContent).toContain("nothing was sent. Automatic checks were not turned on.");
+    expect(screen.getByText("Off")).toBeTruthy();
+    unmount();
+    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={client({ turnOffAutomatic: vi.fn(async () => { throw notSent(); }) })} />);
+    await read(); await click("Turn off automatic checks");
+    expect(screen.getByRole("alert").textContent).toContain("nothing was sent");
+    expect(screen.getByRole("alert").textContent).not.toContain("The result is unknown");
+    expect(screen.getByText("On")).toBeTruthy();
+  });
   it("reports a refused approval as definite and keeps the status", async () => {
     const c = client({ decideAutomatic: vi.fn(async () => { throw new SetupRequestError("review_changed", "the network changed since the review; automatic checks were not turned on", 409); }) });
     render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);

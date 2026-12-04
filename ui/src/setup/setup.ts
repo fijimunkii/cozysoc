@@ -3,6 +3,7 @@ import { parseResolverSelections, parseResolverReview, parseResolverResult, type
 import { parseHTTPSSelections, parseHTTPSReview, parseHTTPSResult, type HTTPSCheckClient, type HTTPSSelection, type HTTPSSettings } from "../quality/https-check";
 import { automaticReviewIDPattern, parseAutomaticDecision, parseAutomaticReview, parseAutomaticStatus, type AutomaticControlClient } from "../quality/automatic-checks";
 import { parseRetentionApplyResult, parseRetentionPreview, retentionReviewIDPattern, type RetentionSettingsClient } from "../tools/retention";
+import { deviceDeletionReviewIDPattern, parseDeviceDeleteResult, parseDeviceDeletionPreview, type DeviceDeletionClient } from "../devices/deletion";
 import { maxWebErrorJSONBytes, readBoundedWebJSON } from "../web-json";
 
 const maxCandidates = 64;
@@ -130,12 +131,15 @@ export interface DeviceSplitClient {
 export class SetupRequestError extends Error {
   readonly code: string;
   readonly status: number;
+  /** True when the change itself was never sent, so nothing was changed. */
+  readonly notSent: boolean;
 
-  constructor(code: string, message: string, status = 0) {
+  constructor(code: string, message: string, status = 0, notSent = false) {
     super(message);
     this.name = "SetupRequestError";
     this.code = code;
     this.status = status;
+    this.notSent = notSent;
   }
 }
 
@@ -189,7 +193,7 @@ export async function loadDeviceSplitsFromWeb(): Promise<DeviceSplitList> {
   return parseDeviceSplitList(await readJSON(response, "Device split response"));
 }
 
-export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient & RetentionSettingsClient {
+export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient & DeviceDeletionClient & RetentionSettingsClient {
   let csrfToken: string | undefined;
 
   async function csrf(): Promise<string> {
@@ -204,7 +208,16 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
   }
 
   async function mutate(path: string, body?: unknown): Promise<unknown> {
-    const token = await csrf();
+    let token: string;
+    try {
+      token = await csrf();
+    } catch (error: unknown) {
+      // The change is sent only after the session token is read, so a failure
+      // here, even a lost connection, changed nothing.
+      if (!(error instanceof SetupRequestError)) throw error;
+      const message = error.code === "controller_unavailable" ? "Unable to reach the local Cozy SOC web service; nothing was sent." : error.message;
+      throw new SetupRequestError(error.code, message, error.status, true);
+    }
     const headers: Record<string, string> = {
       Accept: "application/json",
       "X-Cozy-CSRF": token,
@@ -277,6 +290,25 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
       const result = parseDeviceSplitResult(await mutate("/api/devices/unsplit", { observation_id: observationID }));
       if (result.observation_id !== observationID || result.source_device_id !== undefined || result.target_device_id !== undefined) throw new SetupRequestError("invalid_response", "Device split undo did not match the reviewed correction.");
       return result;
+    },
+    async previewDeviceDeletion(deviceID: string) {
+      if (!idPattern.test(deviceID)) throw new SetupRequestError("invalid_request", "Device id is invalid. Refresh the device list and try again.");
+      const raw = await mutate("/api/devices/delete/preview", { device_id: deviceID });
+      try {
+        return parseDeviceDeletionPreview(raw, deviceID);
+      } catch {
+        throw new SetupRequestError("invalid_response", "The deletion preview was invalid. Nothing was deleted.");
+      }
+    },
+    async confirmDeviceDeletion(reviewID: string, deviceID: string) {
+      if (!deviceDeletionReviewIDPattern.test(reviewID) || !idPattern.test(deviceID)) throw new SetupRequestError("invalid_request", "The deletion review is invalid. Preview the deletion again; nothing was deleted.");
+      // A malformed answer after confirmation leaves the outcome unknown.
+      const raw = await mutate("/api/devices/delete/confirm", { review_id: reviewID, device_id: deviceID });
+      try {
+        return parseDeviceDeleteResult(raw, deviceID);
+      } catch {
+        throw new SetupRequestError("invalid_response", "The deletion answer was unreadable.");
+      }
     },
     async reviewAutomatic() {
       return parseAutomaticReview(await mutate("/api/network-quality/automatic/review", {}));

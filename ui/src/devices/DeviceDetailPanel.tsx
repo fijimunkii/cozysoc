@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 
+import { DeviceDeletionPanel } from "./DeviceDeletionPanel";
+import type { DeviceDeleteResult, DeviceDeletionClient } from "./deletion";
 import { deviceEvidenceExportJSON, type DeviceDetail, type DeviceIdentityEvidence } from "./detail";
 
-export function DeviceDetailPanel({ detail, onBack }: { detail: DeviceDetail; onBack: () => void }) {
+export interface DeviceDeletionActions {
+  client: DeviceDeletionClient;
+  onDeleted: (result: DeviceDeleteResult) => void;
+  onUnknown: () => void;
+}
+
+export function DeviceDetailPanel({ detail, onBack, deletion }: { detail: DeviceDetail; onBack: () => void; deletion?: DeviceDeletionActions | undefined }) {
   const label = detail.device.user_label ?? "Unlabeled device";
   const heading = useRef<HTMLHeadingElement>(null);
   const [exportJSON, setExportJSON] = useState<string | null>(null);
@@ -63,6 +71,7 @@ export function DeviceDetailPanel({ detail, onBack }: { detail: DeviceDetail; on
           <button type="button" className="secondary-action" onClick={saveExport}>Save reviewed JSON</button>
         </> : null}
       </div>
+      {deletion ? <DeviceDeletionPanel deviceID={detail.device.id} client={deletion.client} onDeleted={deletion.onDeleted} onUnknown={deletion.onUnknown} /> : null}
     </section>
   );
 }
