@@ -389,6 +389,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return fmt.Errorf("start storage maintenance: %w", err)
 	}
 	defer stopStorageMaintenance()
+	stopRetentionApply, err := startRetentionApplyWorker(ctx, store, logger)
+	if err != nil {
+		return fmt.Errorf("start retention apply: %w", err)
+	}
+	defer stopRetentionApply()
 	// The deletion worker resumes accepted deletions left by a previous run.
 	// It stops before storage closes (defers run last in, first out).
 	deletionWorker, err := newDeviceDeletionWorker(store, logger)

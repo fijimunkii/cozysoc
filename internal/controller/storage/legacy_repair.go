@@ -22,7 +22,7 @@ type LegacyRepairStore struct {
 	tx        *sql.Tx
 	original  domain.Observation
 	reader    *MixedIdentitySnapshot
-	retention map[domain.RetentionClass]time.Duration
+	retention *retentionPolicy
 	claims    map[string]bool
 }
 
@@ -38,7 +38,7 @@ func NewLegacyRepairStore(ctx context.Context, tx *sql.Tx, limits Limits, retry 
 	if err := domain.ValidateObservation(retry); err != nil {
 		return nil, false, err
 	}
-	limits, err := normalizeLimits(limits)
+	policy, err := limits.retentionPolicy()
 	if err != nil {
 		return nil, false, err
 	}
@@ -73,7 +73,7 @@ func NewLegacyRepairStore(ctx context.Context, tx *sql.Tx, limits Limits, retry 
 	if err != nil {
 		return nil, false, err
 	}
-	return &LegacyRepairStore{tx: tx, original: original, reader: reader, retention: limits.Retention, claims: map[string]bool{}}, true, nil
+	return &LegacyRepairStore{tx: tx, original: original, reader: reader, retention: policy, claims: map[string]bool{}}, true, nil
 }
 func (s *LegacyRepairStore) Observation() domain.Observation {
 	return cloneBatchObservation(s.original)
@@ -99,7 +99,7 @@ func (s *LegacyRepairStore) EnsureIdentityClaim(ctx context.Context, c domain.Id
 		return "", ErrEvidenceBatchData
 	}
 	id, err := ensureIdentityClaim(ctx, s.tx, c, func(class domain.RetentionClass) (int64, error) {
-		duration, ok := s.retention[class]
+		duration, ok := s.retention.duration(class)
 		if !ok || duration <= 0 {
 			return 0, ErrEvidenceBatchData
 		}

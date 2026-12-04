@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 9
+const schemaVersion = 10
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -440,4 +440,50 @@ CREATE TABLE device_deletions (
 ) STRICT;
 CREATE INDEX device_deletions_work ON device_deletions(state, next_attempt_at_ns, device_id);
 CREATE INDEX device_deletions_expiry ON device_deletions(audit_expires_at_ns, device_id);
+`
+
+// Retention settings (ADR 0011). One row holds the household's standard
+// duration (NULL keeps the controller default) and the state of a shortening
+// being applied: the target, the previous duration, the clamp phase, and its
+// cursor and frozen upper bound. A clamp step that fails for any reason but a
+// busy database leaves the apply stuck with an error class and a backoff.
+// generation counts changes, so a stuck mark lands only on the change whose
+// step failed. The
+// cycle update guard gains a second branch so a clamp can lower a cycle's
+// expiry and change nothing else.
+const migrationV10 = `
+CREATE TABLE retention_settings (
+ id INTEGER PRIMARY KEY CHECK (id = 1),
+ standard_seconds INTEGER CHECK (standard_seconds IS NULL OR standard_seconds IN (604800, 1209600, 2592000, 5184000, 7776000)),
+ state TEXT NOT NULL CHECK (state IN ('idle', 'applying', 'stuck')),
+ target_seconds INTEGER CHECK (target_seconds IS NULL OR target_seconds IN (604800, 1209600, 2592000, 5184000, 7776000)),
+ previous_seconds INTEGER CHECK (previous_seconds IS NULL OR previous_seconds > 0),
+ changed_at_ns INTEGER CHECK (changed_at_ns IS NULL OR changed_at_ns > 0),
+ phase TEXT CHECK (phase IS NULL OR phase IN ('observations', 'identity_claims', 'findings', 'audit_events',
+  'automatic_check_cycles', 'batches', 'sweep')),
+ cursor INTEGER NOT NULL DEFAULT 0 CHECK (cursor >= 0),
+ upper_bound INTEGER CHECK (upper_bound IS NULL OR upper_bound >= 0),
+ error_class TEXT CHECK (error_class IS NULL OR error_class IN ('corrupt-evidence', 'work-budget', 'storage')),
+ attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+ next_attempt_at_ns INTEGER,
+ generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
+ CHECK ((state != 'idle') = (target_seconds IS NOT NULL)),
+ CHECK ((state != 'idle') = (phase IS NOT NULL)),
+ CHECK ((state = 'stuck') = (error_class IS NOT NULL)),
+ CHECK ((state = 'stuck') = (next_attempt_at_ns IS NOT NULL)),
+ CHECK (state = 'idle' OR target_seconds = standard_seconds)
+) STRICT;
+INSERT INTO retention_settings (id, state) VALUES (1, 'idle');
+DROP TRIGGER automatic_check_cycle_update_guard;
+CREATE TRIGGER automatic_check_cycle_update_guard BEFORE UPDATE ON automatic_check_cycles BEGIN
+ SELECT CASE WHEN NEW.id != OLD.id OR NEW.authorization_id != OLD.authorization_id OR NEW.scope_id != OLD.scope_id
+ OR NEW.started_at_ns != OLD.started_at_ns OR NEW.boot_session != OLD.boot_session OR NEW.uptime_ns != OLD.uptime_ns
+ OR NOT (
+  -- Finishing a cycle, as before: once, with its expiry unchanged.
+  (OLD.finished_at_ns IS NULL AND NEW.finished_at_ns IS NOT NULL AND NEW.expires_at_ns = OLD.expires_at_ns)
+  -- A retention clamp: the expiry decreases and nothing else changes.
+  OR (NEW.expires_at_ns < OLD.expires_at_ns AND NEW.finished_at_ns IS OLD.finished_at_ns AND NEW.summary IS OLD.summary)
+ )
+ THEN RAISE(ABORT, 'automatic check cycle is finished or immutable') END;
+END;
 `

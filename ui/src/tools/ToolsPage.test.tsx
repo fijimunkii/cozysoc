@@ -45,6 +45,7 @@ describe("ToolsPage", () => {
       ],
       inventory: { batch_evidence_records: 12, other_observations: 1, identity_claims: 2, coverage_samples: 3, findings: 0, audit_events: 4, saved_check_selections: 1, labeled_devices: 2 },
       device_deletions: { pending: 1, stuck: 2, oldest_stuck_requested_at: "2026-09-25T11:00:00Z", stuck_error_classes: ["work-budget", "storage"] },
+      retention_apply: { state: "stuck", phase: "batches", changed_at: "2026-09-25T10:00:00Z", attempts: 2, error_class: "corrupt-evidence", next_attempt_at: "2026-09-25T12:02:00Z" },
     });
     render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} storage={storage} onNavigate={() => undefined} />);
     expect(screen.getByText("70 MiB")).toBeTruthy();
@@ -54,5 +55,24 @@ describe("ToolsPage", () => {
     expect(screen.getByRole("heading", { name: "Stored data inventory" })).toBeTruthy();
     expect(screen.getByText("Device Watch evidence records")).toBeTruthy();
     expect(screen.getByText(/^2 stuck, not complete, oldest requested .+ \(work budget exhausted, storage error\) · 1 in progress$/)).toBeTruthy();
+    expect(screen.getByText(/^Stopped, not complete \(corrupt evidence\); retrying .+$/)).toBeTruthy();
+  });
+
+  it("shows an unreadable work summary as unavailable and keeps the rest of storage", () => {
+    const storage = parseStorageOverview({
+      as_of: "2026-09-25T12:00:00Z", quota_state: "current", database_bytes: 80 * 1048576,
+      used_bytes: 70 * 1048576, reusable_bytes: 10 * 1048576, max_bytes: 100 * 1048576,
+      filesystem_state: "current", filesystem_supported: true, filesystem_total_bytes: 1000 * 1048576,
+      filesystem_available_bytes: 500 * 1048576, retention: [
+        { class: "ephemeral", duration_seconds: 86400 }, { class: "short", duration_seconds: 7 * 86400 },
+        { class: "standard", duration_seconds: 7 * 86400 }, { class: "audit", duration_seconds: 180 * 86400 },
+      ],
+      inventory: { batch_evidence_records: 12, other_observations: 1, identity_claims: 2, coverage_samples: 3, findings: 0, audit_events: 4, saved_check_selections: 1, labeled_devices: 2 },
+      device_deletions: { unavailable: true, pending: 0, stuck: 0, stuck_error_classes: [] },
+      retention_apply: { unavailable: true },
+    });
+    render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} storage={storage} onNavigate={() => undefined} />);
+    expect(screen.getAllByText("Status unavailable")).toHaveLength(2);
+    expect(screen.getByText("70 MiB")).toBeTruthy();
   });
 });

@@ -240,7 +240,7 @@ func TestRevocationAuditOutlivesALongStandingAuthorization(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := selection.Disclosure().Selection.ID
-	retention := s.limits.Retention["audit"]
+	retention, _ := s.limits.policy.duration("audit")
 	// Retiring the selection must come last: no authorization can be created
 	// on a retired selection.
 	for _, tc := range []struct {

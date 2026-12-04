@@ -54,6 +54,9 @@ type evidenceBatchIngestionSink struct {
 func (s *evidenceBatchIngestionSink) closeIngestionSink() error { return s.Store.Close() }
 
 func (s *evidenceBatchIngestionSink) ingestObservation(ctx context.Context, o domain.Observation, checkpoint *domain.IngestionCheckpoint) (bool, error) {
+	// Hold out a retention change from before the stager, repair or legacy
+	// insert computes an expiry until this transaction ends.
+	defer s.holdRetention()()
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err

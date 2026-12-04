@@ -13,6 +13,7 @@ const overview = {
   ],
   inventory: { batch_evidence_records: 12, other_observations: 1, identity_claims: 2, coverage_samples: 3, findings: 0, audit_events: 4, saved_check_selections: 1, labeled_devices: 2 },
   device_deletions: { pending: 0, stuck: 0, stuck_error_classes: [] },
+  retention_apply: { state: "idle" },
 };
 
 describe("storage overview", () => {
@@ -33,12 +34,35 @@ describe("storage overview", () => {
 
   it("reads stuck device deletions as counts and fixed error classes only", () => {
     const stuck = { pending: 1, stuck: 2, oldest_stuck_requested_at: "2026-09-25T11:00:00Z", stuck_error_classes: ["corrupt-evidence", "storage"] };
-    expect(parseStorageOverview({ ...overview, device_deletions: stuck }).device_deletions).toEqual(stuck);
-    expect(parseStorageOverview(overview).device_deletions).toEqual({ pending: 0, stuck: 0, oldest_stuck_requested_at: null, stuck_error_classes: [] });
+    expect(parseStorageOverview({ ...overview, device_deletions: stuck }).device_deletions).toEqual({ unavailable: false, ...stuck });
+    expect(parseStorageOverview(overview).device_deletions).toEqual({ unavailable: false, pending: 0, stuck: 0, oldest_stuck_requested_at: null, stuck_error_classes: [] });
     const { device_deletions: _omitted, ...withoutDeletions } = overview;
     expect(() => parseStorageOverview(withoutDeletions)).toThrow();
     expect(() => parseStorageOverview({ ...overview, device_deletions: { ...stuck, stuck_error_classes: ["device.secret"] } })).toThrow();
     expect(() => parseStorageOverview({ ...overview, device_deletions: { ...stuck, oldest_stuck_requested_at: undefined } })).toThrow();
     expect(() => parseStorageOverview({ ...overview, device_deletions: { ...stuck, stuck: -1 } })).toThrow();
+  });
+
+  it("reads an unavailable deletion summary without failing the overview", () => {
+    const parsed = parseStorageOverview({ ...overview, device_deletions: { unavailable: true, pending: 5, stuck: 0, stuck_error_classes: [] } });
+    expect(parsed.device_deletions).toEqual({ unavailable: true, pending: 0, stuck: 0, oldest_stuck_requested_at: null, stuck_error_classes: [] });
+    expect(parsed.used_bytes).toBe(70);
+    expect(() => parseStorageOverview({ ...overview, device_deletions: { ...overview.device_deletions, unavailable: "yes" } })).toThrow();
+  });
+
+  it("reads a retention change as fixed states, phases and error classes only", () => {
+    const stuck = { state: "stuck", phase: "batches", changed_at: "2026-09-25T10:00:00Z", attempts: 2, error_class: "storage", next_attempt_at: "2026-09-25T12:01:00Z" };
+    expect(parseStorageOverview({ ...overview, retention_apply: stuck }).retention_apply).toEqual({
+      state: "stuck", phase: "batches", changed_at: "2026-09-25T10:00:00Z", error_class: "storage", next_attempt_at: "2026-09-25T12:01:00Z",
+    });
+    expect(parseStorageOverview({ ...overview, retention_apply: { state: "applying", phase: "observations" } }).retention_apply).toEqual({ state: "applying", phase: "observations", changed_at: null });
+    expect(parseStorageOverview(overview).retention_apply).toEqual({ state: "idle" });
+    expect(parseStorageOverview({ ...overview, retention_apply: { unavailable: true } }).retention_apply).toEqual({ state: "unavailable" });
+    const { retention_apply: _omitted, ...withoutApply } = overview;
+    expect(() => parseStorageOverview(withoutApply)).toThrow();
+    expect(() => parseStorageOverview({ ...overview, retention_apply: { state: "done" } })).toThrow();
+    expect(() => parseStorageOverview({ ...overview, retention_apply: { ...stuck, phase: "device.secret" } })).toThrow();
+    expect(() => parseStorageOverview({ ...overview, retention_apply: { ...stuck, error_class: "02:00:00:00:00:01" } })).toThrow();
+    expect(() => parseStorageOverview({ ...overview, retention_apply: { ...stuck, next_attempt_at: undefined } })).toThrow();
   });
 });

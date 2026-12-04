@@ -58,6 +58,7 @@ type storageOverviewReader interface {
 	Health(context.Context) (storage.Health, error)
 	Inventory(context.Context) (storage.Inventory, error)
 	DeviceDeletionHealth(context.Context) (storage.DeviceDeletionHealth, error)
+	RetentionApplyHealth(context.Context) (storage.RetentionApplyHealth, error)
 	RetentionDurations() map[domain.RetentionClass]time.Duration
 }
 
@@ -159,17 +160,15 @@ func (h *controllerAPIHandler) StorageOverview(ctx context.Context) (api.Storage
 	if err != nil {
 		return api.StorageOverview{}, err
 	}
-	deletions, err := h.storageOverview.DeviceDeletionHealth(ctx)
-	if err != nil {
-		return api.StorageOverview{}, err
+	// A failure reading either work summary marks only that summary
+	// unavailable; the rest of the overview stays readable.
+	deviceDeletions := api.StorageDeviceDeletions{Unavailable: true, StuckErrorClasses: []string{}}
+	if deletions, err := h.storageOverview.DeviceDeletionHealth(ctx); err == nil {
+		deviceDeletions = projectDeviceDeletionHealth(deletions)
 	}
-	deviceDeletions := api.StorageDeviceDeletions{Pending: deletions.Pending, Stuck: deletions.Stuck, StuckErrorClasses: make([]string, 0, len(deletions.StuckErrorClasses))}
-	if deletions.OldestStuckRequestedAt != nil {
-		oldest := deletions.OldestStuckRequestedAt.UTC()
-		deviceDeletions.OldestStuckRequestedAt = &oldest
-	}
-	for _, class := range deletions.StuckErrorClasses {
-		deviceDeletions.StuckErrorClasses = append(deviceDeletions.StuckErrorClasses, string(class))
+	retentionApply := api.StorageRetentionApply{Unavailable: true}
+	if apply, err := h.storageOverview.RetentionApplyHealth(ctx); err == nil {
+		retentionApply = projectRetentionApplyHealth(apply)
 	}
 	durations := h.storageOverview.RetentionDurations()
 	retention := make([]api.StorageRetention, 0, 4)
@@ -197,7 +196,33 @@ func (h *controllerAPIHandler) StorageOverview(ctx context.Context) (api.Storage
 			LabeledDevices:       inventory.LabeledDevices,
 		},
 		DeviceDeletions: deviceDeletions,
+		RetentionApply:  retentionApply,
 	}, nil
+}
+
+func projectDeviceDeletionHealth(deletions storage.DeviceDeletionHealth) api.StorageDeviceDeletions {
+	out := api.StorageDeviceDeletions{Pending: deletions.Pending, Stuck: deletions.Stuck, StuckErrorClasses: make([]string, 0, len(deletions.StuckErrorClasses))}
+	if deletions.OldestStuckRequestedAt != nil {
+		oldest := deletions.OldestStuckRequestedAt.UTC()
+		out.OldestStuckRequestedAt = &oldest
+	}
+	for _, class := range deletions.StuckErrorClasses {
+		out.StuckErrorClasses = append(out.StuckErrorClasses, string(class))
+	}
+	return out
+}
+
+func projectRetentionApplyHealth(apply storage.RetentionApplyHealth) api.StorageRetentionApply {
+	out := api.StorageRetentionApply{State: string(apply.State), Phase: apply.Phase, Attempts: apply.Attempts, ErrorClass: string(apply.ErrorClass)}
+	if apply.ChangedAt != nil {
+		at := apply.ChangedAt.UTC()
+		out.ChangedAt = &at
+	}
+	if apply.NextAttemptAt != nil {
+		at := apply.NextAttemptAt.UTC()
+		out.NextAttemptAt = &at
+	}
+	return out
 }
 
 type arrivalFindingReader interface {

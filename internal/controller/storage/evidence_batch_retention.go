@@ -169,33 +169,8 @@ func pruneEvidenceBatches(ctx context.Context, tx *sql.Tx, now time.Time, maxBat
 
 func pruneEvidenceBatch(ctx context.Context, tx *sql.Tx, id int64, now time.Time) (evidenceBatchPruneCounts, error) {
 	var counts evidenceBatchPruneCounts
-	var source, expiry, identityGroup int64
-	var count int
-	var data []byte
-	var scope, sensor, stream string
-	err := tx.QueryRowContext(ctx, `SELECT b.source_id,b.identity_group,b.entries,b.next_expiry_ns,CASE WHEN length(b.data)<=? THEN b.data ELSE NULL END,s.scope_id,s.sensor_id,s.stream FROM evidence_batches b JOIN evidence_batch_sources s ON s.id=b.source_id WHERE b.id=?`, EvidenceBatchMaxBytes, id).Scan(&source, &identityGroup, &count, &expiry, &data, &scope, &sensor, &stream)
+	source, identityGroup, records, err := loadRetainedEvidenceBatch(ctx, tx, id)
 	if err != nil {
-		return counts, err
-	}
-	records, err := DecodeEvidenceBatch(data)
-	if err != nil {
-		return counts, err
-	}
-	if count != len(records) || expiry != nextEvidenceBatchExpiry(records) {
-		return counts, ErrEvidenceBatchData
-	}
-	for _, r := range records {
-		if err := validateRetainedBatchBundle(r, scope, sensor, stream); err != nil {
-			return counts, err
-		}
-	}
-	if err := validateEvidenceBatchBounds(ctx, tx, id, records); err != nil {
-		return counts, err
-	}
-	if err := validateEvidenceBatchIdentityGroup(ctx, tx, identityGroup, source, records); err != nil {
-		return counts, err
-	}
-	if err := validateEvidenceBatchLookups(ctx, tx, id, source, records); err != nil {
 		return counts, err
 	}
 	retained := make([]EvidenceBatchRecord, 0, len(records))
@@ -211,9 +186,57 @@ func pruneEvidenceBatch(ctx context.Context, tx *sql.Tx, id int64, now time.Time
 	return counts, rewriteEvidenceBatchRecords(ctx, tx, id, source, identityGroup, retained)
 }
 
+// loadRetainedEvidenceBatch decodes one stored batch and verifies it against
+// its source, summary bounds, identity routing and lookup rows before a caller
+// rewrites it.
+func loadRetainedEvidenceBatch(ctx context.Context, tx *sql.Tx, id int64) (source, identityGroup int64, records []EvidenceBatchRecord, err error) {
+	var expiry int64
+	var count int
+	var data []byte
+	var scope, sensor, stream string
+	err = tx.QueryRowContext(ctx, `SELECT b.source_id,b.identity_group,b.entries,b.next_expiry_ns,CASE WHEN length(b.data)<=? THEN b.data ELSE NULL END,s.scope_id,s.sensor_id,s.stream FROM evidence_batches b JOIN evidence_batch_sources s ON s.id=b.source_id WHERE b.id=?`, EvidenceBatchMaxBytes, id).Scan(&source, &identityGroup, &count, &expiry, &data, &scope, &sensor, &stream)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	records, err = DecodeEvidenceBatch(data)
+	if err != nil {
+		return 0, 0, nil, err
+	}
+	if count != len(records) || expiry != nextEvidenceBatchExpiry(records) {
+		return 0, 0, nil, ErrEvidenceBatchData
+	}
+	for _, r := range records {
+		if err := validateRetainedBatchBundle(r, scope, sensor, stream); err != nil {
+			return 0, 0, nil, err
+		}
+	}
+	if err := validateEvidenceBatchBounds(ctx, tx, id, records); err != nil {
+		return 0, 0, nil, err
+	}
+	if err := validateEvidenceBatchIdentityGroup(ctx, tx, identityGroup, source, records); err != nil {
+		return 0, 0, nil, err
+	}
+	if err := validateEvidenceBatchLookups(ctx, tx, id, source, records); err != nil {
+		return 0, 0, nil, err
+	}
+	return source, identityGroup, records, nil
+}
+
 // The caller has validated the original payload, bounds, routing and lookups.
 // Rewrite retained evidence and every derived index in the same transaction.
+// Every batch rewrite (pruning, deletion and the retention clamp) comes here.
+// While a retention shortening is being applied, this clamps each rewritten
+// standard-class record to the target first (ADR 0011 section 3), so a rewrite
+// that repartitions a batch past the clamp's frozen bound cannot carry an
+// unclamped record there.
 func rewriteEvidenceBatchRecords(ctx context.Context, tx *sql.Tx, id, source, identityGroup int64, retained []EvidenceBatchRecord) error {
+	target, applying, err := retentionClampTarget(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if applying {
+		retained, _ = clampEvidenceRecords(retained, target)
+	}
 	// Removing observations or links can disable derived-ID packing, increasing
 	// encoded size. Repartition rather than dropping retained evidence.
 	groups, err := partitionIdentityEvidence(retained)

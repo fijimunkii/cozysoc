@@ -141,7 +141,9 @@ yet; the scheduler and approval flow come later.
   send, then its summary once; an existing cycle ID cannot be inserted again.
   A start is accepted only for an active
   authorization on an unretired scope. Cycle records use `standard` retention
-  and are pruned with the other expiring tables. The latest cycle is the most
+  and are pruned with the other expiring tables. A cycle is immutable apart
+  from finishing it once with its expiry unchanged and, since schema 10, an
+  expiry-only decrease by a retention clamp. The latest cycle is the most
   recently inserted one, not the latest wall-clock start, so a clock step
   cannot reorder cycles.
 
@@ -151,12 +153,106 @@ The store records an explicit expiry timestamp on evidence-bearing rows and has 
 
 - `ephemeral`: 24 hours;
 - `short`: 7 days;
-- `standard`: 30 days; and
+- `standard`: 30 days by default; and
 - `audit`: 180 days.
 
-#30 will expose and refine user-facing retention controls. The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
+### Retention settings
 
-The authenticated Tools storage section reads the controller-owned store through `storage.overview` and shows active expiry durations, live page accounting, and a stored-record inventory. The inventory counts batch evidence records, separate observations and identity claims, coverage samples, findings, audits, selected-check settings (including retired records), and labeled device rows (excluding devices whose deletion is pending) from one read-only database snapshot. It also shows how many [device deletions](device-deletion.md) are pending or stuck, when the oldest stuck one was accepted and their error classes, without naming a device. Batch records may retain identity claims after an observation expires. Counts include rows awaiting expiry cleanup and are not a per-class byte breakdown, a count of currently visible devices, or a complete inventory of transient files, settings, Keychain secrets, user-saved exports, or connected services. SQLite page use remains the authoritative database-size measure. The view does not offer retention edits, deletion, backup, or restore. A [settings and device-label backup](backup.md) can be exported and restored, and a [device deleted](device-deletion.md), from the command line; retention edits and browser deletion remain to be built (#30). Its host-volume figure is filesystem capacity, not the size of Cozy SOC data outside the SQLite file.
+[ADR 0011](../adr/0011-retention-settings.md) makes the `standard` duration a
+household setting. Storage can read, preview and apply it, but no native
+method, CLI command or browser control reaches it yet, so no user action can
+change it.
+
+- **Presets.** The setting is one of 7, 14, 30, 60 or 90 days. The shortest is
+  not below the 7-day Device Watch identity continuity horizon or the 7-day
+  device activity history window; tests check both. The other classes stay
+  fixed.
+- **Storage.** Schema 10 adds a one-row `retention_settings` table. It holds
+  the saved standard duration (none until the first change, which keeps the
+  30-day default), the previous duration and change time, and the state of a
+  change still being applied: `idle`, `applying` or `stuck`, the target, the
+  clamp phase, its cursor and frozen upper bound, and for a stuck apply its
+  error class, attempt count and next attempt time. The table refuses a
+  duration that is not a preset. Restore does not carry the setting.
+- **One live policy.** An open store keeps one synchronized retention policy.
+  Every pinned writer, the batch stager and legacy repair opened from it share
+  that policy and read it whenever they compute an expiry; none keeps a copy.
+  The store loads the saved setting when it opens.
+- **Changing it.** A change takes the policy's write lock, which waits for
+  evidence writes in flight and holds out new ones: every writer that can store
+  a `standard` expiry holds the read side from before it computes the expiry
+  until its transaction ends. The change then commits the setting and a
+  `retention-settings` audit (old and new durations) in one immediate
+  transaction and updates the policy before it releases the lock. No record
+  that commits after the change uses the old duration. Records written from
+  then on expire at the write time plus the new duration.
+- **Lengthening** applies only to records written afterwards. Stored expiries
+  are not touched.
+- **Replacing a change.** A change made while an earlier one is still being
+  applied, stuck or not, replaces it: the clamp starts again from its first
+  phase with the new target, whether that is shorter or longer. Records the
+  earlier, shorter target already clamped keep their shorter expiry, because
+  the clamp never extends one. Applying the duration already in force changes
+  nothing, also while a change is being applied, and leaves a stuck apply
+  stuck until its backoff passes.
+- **Shortening** also applies to stored `standard` records. Each one expires at
+  the earlier of its stored expiry and its own time plus the new duration. Own
+  time is ingestion time for an observation, observation time for a claim,
+  creation time for a finding, occurrence time for a `standard`-class audit
+  event and start time for an automatic-check cycle. Batch records use the
+  same fields. `RunRetentionApplyStep` clamps in bounded steps, each in its own
+  immediate transaction with a `retention-clamp` storage event of counts:
+  1,000 rows of one plain table per step (by rowid up to a bound frozen when
+  the table's phase starts; `audit_events` and observations, claims and
+  findings filtered to `standard`), then 32 batches per step up to a frozen
+  batch ID through the shared batch rewrite path, then a sweep over the
+  batch-summary expiry columns. The sweep selects every batch whose latest
+  expiry is beyond its earliest own time plus the target, which is most
+  batches that have received evidence since the change; it decodes each and
+  rewrites only those that still hold an unclamped record. Only the end of
+  the sweep returns the setting to `idle`. Steps only lower expiries, so
+  repeating one is harmless, and a restart resumes from the stored phase and
+  cursor. Records past their new expiry disappear from views as each step
+  commits, and retention pruning removes them later.
+- **New records during an apply.** A record written while a shortening is
+  being applied expires at its write time plus the new duration, not its own
+  time plus it. A claim whose observation time is older than its write time,
+  such as one from a delayed or repaired sighting, can therefore keep an
+  expiry above its own time plus the target until a batch rewrite or the
+  final sweep lowers it. Legacy rows written after a table's bound was frozen
+  are not lowered.
+- **Stuck.** A step that fails rolls back. A busy database records nothing,
+  and the step is retried. Any other failure, such as a batch that fails
+  validation, marks the apply `stuck` with an error class
+  (`corrupt-evidence`, `work-budget` or `storage`) and a backoff of one minute
+  doubling to six hours. A step that overruns its deadline (one minute in the
+  controller) is stuck as `work-budget`; a cancelled step, as at shutdown,
+  records nothing. The mark is recorded only if the settings row still holds
+  the change and position the step read: each change increments a
+  `generation` counter, so a change that replaced it while the step failed
+  is not marked, and the step reports itself superseded. If the mark itself
+  cannot be written, the step reports a busy database and is retried. A stuck
+  apply is still being applied: rewrites keep clamping, the setting stays in
+  force, and a later change replaces it.
+  `RetentionApplyHealth` reports the state, phase, attempts, error class and
+  next attempt time, with no identifiers, in the storage overview.
+- **Preview.** `PreviewRetentionChange` counts, in one read-only snapshot and
+  per table, the visible `standard` records that a change would expire now. It
+  decodes at most 4,096 candidate batches and then reports the batch counts as
+  lower bounds.
+- **Controller.** Storage signals the live controller's worker when a change
+  that needs clamp steps commits. The worker also checks every minute, which
+  retries a stuck apply once its backoff passes, and while a change is applying
+  it runs one step every two seconds, or after five seconds when the database
+  was busy. Its logs carry counts only. Shutdown waits for the step in
+  progress.
+- **Ingestion contention.** The batch ingestion writer begins its
+  transactions immediately, so it waits under the busy timeout while a clamp
+  or deletion step holds the write lock instead of failing at once.
+
+#30 tracks the native methods, CLI and browser controls for this setting. The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
+
+The authenticated Tools storage section reads the controller-owned store through `storage.overview` and shows active expiry durations, live page accounting, and a stored-record inventory. The inventory counts batch evidence records, separate observations and identity claims, coverage samples, findings, audits, selected-check settings (including retired records), and labeled device rows (excluding devices whose deletion is pending) from one read-only database snapshot. It also shows how many [device deletions](device-deletion.md) are pending or stuck, when the oldest stuck one was accepted and their error classes, without naming a device, and whether a [retention change](#retention-settings) is being applied: `retention_apply` is `idle`, `applying` with its phase and change time, or `stuck` with its phase, attempts, fixed error class and next attempt time. It names no record. A failure reading either summary marks only that summary unavailable, and the Tools page shows "Status unavailable" for it while the rest of the section stays readable. Batch records may retain identity claims after an observation expires. Counts include rows awaiting expiry cleanup and are not a per-class byte breakdown, a count of currently visible devices, or a complete inventory of transient files, settings, Keychain secrets, user-saved exports, or connected services. SQLite page use remains the authoritative database-size measure. The view does not offer retention edits, deletion, backup, or restore. A [settings and device-label backup](backup.md) can be exported and restored, and a [device deleted](device-deletion.md), from the command line. Storage can apply a retention setting, but no user action reaches it yet; retention edits and browser deletion remain to be built (#30). Its host-volume figure is filesystem capacity, not the size of Cozy SOC data outside the SQLite file.
 
 Devices and Activity offer reviewed, local JSON exports of their current bounded read projections. The device export contains at most 100 retained identity records for one device; the Activity export contains the current 24-hour window. Each versioned file carries its original read time and truncation status, may contain household identifiers, and is neither a full history export nor a restorable backup. Saving does not query the controller again or upload data. See the [frontend export contract](frontend.md) for the exact behavior and privacy limits.
 
@@ -235,6 +331,11 @@ A pending or stuck record keeps the device's hardware addresses (at most 64);
 completion clears them and keeps the device ID and counts until the audit
 retention expires. Upgrades from schema 8 preserve existing rows, and a
 conflicting object rolls back the whole migration.
+
+Schema 10 adds the `retention_settings` table and replaces the automatic-check
+cycle update guard with one that also allows an expiry-only decrease (see
+[Retention settings](#retention-settings)). Upgrades from schema 9 keep the
+30-day default and every stored expiry.
 
 ## Mixed-format maintenance and reserved deletion boundary
 

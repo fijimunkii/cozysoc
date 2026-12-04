@@ -179,6 +179,16 @@ make it fit. Deleted SQLite pages can be reused; this primitive does not shrink
 the file with `VACUUM`, implement quota recovery or publish retention audit events.
 Those remain responsibilities of the controller integration.
 
+Every batch rewrite, whether from pruning, deletion or a retention clamp, goes
+through `rewriteEvidenceBatchRecords`. While a shortening of the `standard`
+duration is being applied ([ADR 0011](../adr/0011-retention-settings.md)), it
+first clamps each rewritten `standard` record to the earlier of its stored
+expiry and its own time plus the target: ingestion time for an observation,
+observation time for a claim. A rewrite that repartitions a batch into new IDs
+therefore never carries an unclamped record past the clamp's frozen bound. The
+record, lookup and batch-summary expiries stay equal, because the rewrite
+rebuilds all three from the clamped records.
+
 Regression coverage compares observation-reference clearing and claim/link
 cascades against the legacy SQLite tables. It also covers original derived IDs
 after observation deletion, independent expiry boundaries, reopen, appending to a
@@ -227,7 +237,9 @@ failure without a partial identity decision.
 
 ## Transactional ingestion staging
 
-`NewEvidenceBatchStager` copies the configured retention policy and accepts the
+`NewEvidenceBatchStager` reads the store's live retention policy at every
+`Stage` (or a private policy for limits built by its caller), assigning the
+current time plus the class duration, and accepts the
 trusted controller planner adapter `devicewatch.PlanBatchEvidence`. `Stage` uses
 an exclusively owned caller transaction: it validates sensor/scope authority and
 checks legacy and batch source-key replay and observation-ID conflicts before
@@ -790,6 +802,39 @@ fields, clear expired observation references, cascade expired claims to links,
 and rebuild routing, lookup slots and time bounds. Any staging, audit or commit
 failure returns no result; transaction rollback preserves both evidence and audit.
 A no-op pass produces no new event. Successful counts are returned after commit.
+
+## Retention clamp
+
+`Store.RunRetentionApplyStep` clamps stored records after a shortening of the
+`standard` duration, on its own pinned immediate writer. After the plain
+tables, its `batches` phase visits up to 32 batches per step in ID order, up to
+the highest batch ID when the phase started. It loads and validates each batch
+as pruning does, clamps its `standard` records and rewrites it through the
+shared rewrite path only when an expiry changed. A batch the clamp
+repartitions gets new IDs, whose records are already clamped. Records appended
+to a batch after the change already use the new duration.
+
+The final `sweep` phase revisits batches up to the highest ID when it started
+whose summary shows a latest observation or claim expiry beyond the earliest
+own time plus the target. Every batch that still holds an unclamped record
+matches. So do most batches that received evidence since the change,
+because new records expire at their write time plus the target, which is
+usually later than the batch's earliest own time plus it; the sweep therefore
+decodes most batches again. A batch that matches but needs nothing is left
+unchanged. Records written during the apply are lowered by the sweep when
+their own time is older than their write time. Only the end
+of the sweep returns the setting to `idle`. The cursor, frozen bound and phase
+are stored with the setting, so a restart resumes the step it stopped at. A
+batch that fails validation leaves the apply stuck with an error class and a
+backoff rather than skipping it.
+
+Regression coverage checks exact clamped expiries in both formats, equal
+record, lookup and summary expiries, untouched `audit`, `short` and `ephemeral`
+rows, claim-only records, non-standard claims inside a batch, a rewrite split
+during the apply, pruning and device deletion during the apply, the sweep,
+restart, a stuck apply and its replacement, lengthening, readers after each
+step, the capped preview and the cycle update guard on a real schema-9
+upgrade.
 
 The result and audit `expired_rows`/`total` fields count expired observations and
 claims across both formats plus the other expired legacy rows. As in legacy

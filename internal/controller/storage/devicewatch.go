@@ -102,6 +102,7 @@ func ensureIdentityDevice(ctx context.Context, writer identityQueryWriter, devic
 }
 
 func (s *Store) EnsureIdentityClaim(ctx context.Context, claim domain.IdentityClaim) (string, error) {
+	defer s.holdRetention()()
 	return ensureIdentityClaim(ctx, s.conn, claim, s.expiry)
 }
 
