@@ -170,9 +170,10 @@ change it.
 - **Storage.** Schema 10 adds a one-row `retention_settings` table. It holds
   the saved standard duration (none until the first change, which keeps the
   30-day default), the previous duration and change time, and the state of a
-  shortening still being applied: `idle` or `applying`, the target, the clamp
-  phase, and its cursor and frozen upper bound. The table refuses a duration
-  that is not a preset. Restore does not carry the setting.
+  change still being applied: `idle`, `applying` or `stuck`, the target, the
+  clamp phase, its cursor and frozen upper bound, and for a stuck apply its
+  error class, attempt count and next attempt time. The table refuses a
+  duration that is not a preset. Restore does not carry the setting.
 - **One live policy.** An open store keeps one synchronized retention policy.
   Every pinned writer, the batch stager and legacy repair opened from it share
   that policy and read it whenever they compute an expiry; none keeps a copy.
@@ -183,10 +184,17 @@ change it.
   until its transaction ends. The change then commits the setting and a
   `retention-settings` audit (old and new durations) in one immediate
   transaction and updates the policy before it releases the lock. No record
-  that commits after the change uses the old duration. A change is refused
-  while an earlier shortening is still being applied.
+  that commits after the change uses the old duration. Records written from
+  then on expire at the write time plus the new duration.
 - **Lengthening** applies only to records written afterwards. Stored expiries
   are not touched.
+- **Replacing a change.** A change made while an earlier one is still being
+  applied, stuck or not, replaces it: the clamp starts again from its first
+  phase with the new target, whether that is shorter or longer. Records the
+  earlier, shorter target already clamped keep their shorter expiry, because
+  the clamp never extends one. Applying the duration already in force changes
+  nothing, also while a change is being applied, and leaves a stuck apply
+  stuck until its backoff passes.
 - **Shortening** also applies to stored `standard` records. Each one expires at
   the earlier of its stored expiry and its own time plus the new duration. Own
   time is ingestion time for an observation, observation time for a claim,
@@ -198,18 +206,42 @@ change it.
   the table's phase starts; `audit_events` and observations, claims and
   findings filtered to `standard`), then 32 batches per step up to a frozen
   batch ID through the shared batch rewrite path, then a sweep over the
-  batch-summary expiry columns. Only the end of the sweep returns the setting
-  to `idle`. Steps only lower expiries, so repeating one is harmless, and a
-  restart resumes from the stored phase and cursor. Records past their new
-  expiry disappear from views as each step commits, and retention pruning
-  removes them later.
+  batch-summary expiry columns. The sweep selects every batch whose latest
+  expiry is beyond its earliest own time plus the target, which is most
+  batches that have received evidence since the change; it decodes each and
+  rewrites only those that still hold an unclamped record. Only the end of
+  the sweep returns the setting to `idle`. Steps only lower expiries, so
+  repeating one is harmless, and a restart resumes from the stored phase and
+  cursor. Records past their new expiry disappear from views as each step
+  commits, and retention pruning removes them later.
+- **New records during an apply.** A record written while a shortening is
+  being applied expires at its write time plus the new duration, not its own
+  time plus it. A claim whose observation time is older than its write time,
+  such as one from a delayed or repaired sighting, can therefore keep an
+  expiry above its own time plus the target until a batch rewrite or the
+  final sweep lowers it. Legacy rows written after a table's bound was frozen
+  are not lowered.
+- **Stuck.** A step that fails rolls back. A busy database records nothing,
+  and the step is retried. Any other failure, such as a batch that fails
+  validation, marks the apply `stuck` with an error class
+  (`corrupt-evidence`, `work-budget` or `storage`) and a backoff of one minute
+  doubling to six hours. A stuck apply is still being applied: rewrites keep
+  clamping, the setting stays in force, and a later change replaces it.
+  `RetentionApplyHealth` reports the state, phase, attempts, error class and
+  next attempt time, with no identifiers, for storage health.
 - **Preview.** `PreviewRetentionChange` counts, in one read-only snapshot and
   per table, the visible `standard` records that a change would expire now. It
   decodes at most 4,096 candidate batches and then reports the batch counts as
   lower bounds.
-- **Controller.** The live controller checks for a pending shortening every
-  minute and, while one is applying, runs one step every two seconds. Its logs
-  carry counts only. Shutdown waits for the step in progress.
+- **Controller.** Storage signals the live controller's worker when a change
+  that needs clamp steps commits. The worker also checks every minute, which
+  retries a stuck apply once its backoff passes, and while a change is applying
+  it runs one step every two seconds, or after five seconds when the database
+  was busy. Its logs carry counts only. Shutdown waits for the step in
+  progress.
+- **Ingestion contention.** The batch ingestion writer begins its
+  transactions immediately, so it waits under the busy timeout while a clamp
+  or deletion step holds the write lock instead of failing at once.
 
 #30 tracks the native methods, CLI and browser controls for this setting. The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
 

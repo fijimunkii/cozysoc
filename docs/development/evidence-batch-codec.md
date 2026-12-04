@@ -238,7 +238,8 @@ failure without a partial identity decision.
 ## Transactional ingestion staging
 
 `NewEvidenceBatchStager` reads the store's live retention policy at every
-`Stage` (or a private policy for limits built by its caller) and accepts the
+`Stage` (or a private policy for limits built by its caller), assigning the
+current time plus the class duration, and accepts the
 trusted controller planner adapter `devicewatch.PlanBatchEvidence`. `Stage` uses
 an exclusively owned caller transaction: it validates sensor/scope authority and
 checks legacy and batch source-key replay and observation-ID conflicts before
@@ -804,14 +805,24 @@ to a batch after the change already use the new duration.
 The final `sweep` phase revisits batches up to the highest ID when it started
 whose summary shows a latest observation or claim expiry beyond the earliest
 own time plus the target. Every batch that still holds an unclamped record
-matches; a batch that matches but needs nothing is left unchanged. Only the end
+matches. So do most batches that received evidence since the change,
+because new records expire at their write time plus the target, which is
+usually later than the batch's earliest own time plus it; the sweep therefore
+decodes most batches again. A batch that matches but needs nothing is left
+unchanged. Records written during the apply are lowered by the sweep when
+their own time is older than their write time. Only the end
 of the sweep returns the setting to `idle`. The cursor, frozen bound and phase
-are stored with the setting, so a restart resumes the step it stopped at.
+are stored with the setting, so a restart resumes the step it stopped at. A
+batch that fails validation leaves the apply stuck with an error class and a
+backoff rather than skipping it.
 
 Regression coverage checks exact clamped expiries in both formats, equal
 record, lookup and summary expiries, untouched `audit`, `short` and `ephemeral`
-rows, a rewrite split during the apply, pruning during the apply, the sweep,
-restart, lengthening, readers after each step and the cycle update guard.
+rows, claim-only records, non-standard claims inside a batch, a rewrite split
+during the apply, pruning and device deletion during the apply, the sweep,
+restart, a stuck apply and its replacement, lengthening, readers after each
+step, the capped preview and the cycle update guard on a real schema-9
+upgrade.
 
 The result and audit `expired_rows`/`total` fields count expired observations and
 claims across both formats plus the other expired legacy rows. As in legacy
