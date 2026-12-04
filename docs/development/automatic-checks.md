@@ -156,5 +156,9 @@ granted earlier to the same bundle identifier still applied to the rebuilt,
 re-signed app. The gateway run completed with three replies, and history
 retained it with the audit schema that records automatic provenance. The next
 day, `automatic-checks off` against that installed controller returned `off`,
-and `status` then reported `off`. This says nothing about other Macs, network
-types, sleep and wake, or a network that reuses the router's address.
+and `status` then reported `off`. Later that day, approving again with a DNS
+check against the router (`A example.com.` to the router on port 53) showed the
+resolver line and its upstream-forwarding note in the review; the first cycle
+ran both layers, both completed, and the quality diagnosis compared that cycle
+as a unit ("selected checks matched"). This says nothing about other Macs,
+network types, sleep and wake, or a network that reuses the router's address.
