@@ -104,6 +104,8 @@ type controllerAPIHandler struct {
 	adguardCollector       adguardCollectionControl
 	opnsenseConnections    opnsenseConnectionControl
 	opnsenseCollector      opnsenseCollectionControl
+	deletionReviews        deviceDeletionReviews
+	deletionWake           func() // wakes the deletion worker; nil until it starts
 	now                    func() time.Time
 }
 
