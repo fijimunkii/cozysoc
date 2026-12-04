@@ -28,8 +28,9 @@ support through their open/closed status.
   [retained diagnosis](development/retained-quality-diagnosis.md).
 - [Local storage](development/storage.md),
   [evidence batch format](development/evidence-batch-codec.md),
-  [settings and label backup](development/backup.md) and
-  [device deletion](development/device-deletion.md).
+  [settings and label backup](development/backup.md),
+  [device deletion](development/device-deletion.md) and
+  [retention settings](development/retention-settings.md).
 
 Individual documents distinguish available runtime behavior from proposed or
 inactive components. An implementation contract or prototype is not a released
