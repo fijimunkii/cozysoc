@@ -304,8 +304,10 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 		return DeviceDeletionStep{}, fmt.Errorf("begin device deletion step: %w", err)
 	}
 	defer tx.Rollback()
+	// A record whose stored data is invalid is still found: it ends stuck
+	// with backoff below, so the next due deletion is picked after it.
 	work, found, err := loadDeviceDeletionWork(ctx, tx, deviceID, now)
-	if err != nil {
+	if err != nil && !found {
 		return DeviceDeletionStep{}, err
 	}
 	if !found {
@@ -319,7 +321,11 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 		step.Done = true
 		return step, nil
 	}
-	counts, done, err := runDeviceDeletionWork(ctx, tx, work)
+	var counts DeviceDeletionCounts
+	var done bool
+	if err == nil {
+		counts, done, err = runDeviceDeletionWork(ctx, tx, work)
+	}
 	if err == nil && done {
 		err = finishDeviceDeletion(ctx, tx, work, counts, now, auditExpiry)
 	}
@@ -714,18 +720,20 @@ func loadDeviceDeletionWork(ctx context.Context, tx *sql.Tx, deviceID string, no
 		return work, false, err
 	}
 	work.state = DeviceDeletionState(state)
-	if validateQueryID("device id", work.deviceID) != nil || validateQueryID("scope id", work.scopeID) != nil {
-		return work, false, ErrEvidenceBatchData
-	}
 	if work.state == DeviceDeletionComplete {
 		return work, true, nil
 	}
+	// From here the record is found, and invalid data is reported with it so
+	// the caller can mark it stuck by its stored key.
+	if validateQueryID("device id", work.deviceID) != nil || validateQueryID("scope id", work.scopeID) != nil {
+		return work, true, ErrEvidenceBatchData
+	}
 	if !addresses.Valid || json.Unmarshal([]byte(addresses.String), &work.macs) != nil || len(work.macs) > MaxDeviceDeletionHardwareAddresses {
-		return work, false, ErrEvidenceBatchData
+		return work, true, ErrEvidenceBatchData
 	}
 	for _, mac := range work.macs {
 		if normalized, err := domain.NormalizeClaimValue(domain.ClaimMAC, mac); err != nil || normalized != mac {
-			return work, false, ErrEvidenceBatchData
+			return work, true, ErrEvidenceBatchData
 		}
 	}
 	return work, true, nil

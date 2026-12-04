@@ -384,6 +384,39 @@ func TestDeviceDeletionStuckOnCorruptionNeverCompletes(t *testing.T) {
 	}
 }
 
+func TestMalformedDeletionRecordIsStuckAndDoesNotBlockOthers(t *testing.T) {
+	s, db, now := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db,
+		deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"),
+		deletionRecord(2, "device.other", otherMAC, "192.168.50.20"))
+	for _, id := range []string{"device.fixture", "device.other"} {
+		if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// device.fixture sorts first and is due at the same time as device.other.
+	if _, err := s.conn.ExecContext(ctx, `UPDATE device_deletions SET hardware_addresses='["not-a-mac"]' WHERE device_id='device.fixture'`); err != nil {
+		t.Fatal(err)
+	}
+	step, err := s.RunDeviceDeletionStep(ctx, "")
+	if !errors.Is(err, ErrDeviceDeletionStuck) || step.DeviceID != "device.fixture" || step.ErrorClass != DeviceDeletionCorruptEvidence {
+		t.Fatalf("step = %+v %v", step, err)
+	}
+	var state string
+	var next int64
+	if err := s.conn.QueryRowContext(ctx, `SELECT state,next_attempt_at_ns FROM device_deletions WHERE device_id='device.fixture'`).Scan(&state, &next); err != nil || state != "stuck" || next <= now.UnixNano() {
+		t.Fatal(state, next, err)
+	}
+	steps := runDeletionToCompletion(t, s, "")
+	if steps[len(steps)-1].DeviceID != "device.other" {
+		t.Fatal("next deletion not picked", steps)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM device_deletions WHERE device_id='device.fixture' AND state='stuck'`); n != 1 {
+		t.Fatal("malformed record left its stuck state")
+	}
+}
+
 func TestDeviceDeletionStuckWhenUnlinkedScanExceedsBudget(t *testing.T) {
 	s, db, now := deletionFixture(t)
 	ctx := context.Background()
