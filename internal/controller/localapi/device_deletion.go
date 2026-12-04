@@ -78,7 +78,10 @@ func (s *Server) deviceDeletion(ctx context.Context, conn net.Conn, request api.
 		result, err = handler.DeviceDeletions(ctx)
 	}
 	if err != nil {
-		code, message := DeletionUnavailable, "device deletion is unavailable"
+		// Every handler error leaves state unchanged: the only write, in
+		// device.delete, is one storage transaction that either commits and
+		// then succeeds, or fails and is rolled back. The other methods read.
+		code, message := DeletionUnavailable, "device deletion is unavailable; nothing was changed"
 		var public PublicError
 		if errors.As(err, &public) {
 			message = public.Message

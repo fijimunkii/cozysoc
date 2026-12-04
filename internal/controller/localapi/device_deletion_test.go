@@ -105,12 +105,23 @@ func TestDeviceDeletionErrorCodesPassOnlyWhenKnown(t *testing.T) {
 			t.Errorf("code %q: %v", code, err)
 		}
 	}
-	// An internal error is reported without its text.
+	// An internal error is reported without its text, and says nothing was
+	// changed, for every method.
 	h.err = errors.New("Living room TV 02:00:00:00:00:01")
-	_, err := client.CallDeviceDeletion(context.Background(), api.MethodDeviceDeletePreview, api.DeviceDeletePreviewParams{DeviceID: "device.one"})
-	var response *ResponseError
-	if !errors.As(err, &response) || response.Code != DeletionUnavailable || strings.Contains(err.Error(), "Living") || strings.Contains(err.Error(), "02:00") {
-		t.Fatalf("internal error leaked or missing: %v", err)
+	for _, tc := range []struct {
+		method string
+		params any
+	}{
+		{api.MethodDeviceDeletePreview, api.DeviceDeletePreviewParams{DeviceID: "device.one"}},
+		{api.MethodDeviceDelete, api.DeviceDeleteParams{ReviewID: strings.Repeat("0", 64)}},
+		{api.MethodDeviceDeletions, struct{}{}},
+	} {
+		_, err := client.CallDeviceDeletion(context.Background(), tc.method, tc.params)
+		var response *ResponseError
+		if !errors.As(err, &response) || response.Code != DeletionUnavailable || response.Message != "device deletion is unavailable; nothing was changed" ||
+			strings.Contains(err.Error(), "Living") || strings.Contains(err.Error(), "02:00") {
+			t.Fatalf("%s: internal error leaked or missing: %v", tc.method, err)
+		}
 	}
 }
 
