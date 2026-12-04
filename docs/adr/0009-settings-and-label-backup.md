@@ -70,8 +70,9 @@ leaves nothing partly applied.
   approval or registers a sensor. Any of those needs its own explicit step
   afterwards, as SEC-033 requires.
 
-A newer format version, an unknown field, a digest mismatch or a file over
-the size bound is refused before anything else is read.
+A file over the size bound, malformed JSON, a newer format version, an
+unknown field or a digest mismatch is refused before restore reads or applies
+anything else.
 
 ## Consequences
 

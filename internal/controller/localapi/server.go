@@ -722,6 +722,16 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = value
+	case api.MethodBackupExport:
+		if !identity.Verified {
+			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")
+			return
+		}
+		value, ok := s.backupExport(ctx, conn, request)
+		if !ok {
+			return
+		}
+		result = value
 	case api.MethodNetworkQualityGatewayPlan:
 		plan, ok := s.readGatewayPlan(conn, request)
 		if !ok {

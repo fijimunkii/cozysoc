@@ -101,12 +101,21 @@ const httpsConfigurationSelect = `SELECT c.id, c.scope_id, c.created_at_ns, c.co
 // ListActiveHTTPSConfigurations permits reloading settings after restart or an
 // uncertain write response without assuming that creation failed and retrying it.
 func (s *Store) ListActiveHTTPSConfigurations(ctx context.Context, scopeID string) ([]HTTPSConfiguration, error) {
-	if s == nil || s.gatewayHistoryDB == nil || len(scopeID) == 0 || len(scopeID) > 128 {
+	if s == nil || s.gatewayHistoryDB == nil {
 		return nil, ErrHTTPSConfiguration
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	rows, err := s.gatewayHistoryDB.QueryContext(ctx, httpsConfigurationSelect+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
+	return listActiveHTTPSConfigurations(ctx, s.gatewayHistoryDB, scopeID)
+}
+
+// listActiveHTTPSConfigurations reads through the caller's reader, so a
+// caller-owned read-only transaction can include it in one snapshot.
+func listActiveHTTPSConfigurations(ctx context.Context, reader identityQueryReader, scopeID string) ([]HTTPSConfiguration, error) {
+	if reader == nil || len(scopeID) == 0 || len(scopeID) > 128 {
+		return nil, ErrHTTPSConfiguration
+	}
+	rows, err := reader.QueryContext(ctx, httpsConfigurationSelect+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
 	if err != nil {
 		return nil, ErrHTTPSConfiguration
 	}

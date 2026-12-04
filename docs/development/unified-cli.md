@@ -9,7 +9,8 @@ Current modes:
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
 - `cozysoc service install`, `status`, `uninstall` and `erase-data` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md);
-- `cozysoc automatic-checks status`, `on` and `off` — macOS-only standing approval for the gateway check, and optionally one saved resolver check, every 15 minutes, described in [automatic checks](automatic-checks.md); `on` asks for a typed approval in a foreground terminal; and
+- `cozysoc automatic-checks status`, `on` and `off` — macOS-only standing approval for the gateway check, and optionally one saved resolver check, every 15 minutes, described in [automatic checks](automatic-checks.md); `on` asks for a typed approval in a foreground terminal;
+- `cozysoc backup export FILE` — writes device labels and saved checks to a new private file, described in [backup](backup.md); restore is not built yet; and
 - `cozysoc dev` — **development-only** orchestration for the controller + web experience.
 
 The native external-router candidate uses `cozysoc opnsense-connect --endpoint
