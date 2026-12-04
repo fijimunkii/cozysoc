@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/gatewayrun"
@@ -32,6 +33,8 @@ func cycleFixture(t *testing.T) (*controllerAPIHandler, *cycleDiagnosisStub) {
 	t.Helper()
 	h, s := diagnosisFixture(t)
 	g, d := s.page.Gateway.Runs[0], s.page.Resolver.Runs[0]
+	// The cycle's runs have their own IDs; the one-shot pair stays listed.
+	g.RunID, d.RunID = strings.Repeat("c", 32), strings.Repeat("d", 32)
 	g.Automatic = &gatewayrun.Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
 	d.Automatic = &resolverrun.Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
 	started := g.LastAuditAt.Add(-5 * time.Second)
@@ -43,12 +46,16 @@ func cycleFixture(t *testing.T) (*controllerAPIHandler, *cycleDiagnosisStub) {
 }
 
 func TestDiagnosisComparesTheLatestCycleAsAUnit(t *testing.T) {
-	h, s := cycleFixture(t)
-	// The one-shot list holds an unrelated, newer pair that must not be used.
-	s.page.Gateway.Runs, s.page.Resolver.Runs = nil, nil
+	h, _ := cycleFixture(t)
+	// The one-shot pair is still listed and comparable; only the cycle's runs are used.
 	out, err := h.QualityDiagnosis(context.Background())
 	if err != nil || out.Basis != "automatic-cycle" || out.Conclusion != "selected-checks-matched" || len(out.Compared) != 2 {
 		t.Fatalf("%+v %v", out, err)
+	}
+	for _, ref := range out.Compared {
+		if ref.RunID != strings.Repeat("c", 32) && ref.RunID != strings.Repeat("d", 32) {
+			t.Fatalf("compared a run outside the cycle: %+v", out.Compared)
+		}
 	}
 	if c := out.Cycle; c == nil || c.ID != "cycle.4567" || !c.Finished || c.Gateway != "ran" || c.Resolver != "ran" {
 		t.Fatalf("cycle = %+v", out.Cycle)
@@ -65,6 +72,20 @@ func TestDiagnosisNeverFillsAnUnfinishedCycleFromEarlierRuns(t *testing.T) {
 	}
 	if c := out.Cycle; c.Finished || c.Gateway != "unknown" || c.Resolver != "unknown" {
 		t.Fatalf("cycle = %+v", c)
+	}
+}
+
+func TestDiagnosisNeverFillsASkippedLayerFromOneShotRuns(t *testing.T) {
+	h, s := cycleFixture(t)
+	s.cycle.Cycle.Summary, s.cycle.Resolver = json.RawMessage(`{"gateway":"ran","resolver":"skipped"}`), nil
+	out, err := h.QualityDiagnosis(context.Background())
+	if err != nil || out.Basis != "automatic-cycle" || out.Conclusion != "insufficient-evidence" || out.Cycle.Resolver != "skipped" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	for _, r := range out.Selected {
+		if r.Kind == "resolver" {
+			t.Fatalf("selected a one-shot DNS run for a skipped layer: %+v", r)
+		}
 	}
 }
 

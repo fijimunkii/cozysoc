@@ -138,7 +138,7 @@ func (h *controllerAPIHandler) QualityDiagnosis(ctx context.Context) (api.Qualit
 		Summary: "No enrolled network was selected for this historical comparison.", NextStep: "Review network enrollment. Enrollment does not enable monitoring or authorize active checks.",
 		Limitations: []string{
 			"This compares retained evidence from this controller's local audit store, not current connectivity. Reading sends no probes, collects no OS metadata and restores no approval.",
-			"Only the latest retained gateway, resolver and HTTPS runs in the enrolled scope are selected. Missing, incomplete or newer unknown results never revive older successes.",
+			"Only the latest retained runs of each layer in the enrolled scope are selected, as the comparison basis describes. Missing, incomplete or newer unknown results never revive older successes.",
 			"Read time is separate from the historical assessment anchor. Original sample times and execution outcomes are retained; completion is not proof of successful connectivity or resolution.",
 			"A shared local store supplies the observation-device reference. Stored interface metadata cannot prove an unchanged route or network. Run audits carry the controller's stamp, which shows pauses and restarts between saved checks only; they do not provide a binding-change timeline.",
 			"The ICMP target's gateway role is unverified. DNS errors are replies, not packet loss. No local-link measurement is supplied by this adapter; HTTPS describes only the selected endpoint and request, and no internet, security or coverage verdict is made.",

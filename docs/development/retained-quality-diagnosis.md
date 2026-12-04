@@ -50,7 +50,12 @@ A diagnosis compares either one-shot runs or one automatic cycle
   `skipped` or `disabled`). A cycle without a summary is unfinished: both
   layers are `unknown`, and a missing run is never replaced by an earlier
   cycle's or a one-shot run. More than one run of a layer in a cycle fails the
-  read.
+  read. While automatic checks are paused (for example, the Mac is off the
+  approved network), no new cycle is recorded, so the last cycle stays the
+  basis for up to 24 hours and newer one-shot runs are not compared; the card
+  shows the cycle's start time. A run whose final audit was written more than
+  two minutes after its cycle started, for example across sleep, is read as
+  missing its final record.
 - **`one-shot`** is used otherwise, including for gateway-only automatic
   checks, which have nothing to compare with. Automatic runs are removed
   before each layer's latest run is chosen. Because each layer's list is

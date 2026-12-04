@@ -44,6 +44,8 @@ func (s *Store) ReadLatestAutomaticCycle(ctx context.Context, scopeID string, as
 		return AutomaticCycleRuns{}, false, ErrQualityHistory
 	}
 	retainedAt := max(s.now().UnixNano(), asOf.UnixNano())
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
 	tx, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return AutomaticCycleRuns{}, false, err
@@ -71,18 +73,22 @@ func readLatestAutomaticCycleTx(ctx context.Context, tx *sql.Tx, scopeID string,
 		return AutomaticCycleRuns{}, false, err
 	}
 	out.ResolverIncluded = resolver.Valid
-	var started, uptime int64
+	var started, uptime, expires int64
 	var finished sql.NullInt64
 	var summary sql.NullString
 	c := &out.Cycle
-	err = tx.QueryRowContext(ctx, `SELECT id, authorization_id, scope_id, started_at_ns, boot_session, uptime_ns, finished_at_ns, summary
+	err = tx.QueryRowContext(ctx, `SELECT id, authorization_id, scope_id, started_at_ns, boot_session, uptime_ns, finished_at_ns, summary, expires_at_ns
  FROM automatic_check_cycles WHERE scope_id = ? AND authorization_id = ? ORDER BY rowid DESC LIMIT 1`, scopeID, out.AuthorizationID).
-		Scan(&c.ID, &c.AuthorizationID, &c.ScopeID, &started, &c.BootSession, &uptime, &finished, &summary)
+		Scan(&c.ID, &c.AuthorizationID, &c.ScopeID, &started, &c.BootSession, &uptime, &finished, &summary, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AutomaticCycleRuns{}, false, nil
 	}
 	if err != nil {
 		return AutomaticCycleRuns{}, false, err
+	}
+	// A cycle record past its retention is not evidence, even before pruning.
+	if expires <= retainedAt {
+		return AutomaticCycleRuns{}, false, nil
 	}
 	c.StartedAt, c.Uptime = time.Unix(0, started).UTC(), time.Duration(uptime)
 	if finished.Valid {

@@ -51,6 +51,10 @@ describe("historical diagnosis boundary", () => {
       (v) => { (v.cycle as Record<string, unknown>).resolver = "healthy"; },
       (v) => { (v.cycle as Record<string, unknown>).id = "cycle.1"; },
       (v) => { (v.cycle as Record<string, unknown>).started_at = "2026-09-12T12:00:01Z"; },
+      // A compared run cannot predate its cycle.
+      (v) => { (v.cycle as Record<string, unknown>).started_at = "2026-09-12T11:59:59Z"; },
+      // HTTPS is not part of automatic cycles.
+      (v) => { v.selected = [...(v.selected as unknown[]), ...httpsDiagnosisFixture().selected.filter((r) => r.kind === "https")]; },
     ];
     for (const edit of edits) {
       const v = structuredClone(cycle()) as unknown as Record<string, unknown>; edit(v);

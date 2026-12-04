@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/gatewayrun"
+	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
+	"github.com/fijimunkii/cozysoc/internal/controller/resolverrun"
 )
 
 // cycleGatewayRun is a complete automatic gateway run that starts at start.
@@ -106,5 +108,47 @@ func TestLatestAutomaticCycleRejectsTwoRunsOfOneLayer(t *testing.T) {
 	insertHistory(t, s, cycleGatewayRun(strings.Repeat("2", 32), start.Add(5*time.Second), automatic))
 	if _, _, err := s.ReadLatestAutomaticCycle(ctx, "scope.home", start.Add(20*time.Second)); !errors.Is(err, ErrQualityHistory) {
 		t.Fatalf("two gateway runs in one cycle: %v", err)
+	}
+}
+
+func TestLatestAutomaticCycleReadsItsDNSRun(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Round(0).Add(-time.Minute).Truncate(time.Millisecond)
+	s.now = func() time.Time { return start }
+	selection, err := s.CreateResolverConfiguration(ctx, "scope.home", resolverSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.CreateAutomaticAuthorization(ctx, automaticAuthorization(selection.Disclosure().Selection.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle, err := s.StartAutomaticCycle(ctx, AutomaticCycle{AuthorizationID: a.ID, ScopeID: "scope.home", BootSession: "boot-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertHistory(t, s, cycleGatewayRun(strings.Repeat("1", 32), start.Add(time.Second), &gatewayrun.Automatic{AuthorizationID: a.ID, CycleID: cycle.ID}))
+	at := start.Add(5 * time.Second)
+	base := resolverrun.Event{SchemaVersion: resolverrun.EventSchemaVersion, RunID: strings.Repeat("4", 32), Profile: resolverrun.Profile,
+		Selection: nq.ResolverSelection{ID: "selection-v1", ResolverID: "resolver-v1", QueryID: "query-v1", Family: nq.FamilyIPv4, Transport: nq.DNSUDP, QueryType: nq.DNSQueryA, Expect: nq.DNSExpectAnswer},
+		Observer:  nq.Observer{ScopeID: "scope.home", SensorID: "local", InterfaceName: "en0", InterfaceIndex: 11},
+		Automatic: &resolverrun.Automatic{AuthorizationID: a.ID, CycleID: cycle.ID}}
+	auth, admit, terminal := base, base, base
+	auth.State, auth.At = "authorized", at
+	admit.State, admit.At = "admitted", at
+	terminal.State, terminal.Outcome, terminal.At = "finished", "completed", at.Add(3*time.Second)
+	terminal.Measurement = &resolverrun.Measurement{StartedAt: at, CompletedAt: at.Add(3 * time.Second), Request: nq.DNSRequestAccepted, Exchange: nq.DNSTimeout}
+	other := base
+	other.RunID, other.State, other.At, other.Automatic = strings.Repeat("5", 32), "authorized", at, &resolverrun.Automatic{AuthorizationID: a.ID, CycleID: "cycle.other"}
+	for _, e := range []resolverrun.Event{auth, admit, terminal, other} {
+		if err := s.InsertResolverRunAudit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, ok, err := s.ReadLatestAutomaticCycle(ctx, "scope.home", at.Add(10*time.Second))
+	if err != nil || !ok || !got.ResolverIncluded || got.Gateway == nil || got.Resolver == nil || got.Resolver.RunID != strings.Repeat("4", 32) ||
+		!got.Resolver.TerminalRetained || got.Resolver.Automatic.CycleID != cycle.ID {
+		t.Fatalf("ok=%v err=%v cycle=%+v resolver=%+v", ok, err, got, got.Resolver)
 	}
 }
