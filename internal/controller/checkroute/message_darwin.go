@@ -72,7 +72,11 @@ func parseReply(b []byte, pid, seq uint32) (result observedRoute, matched bool, 
 		return observedRoute{}, true, safeSocketError(errno)
 	}
 	flags := int(binary.LittleEndian.Uint32(b[8:]))
-	const allowed = syscall.RTF_UP | syscall.RTF_GATEWAY | syscall.RTF_HOST | syscall.RTF_DONE | syscall.RTF_CLONING | syscall.RTF_LLINFO | syscall.RTF_STATIC | syscall.RTF_PRCLONING | syscall.RTF_WASCLONED | syscall.RTF_PINNED | syscall.RTF_IFSCOPE | syscall.RTF_IFREF | syscall.RTF_ROUTER
+	// rtfGlobal is macOS's RTF_GLOBAL (net/route.h), which Go's syscall
+	// package does not define. It only marks a route to a destination on
+	// the global internet, which every off-link resolver or HTTPS route has.
+	const rtfGlobal = 0x40000000
+	const allowed = rtfGlobal | syscall.RTF_UP | syscall.RTF_GATEWAY | syscall.RTF_HOST | syscall.RTF_DONE | syscall.RTF_CLONING | syscall.RTF_LLINFO | syscall.RTF_STATIC | syscall.RTF_PRCLONING | syscall.RTF_WASCLONED | syscall.RTF_PINNED | syscall.RTF_IFSCOPE | syscall.RTF_IFREF | syscall.RTF_ROUTER
 	if flags&(syscall.RTF_UP|syscall.RTF_DONE) != syscall.RTF_UP|syscall.RTF_DONE || flags&^allowed != 0 {
 		return observedRoute{}, true, ErrMismatch
 	}

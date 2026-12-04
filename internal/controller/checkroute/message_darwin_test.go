@@ -231,3 +231,19 @@ func TestRouteReaderReturnsBothHops(t *testing.T) {
 		t.Fatalf("no lookup: err = %v", err)
 	}
 }
+
+// macOS marks a route to a destination on the global internet with
+// RTF_GLOBAL (0x40000000), as `route get 1.1.1.1` shows with the GLOBAL flag.
+// A resolver or HTTPS route off the enrolled network carries it, so it must
+// not read as an unexpected flag. The highest bit stays rejected.
+func TestDarwinAcceptsTheGlobalRouteFlag(t *testing.T) {
+	b := packet(t, false)
+	binary.LittleEndian.PutUint32(b[8:], syscall.RTF_UP|syscall.RTF_DONE|syscall.RTF_CLONING|syscall.RTF_STATIC|0x40000000)
+	if _, matched, e := parseReply(b, 123, 456); e != nil || !matched {
+		t.Fatalf("global route refused: %v", e)
+	}
+	binary.LittleEndian.PutUint32(b[8:], syscall.RTF_UP|syscall.RTF_DONE|0x40000000|0x80000000)
+	if _, _, e := parseReply(b, 123, 456); !errors.Is(e, ErrMismatch) {
+		t.Fatalf("accepted an unknown flag beside GLOBAL: %v", e)
+	}
+}
