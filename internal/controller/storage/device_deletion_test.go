@@ -520,6 +520,38 @@ func TestRetiredDeviceIsHiddenFromReadersMatchingAndInbox(t *testing.T) {
 	}
 }
 
+func TestStagerDropsOnlyLinksToRetiredDevices(t *testing.T) {
+	_, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	if _, err := db.ExecContext(ctx, `UPDATE devices SET retired_at_ns=created_at_ns WHERE id='device.fixture'`); err != nil {
+		t.Fatal(err)
+	}
+	sighting := deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10")
+	sighting.Links[1].DeviceID = "device.other"
+	stager, err := NewEvidenceBatchStager(testLimits(), func(_ context.Context, _ *MixedIdentitySnapshot, o domain.Observation) (EvidenceBatchPlan, error) {
+		finding := arrivalFinding("finding.dw.arrival.mixed", o.ID, sighting.Claims[0].Claim.ObservedAt)
+		finding.CreatedAt = o.IngestedAt
+		return EvidenceBatchPlan{NewDevice: &domain.Device{ID: "device.fixture", CreatedAt: sighting.Claims[0].Claim.ObservedAt},
+			Claims: []domain.IdentityClaim{sighting.Claims[0].Claim, sighting.Claims[1].Claim}, Links: sighting.Links, ArrivalFinding: &finding}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	stored, inserted, err := stager.Stage(ctx, tx, *sighting.Observation)
+	if err != nil || !inserted || len(stored.Claims) != 2 || !reflect.DeepEqual(stored.Links, sighting.Links[1:]) {
+		t.Fatalf("staged = %+v %v %v", stored, inserted, err)
+	}
+	var findings int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM findings`).Scan(&findings); err != nil || findings != 0 {
+		t.Fatal("arrival finding raised for a retired device", findings, err)
+	}
+}
+
 func TestSameMinuteRecollectionOfDeletedDeviceIsStoredUnlinkedThenRemoved(t *testing.T) {
 	s, db, now := deletionFixture(t)
 	ctx := context.Background()

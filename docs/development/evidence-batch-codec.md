@@ -249,11 +249,13 @@ to the observation and each claim. It validates the complete bounded bundle,
 stages any referenced new device without overwriting existing creation evidence,
 checks that every linked device exists, and appends the bundle and all indexes in
 that transaction. Ambiguity may retain claims without a device or links. The
-stager never links a sighting to a retired device: when a plan's new device ID
-or any linked device is retired (a same-minute re-collection of a device being
-deleted derives the same ID), it stores the claims unlinked and drops the plan's
-device and arrival finding. The legacy link writer likewise skips a link to a
-retired device.
+stager never links a sighting to a retired device: it drops only the plan's
+links to retired devices, so the claims they named are stored unlinked while
+links to other devices stay. A retired new device (a same-minute re-collection
+of a device being deleted derives the same ID) is dropped with its arrival
+finding. The legacy link writer likewise skips a link to a retired device, and
+legacy replay repair leaves an original that a pending deletion covers to that
+deletion instead of re-planning it.
 
 The returned record and inserted flag are provisional. The owner must roll back
 any error and acknowledge only after successful commit. The stager never opens,
