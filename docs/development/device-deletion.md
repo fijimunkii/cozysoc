@@ -41,8 +41,13 @@ and output, before it contacts the controller, exactly as `backup restore
 there is no `--yes`. It shows the same preview in the terminal and asks for the
 typed word `delete`. Anything else, or no answer before the review expires,
 cancels and nothing is deleted. On confirmation it prints the pending deletion
-and how to check progress. The terminal check is available only on macOS, so
-`--apply` is too.
+and how to check progress. If the controller answers with an error code,
+nothing was deleted. If its answer is lost or unreadable after the
+confirmation, for example because the controller stopped or the request timed
+out, the command says the outcome is unknown and to check `cozysoc device
+deletions` before trying again. The terminal check is available only on macOS,
+so `--apply` is too. Every device ID, correction ID and address the command
+prints passes through the same escaping as the label.
 
 `cozysoc device deletions` lists pending and stuck deletions, then recently
 completed ones:
@@ -50,10 +55,11 @@ completed ones:
 - **pending:** accepted, with its evidence still being removed. Until it
   completes the record keeps the device's hardware addresses, and the status
   says how many.
-- **stuck:** a step found corrupt evidence or exhausted its work budget. The
-  status names the error class (`corrupt-evidence`, `work-budget` or
-  `storage`), the number of failed attempts and the next retry. A stuck
-  deletion is never reported as complete.
+- **stuck:** a step found corrupt evidence or exhausted its work budget, or the
+  database stayed busy for it (see [Worker](#worker)). The status names the
+  error class (`corrupt-evidence`, `work-budget` or `storage`), the number of
+  failed attempts and the next retry. A stuck deletion is never reported as
+  complete.
 - **complete:** the device row is gone and the addresses are cleared; the record
   keeps the device ID and the counts of observations, identity claims, links
   and findings removed, until the audit retention expires.
@@ -88,18 +94,20 @@ Errors carry a fixed message and one of these codes; any other failure is
 
 | Code | Meaning |
 | --- | --- |
-| `not_found` | No network is enrolled, or the device is not in the corrected device view of the enrolled network |
+| `not_found` | No network is enrolled, or the device is not in the corrected device view of the enrolled network. A device in a retired network is always `not_found`, so it cannot be deleted (see [Gaps](#gaps)) |
 | `review_expired` | The review ID is unknown, already used, superseded or expired |
-| `review_changed` | The device's label, first-recorded time or hardware addresses, the settings that keep its current address, or the enrolled network changed since the preview |
+| `review_changed` | The device's label, first-recorded time or hardware addresses, whether unlinked sightings carry one of its addresses, the settings that keep its current address, or the enrolled network changed since the preview |
 | `refused` | The device became part of a merge or split, or has more hardware addresses than a deletion records (64) |
-| `unavailable` | Storage failed or is busy |
+| `unavailable` | Storage failed or is busy; the message says nothing was changed |
 
 ### Review IDs
 
 A review ID is 32 random bytes in hex, kept only in controller memory, and is
 forgotten on restart. It is bound to the enrolled network, the device and a
 SHA-256 digest of what the preview showed and what decides what the deletion
-removes: the label, first-recorded time, hardware addresses, the matching
+removes: the label, first-recorded time, hardware addresses, whether any
+unlinked sightings carry one of those addresses (the preview warns that other
+devices sharing the address lose them only when some exist), the matching
 settings and the corrections. Evidence counts and current IP addresses, which
 change with every sighting, are left out. A review expires two minutes after it
 is issued, measured on the host's suspend-aware clock like automatic-check
@@ -124,12 +132,37 @@ step of the next due deletion at a time:
   an immediate transaction and a five-second busy timeout.
 - A step that cannot get the database within the busy timeout, because another
   writer or a reader holds it, is rolled back and recorded nothing: it is
-  retried after five seconds, doubling up to 30, and is never marked stuck. A
-  step that found corrupt evidence or exhausted its budget is marked stuck by
-  storage, and the worker moves on to the next due deletion.
+  retried after five seconds, doubling up to 30. A step that found corrupt
+  evidence or exhausted its budget is marked stuck by storage, and the worker
+  moves on to the next due deletion.
+- A deletion whose steps are busy 20 times in a row (about nine minutes) is
+  marked stuck with the `storage` error class and the normal backoff, so it
+  stops holding up the deletions behind it. The count is kept in the worker's
+  memory and starts over when the controller restarts; recording it would need
+  a write while the database is busy. Busy attempts that fail before a
+  deletion is picked name none and count against none. The schema limits error
+  classes to the three above, so contention is reported as `storage`, not as a
+  separate `busy` class.
+- Read-only snapshots, such as previews and status, wait up to five seconds for
+  a commit in progress rather than failing at once.
 - A pending deletion left by a crash or restart resumes on the next start.
 - Logs carry counts and error classes only, never device IDs, labels or
   addresses.
 
-Storage health and the browser do not report stuck deletions yet; `cozysoc
-device deletions` does.
+## Storage overview
+
+`storage.overview`, and the browser Tools page through `/api/storage`, report
+`device_deletions`: the number pending, the number stuck, when the oldest stuck
+deletion was accepted, and the distinct error classes among stuck deletions.
+They name no device and no address. The Tools page shows this as display text
+only, for example "2 stuck, not complete, oldest requested ... (work budget
+exhausted) · 1 in progress". The browser has no deletion action.
+
+## Gaps
+
+- **Retired networks.** Deletion uses the active enrolled network. A device
+  recorded only in a network that was later retired is never in that view, so
+  its preview is `not_found` and it cannot be deleted. Its evidence still
+  expires with retention, but its device row and label do not.
+- **Browser.** The browser has no Delete action.
+- **Reference Mac.** The flow has not been run on the reference Mac.

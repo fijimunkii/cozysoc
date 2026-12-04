@@ -724,7 +724,12 @@ deletion](device-deletion.md)); no browser action does yet.
   busy timeout (`SQLITE_BUSY` or `SQLITE_LOCKED`, for example because a reader
   holds the database at commit) is rolled back, records nothing and returns
   `ErrDeviceDeletionBusy`. It is not stuck and has no backoff; the caller
-  retries.
+  retries. When the deletion was already picked, the step names it, and
+  `Store.MarkDeviceDeletionContended` lets the caller record one that stays
+  busy as stuck, with the `storage` class and the normal backoff.
+  `Store.DeviceDeletionHealth` summarizes pending and stuck deletions for the
+  storage overview without device IDs. The read-only snapshot pool waits up to
+  five seconds for a commit in progress, as writers do.
 
 Status lists pending and stuck deletions, then completed ones until their audit
 retention expires (64 in total). Counts are reported only once complete, and
