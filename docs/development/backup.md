@@ -1,19 +1,20 @@
 # Settings and device-label backup
 
 [ADR 0009](../adr/0009-settings-and-label-backup.md) defines a versioned backup
-of device labels and saved checks. The export half is built: the controller
-writes a `cozysoc-backup` file on request. Restore is not built yet; nothing
-reads a backup back into a state directory, and the v0.1 "Backup and restore"
-gate stays open until it is ([gate status](../architecture/v0.1-gate-status.md)).
+of device labels and saved checks. Both halves are built from the command line:
+the controller writes a `cozysoc-backup` file on request, and restores device
+labels and saved checks from one after a preview and a typed confirmation.
+There is no browser view yet. What the v0.1 "Backup and restore" gate still
+needs is in the [gate status](../architecture/v0.1-gate-status.md).
 
-## Command
+## Export command
 
 ```sh
 cozysoc backup export [--state-dir PATH] FILE
 ```
 
 The command asks the running controller for a backup, checks the reply with the
-same strict decoder a restore will use, and writes it to `FILE`:
+same strict decoder restore uses, and writes it to `FILE`:
 
 - `FILE` is created with mode `0600` and exclusive create: an existing file, or
   a symbolic link at that path (even a dangling one), is refused before the
@@ -26,7 +27,7 @@ same strict decoder a restore will use, and writes it to `FILE`:
 
 Export changes nothing in the controller and writes no audit event.
 
-## Native method
+## Export native method
 
 `backup.export` is a native-only local API method. Like the saved-check methods
 it requires a verified OS peer as well as the session secret, and its params
@@ -118,7 +119,128 @@ excessive nesting or a repeated key in any object; a file that is not a
 version is refused before any of its other fields are interpreted); any unknown
 field, including a field name that differs only in case or by Unicode folding;
 a missing, malformed or mismatched digest; then any out-of-bounds or invalid
-value. The CLI applies it to the controller's reply before writing.
+value. The export CLI applies it to the controller's reply before writing; the
+restore CLI applies it to the file before contacting the controller, and the
+controller applies it again to the bytes it receives.
+
+## Restore command
+
+```sh
+cozysoc backup restore [--state-dir PATH] [--apply] FILE
+```
+
+`FILE` must be a regular file; at most 4 MiB plus one byte is read. The CLI
+decodes it with the strict decoder and refuses a bad file with the decoder's
+reason before the controller is contacted. It then sends the exact bytes to the
+controller, which decodes them again and never trusts the CLI's parse.
+
+- **Without `--apply`** it prints the preview and changes nothing: the file's
+  provenance; the file's enrolled network (information only, never applied) and
+  the current one, with a note when they differ; then counts and lists for
+  device labels (to restore, unchanged, conflicts, ambiguous, unmatched) and
+  for saved DNS and HTTPS checks (to restore, already saved, repeated in the
+  file, skipped). Labels are printed quoted, with the device IDs and hardware
+  addresses involved: this is the user's own file in their own terminal.
+- **With `--apply`** it first requires normal-user foreground terminal input
+  and output, the same check `automatic-checks on` uses; pipes, redirection and
+  a missing terminal are refused before the controller is contacted, and there
+  is no `--yes`. The check exists only on macOS, so apply is macOS-only. It
+  shows the preview on the terminal, discards type-ahead, and asks for the word
+  `restore`; anything else, an empty line or five minutes without an answer
+  cancels. Only then does it ask the controller to apply, and prints what was
+  written.
+
+Apply plans again inside its transaction, so its result, not the earlier
+preview, is what was written. Every restore, applied or not, prints that
+restore never enrolls a network, turns on Device Watch, automatic checks or any
+other capability, restores an approval or registers a sensor.
+
+## Restore native methods
+
+`backup.restore-preview` and `backup.restore-apply` are native-only methods that
+require a verified OS peer and the session secret, like `backup.export`. Their
+params are exactly `{"file_bytes": N}` with `1 <= N <= 4194304`: anything else,
+including another field, a case-folded or repeated name, `null`, or a
+non-integer, is refused. Only after authentication and the params check does
+the controller read exactly `N` more bytes, the raw file, from the connection;
+the client then closes its sending half. A shorter or longer body is refused.
+This keeps the local API's 64 KiB pre-authentication request bound unchanged:
+a file larger than that never has to fit in the request line.
+
+A request may take up to 15 seconds rather than the usual five. The result is
+the plan, or for apply what was written, including the user's labels, hardware
+addresses and check settings. Errors are fixed strings without household
+values: `invalid_request` for a refused file, `precondition_failed` for low
+free space and `unavailable` for anything else, each saying nothing was
+restored.
+
+## How restore decides
+
+Preview and apply call the same planning function over one database state:
+preview in a read-only transaction on the read-only pool, apply inside its write
+transaction. Without an active Device Watch enrollment every label is
+unmatched and every saved check skipped, with the reason "no network is
+enrolled".
+
+### Device labels
+
+1. **Same device ID.** If the corrected identity view (merges and splits
+   applied) shows a device with the saved ID in the enrolled scope, unretired
+   and not a merge source, that is the device: a restore onto the same state.
+2. **Hardware address.** Otherwise each saved MAC address is looked up among
+   retained MAC claims in the enrolled scope observed in the last 31 days
+   (longer than the 30-day standard retention), through the same corrected
+   lookup Device Watch uses, so a merge source leads to its target. Every
+   candidate must pass the same check as step 1. No candidate is **unmatched**;
+   more than one, including saved addresses that point at different devices or
+   one address seen on two devices, is **ambiguous**. A split leaves a shared
+   address ambiguous rather than undoing the user's correction.
+3. **One device, one saved label.** When two saved labels reach the same
+   current device, both are **ambiguous**, so the result never depends on file
+   order.
+4. A matched device with the same label is **unchanged**; with a different
+   label it is a **conflict** and keeps its label; an unlabeled device is
+   **restored**.
+
+Each restored label is written by the same function that serves a label edit:
+it repeats the merge and corrected-view authorization in the transaction and
+writes the same `device-label` audit event (schema 2, actor `local-os-user`,
+scope and device IDs, whether a label was and is set, never the label). Unlike
+a label edit through the API, restore does not require Device Watch to be
+turned on: it labels devices in the enrolled network's retained evidence
+whether or not collection is running, and turns nothing on.
+
+### Saved checks
+
+Saved DNS and HTTPS checks are restored only into the current enrollment. A
+check is **already saved** when an active selection in that scope has the same
+settings (names compared in lowercase, as stored), and **repeated** when the
+same settings appear earlier in the file. The settings tables allow 16 active
+and 256 lifetime records per state directory; a check that would exceed either
+is **skipped** in the plan rather than failing the apply. Restored checks go
+through the same validation and creation path as `resolver-save` and the HTTPS
+settings save, with new references and the same redacted
+`resolver-configuration` or `https-configuration` audit. A restored check is
+configuration only: it is not approved, scheduled or run.
+
+### Apply
+
+Apply first reads storage health and refuses, before writing anything, when the
+database is at its quota or the state directory's volume is at or below the
+128 MiB free-space threshold that storage health reports as pressure, or when
+that volume's free space cannot be read. A platform without capacity
+introspection is not refused, and quota pressure short of the quota is not.
+
+It then writes everything in one SQLite transaction on a dedicated writer
+connection, as batch ingestion does, opened with an immediate write lock so the
+plan and the writes see one state. A transaction on the controller's shared
+writer connection would absorb that connection's concurrent autocommit writes,
+such as run audits, and roll them back with a failed restore. Any failure rolls
+back every label, check and audit.
+
+Restore never writes network scopes, sensors, automatic-check authorizations,
+capability intents, identity corrections or evidence. The file's enrollment is
+shown and compared, never applied.
 
 ## Limits and interpretations
 
@@ -134,6 +256,30 @@ value. The CLI applies it to the controller's reply before writing.
 - **Request time.** The export runs inside the local API's five-second request
   limit. The device bounds keep it there on ordinary state; a very large state
   fails rather than returning a partial backup.
+- **Restore time and the write lock.** A restore has 15 seconds. Apply holds
+  the database write lock while it plans and writes. A single-statement write
+  elsewhere waits up to SQLite's five-second busy timeout; a transaction that
+  has already read, such as a label edit, fails at once instead, and is not
+  retried: Device Watch collects again on its next cycle, but a user's edit must
+  be made again. A restore that runs out of time before committing is rolled
+  back. If the commit happens but the reply is lost, the command reports a
+  timeout; run the preview again to see the restored state (labels then read
+  as unchanged and checks as already saved).
+- **The enrolled network.** Saved checks are restored only into an enrolled
+  network whose stored settings the save path accepts; otherwise they are
+  skipped with a reason, as `resolver-save` would refuse them. Labels do not
+  depend on it.
+- **Unmatched labels are not kept.** A label for a device this state has not
+  seen yet is reported and dropped; restore it again after Device Watch has
+  seen the device. There is no pending-label store (ADR 0009, Consequences).
+- **Preview and apply are separate reads.** State can change between the
+  preview the user confirmed and the apply; the apply's result reports what it
+  actually wrote.
+- **Interrupted restore.** All-or-nothing behavior relies on the SQLite
+  transaction and rollback journal. A write that fails part-way is tested; a
+  process killed or a host losing power mid-apply is not.
+- **Memory.** Each restore request holds the file, at most 4 MiB, in memory
+  after authentication.
 
 ## Tests
 
@@ -144,10 +290,32 @@ value. The CLI applies it to the controller's reply before writing.
 - `internal/controller/storage`: the snapshot across labeled, unlabeled,
   retired, other-scope, expired, merged and unmerged devices, batch-backed
   evidence, the eight-address cap and order, retired and other-scope settings,
-  no enrollment, and the labeled-device bound.
-- `internal/controller/localapi`: exact `{}` params, authentication and a
-  verified peer, bounded handler time, and errors that do not leak content.
-- `cmd/cozysoc`: the handler's document, with no scope, sensor, selection,
-  authorization, gateway or session-secret value in it; the CLI's `0600` file,
-  summary and privacy note, refusal to overwrite a file or follow a symbolic
-  link, and argument checks.
+  no enrollment, and the labeled-device bound. Restore: preview and apply
+  agree; same-ID, hardware-address and merge-target matches; ambiguous
+  (several devices, a shared address, two labels for one device), conflict,
+  unchanged, retired, other-scope and unmatched labels; that each restored
+  label has the user-edit audit and a second restore writes nothing; saved
+  check dedupe against the enrolled scope and within the file, the global
+  active limit, and the no-enrollment skip; full rollback when the last write
+  fails (an injected trigger); the free-space and unreadable-capacity
+  refusals; invalid input; and that no scope, sensor, authorization,
+  identity correction, evidence or other audit kind is written.
+- `internal/controller/localapi`: export's exact `{}` params; restore's exact
+  `file_bytes` params and body length, a body larger than the request bound and
+  bufio buffer, a file of exactly 4 MiB; authentication and a verified peer
+  before anything reaches the handler; bounded handler time; and errors that
+  do not leak content.
+- `cmd/cozysoc`: the export handler's document, with no scope, sensor,
+  selection, authorization, gateway or session-secret value in it; the export
+  CLI's `0600` file, summary and privacy note, refusal to overwrite a file or
+  follow a symbolic link, and argument checks. Restore: an export from one
+  state previewed and applied to a "new Mac" with the same hardware under a new
+  device ID, without creating an authorization or changing the enrollment; a
+  different enrolled network reported; corrupt, newer, oversize, unknown-field
+  and digest-mismatch files refused by both the controller handler (before
+  storage is called) and the CLI (before the controller is contacted); the
+  preview output; apply refused without a terminal before the controller is
+  contacted; and apply only after the exact confirmation word.
+
+Not tested: a restore on the reference Mac, a move between two real Macs, a
+genuinely full volume, and a process killed or power lost mid-apply.

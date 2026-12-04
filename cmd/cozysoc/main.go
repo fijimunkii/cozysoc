@@ -208,6 +208,7 @@ Usage:
   cozysoc network-enroll [--state-dir PATH] INTERFACE
   cozysoc network-retire [--state-dir PATH] SCOPE_ID
   cozysoc backup export [--state-dir PATH] FILE (device labels and saved checks; never overwrites FILE)
+  cozysoc backup restore [--state-dir PATH] [--apply] FILE (previews; --apply asks for a typed confirmation in a foreground terminal)
 
 The controller mode uses a permissioned Unix socket, requires a per-controller session secret, verifies OS peer identity on the current macOS and Linux reference paths, and keeps write operations explicitly allowlisted and controller-authorized.
 

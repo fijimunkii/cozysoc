@@ -2,10 +2,12 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/domain"
@@ -37,16 +39,9 @@ func (s *Store) SetDeviceLabel(ctx context.Context, scopeID, deviceID, label str
 	if s == nil || s.conn == nil {
 		return false, fmt.Errorf("storage is unavailable")
 	}
-	if err := validateQueryID("scope id", scopeID); err != nil {
+	if err := validateDeviceLabelChange(scopeID, deviceID, label); err != nil {
 		return false, err
 	}
-	if err := validateQueryID("device id", deviceID); err != nil {
-		return false, err
-	}
-	if err := ValidateDeviceLabel(label); err != nil {
-		return false, err
-	}
-
 	now := s.now().UTC()
 	expiresAt, err := s.expiry(domain.RetentionAudit)
 	if err != nil {
@@ -58,6 +53,35 @@ func (s *Store) SetDeviceLabel(ctx context.Context, scopeID, deviceID, label str
 		return false, fmt.Errorf("begin device label transaction: %w", err)
 	}
 	defer tx.Rollback()
+	changed, err := setDeviceLabelTx(ctx, tx, now, expiresAt, scopeID, deviceID, label)
+	if err != nil || !changed {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, wrapWrite("commit device label transaction", err)
+	}
+	return true, nil
+}
+
+func validateDeviceLabelChange(scopeID, deviceID, label string) error {
+	if err := validateQueryID("scope id", scopeID); err != nil {
+		return err
+	}
+	if err := validateQueryID("device id", deviceID); err != nil {
+		return err
+	}
+	return ValidateDeviceLabel(label)
+}
+
+// setDeviceLabelTx authorizes and writes one label change, with its audit
+// event, inside the caller's write transaction. It is the only label writer:
+// SetDeviceLabel and a backup restore both use it, so a restored label is
+// authorized and audited exactly like a user edit. The caller commits, and
+// rolls back on any error.
+func setDeviceLabelTx(ctx context.Context, tx *sql.Tx, now time.Time, expiresAt int64, scopeID, deviceID, label string) (bool, error) {
+	if err := validateDeviceLabelChange(scopeID, deviceID, label); err != nil {
+		return false, err
+	}
 	merges, err := loadDeviceMerges(ctx, tx, scopeID)
 	if err != nil {
 		return false, err
@@ -122,10 +146,6 @@ func (s *Store) SetDeviceLabel(ctx context.Context, scopeID, deviceID, label str
 		event.ID, event.Kind, event.Actor, unixNanos(event.OccurredAt), event.SchemaVersion,
 		string(event.Payload), event.Retention, expiresAt); err != nil {
 		return false, wrapWrite("insert device label audit event", err)
-	}
-
-	if err := tx.Commit(); err != nil {
-		return false, wrapWrite("commit device label transaction", err)
 	}
 	return true, nil
 }

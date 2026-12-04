@@ -42,7 +42,7 @@ const (
 
 	// MaxFileBytes bounds a backup file. A file over it is refused before it
 	// is parsed.
-	MaxFileBytes = 4 << 20
+	MaxFileBytes = api.BackupMaxFileBytes
 	// MaxDevices bounds the labeled devices in one backup.
 	MaxDevices = storage.MaxBackupDevices
 	// MaxHardwareAddresses bounds the MAC addresses kept for one device.

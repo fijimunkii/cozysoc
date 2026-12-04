@@ -72,14 +72,17 @@ func (h *controllerAPIHandler) ExportBackup(ctx context.Context) (json.RawMessag
 }
 
 func runBackupCommand(ctx context.Context, args []string, stdout, stderr *os.File) error {
+	const usage = "usage: cozysoc backup export [--state-dir PATH] FILE\n       cozysoc backup restore [--state-dir PATH] [--apply] FILE"
 	if len(args) == 0 {
-		return errors.New("usage: cozysoc backup export [--state-dir PATH] FILE")
+		return errors.New(usage)
 	}
 	switch args[0] {
 	case "export":
 		return runBackupExportCommand(ctx, args[1:], stdout, stderr)
+	case "restore":
+		return runBackupRestoreCommand(ctx, args[1:], stdout, stderr)
 	default:
-		return fmt.Errorf("unknown backup command %q; usage: cozysoc backup export [--state-dir PATH] FILE", args[0])
+		return fmt.Errorf("unknown backup command %q; %s", args[0], usage)
 	}
 }
 
