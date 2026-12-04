@@ -99,12 +99,21 @@ const resolverConfigurationSelect = `SELECT c.id, c.scope_id, c.created_at_ns, c
 // ListActiveResolverConfigurations permits reloading settings after restart or an
 // uncertain write response without assuming that creation failed and retrying it.
 func (s *Store) ListActiveResolverConfigurations(ctx context.Context, scopeID string) ([]ResolverConfiguration, error) {
-	if s == nil || s.gatewayHistoryDB == nil || len(scopeID) == 0 || len(scopeID) > 128 {
+	if s == nil || s.gatewayHistoryDB == nil {
 		return nil, ErrResolverConfiguration
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	rows, err := s.gatewayHistoryDB.QueryContext(ctx, resolverConfigurationSelect+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
+	return listActiveResolverConfigurations(ctx, s.gatewayHistoryDB, scopeID)
+}
+
+// listActiveResolverConfigurations reads through the caller's reader, so a
+// caller-owned read-only transaction can include it in one snapshot.
+func listActiveResolverConfigurations(ctx context.Context, reader identityQueryReader, scopeID string) ([]ResolverConfiguration, error) {
+	if reader == nil || len(scopeID) == 0 || len(scopeID) > 128 {
+		return nil, ErrResolverConfiguration
+	}
+	rows, err := reader.QueryContext(ctx, resolverConfigurationSelect+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
 	if err != nil {
 		return nil, ErrResolverConfiguration
 	}

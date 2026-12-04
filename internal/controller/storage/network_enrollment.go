@@ -191,7 +191,13 @@ func (s *Store) ListActiveDeviceWatchScopes(ctx context.Context) ([]domain.Netwo
 	if s == nil || s.conn == nil {
 		return nil, fmt.Errorf("storage is unavailable")
 	}
-	rows, err := s.conn.QueryContext(ctx, `SELECT id, kind, enrolled_at_ns, metadata
+	return listActiveDeviceWatchScopes(ctx, s.conn)
+}
+
+// listActiveDeviceWatchScopes reads through the caller's reader, so a
+// caller-owned read-only transaction can include it in one snapshot.
+func listActiveDeviceWatchScopes(ctx context.Context, reader identityQueryReader) ([]domain.NetworkScope, error) {
+	rows, err := reader.QueryContext(ctx, `SELECT id, kind, enrolled_at_ns, metadata
 		FROM network_scopes
 		WHERE retired_at_ns IS NULL AND json_type(metadata, '$.device_watch') = 'object'
 		ORDER BY enrolled_at_ns, id`)
