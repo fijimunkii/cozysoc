@@ -69,7 +69,9 @@ retain valid partial counts, never an inferred loss percentage.
 ## Audits and failure recovery
 
 `Store.InsertGatewayRunAudit` appends validated events to the existing durable
-`audit_events` table, with its existing quota and audit retention. Unique run/phase
+`audit_events` table, with its existing quota and audit retention (standard
+retention for an automatic run, as [automatic checks](automatic-checks.md)
+describes). Unique run/phase
 IDs reject duplicate lifecycle rows. Events include a non-authorizing run ID,
 controller-selected scope/interface, numeric target/source, fixed profile, approved
 selection digest, phase/outcome, timestamp and fixed reason code. They contain no

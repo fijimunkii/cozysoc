@@ -191,7 +191,8 @@ func TestAutomaticRunAuditsKeepTheStandardRetention(t *testing.T) {
 		_, err = row.event()
 		return err == nil
 	}
-	if !decodes("audit.gateway-run."+automatic+".finished") || !decodes("audit.gateway-run."+oneShot+".finished") {
+	if !decodes("audit.gateway-run."+automatic+".finished") || !decodes("audit.gateway-run."+oneShot+".finished") ||
+		!decodes("audit.gateway-run."+automatic+".authorized") || !decodes("audit.gateway-run."+oneShot+".authorized") {
 		t.Fatal("a run audit as written does not read")
 	}
 	// An automatic run saved before the change keeps the audit class and still reads.
@@ -207,5 +208,49 @@ func TestAutomaticRunAuditsKeepTheStandardRetention(t *testing.T) {
 	}
 	if decodes("audit.gateway-run." + oneShot + ".finished") {
 		t.Fatal("read a one-shot run audit in the standard class")
+	}
+}
+
+func TestAutomaticResolverRunAuditsKeepTheStandardRetention(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	at := time.Now().UTC().Round(0).Add(-time.Minute).Truncate(time.Millisecond)
+	s.now = func() time.Time { return at }
+	base := resolverrun.Event{SchemaVersion: resolverrun.EventSchemaVersion, Profile: resolverrun.Profile,
+		Selection: nq.ResolverSelection{ID: "selection-v1", ResolverID: "resolver-v1", QueryID: "query-v1", Family: nq.FamilyIPv4, Transport: nq.DNSUDP, QueryType: nq.DNSQueryA, Expect: nq.DNSExpectAnswer},
+		Observer:  nq.Observer{ScopeID: "scope.home", SensorID: "local", InterfaceName: "en0", InterfaceIndex: 11}, State: "authorized", At: at}
+	automatic, oneShot := base, base
+	automatic.RunID, automatic.Automatic = strings.Repeat("6", 32), &resolverrun.Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
+	oneShot.RunID = strings.Repeat("7", 32)
+	for _, e := range []resolverrun.Event{automatic, oneShot} {
+		if err := s.InsertResolverRunAudit(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(run string) (string, bool) {
+		id := "audit.resolver-run." + run + ".authorized"
+		row, err := scanResolverAudit(s.conn.QueryRowContext(ctx, `SELECT `+resolverHistoryColumns+` FROM audit_events WHERE id = ?`, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = row.event()
+		return row.retention, err == nil
+	}
+	if class, ok := read(automatic.RunID); class != "standard" || !ok {
+		t.Fatalf("automatic resolver audit: %s, reads=%v", class, ok)
+	}
+	if class, ok := read(oneShot.RunID); class != "audit" || !ok {
+		t.Fatalf("one-shot resolver audit: %s, reads=%v", class, ok)
+	}
+	for run, class := range map[string]string{automatic.RunID: "audit", oneShot.RunID: "standard"} {
+		if _, err := s.conn.ExecContext(ctx, `UPDATE audit_events SET retention_class = ? WHERE id = ?`, class, "audit.resolver-run."+run+".authorized"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, ok := read(automatic.RunID); !ok {
+		t.Fatal("legacy automatic resolver audit does not read")
+	}
+	if _, ok := read(oneShot.RunID); ok {
+		t.Fatal("read a one-shot resolver audit in the standard class")
 	}
 }

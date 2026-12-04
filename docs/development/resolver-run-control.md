@@ -3,7 +3,8 @@
 Related work: #14 and #29. `internal/controller/resolverrun` coordinates the
 selected-resolver review and evidence contracts with trusted, compiled preflight,
 executor and auditor collaborators. `storage.Store` implements its auditor using
-the existing pinned SQLite writer, audit retention and quota controls. No schema
+the existing pinned SQLite writer, audit retention (standard for an automatic run)
+and quota controls. No schema
 migration, product controller instance, CLI/browser execution endpoint or
 background worker is added. Missing collaborators leave admission unavailable.
 The native UDP candidate is exercised through this controller in the isolated lab.
@@ -91,7 +92,8 @@ configuration ownership is still required before production integration.
 
 SQLite tests verify commit-before-execution, durable reopen, duplicate rejection,
 retention assignment and failure at each phase. The adapter uses the existing
-audit retention/quota transaction and adds no observations or coverage samples.
+audit retention/quota transaction (standard retention for an automatic run) and
+adds no observations or coverage samples.
 The separate read-only history connection is unchanged. The [resolver history reader](resolver-history.md) now uses it for bounded
 native reads; frontend history remains pending.
 

@@ -84,7 +84,7 @@ function StorageFacts({ storage }: { storage: StorageOverview }) {
       <Fact label="Labeled device rows" value={storage.inventory.labeled_devices.toLocaleString()} />
     </dl>
     <p>Device Watch batches can retain identity claims after an observation expires. Counts do not include controller settings, Keychain secrets, user-saved exports, transient files or data held by connected services.</p>
-    <p>Device Watch uses short-lived retention for coverage samples and standard retention for neighbor observations and their IP/MAC identity claims. Its current collector does not use the ephemeral class. Enrollment, label and identity-correction actions, and reviewed network-check history use audit retention.</p>
+    <p>Device Watch uses short-lived retention for coverage samples and standard retention for neighbor observations and their IP/MAC identity claims. Its current collector does not use the ephemeral class. Enrollment, label and identity-correction actions, and network checks you approved one at a time, use audit retention; automatic checks use standard retention.</p>
     <p>These evidence deadlines do not delete saved network enrollment, sensor registrations, device labels, identity corrections, check settings, or controller configuration. A JSON file you choose to save is outside Cozy SOC's retention cleanup. Full deletion and backup/restore controls are still in development.</p>
     <p>Database quota and host-volume space are separate limits. Volume availability includes space used by other applications; the database figures do not.</p>
   </>;

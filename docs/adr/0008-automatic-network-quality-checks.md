@@ -332,7 +332,8 @@ precondition for automatic checks.
   suspend-aware send deadline, and a final check before an automatic result
   is recorded as usable.
 - New storage: the authorization table and its triggers, cycle records, an
-  index for the latest-run lookup, and a retention class for automatic runs.
+  index for the latest-run lookup, and a retention class for automatic runs
+  (implemented with the existing 30-day `standard` class).
 - The documents that say the checks have no scheduler or unattended mode
   change to describe this path. One-shot approval remains available.
 
