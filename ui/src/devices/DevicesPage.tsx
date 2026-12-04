@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { DeviceCorrectionClient, DeviceLabelClient, DeviceMergeList, DeviceSplitClient, DeviceSplitList } from "../setup/setup";
 import { DeviceLoadError } from "./devices";
 import { DeviceCorrectionPanel } from "./DeviceCorrectionPanel";
 import { DeviceSplitPanel } from "./DeviceSplitPanel";
 import { DeviceDetailPanel } from "./DeviceDetailPanel";
+import { DeviceDeletionStatus } from "./DeviceDeletionPanel";
+import type { DeviceDeleteResult, DeviceDeletionClient, DeviceDeletionStatusLoader } from "./deletion";
 import type { DeviceDetail } from "./detail";
 import { SetupRequestError, validateDeviceLabelInput } from "../setup/setup";
 import "./devices.css";
@@ -12,8 +14,39 @@ import type { DeviceList, DevicePresence, DevicePresenceState } from "./devices"
 
 type DetailView = { deviceID: string; scopeID: string; state: "loading" | "ready" | "error"; detail?: DeviceDetail; message?: string };
 
-export function DevicesPage({ devices, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail }: { devices: DeviceList; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail> }) {
+/** One deletion this page confirmed, or whose outcome is unknown. */
+export interface DeviceDeletionOutcome { outcome: DeviceDeleteResult["outcome"] | "unknown"; deviceID: string; at: number; serial: number }
+/**
+ * Recent deletion outcomes, newest first, and whether the notice for the
+ * newest is shown. The app keeps this so an outcome that arrives while
+ * another page is open is shown on return.
+ */
+export interface DeviceDeletionMemory { recent: DeviceDeletionOutcome[]; notice: boolean }
+export const emptyDeviceDeletionMemory: DeviceDeletionMemory = { recent: [], notice: false };
+const maxRememberedDeletions = 8;
+
+// A device list read no later than the deletion may still contain the device.
+// Until a later list arrives, a confirmed deletion's device is left out and an
+// unknown one is marked; a later list is the controller's answer.
+function readBefore(devices: DeviceList, outcome: DeviceDeletionOutcome): boolean {
+  return Date.parse(devices.as_of) <= outcome.at;
+}
+
+export function DevicesPage({ devices: listed, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail, deletionClient, loadDeletions, deletionMemory, setDeletionMemory }: { devices: DeviceList; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail>; deletionClient?: DeviceDeletionClient; loadDeletions?: DeviceDeletionStatusLoader; deletionMemory?: DeviceDeletionMemory; setDeletionMemory?: Dispatch<SetStateAction<DeviceDeletionMemory>> }) {
   const [detailView, setDetailView] = useState<DetailView | null>(null);
+  const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
+  const memory = deletionMemory ?? localDeletionMemory;
+  const setMemory = setDeletionMemory ?? setLocalDeletionMemory;
+  const latestDeletion = memory.recent[0];
+  const deletionNotice = memory.notice && latestDeletion !== undefined ? latestDeletion : null;
+  const removed = new Set(memory.recent.filter((item) => item.outcome !== "unknown" && readBefore(listed, item)).map((item) => item.deviceID));
+  const uncertainDeletions = new Set(memory.recent.filter((item) => item.outcome === "unknown" && readBefore(listed, item)).map((item) => item.deviceID));
+  const devices: DeviceList = removed.size === 0 ? listed : { ...listed, devices: listed.devices.filter((device) => !removed.has(device.id)) };
+  const noticeHeading = useRef<HTMLHeadingElement>(null);
+  // The detail shown now. A confirmation that settles later only closes the
+  // detail of the device it was for.
+  const shownDetail = useRef<DetailView | null>(null);
+  shownDetail.current = detailView;
   const listHeading = useRef<HTMLHeadingElement>(null);
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const detailRequest = useRef(0);
@@ -31,6 +64,23 @@ export function DevicesPage({ devices, labelClient, correctionClient, loadMerges
     }
   }, [activeDetailView, detailView]);
 
+  // After a deletion the detail closes and focus moves to the notice, which
+  // reads the deletion status once.
+  const noticeSerial = deletionNotice?.serial;
+  useEffect(() => {
+    if (noticeSerial !== undefined) noticeHeading.current?.focus();
+  }, [noticeSerial]);
+
+  function finishDeletion(outcome: DeviceDeletionOutcome["outcome"], deviceID: string): void {
+    if (shownDetail.current?.deviceID === deviceID) {
+      detailRequest.current += 1;
+      setDetailView(null);
+    }
+    setMemory((current) => ({ notice: true, recent: [{ outcome, deviceID, at: Date.now(), serial: (current.recent[0]?.serial ?? 0) + 1 },
+      ...current.recent.filter((item) => item.deviceID !== deviceID)].slice(0, maxRememberedDeletions) }));
+    onChanged?.();
+  }
+
   async function openDetail(deviceID: string): Promise<void> {
     const scopeID = devices.scope_id;
     if (loadDetail === undefined || scopeID === undefined) return;
@@ -47,7 +97,13 @@ export function DevicesPage({ devices, labelClient, correctionClient, loadMerges
     }
   }
 
-  if (activeDetailView?.state === "ready" && activeDetailView.detail !== undefined) return <DeviceDetailPanel detail={activeDetailView.detail} onBack={() => setDetailView(null)} />;
+  if (activeDetailView?.state === "ready" && activeDetailView.detail !== undefined) {
+    const deviceID = activeDetailView.deviceID;
+    const deletion = deletionClient !== undefined && onChanged !== undefined
+      ? { client: deletionClient, onDeleted: (result: DeviceDeleteResult) => finishDeletion(result.outcome, deviceID), onUnknown: () => finishDeletion("unknown", deviceID) }
+      : undefined;
+    return <DeviceDetailPanel detail={activeDetailView.detail} onBack={() => setDetailView(null)} deletion={deletion} />;
+  }
   if (activeDetailView?.state === "loading") return <section className="product-card empty-product-state"><h2 ref={statusHeading} tabIndex={-1}>Reading device evidence</h2><p>Loading retained observations and identity associations from the local controller.</p></section>;
   if (activeDetailView?.state === "error") return <section className="product-card empty-product-state"><h2 ref={statusHeading} tabIndex={-1}>Device evidence is unavailable</h2><p>{activeDetailView.message}</p><div className="device-detail-error-actions"><button type="button" className="secondary-action" onClick={() => void openDetail(activeDetailView.deviceID)}>Retry evidence</button><button type="button" className="quiet-button" onClick={() => setDetailView(null)}>Back to devices</button></div></section>;
   if (!devices.configured) {
@@ -68,6 +124,14 @@ export function DevicesPage({ devices, labelClient, correctionClient, loadMerges
   const canViewEvidence = loadDetail !== undefined;
   return (
     <section className="devices-page" aria-labelledby="devices-title">
+      {deletionNotice !== null ? <section key={deletionNotice.serial} className="product-card device-deletion-notice" aria-labelledby="device-deletion-notice-title">
+        <h2 id="device-deletion-notice-title" ref={noticeHeading} tabIndex={-1}>{deletionNotice.outcome === "unknown" ? "Deletion result unknown" : "Deletion in progress"}</h2>
+        {deletionNotice.outcome === "unknown"
+          ? <p role="alert">The answer to the confirmed deletion of <code>{deletionNotice.deviceID}</code> was lost or unreadable, so whether it was deleted is unknown. Until the device list is read again it is marked “deletion may be in progress”. Read the deletion status below before trying again.</p>
+          : <p role="status">{deletionNotice.outcome === "accepted" ? "Deletion accepted." : "This device already had a deletion in progress."} The controller now hides device <code>{deletionNotice.deviceID}</code> from every view, and it is left out of this list. Its evidence is removed in the background in steps; until that completes, the deletion record keeps its hardware addresses. If Device Watch is on and the device is still on the network, it can come back as a new, unlabeled device.</p>}
+        <DeviceDeletionStatus load={loadDeletions} readOnMount />
+        <button type="button" className="quiet-button" onClick={() => { setMemory((current) => ({ ...current, notice: false })); listHeading.current?.focus(); }}>Dismiss</button>
+      </section> : null}
       <div className="device-summary-grid" aria-label="Device visibility summary">
         <Summary label="Visible now" value={visible} />
         <Summary label="Uncertain" value={uncertain} />
@@ -102,7 +166,7 @@ export function DevicesPage({ devices, labelClient, correctionClient, loadMerges
                 <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence ? <th>Evidence</th> : null}{canEditLabels ? <th>Label</th> : null}</tr>
               </thead>
               <tbody>
-                {devices.devices.map((device) => <DeviceRow key={device.id} device={device} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined} />)}
+                {devices.devices.map((device) => <DeviceRow key={device.id} device={device} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined} />)}
               </tbody>
             </table>
           </div>
@@ -114,7 +178,7 @@ export function DevicesPage({ devices, labelClient, correctionClient, loadMerges
   );
 }
 
-function DeviceRow({ device, labelClient, onChanged, onViewEvidence }: { device: DevicePresence; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined }) {
+function DeviceRow({ device, deletionUncertain = false, labelClient, onChanged, onViewEvidence }: { device: DevicePresence; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(device.user_label ?? "");
   const [pending, setPending] = useState(false);
@@ -176,7 +240,7 @@ function DeviceRow({ device, labelClient, onChanged, onViewEvidence }: { device:
             </div>
           </form>
         ) : (
-          <><strong>{device.user_label ?? "Unlabeled device"}</strong><code>{device.id}</code></>
+          <><strong>{device.user_label ?? "Unlabeled device"}</strong><code>{device.id}</code>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
         )}
         {error ? <div className="device-label-error" role="alert">{error}</div> : null}
       </td>

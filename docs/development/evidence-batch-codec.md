@@ -689,8 +689,8 @@ controller resource measurement remain required.
 `Store.PreviewDeviceDeletion`, `Store.AcceptDeviceDeletion`,
 `Store.RunDeviceDeletionStep` and `Store.ListDeviceDeletions` implement the
 storage half of [ADR 0010](../adr/0010-device-deletion.md). The controller's
-native methods, CLI and deletion worker call them ([device
-deletion](device-deletion.md)); no browser action does yet.
+native methods, CLI, browser and deletion worker call them ([device
+deletion](device-deletion.md)).
 
 - **Preview** reads one snapshot on the read-only pool. It returns the device's
   label, scope, hardware addresses (both formats, every scope, at most 64),

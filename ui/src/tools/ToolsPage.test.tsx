@@ -25,6 +25,19 @@ describe("ToolsPage", () => {
     expect(screen.queryByText(/fully protected/i)).toBeNull();
   });
 
+  it("offers an on-demand device deletion status read in live mode only", async () => {
+    const load = vi.fn(async () => ({ deletions: [], truncated: false }));
+    const { unmount } = render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} mode="live" loadDeletions={load} onNavigate={() => undefined} />);
+    expect(screen.getByRole("heading", { level: 2, name: "Device deletions" })).toBeTruthy();
+    expect(load).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Read deletion status" }));
+    expect(await screen.findByText("No device deletions are pending, stuck or recently completed.")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+    unmount();
+    render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
+    expect(screen.queryByRole("heading", { name: "Device deletions" })).toBeNull();
+  });
+
   it("routes Device Watch back to internal evidence views", () => {
     const navigate = vi.fn();
     render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={navigate} />);
