@@ -88,7 +88,7 @@ func (h *controllerAPIHandler) backupRestore(ctx context.Context, data []byte, a
 	case err != nil:
 		return api.BackupRestoreResult{}, err
 	}
-	return projectBackupRestore(file.Content, plan)
+	return projectBackupRestore(file.Content, plan), nil
 }
 
 func backupRestoreInput(content backup.Content) (storage.BackupRestoreInput, error) {
@@ -113,7 +113,8 @@ func backupRestoreInput(content backup.Content) (storage.BackupRestoreInput, err
 	return input, nil
 }
 
-func projectBackupRestore(content backup.Content, plan storage.BackupRestorePlan) (api.BackupRestoreResult, error) {
+// projectBackupRestore cannot fail: after an apply it runs on committed state.
+func projectBackupRestore(content backup.Content, plan storage.BackupRestorePlan) api.BackupRestoreResult {
 	result := api.BackupRestoreResult{
 		SchemaVersion: 1,
 		Mode:          "preview",
@@ -148,7 +149,7 @@ func projectBackupRestore(content backup.Content, plan storage.BackupRestorePlan
 	for _, item := range plan.HTTPS {
 		result.HTTPSChecks = append(result.HTTPSChecks, api.BackupRestoreHTTPSCheck{Settings: backup.HTTPSSettings(item.Configuration), Outcome: string(item.Outcome), Reason: item.Reason, SelectionID: item.SelectionID})
 	}
-	return result, nil
+	return result
 }
 
 func sameBackupEnrollment(a, b *api.BackupEnrollment) bool {

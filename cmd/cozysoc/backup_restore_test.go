@@ -389,8 +389,11 @@ func TestBackupRestoreNeverReportsFailureAfterAnApply(t *testing.T) {
 	if stub.input.UsableForChecks == nil || stub.input.UsableForChecks(unreadable) {
 		t.Fatal("an unreadable enrollment was usable for saved checks")
 	}
-	result, err := projectBackupRestore(backup.Content{}, storage.BackupRestorePlan{Applied: true, Scope: &unreadable})
-	if err != nil || result.Mode != "applied" || result.CurrentEnrollment != nil {
-		t.Fatalf("applied result = %+v, %v", result, err)
+	result := projectBackupRestore(backup.Content{}, storage.BackupRestorePlan{Applied: true, Scope: &unreadable})
+	if result.Mode != "applied" || result.CurrentEnrollment != nil {
+		t.Fatalf("applied result = %+v", result)
+	}
+	if _, err := h.PreviewBackupRestore(context.Background(), restoreSourceFile(t)); err != nil || stub.input.UsableForChecks == nil || stub.input.UsableForChecks(unreadable) {
+		t.Fatal("preview did not pass the same check", err)
 	}
 }

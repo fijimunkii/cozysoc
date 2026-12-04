@@ -205,7 +205,10 @@ enrolled".
 Each restored label is written by the same function that serves a label edit:
 it repeats the merge and corrected-view authorization in the transaction and
 writes the same `device-label` audit event (schema 2, actor `local-os-user`,
-scope and device IDs, whether a label was and is set, never the label).
+scope and device IDs, whether a label was and is set, never the label). Unlike
+a label edit through the API, restore does not require Device Watch to be
+turned on: it labels devices in the enrolled network's retained evidence
+whether or not collection is running, and turns nothing on.
 
 ### Saved checks
 
