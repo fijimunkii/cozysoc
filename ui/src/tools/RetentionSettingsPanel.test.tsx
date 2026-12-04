@@ -116,6 +116,28 @@ describe("retention settings panel", () => {
     expect(screen.getByText(/This change replaces it, and the clamp starts again/)).toBeTruthy();
   });
 
+  it("says a lengthening that replaces an apply still shortens stored records, and needs the acknowledgement", async () => {
+    const replacing = parseRetentionApplyResult({ ...retentionApplyFixture(60), replaced: true, clamping: true,
+      settings: retentionSettingsFixture({ saved: true, standard_seconds: 60 * 86400, apply: { state: "applying", phase: "observations" } }) }, 60);
+    const c = client({
+      previewRetention: vi.fn(async () => parseRetentionPreview(retentionPreviewFixture(60, { replaces_applying: true }), 60)),
+      applyRetention: vi.fn(async () => replacing),
+    });
+    await renderPanel(c);
+    await choose(60);
+    await click("Preview change");
+    const group = screen.getByRole("group", { name: "Retention change preview" });
+    expect(group.textContent).toContain("stored standard records it has not reached yet will expire at the earlier of their current expiry and their own time plus 60 days, so they are still shortened, to the new duration");
+    expect(group.textContent).not.toContain("applies only to records written from now on");
+    expect(screen.getByRole("button", { name: "Set standard retention to 60 days" })).toHaveProperty("disabled", true);
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: /expire and cannot be brought back/ })));
+    await click("Set standard retention to 60 days");
+    expect(c.applyRetention).toHaveBeenCalledWith("r".repeat(43), 60);
+    expect(screen.getByText(/stored standard records not yet reached are being brought within the new duration/)).toBeTruthy();
+    expect(screen.getByText(/Stored records are being brought within the setting/)).toBeTruthy();
+    expect(screen.queryByText(/A shorter setting is being applied/)).toBeNull();
+  });
+
   it("treats only definite refusals as nothing changed", async () => {
     const refusal = new SetupRequestError("review_changed", "the retention setting or a change being applied changed since the preview; nothing was changed. Preview the change again", 409);
     const c = client({ applyRetention: vi.fn(async () => { throw refusal; }) });

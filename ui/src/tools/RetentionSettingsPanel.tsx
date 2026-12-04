@@ -92,7 +92,7 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
       const result = await client.applyRetention(pending.review_id, pending.target_days);
       if (!mounted.current) return;
       setView({ kind: "ready", data: result.settings });
-      setNotice({ text: applyResultText(result.outcome, result.standard_seconds, result.previous_seconds, result.shortened, result.replaced), alert: false });
+      setNotice({ text: applyResultText(result.outcome, result.standard_seconds, result.previous_seconds, result.shortened, result.replaced, result.clamping), alert: false });
       onChanged?.();
     } catch (error) {
       if (!mounted.current) return;
@@ -135,7 +135,7 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
       </> : null}
       {preview ? <PreviewDetails preview={preview} acknowledged={acknowledged} onAcknowledge={setAcknowledged} /> : null}
       {preview ? <div className="retention-actions">
-        <button type="button" className="primary-action" disabled={busy || (preview.direction === "shorter" && !acknowledged)} onClick={() => { void confirm(); }}>Set standard retention to {preview.target_days} days</button>{" "}
+        <button type="button" className="primary-action" disabled={busy || (needsAcknowledgement(preview) && !acknowledged)} onClick={() => { void confirm(); }}>Set standard retention to {preview.target_days} days</button>{" "}
         <button type="button" disabled={busy} onClick={() => { setPreview(null); setAcknowledged(false); setNotice({ text: "Cancelled. Nothing was changed.", alert: false }); }}>Cancel</button>
       </div> : null}
       {notice ? <p role={notice.alert ? "alert" : "status"}>{notice.text}</p> : null}
@@ -149,7 +149,7 @@ function ApplyState({ apply }: { apply: StorageRetentionApply }) {
   switch (apply.state) {
     case "unavailable": return <p>Whether a change is being applied is unavailable.</p>;
     case "idle": return <p>No change is being applied.</p>;
-    case "applying": return <p role="status"><strong>Applying…</strong> A shorter setting is being applied to stored records in bounded steps. Records past it disappear from views as each step commits.</p>;
+    case "applying": return <p role="status"><strong>Applying…</strong> Stored records are being brought within the setting in bounded steps. Records past it disappear from views as each step commits.</p>;
     case "stuck": return <p role="alert"><strong>Stopped, not complete</strong> ({errorClassLabel[apply.error_class]}). The setting is in force for new records; applying it to stored records retries at <time dateTime={apply.next_attempt_at}>{when(apply.next_attempt_at)}</time>.</p>;
   }
 }
@@ -163,16 +163,24 @@ function PreviewDetails({ preview, acknowledged, onAcknowledge }: { preview: Exc
       <ExpiringCounts preview={preview} />
       <p>They disappear from views as the change is applied in steps, and retention cleanup removes them afterwards. Lengthening the setting later does not bring them back.</p>
     </> : <>
-      <p>A longer duration applies only to records written from now on. Records already stored are never given a later expiry, and nothing already expired or removed comes back.</p>
+      {preview.replaces_applying
+        ? <p>A longer duration applies to records written from now on. An earlier, shorter change is still being applied, and this change replaces it: stored standard records it has not reached yet will expire at the earlier of their current expiry and their own time plus {target}, so they are still shortened, to the new duration. Records already stored are never given a later expiry, and nothing already expired or removed comes back.</p>
+        : <p>A longer duration applies only to records written from now on. Records already stored are never given a later expiry, and nothing already expired or removed comes back.</p>}
       <p>Longer retention uses more of the database: {mib(preview.database.used_bytes)} used of the {mib(preview.database.max_bytes)} limit ({{ current: "within quota", pressure: "approaching quota", "at-quota": "at quota" }[preview.database.quota_state]}).</p>
     </>}
-    {preview.replaces_applying ? <p>An earlier change is still being applied to stored records. This change replaces it, and the clamp starts again with the new duration.</p> : null}
+    {preview.replaces_applying && preview.direction === "shorter" ? <p>An earlier change is still being applied to stored records. This change replaces it, and the clamp starts again with the new duration.</p> : null}
     <p>{clampedNote} Only the standard class changes; the classes above stay fixed.</p>
-    {preview.direction === "shorter" ? <label className="retention-acknowledge">
+    {needsAcknowledgement(preview) ? <label className="retention-acknowledge">
       <input type="checkbox" checked={acknowledged} onChange={(event) => onAcknowledge(event.currentTarget.checked)} />
       {" "}I understand that stored records past {target} expire and cannot be brought back.
     </label> : null}
   </div>;
+}
+
+// Any change that shortens stored records needs an acknowledgement: a
+// shortening, and a lengthening that replaces a change still being applied.
+function needsAcknowledgement(preview: Exclude<RetentionPreview, { direction: "same" }>): boolean {
+  return preview.direction === "shorter" || preview.replaces_applying;
 }
 
 function ExpiringCounts({ preview }: { preview: Extract<RetentionPreview, { direction: "shorter" }> }) {
@@ -189,12 +197,14 @@ function ExpiringCounts({ preview }: { preview: Extract<RetentionPreview, { dire
   </dl>;
 }
 
-function applyResultText(outcome: "changed" | "unchanged", standard: number, previous: number, shortened: boolean, replaced: boolean): string {
+function applyResultText(outcome: "changed" | "unchanged", standard: number, previous: number, shortened: boolean, replaced: boolean, clamping: boolean): string {
   if (outcome === "unchanged") return `Standard retention was already ${formatRetentionSeconds(standard)}. Nothing was changed.`;
   const parts = [`Standard retention is now ${formatRetentionSeconds(standard)} (was ${formatRetentionSeconds(previous)}).`];
   parts.push(shortened
     ? "Records written from now on use it. Stored standard records are being clamped to it in bounded steps."
-    : "It applies to records written from now on. Records already stored are never given a later expiry.");
+    : clamping
+      ? "Records written from now on use it. It replaced a shorter change still being applied, so stored standard records not yet reached are being brought within the new duration in bounded steps. Records already stored are never given a later expiry."
+      : "It applies to records written from now on. Records already stored are never given a later expiry.");
   if (replaced) parts.push(`It replaced a change that was still being applied; the clamp of stored records starts again with the new duration. ${clampedNote}`);
   return parts.join(" ");
 }
