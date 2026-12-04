@@ -116,18 +116,21 @@ func (r *deviceDeletionReviews) consume(id string) (deviceDeletionReview, bool) 
 
 // deviceDeletionDigest digests what a person reviews and what decides what a
 // deletion removes or leaves: the device, its label, its hardware addresses
-// (which select unlinked sightings other devices lose too), the settings that
-// keep its current address, and its corrections. Evidence counts, which grow
-// with every sighting, are left out.
+// (which select unlinked sightings other devices lose too), whether any such
+// unlinked sightings exist (the preview warns about them only then), the
+// settings that keep its current address, and its corrections. Evidence
+// counts, which grow with every sighting, are left out.
 func deviceDeletionDigest(p storage.DeviceDeletionPreview) [32]byte {
 	encoded, _ := json.Marshal(struct {
 		ScopeID, DeviceID, Label string
 		CreatedAt                int64
 		HardwareAddresses        []string
+		UnlinkedSightings        bool
 		Settings                 []storage.DeviceDeletionSetting
 		Corrections              []storage.DeviceDeletionCorrection
 		Pending                  bool
-	}{p.ScopeID, p.DeviceID, p.Label, p.CreatedAt.UnixNano(), p.HardwareAddresses, p.Settings, p.Corrections, p.Pending != nil})
+	}{p.ScopeID, p.DeviceID, p.Label, p.CreatedAt.UnixNano(), p.HardwareAddresses, p.UnlinkedSightings > 0 || p.UnlinkedAtLeast,
+		p.Settings, p.Corrections, p.Pending != nil})
 	return sha256.Sum256(encoded)
 }
 

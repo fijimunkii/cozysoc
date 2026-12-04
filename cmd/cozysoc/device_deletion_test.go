@@ -500,7 +500,9 @@ func TestDeviceDeleteCLIReportsAnUnknownOutcomeAfterConfirmation(t *testing.T) {
 	out, _ := outputFile(t)
 	originalTerminal, originalCall := openDeviceDeleteTerminal, callDeviceDeletion
 	t.Cleanup(func() { openDeviceDeleteTerminal, callDeviceDeletion = originalTerminal, originalCall })
-	openDeviceDeleteTerminal = func(_, _ *os.File) (gatewayCheckTerminal, error) { return &restorePromptTerminal{line: "delete\n"}, nil }
+	openDeviceDeleteTerminal = func(_, _ *os.File) (gatewayCheckTerminal, error) {
+		return &restorePromptTerminal{line: "delete\n"}, nil
+	}
 	// apply confirms a deletion on a fresh controller whose answer to
 	// device.delete is replaced after the real call.
 	apply := func(after func(json.RawMessage, error) (json.RawMessage, error)) ([]api.DeviceDeletionRecord, error) {
@@ -527,7 +529,9 @@ func TestDeviceDeleteCLIReportsAnUnknownOutcomeAfterConfirmation(t *testing.T) {
 	for name, lost := range map[string]func(json.RawMessage, error) (json.RawMessage, error){
 		"connection dropped": func(json.RawMessage, error) (json.RawMessage, error) { return nil, io.ErrUnexpectedEOF },
 		"timeout":            func(json.RawMessage, error) (json.RawMessage, error) { return nil, context.DeadlineExceeded },
-		"unreadable result":  func(json.RawMessage, error) (json.RawMessage, error) { return json.RawMessage(`{"schema_version":1}`), nil },
+		"unreadable result": func(json.RawMessage, error) (json.RawMessage, error) {
+			return json.RawMessage(`{"schema_version":1}`), nil
+		},
 		"encoding failure": func(json.RawMessage, error) (json.RawMessage, error) {
 			return nil, &localapi.ResponseError{Code: "internal_error", Message: "unable to encode response"}
 		},
@@ -540,5 +544,34 @@ func TestDeviceDeleteCLIReportsAnUnknownOutcomeAfterConfirmation(t *testing.T) {
 		if len(list) != 1 || list[0].State != "pending" {
 			t.Fatalf("%s: status = %+v", name, list)
 		}
+	}
+}
+
+// An unlinked sighting that carries the device's hardware address, arriving
+// after the preview, adds the warning that other devices lose it too, so the
+// earlier review no longer matches.
+func TestDeviceDeletionReviewChangesWhenUnlinkedSightingsAppear(t *testing.T) {
+	h, s, scopeID, wakes := deletionHandler(t)
+	ctx := context.Background()
+	preview, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: deletionDevice})
+	if err != nil || preview.Removes.UnlinkedSightings != 0 || strings.Contains(strings.Join(preview.Removes.Text, " "), "unlinked") {
+		t.Fatal(preview, err)
+	}
+	at := time.Now().Add(-30 * time.Second).Round(0).UTC()
+	valid := at.Add(10 * time.Minute)
+	confidence := 0.5
+	if err := s.InsertIdentityClaim(ctx, domain.IdentityClaim{ID: "claim.ambiguous", ScopeID: scopeID, Kind: domain.ClaimMAC, Value: deletionMAC, ObservedAt: at,
+		ValidUntil: &valid, Confidence: &confidence, SourceSensorID: "sensor.deletion", Retention: domain.RetentionStandard}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DeviceDelete(ctx, api.DeviceDeleteParams{ReviewID: preview.ReviewID}); deletionCode(t, err) != localapi.DeletionReviewChanged {
+		t.Fatal("review without the unlinked warning accepted", err)
+	}
+	again, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: deletionDevice})
+	if err != nil || again.Removes.UnlinkedSightings != 1 || !strings.Contains(strings.Join(again.Removes.Text, " "), "1 unlinked sighting in this network") {
+		t.Fatal(again, err)
+	}
+	if result, err := h.DeviceDelete(ctx, api.DeviceDeleteParams{ReviewID: again.ReviewID}); err != nil || result.Outcome != api.DeviceDeleteAccepted || *wakes != 1 {
+		t.Fatal(result, err)
 	}
 }
