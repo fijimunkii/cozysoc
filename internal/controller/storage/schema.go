@@ -445,13 +445,15 @@ CREATE INDEX device_deletions_expiry ON device_deletions(audit_expires_at_ns, de
 // Retention settings (ADR 0011). One row holds the household's standard
 // duration (NULL keeps the controller default) and the state of a shortening
 // being applied: the target, the previous duration, the clamp phase, and its
-// cursor and frozen upper bound. The cycle update guard gains a second branch
-// so a clamp can lower a cycle's expiry and change nothing else.
+// cursor and frozen upper bound. A clamp step that fails for any reason but a
+// busy database leaves the apply stuck with an error class and a backoff. The
+// cycle update guard gains a second branch so a clamp can lower a cycle's
+// expiry and change nothing else.
 const migrationV10 = `
 CREATE TABLE retention_settings (
  id INTEGER PRIMARY KEY CHECK (id = 1),
  standard_seconds INTEGER CHECK (standard_seconds IS NULL OR standard_seconds IN (604800, 1209600, 2592000, 5184000, 7776000)),
- state TEXT NOT NULL CHECK (state IN ('idle', 'applying')),
+ state TEXT NOT NULL CHECK (state IN ('idle', 'applying', 'stuck')),
  target_seconds INTEGER CHECK (target_seconds IS NULL OR target_seconds IN (604800, 1209600, 2592000, 5184000, 7776000)),
  previous_seconds INTEGER CHECK (previous_seconds IS NULL OR previous_seconds > 0),
  changed_at_ns INTEGER CHECK (changed_at_ns IS NULL OR changed_at_ns > 0),
@@ -459,9 +461,14 @@ CREATE TABLE retention_settings (
   'automatic_check_cycles', 'batches', 'sweep')),
  cursor INTEGER NOT NULL DEFAULT 0 CHECK (cursor >= 0),
  upper_bound INTEGER CHECK (upper_bound IS NULL OR upper_bound >= 0),
- CHECK ((state = 'applying') = (target_seconds IS NOT NULL)),
- CHECK ((state = 'applying') = (phase IS NOT NULL)),
- CHECK (state = 'idle' OR (target_seconds = standard_seconds AND previous_seconds > target_seconds))
+ error_class TEXT CHECK (error_class IS NULL OR error_class IN ('corrupt-evidence', 'work-budget', 'storage')),
+ attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+ next_attempt_at_ns INTEGER,
+ CHECK ((state != 'idle') = (target_seconds IS NOT NULL)),
+ CHECK ((state != 'idle') = (phase IS NOT NULL)),
+ CHECK ((state = 'stuck') = (error_class IS NOT NULL)),
+ CHECK ((state = 'stuck') = (next_attempt_at_ns IS NOT NULL)),
+ CHECK (state = 'idle' OR target_seconds = standard_seconds)
 ) STRICT;
 INSERT INTO retention_settings (id, state) VALUES (1, 'idle');
 DROP TRIGGER automatic_check_cycle_update_guard;

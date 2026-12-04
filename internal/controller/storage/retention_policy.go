@@ -25,11 +25,13 @@ type retentionPolicy struct {
 	fixed    map[domain.RetentionClass]time.Duration // never written after construction
 	standard atomic.Int64
 	writes   sync.RWMutex
+	// wake holds one pending signal that a change needs clamp steps.
+	wake chan struct{}
 }
 
 // newRetentionPolicy takes normalized durations for all four classes.
 func newRetentionPolicy(durations map[domain.RetentionClass]time.Duration) *retentionPolicy {
-	p := &retentionPolicy{fixed: make(map[domain.RetentionClass]time.Duration, 3)}
+	p := &retentionPolicy{fixed: make(map[domain.RetentionClass]time.Duration, 3), wake: make(chan struct{}, 1)}
 	for class, duration := range durations {
 		if class == domain.RetentionStandard {
 			p.standard.Store(int64(duration))

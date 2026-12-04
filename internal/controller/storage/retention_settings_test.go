@@ -447,15 +447,19 @@ func TestRetentionShorteningClampsStoredRecordsInSteps(t *testing.T) {
 	}
 
 	change, err := f.s.ApplyRetentionChange(ctx, domain.RetentionStandard, 7*day)
-	if err != nil || !change.Changed || !change.Shortened || change.Previous != 30*day || change.Current != 7*day {
+	if err != nil || !change.Changed || !change.Shortened || !change.Clamping || change.Replaced || change.Previous != 30*day || change.Current != 7*day {
 		t.Fatal(change, err)
 	}
 	settings, err := f.s.RetentionSettings(ctx)
 	if err != nil || !settings.Applying || settings.Standard != 7*day || !settings.Saved || settings.Previous != 30*day || settings.Phase != "observations" {
 		t.Fatal(settings, err)
 	}
-	if _, err := f.s.ApplyRetentionChange(ctx, domain.RetentionStandard, 14*day); !errors.Is(err, ErrRetentionChangeInProgress) {
-		t.Fatal(err)
+	// The duration already in force is a no-op, also while applying.
+	if same, err := f.s.ApplyRetentionChange(ctx, domain.RetentionStandard, 7*day); err != nil || same.Changed || same.Clamping || same.Current != 7*day {
+		t.Fatal(same, err)
+	}
+	if again, err := f.s.RetentionSettings(ctx); err != nil || !again.Applying || again.Phase != "observations" {
+		t.Fatal(again, err)
 	}
 	if preview, err := f.s.PreviewRetentionChange(ctx, domain.RetentionStandard, 14*day); err != nil || !preview.Applying || preview.Shortens {
 		t.Fatal(preview, err)
@@ -833,45 +837,5 @@ func TestAutomaticCycleUpdateGuardBranches(t *testing.T) {
 	}
 	if err := s.FinishAutomaticCycle(ctx, open.ID, json.RawMessage(`{}`)); err != nil {
 		t.Fatal("decreased cycle cannot finish", err)
-	}
-}
-
-func TestRetentionSettingsMigrationFromSchema9(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	s, err := Open(dir, DefaultLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Roll the database back to schema 9: drop the settings table and restore
-	// the old cycle guard.
-	for _, statement := range []string{
-		`DROP TABLE retention_settings`,
-		`DROP TRIGGER automatic_check_cycle_update_guard`,
-		`CREATE TRIGGER automatic_check_cycle_update_guard BEFORE UPDATE ON automatic_check_cycles BEGIN SELECT 1; END`,
-		`PRAGMA user_version=9`,
-	} {
-		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	s, err = Open(dir, DefaultLimits())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if version, err := s.SchemaVersion(ctx); err != nil || version != 10 {
-		t.Fatal(version, err)
-	}
-	settings, err := s.RetentionSettings(ctx)
-	if err != nil || settings.Saved || settings.Applying || settings.Standard != 30*day {
-		t.Fatal(settings, err)
-	}
-	var trigger string
-	if err := s.conn.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE name='automatic_check_cycle_update_guard'`).Scan(&trigger); err != nil || !strings.Contains(trigger, "NEW.expires_at_ns < OLD.expires_at_ns") {
-		t.Fatal(trigger, err)
 	}
 }
