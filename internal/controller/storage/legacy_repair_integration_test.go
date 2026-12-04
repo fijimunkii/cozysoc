@@ -210,3 +210,87 @@ func TestLegacyRepairRejectsExpiredMissingWrongScopeAndCorruptOriginal(t *testin
 		})
 	}
 }
+
+// A legacy original linked by MAC continuity to a device whose deletion is
+// pending must not be re-planned: without the retired device the plan would
+// link it to a new device, and the deletion would then keep it.
+func TestLegacyRepairLeavesADeletedDevicesSightingToTheDeletion(t *testing.T) {
+	s, db, o := legacyRepairFixture(t)
+	ctx := context.Background()
+	plan, err := devicewatch.PlanReconciliation(ctx, s, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EnsureDevice(ctx, domain.Device{ID: "device.continuity", CreatedAt: o.SourceTime.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	for i, claim := range plan.Claims {
+		if _, err := s.EnsureIdentityClaim(ctx, claim); err != nil {
+			t.Fatal(err)
+		}
+		link := plan.Links[i]
+		link.DeviceID, link.ID = "device.continuity", "link.continuity."+claim.ID
+		if err := s.EnsureDeviceClaimLink(ctx, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.AcceptDeviceDeletion(ctx, o.ScopeID, "device.continuity"); err != nil {
+		t.Fatal(err)
+	}
+	retry := o
+	retry.ID = "obs.retry"
+	if repaired, err := repairLegacy(t, db, retry); err != nil || repaired {
+		t.Fatal(repaired, err)
+	}
+	legacyRowCount(t, db, "devices", 1)
+	legacyRowCount(t, db, "device_claim_links", 2)
+	var other int
+	if err := db.QueryRow(`SELECT count(*) FROM device_claim_links WHERE device_id<>'device.continuity'`).Scan(&other); err != nil || other != 0 {
+		t.Fatal("old sighting relinked", other, err)
+	}
+	for i := 0; i < 4; i++ {
+		step, err := s.RunDeviceDeletionStep(ctx, "device.continuity")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if step.Done {
+			break
+		}
+	}
+	legacyRowCount(t, db, "observations", 0)
+	legacyRowCount(t, db, "identity_claims", 0)
+	legacyRowCount(t, db, "devices", 0)
+}
+
+// An original without stored claims whose payload carries a hardware address
+// that a pending deletion recorded is left alone too: repairing it could link
+// it to a device that shares the address.
+func TestLegacyRepairDefersAnOriginalWithAPendingDeletedAddress(t *testing.T) {
+	s, db, o := legacyRepairFixture(t)
+	ctx := context.Background()
+	earlier := o
+	earlier.ID, earlier.SourceKey = "obs.earlier", "source.earlier"
+	before := o.SourceTime.Add(-time.Minute)
+	earlier.SourceTime, earlier.IngestedAt = &before, before
+	if ok, err := s.InsertObservation(ctx, earlier); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if repaired, err := repairLegacy(t, db, earlier); err != nil || !repaired {
+		t.Fatal(repaired, err)
+	}
+	var device string
+	if err := db.QueryRow(`SELECT id FROM devices`).Scan(&device); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.AcceptDeviceDeletion(ctx, o.ScopeID, device); err != nil {
+		t.Fatal(err)
+	}
+	if repaired, err := repairLegacy(t, db, o); err != nil || repaired {
+		t.Fatal(repaired, err)
+	}
+	var claims int
+	if err := db.QueryRow(`SELECT count(*) FROM identity_claims WHERE source_observation_id=?`, o.ID).Scan(&claims); err != nil || claims != 0 {
+		t.Fatal("deferred original repaired", claims, err)
+	}
+	legacyRowCount(t, db, "devices", 1)
+}

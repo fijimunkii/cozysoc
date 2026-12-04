@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -26,7 +27,9 @@ type LegacyRepairStore struct {
 }
 
 // NewLegacyRepairStore resolves the immutable source tuple, ignoring retry IDs,
-// payloads and timestamps. Missing/expired originals return false without repair.
+// payloads and timestamps. Missing/expired originals return false without repair,
+// and so does an original that belongs to a device being deleted (see
+// legacyOriginalBeingDeleted): its deletion, not a repair, handles it.
 // The owner must roll back any error and use a dedicated transaction connection.
 func NewLegacyRepairStore(ctx context.Context, tx *sql.Tx, limits Limits, retry domain.Observation) (*LegacyRepairStore, bool, error) {
 	if tx == nil {
@@ -60,6 +63,10 @@ func NewLegacyRepairStore(ctx context.Context, tx *sql.Tx, limits Limits, retry 
 		return nil, false, err
 	}
 	if err := domain.ValidateObservation(original); err != nil {
+		return nil, false, err
+	}
+	deleting, err := legacyOriginalBeingDeleted(ctx, tx, original)
+	if err != nil || deleting {
 		return nil, false, err
 	}
 	reader, err := NewMixedIdentitySnapshot(tx, now)
@@ -112,4 +119,54 @@ func (s *LegacyRepairStore) EnsureDeviceClaimLink(ctx context.Context, l domain.
 		return ErrEvidenceBatchData
 	}
 	return ensureIdentityLink(ctx, s.tx, l)
+}
+
+// legacyOriginalBeingDeleted reports whether a retained legacy original
+// belongs to a device whose deletion was accepted: a claim of it links to a
+// retired device, or its hardware address (from a stored claim or the
+// original payload) is recorded by a pending or stuck deletion in its scope.
+// Repairing it would re-plan identity without the retired device and could
+// link the old sighting to a new or another device, so the deletion worker
+// would keep it. Such an original is left for the worker to remove.
+func legacyOriginalBeingDeleted(ctx context.Context, tx *sql.Tx, original domain.Observation) (bool, error) {
+	var retired bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM identity_claims c
+		JOIN device_claim_links l ON l.claim_id=c.id JOIN devices d ON d.id=l.device_id
+		WHERE c.source_observation_id=? AND d.retired_at_ns IS NOT NULL)`, original.ID).Scan(&retired); err != nil || retired {
+		return retired, err
+	}
+	addresses := map[string]bool{}
+	var payload struct {
+		HardwareAddress string `json:"hardware_address"`
+	}
+	if json.Unmarshal(original.Payload, &payload) == nil {
+		if value, err := domain.NormalizeClaimValue(domain.ClaimMAC, payload.HardwareAddress); err == nil {
+			addresses[value] = true
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT value FROM identity_claims WHERE source_observation_id=? AND kind='mac' LIMIT ?`, original.ID, EvidenceBatchMaxAssociations+1)
+	if err != nil {
+		return false, err
+	}
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if normalized, err := domain.NormalizeClaimValue(domain.ClaimMAC, value); err == nil {
+			addresses[normalized] = true
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	for address := range addresses {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM device_deletions d, json_each(d.hardware_addresses) a
+			WHERE d.scope_id=? AND d.state IN ('pending','stuck') AND a.value=?)`, original.ScopeID, address).Scan(&pending); err != nil || pending {
+			return pending, err
+		}
+	}
+	return false, nil
 }
