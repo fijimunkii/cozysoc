@@ -27,8 +27,9 @@ support through their open/closed status.
   [HTTPS checks](development/https-controller.md) and
   [retained diagnosis](development/retained-quality-diagnosis.md).
 - [Local storage](development/storage.md),
-  [evidence batch format](development/evidence-batch-codec.md) and
-  [settings and label backup](development/backup.md).
+  [evidence batch format](development/evidence-batch-codec.md),
+  [settings and label backup](development/backup.md) and
+  [device deletion](development/device-deletion.md).
 
 Individual documents distinguish available runtime behavior from proposed or
 inactive components. An implementation contract or prototype is not a released

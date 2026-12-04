@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/domain"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Device deletion (ADR 0010) accepts a deletion in one transaction, then
@@ -104,7 +105,23 @@ var (
 	// ErrDeviceDeletionStuck reports a step that rolled back and recorded a
 	// stuck state with backoff. The deletion is not complete.
 	ErrDeviceDeletionStuck = errors.New("device deletion step stopped; it will retry later")
+	// ErrDeviceDeletionBusy reports a step that could not get the database
+	// within the busy timeout, because another writer or a reader held it.
+	// The step rolled back and recorded nothing: the deletion is not stuck,
+	// and the caller retries later.
+	ErrDeviceDeletionBusy = errors.New("device deletion step could not get the database; retry later")
 )
+
+// isSQLiteBusy reports SQLITE_BUSY or SQLITE_LOCKED, including their extended
+// codes.
+func isSQLiteBusy(err error) bool {
+	var coded sqliteCodeError
+	if !errors.As(err, &coded) {
+		return false
+	}
+	code := coded.Code() & 0xff
+	return code == sqlite3.SQLITE_BUSY || code == sqlite3.SQLITE_LOCKED
+}
 
 // DeviceDeletionCorrection is one identity correction that blocks deletion.
 type DeviceDeletionCorrection struct {
@@ -296,19 +313,19 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 	}
 	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
 	if err != nil {
-		return DeviceDeletionStep{}, fmt.Errorf("open device deletion writer: %w", err)
+		return DeviceDeletionStep{}, deviceDeletionBusy(fmt.Errorf("open device deletion writer: %w", err))
 	}
 	defer writer.Close()
 	tx, err := writer.conn.BeginTx(ctx, nil)
 	if err != nil {
-		return DeviceDeletionStep{}, fmt.Errorf("begin device deletion step: %w", err)
+		return DeviceDeletionStep{}, deviceDeletionBusy(fmt.Errorf("begin device deletion step: %w", err))
 	}
 	defer tx.Rollback()
 	// A record whose stored data is invalid is still found: it ends stuck
 	// with backoff below, so the next due deletion is picked after it.
 	work, found, err := loadDeviceDeletionWork(ctx, tx, deviceID, now)
 	if err != nil && !found {
-		return DeviceDeletionStep{}, err
+		return DeviceDeletionStep{}, deviceDeletionBusy(err)
 	}
 	if !found {
 		if deviceID != "" {
@@ -342,6 +359,13 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 		if ctx.Err() != nil {
 			return DeviceDeletionStep{}, ctx.Err()
 		}
+		// Contention is not a stuck deletion: nothing was recorded, and the
+		// next attempt is left to the caller without backoff. The step names
+		// the deletion, so a caller can escalate one that is always busy
+		// with MarkDeviceDeletionContended.
+		if isSQLiteBusy(err) {
+			return step, deviceDeletionBusy(err)
+		}
 		class := classifyDeviceDeletionError(err)
 		if markErr := markDeviceDeletionStuck(ctx, writer.conn, work.deviceID, class, now); markErr != nil {
 			return DeviceDeletionStep{}, errors.Join(err, markErr)
@@ -355,6 +379,82 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 		step.State = DeviceDeletionComplete
 	}
 	return step, nil
+}
+
+// MarkDeviceDeletionContended records a pending or stuck deletion whose steps
+// keep failing because the database is busy as stuck, with the storage error
+// class and the normal backoff, so it stops holding up the deletions behind
+// it. The caller decides when contention has lasted long enough. A busy
+// database here returns ErrDeviceDeletionBusy and records nothing.
+func (s *Store) MarkDeviceDeletionContended(ctx context.Context, deviceID string) error {
+	if s == nil || s.conn == nil || s.now == nil {
+		return fmt.Errorf("storage is unavailable")
+	}
+	if err := validateQueryID("device id", deviceID); err != nil {
+		return err
+	}
+	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	if err != nil {
+		return deviceDeletionBusy(fmt.Errorf("open device deletion writer: %w", err))
+	}
+	defer writer.Close()
+	if err := markDeviceDeletionStuck(ctx, writer.conn, deviceID, DeviceDeletionStorageError, s.now().Round(0).UTC()); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrDeviceDeletionNotFound
+		}
+		return deviceDeletionBusy(fmt.Errorf("mark contended device deletion: %w", err))
+	}
+	return nil
+}
+
+// DeviceDeletionHealth summarizes unfinished deletions for storage health. It
+// carries no device IDs or addresses.
+type DeviceDeletionHealth struct {
+	Pending, Stuck int
+	// OldestStuckRequestedAt is when the oldest stuck deletion was accepted.
+	OldestStuckRequestedAt *time.Time
+	// StuckErrorClasses lists each class among stuck deletions once, sorted.
+	StuckErrorClasses []DeviceDeletionErrorClass
+}
+
+// DeviceDeletionHealth reads the summary from one read-only snapshot.
+func (s *Store) DeviceDeletionHealth(ctx context.Context) (DeviceDeletionHealth, error) {
+	if s == nil || s.gatewayHistoryDB == nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("storage is unavailable")
+	}
+	tx, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("begin device deletion health: %w", err)
+	}
+	defer tx.Rollback()
+	var health DeviceDeletionHealth
+	var oldest sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE state='pending'), count(*) FILTER (WHERE state='stuck'),
+		min(requested_at_ns) FILTER (WHERE state='stuck') FROM device_deletions`).Scan(&health.Pending, &health.Stuck, &oldest); err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("read device deletion health: %w", err)
+	}
+	if oldest.Valid {
+		at := time.Unix(0, oldest.Int64).UTC()
+		health.OldestStuckRequestedAt = &at
+	}
+	// error_class is bounded by its CHECK constraint to three values.
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT error_class FROM device_deletions WHERE state='stuck' ORDER BY 1 LIMIT 8`)
+	if err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("read device deletion health: %w", err)
+	}
+	defer rows.Close()
+	health.StuckErrorClasses = []DeviceDeletionErrorClass{}
+	for rows.Next() {
+		var class string
+		if err := rows.Scan(&class); err != nil {
+			return DeviceDeletionHealth{}, err
+		}
+		health.StuckErrorClasses = append(health.StuckErrorClasses, DeviceDeletionErrorClass(class))
+	}
+	if err := rows.Err(); err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("read device deletion health: %w", err)
+	}
+	return health, nil
 }
 
 // ListDeviceDeletions reports pending and stuck deletions, then recently
@@ -737,6 +837,14 @@ func loadDeviceDeletionWork(ctx context.Context, tx *sql.Tx, deviceID string, no
 		}
 	}
 	return work, true, nil
+}
+
+// deviceDeletionBusy marks a busy or locked database as ErrDeviceDeletionBusy.
+func deviceDeletionBusy(err error) error {
+	if isSQLiteBusy(err) {
+		return fmt.Errorf("%w: %w", ErrDeviceDeletionBusy, err)
+	}
+	return err
 }
 
 func classifyDeviceDeletionError(err error) DeviceDeletionErrorClass {

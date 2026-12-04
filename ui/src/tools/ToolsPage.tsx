@@ -67,6 +67,7 @@ function StorageFacts({ storage }: { storage: StorageOverview }) {
       <Fact label="Allocated database pages" value={formatBytes(storage.database_bytes)} />
       <Fact label="Database quota" value={`${formatBytes(storage.max_bytes)} · ${quotaLabel(storage.quota_state)}`} />
       <Fact label="Host volume" value={storage.filesystem_supported && storage.filesystem_state !== "unavailable" ? `${formatBytes(storage.filesystem_available_bytes)} available · ${volumeLabel(storage.filesystem_state)}` : "Capacity unavailable"} />
+      <Fact label="Device deletions" value={deletionSummary(storage.device_deletions)} />
     </dl>
     <h3>Current evidence expiry</h3>
     <p>These are the controller's current class durations. Individual evidence is hidden when its expiry ends, even if cleanup has not reclaimed its pages yet.</p>
@@ -88,6 +89,21 @@ function StorageFacts({ storage }: { storage: StorageOverview }) {
     <p>These evidence deadlines do not delete saved network enrollment, sensor registrations, device labels, identity corrections, check settings, or controller configuration. A JSON file you choose to save is outside Cozy SOC's retention cleanup. Full deletion and backup/restore controls are still in development.</p>
     <p>Database quota and host-volume space are separate limits. Volume availability includes space used by other applications; the database figures do not.</p>
   </>;
+}
+
+function deletionSummary(value: StorageOverview["device_deletions"]): string {
+  const parts: string[] = [];
+  if (value.stuck > 0) {
+    const since = value.oldest_stuck_requested_at === null ? "" : `, oldest requested ${formatTimestamp(value.oldest_stuck_requested_at)}`;
+    const reasons = value.stuck_error_classes.map(deletionErrorLabel).join(", ");
+    parts.push(`${value.stuck.toLocaleString()} stuck, not complete${since}${reasons ? ` (${reasons})` : ""}`);
+  }
+  if (value.pending > 0) parts.push(`${value.pending.toLocaleString()} in progress`);
+  return parts.length === 0 ? "None in progress" : parts.join(" · ");
+}
+
+function deletionErrorLabel(value: StorageOverview["device_deletions"]["stuck_error_classes"][number]): string {
+  return { "corrupt-evidence": "corrupt evidence", "work-budget": "work budget exhausted", storage: "storage error" }[value];
 }
 
 function formatBytes(value: number): string {
