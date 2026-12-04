@@ -117,6 +117,45 @@ func TestWebStorageOverviewProjectsDeviceDeletionHealth(t *testing.T) {
 	}
 }
 
+// The browser receives the retention change state with only fixed states,
+// phases and error classes; anything else, or a failed read, is unavailable.
+func TestWebStorageOverviewProjectsRetentionApplyHealth(t *testing.T) {
+	changed := time.Date(2026, 12, 4, 9, 0, 0, 0, time.FixedZone("x", 3600))
+	next := changed.Add(time.Minute)
+	encode := func(apply api.StorageRetentionApply) string {
+		t.Helper()
+		encoded, err := json.Marshal(projectWebStorageOverview(api.StorageOverview{RetentionApply: apply}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(encoded)
+	}
+	stuck := api.StorageRetentionApply{State: "stuck", Phase: "batches", ChangedAt: &changed, Attempts: 2, ErrorClass: "corrupt-evidence", NextAttemptAt: &next}
+	if got, want := encode(stuck), `"retention_apply":{"state":"stuck","phase":"batches","changed_at":"2026-12-04T08:00:00Z","attempts":2,"error_class":"corrupt-evidence","next_attempt_at":"2026-12-04T08:01:00Z"}`; !strings.Contains(got, want) {
+		t.Fatalf("projection = %s", got)
+	}
+	if got := encode(api.StorageRetentionApply{State: "idle", Phase: "batches", Attempts: 3}); !strings.Contains(got, `"retention_apply":{"state":"idle"}`) {
+		t.Fatalf("idle projection = %s", got)
+	}
+	unavailable := `"retention_apply":{"unavailable":true}`
+	for _, apply := range []api.StorageRetentionApply{
+		{Unavailable: true, State: "stuck"},
+		{},
+		{State: "<script>"},
+		{State: "applying", Phase: "device.secret"},
+		{State: "stuck", Phase: "batches", ErrorClass: "02:00:00:00:00:01", NextAttemptAt: &next},
+		{State: "stuck", Phase: "batches", ErrorClass: "storage"},
+	} {
+		if got := encode(apply); !strings.Contains(got, unavailable) {
+			t.Fatalf("projection of %+v = %s", apply, got)
+		}
+	}
+	got, err := json.Marshal(projectWebStorageOverview(api.StorageOverview{DeviceDeletions: api.StorageDeviceDeletions{Unavailable: true, Pending: 3}}))
+	if err != nil || !strings.Contains(string(got), `"device_deletions":{"unavailable":true,"pending":0,"stuck":0,"stuck_error_classes":[]}`) {
+		t.Fatalf("unavailable deletions = %s %v", got, err)
+	}
+}
+
 func TestWebCapabilitiesProjectsOnlyToolPresentationFields(t *testing.T) {
 	const host = "127.0.0.1:43821"
 	calls := 0

@@ -33,6 +33,7 @@ test("partial Activity and storage failures announce gaps and recover with a fre
             { class: "standard", duration_seconds: 2592000 }, { class: "audit", duration_seconds: 15552000 }],
           inventory: { batch_evidence_records: 0, other_observations: 0, identity_claims: 0, coverage_samples: 0, findings: 0, audit_events: 0, saved_check_selections: 0, labeled_devices: 0 },
           device_deletions: { pending: 0, stuck: 0, stuck_error_classes: [] },
+          retention_apply: { state: "idle" },
         });
       default: return reply({ error: "unavailable" }, 503);
     }

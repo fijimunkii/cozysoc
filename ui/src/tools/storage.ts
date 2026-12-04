@@ -5,6 +5,7 @@ const FILESYSTEM_STATES = new Set(["current", "pressure", "full", "unavailable",
 const RETENTION_CLASSES = ["ephemeral", "short", "standard", "audit"] as const;
 const DELETION_ERROR_CLASSES = ["corrupt-evidence", "work-budget", "storage"] as const;
 export type DeletionErrorClass = typeof DELETION_ERROR_CLASSES[number];
+const RETENTION_APPLY_PHASES = ["observations", "identity_claims", "findings", "audit_events", "automatic_check_cycles", "batches", "sweep"] as const;
 
 export interface StorageOverview {
   as_of: string;
@@ -20,15 +21,27 @@ export interface StorageOverview {
   retention: { class: typeof RETENTION_CLASSES[number]; duration_seconds: number }[];
   inventory: StorageInventory;
   device_deletions: StorageDeviceDeletions;
+  retention_apply: StorageRetentionApply;
 }
 
-/** Unfinished device deletions. A stuck deletion is not complete. */
+/**
+ * Unfinished device deletions. A stuck deletion is not complete. When
+ * unavailable is true the summary could not be read and the counts are zero.
+ */
 export interface StorageDeviceDeletions {
+  unavailable: boolean;
   pending: number;
   stuck: number;
   oldest_stuck_requested_at: string | null;
   stuck_error_classes: DeletionErrorClass[];
 }
+
+/** A retention change still being applied. A stuck change is not finished. */
+export type StorageRetentionApply =
+  | { state: "unavailable" }
+  | { state: "idle" }
+  | { state: "applying"; phase: typeof RETENTION_APPLY_PHASES[number]; changed_at: string | null }
+  | { state: "stuck"; phase: typeof RETENTION_APPLY_PHASES[number]; changed_at: string | null; error_class: DeletionErrorClass; next_attempt_at: string };
 
 export interface StorageInventory {
   batch_evidence_records: number;
@@ -82,6 +95,21 @@ export function parseStorageOverview(raw: unknown): StorageOverview {
     labeled_devices: count(rawInventory.labeled_devices),
   };
   const rawDeletions = object(value.device_deletions);
+  const deviceDeletions = rawDeletions.unavailable === true
+    ? { unavailable: true, pending: 0, stuck: 0, oldest_stuck_requested_at: null, stuck_error_classes: [] }
+    : parseDeviceDeletions(rawDeletions);
+  return {
+    as_of: asOf, quota_state: value.quota_state as StorageOverview["quota_state"],
+    database_bytes: databaseBytes, used_bytes: usedBytes, reusable_bytes: reusableBytes, max_bytes: maxBytes,
+    filesystem_state: value.filesystem_state, filesystem_supported: value.filesystem_supported,
+    filesystem_total_bytes: totalBytes, filesystem_available_bytes: availableBytes, retention, inventory,
+    device_deletions: deviceDeletions,
+    retention_apply: parseRetentionApply(object(value.retention_apply)),
+  };
+}
+
+function parseDeviceDeletions(rawDeletions: Record<string, unknown>): StorageDeviceDeletions {
+  if (rawDeletions.unavailable !== undefined && rawDeletions.unavailable !== false) throw new Error("Storage deletion state is invalid.");
   const oldestStuck = rawDeletions.oldest_stuck_requested_at;
   if (oldestStuck !== undefined && (typeof oldestStuck !== "string" || !Number.isFinite(Date.parse(oldestStuck)))) throw new Error("Storage deletion time is invalid.");
   const rawClasses = rawDeletions.stuck_error_classes;
@@ -92,17 +120,32 @@ export function parseStorageOverview(raw: unknown): StorageOverview {
     return known;
   });
   const deviceDeletions: StorageDeviceDeletions = {
-    pending: count(rawDeletions.pending), stuck: count(rawDeletions.stuck),
+    unavailable: false, pending: count(rawDeletions.pending), stuck: count(rawDeletions.stuck),
     oldest_stuck_requested_at: oldestStuck ?? null, stuck_error_classes: stuckErrorClasses,
   };
   if ((deviceDeletions.stuck === 0) !== (deviceDeletions.oldest_stuck_requested_at === null)) throw new Error("Storage deletion state is invalid.");
-  return {
-    as_of: asOf, quota_state: value.quota_state as StorageOverview["quota_state"],
-    database_bytes: databaseBytes, used_bytes: usedBytes, reusable_bytes: reusableBytes, max_bytes: maxBytes,
-    filesystem_state: value.filesystem_state, filesystem_supported: value.filesystem_supported,
-    filesystem_total_bytes: totalBytes, filesystem_available_bytes: availableBytes, retention, inventory,
-    device_deletions: deviceDeletions,
-  };
+  return deviceDeletions;
+}
+
+function parseRetentionApply(raw: Record<string, unknown>): StorageRetentionApply {
+  if (raw.unavailable === true) return { state: "unavailable" };
+  if (raw.unavailable !== undefined && raw.unavailable !== false) throw new Error("Storage retention change is invalid.");
+  if (raw.state === "idle") return { state: "idle" };
+  if (raw.state !== "applying" && raw.state !== "stuck") throw new Error("Storage retention change state is invalid.");
+  const phase = RETENTION_APPLY_PHASES.find((item) => item === raw.phase);
+  if (phase === undefined) throw new Error("Storage retention change phase is invalid.");
+  const changedAt = optionalTime(raw.changed_at, "Storage retention change time is invalid.");
+  if (raw.state === "applying") return { state: "applying", phase, changed_at: changedAt };
+  const errorClass = DELETION_ERROR_CLASSES.find((item) => item === raw.error_class);
+  const nextAttempt = optionalTime(raw.next_attempt_at, "Storage retention retry time is invalid.");
+  if (errorClass === undefined || nextAttempt === null) throw new Error("Storage retention change is invalid.");
+  return { state: "stuck", phase, changed_at: changedAt, error_class: errorClass, next_attempt_at: nextAttempt };
+}
+
+function optionalTime(value: unknown, message: string): string | null {
+  if (value === undefined) return null;
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) throw new Error(message);
+  return value;
 }
 
 function object(value: unknown): Record<string, unknown> {
