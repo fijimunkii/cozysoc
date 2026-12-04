@@ -445,7 +445,7 @@ func TestRetentionCLIRequiresTypedConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Standard retention is now 14 days (was 30 days)", "being clamped to it in bounded steps",
-		"change in progress: a shorter setting is being applied", "cozysoc storage retention"} {
+		"change in progress: stored records are being brought within the setting", "cozysoc storage retention"} {
 		if !strings.Contains(readApply(), want) {
 			t.Errorf("apply output lacks %q:\n%s", want, readApply())
 		}
@@ -463,6 +463,42 @@ func TestRetentionCLIRequiresTypedConfirmation(t *testing.T) {
 	if err := run(ctx, []string{"storage", "retention", "--state-dir", dir}, showOut, showOut); err != nil ||
 		!regexp.MustCompile(`standard: 14 days \(set \S+; previously 30 days\)`).MatchString(readShow()) {
 		t.Fatal(readShow(), err)
+	}
+}
+
+// A lengthening that replaces a shortening still being applied restarts the
+// clamp at the longer target, so the preview says stored records it has not
+// reached are still shortened.
+func TestRetentionCLILengtheningThatReplacesAnApplySaysStoredRecordsAreShortened(t *testing.T) {
+	h, _, dir := retentionCLIServer(t)
+	ctx := context.Background()
+	if _, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: mustNativeRetentionReview(t, h, 7)}); err != nil {
+		t.Fatal(err)
+	}
+	out, read := outputFile(t)
+	if err := run(ctx, []string{"storage", "retention", "set", "--state-dir", dir, "standard", "60"}, out, out); err != nil {
+		t.Fatal(err)
+	}
+	text := read()
+	for _, want := range []string{"7 days -> 60 days (longer)", "this change replaces it: stored standard records it has not reached yet will expire at the earlier of their current expiry and their own time plus 60 days",
+		"still shortened, to the new duration", retentionClampedNote} {
+		if !strings.Contains(text, want) {
+			t.Errorf("preview lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "applies only to records written from now on") {
+		t.Errorf("preview says only new records are affected:\n%s", text)
+	}
+	useRetentionTerminal(t, "60\n")
+	applyOut, readApply := outputFile(t)
+	if err := run(ctx, []string{"storage", "retention", "set", "--apply", "--state-dir", dir, "standard", "60"}, applyOut, applyOut); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Standard retention is now 60 days (was 7 days)", "stored standard records not yet reached are being brought within the new duration",
+		"It replaced a change that was still being applied", "change in progress: stored records are being brought within the setting"} {
+		if !strings.Contains(readApply(), want) {
+			t.Errorf("apply output lacks %q:\n%s", want, readApply())
+		}
 	}
 }
 

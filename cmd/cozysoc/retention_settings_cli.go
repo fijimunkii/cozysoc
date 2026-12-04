@@ -269,7 +269,7 @@ func formatRetentionApplyState(a api.StorageRetentionApply) string {
 	case a.State == "idle":
 		return "none"
 	case a.State == "applying":
-		return fmt.Sprintf("a shorter setting is being applied to stored records (phase %s, changed %s)", printableText(a.Phase), at(a.ChangedAt))
+		return fmt.Sprintf("stored records are being brought within the setting (phase %s, changed %s)", printableText(a.Phase), at(a.ChangedAt))
 	case a.State == "stuck":
 		return fmt.Sprintf("stopped, not complete (%s, phase %s, changed %s); %d failed attempts, next retry at %s. The new setting is in force for new records",
 			printableText(a.ErrorClass), printableText(a.Phase), at(a.ChangedAt), a.Attempts, at(a.NextAttemptAt))
@@ -332,12 +332,18 @@ func formatRetentionPreview(p api.RetentionPreview) string {
 			"Lengthening the setting later does not bring them back.\n")
 	}
 	if p.Direction == api.RetentionLonger && p.Database != nil {
-		b.WriteString("\nA longer duration applies only to records written from now on. Records already stored are never given a later expiry, " +
-			"and nothing already expired or removed comes back.\n")
+		if p.ReplacesApplying {
+			fmt.Fprintf(&b, "\nA longer duration applies to records written from now on. An earlier, shorter change is still being applied, and this change "+
+				"replaces it: stored standard records it has not reached yet will expire at the earlier of their current expiry and their own time plus %s, "+
+				"so they are still shortened, to the new duration. Records already stored are never given a later expiry, and nothing already expired or removed comes back.\n", target)
+		} else {
+			b.WriteString("\nA longer duration applies only to records written from now on. Records already stored are never given a later expiry, " +
+				"and nothing already expired or removed comes back.\n")
+		}
 		fmt.Fprintf(&b, "Longer retention uses more of the database: %s used of the %s limit (%s).\n",
 			formatMiB(p.Database.UsedBytes), formatMiB(p.Database.MaxBytes), quotaStateText(p.Database.QuotaState))
 	}
-	if p.ReplacesApplying {
+	if p.ReplacesApplying && p.Direction == api.RetentionShorter {
 		b.WriteString("\nAn earlier change is still being applied to stored records. This change replaces it, and the clamp starts again with the new duration.\n")
 	}
 	b.WriteString("\n" + retentionClampedNote + "\n" + retentionFixedNote + "\n")
@@ -351,9 +357,13 @@ func formatRetentionApplyResult(r api.RetentionApplyResult) string {
 		fmt.Fprintf(&b, "Standard retention was already %s; nothing was changed.\n", current)
 	} else {
 		fmt.Fprintf(&b, "Standard retention is now %s (was %s).\n", current, formatRetentionSeconds(r.PreviousSeconds))
-		if r.Shortened {
+		switch {
+		case r.Shortened:
 			b.WriteString("Records written from now on use it. Stored standard records are being clamped to it in bounded steps; they disappear from views as each step commits.\n")
-		} else {
+		case r.Clamping:
+			b.WriteString("Records written from now on use it. It replaced a shorter change still being applied, so stored standard records not yet reached are " +
+				"being brought within the new duration in bounded steps. Records already stored are never given a later expiry.\n")
+		default:
 			b.WriteString("It applies to records written from now on. Records already stored are never given a later expiry.\n")
 		}
 		if r.Replaced {
