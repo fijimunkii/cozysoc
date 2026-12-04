@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 	"github.com/fijimunkii/cozysoc/internal/controller/gatewayrun"
 )
 
@@ -52,7 +51,7 @@ func scanGatewayAudit(scanner gatewayRowScanner) (gatewayAuditRow, error) {
 }
 
 func (row gatewayAuditRow) event() (gatewayrun.Event, error) {
-	if row.kind != GatewayRunAuditKind || row.retention != string(domain.RetentionAudit) || !row.payload.Valid {
+	if row.kind != GatewayRunAuditKind || !row.payload.Valid {
 		return gatewayrun.Event{}, gatewayrun.ErrHistory
 	}
 	e, err := gatewayrun.DecodeRetainedEvent([]byte(row.payload.String))
@@ -62,7 +61,7 @@ func (row gatewayAuditRow) event() (gatewayrun.Event, error) {
 	if e.State == "authorized" && e.Automatic == nil {
 		actor = "local-os-user"
 	}
-	if err != nil || row.version != e.SchemaVersion || row.at != e.At.UnixNano() || row.actor != actor ||
+	if err != nil || !runAuditRetention(row.retention, e.Automatic != nil) || row.version != e.SchemaVersion || row.at != e.At.UnixNano() || row.actor != actor ||
 		row.id != "audit.gateway-run."+e.RunID+"."+e.State {
 		return gatewayrun.Event{}, gatewayrun.ErrHistory
 	}

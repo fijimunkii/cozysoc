@@ -69,7 +69,9 @@ appear only on version 2 and later events, and the optional `automatic` block,
 which must have exactly its two identifiers and appear only on version 3
 events. Every retained phase of a run must carry the same `automatic` block or
 none, and the `authorized` actor is `controller` for an automatic run and
-`local-os-user` otherwise. A native history run includes that block as
+`local-os-user` otherwise. A one-shot run's audits use the `audit` retention
+class; an automatic run's use `standard` (30 days), or `audit` if saved before
+automatic runs moved to it. A native history run includes that block as
 `automatic` (`authorization_id`, `cycle_id`) and omits it for a run a person
 approved. Envelope
 identity, actor, schema and timestamps must agree with decoded events; all retained
