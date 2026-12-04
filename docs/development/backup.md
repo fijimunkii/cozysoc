@@ -94,7 +94,7 @@ recompute it.
 | Item | Bound |
 | --- | --- |
 | File | 4 MiB |
-| Devices | 1024 exported; export fails if more than 4096 labeled device rows exist |
+| Devices | At most 1024; export fails, rather than writing part, above that or above 4096 labeled device rows |
 | Addresses per device | 8 |
 | DNS checks, HTTPS checks | 16 each, the active-selection bounds in storage |
 | Device ID | `^[a-z][a-z0-9._:-]{0,127}$` |
@@ -111,7 +111,8 @@ without repeats; prefixes must be canonical, masked and distinct.
 ### Decoding
 
 The decoder is strict and refuses, in this order: a file over 4 MiB (read
-through a bounded reader); malformed JSON, trailing data, a `null` anywhere,
+through a bounded reader); invalid UTF-8 or any `\uD800`–`\uDFFF` escape, which
+the encoder never writes; malformed JSON, trailing data, a `null` anywhere,
 excessive nesting or a repeated key in any object; a file that is not a
 `cozysoc-backup` object or has no version; a version below 1 or above 1 (a newer
 version is refused before any of its other fields are interpreted); any unknown

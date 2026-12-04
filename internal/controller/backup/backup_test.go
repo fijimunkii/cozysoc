@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,15 @@ func sampleContent() Content {
 // unvalidatedFile encodes content with a correct digest and no validation, so
 // tests can reach the value checks behind the digest.
 func unvalidatedFile(t *testing.T, content Content) []byte {
+	t.Helper()
+	// Devices in the encoder's order, so each case fails for its own reason.
+	content.Devices = slices.Clone(content.Devices)
+	slices.SortStableFunc(content.Devices, func(a, b Device) int { return strings.Compare(a.DeviceID, b.DeviceID) })
+	return rawFile(t, content)
+}
+
+// rawFile writes content exactly as given, with a matching digest.
+func rawFile(t *testing.T, content Content) []byte {
 	t.Helper()
 	digest, err := Digest(content)
 	if err != nil {
@@ -306,5 +316,60 @@ func TestFormatHasNoFieldForSecretsOrAuthority(t *testing.T) {
 	}
 	if len(names) < 20 {
 		t.Fatalf("walked only %d fields: %v", len(names), names)
+	}
+}
+
+// encoding/json would read invalid UTF-8 and lone surrogate escapes as U+FFFD,
+// changing a label on restore. The encoder writes neither.
+func TestDecodeRejectsTextTheEncoderNeverWrites(t *testing.T) {
+	encoded, err := Encode(sampleContent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(string) string{
+		"invalid UTF-8":   func(s string) string { return strings.Replace(s, "Living room TV", "Living\xffroom TV", 1) },
+		"lone surrogate":  func(s string) string { return strings.Replace(s, "Living room TV", `Living\ud800room TV`, 1) },
+		"upper surrogate": func(s string) string { return strings.Replace(s, "Living room TV", `Living\uDC00room TV`, 1) },
+	} {
+		if _, err := DecodeBytes([]byte(edit(string(encoded)))); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A literal backslash followed by "ud800" is ordinary text, not an escape.
+	content := sampleContent()
+	content.Devices[0].Label = `Desk \ud800 lamp`
+	literal, err := Encode(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DecodeBytes(literal); err != nil || !slices.ContainsFunc(got.Content.Devices, func(d Device) bool { return d.Label == `Desk \ud800 lamp` }) {
+		t.Fatalf("literal backslash: %v %+v", err, got.Content.Devices)
+	}
+}
+
+func TestDecodeRequiresDevicesInEncodedOrder(t *testing.T) {
+	content := sampleContent()
+	second := content.Devices[0]
+	second.DeviceID = "device.zzzz"
+	content.Devices = []Device{second, content.Devices[0]}
+	if _, err := DecodeBytes(rawFile(t, content)); !errors.Is(err, ErrInvalidContent) {
+		t.Fatalf("unsorted devices: %v", err)
+	}
+}
+
+func TestDigestMatchesTheEncodedFile(t *testing.T) {
+	content := sampleContent()
+	content.DNSChecks, content.HTTPSChecks = nil, nil
+	digest, err := Digest(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := Encode(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := DecodeBytes(encoded)
+	if err != nil || file.Digest != digest {
+		t.Fatalf("Digest %s, file %s, %v", digest, file.Digest, err)
 	}
 }

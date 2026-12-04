@@ -19,9 +19,11 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
 	"github.com/fijimunkii/cozysoc/internal/controller/devicewatch"
@@ -136,8 +138,10 @@ func Encode(content Content) ([]byte, error) {
 // Digest is "sha256:" and the hex SHA-256 of the compact encoding/json form of
 // content, fields in declared order. Anyone who can edit the file can
 // recompute it: it detects corruption and truncation, not tampering.
+// The content is canonicalized first, so hand-built content digests as the
+// file Encode writes would.
 func Digest(content Content) (string, error) {
-	encoded, err := json.Marshal(content)
+	encoded, err := json.Marshal(canonicalContent(content))
 	if err != nil {
 		return "", fmt.Errorf("encode backup content: %w", err)
 	}
@@ -190,6 +194,12 @@ func Decode(r io.Reader) (File, error) {
 func DecodeBytes(data []byte) (File, error) {
 	if len(data) > MaxFileBytes {
 		return File{}, ErrTooLarge
+	}
+	// encoding/json would silently turn invalid UTF-8 and lone surrogate
+	// escapes into U+FFFD, so a label could change meaning on restore. The
+	// encoder writes neither, nor any surrogate escape at all.
+	if !utf8.Valid(data) || hasSurrogateEscape(data) {
+		return File{}, ErrMalformed
 	}
 	unknownName, err := checkStructure(data)
 	if err != nil {
@@ -248,6 +258,23 @@ func DecodeBytes(data []byte) (File, error) {
 // with no null value, no repeated key in any object and bounded nesting. It
 // also reports a field name outside the version 1 naming rule, which the
 // caller refuses as unknown after the version check.
+// hasSurrogateEscape reports a \uD800-\uDFFF escape anywhere in data. An
+// escaped backslash is skipped, so "\\ud800" (a literal backslash) is not one.
+func hasSurrogateEscape(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		if data[i] != '\\' {
+			continue
+		}
+		if i+5 < len(data) && data[i+1] == 'u' {
+			if v, err := strconv.ParseUint(string(data[i+2:i+6]), 16, 16); err == nil && v >= 0xD800 && v <= 0xDFFF {
+				return true
+			}
+		}
+		i++
+	}
+	return false
+}
+
 func checkStructure(data []byte) (unknownName bool, err error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
@@ -360,15 +387,15 @@ func Validate(content Content) error {
 	if len(content.Devices) > MaxDevices {
 		return invalid("more than %d devices", MaxDevices)
 	}
-	seen := make(map[string]bool, len(content.Devices))
 	for i, device := range content.Devices {
 		if err := ValidateDevice(device); err != nil {
 			return invalid("device %d: %v", i, err)
 		}
-		if seen[device.DeviceID] {
-			return invalid("device %d repeats a device ID", i)
+		// Encode writes devices in ascending ID order, which also rules out
+		// a repeated device ID.
+		if i > 0 && device.DeviceID <= content.Devices[i-1].DeviceID {
+			return invalid("device %d is out of order or repeats a device ID", i)
 		}
-		seen[device.DeviceID] = true
 	}
 	if len(content.DNSChecks) > MaxDNSChecks {
 		return invalid("more than %d DNS checks", MaxDNSChecks)
