@@ -26,8 +26,29 @@ const (
 var errDeviceDeleteTerminal = errors.New("device delete --apply requires normal-user foreground terminal input and output on macOS; " +
 	"pipes, redirection and unattended approval are not supported, and there is no --yes. Nothing was deleted")
 
-// openDeviceDeleteTerminal is replaced in tests.
-var openDeviceDeleteTerminal = openGatewayTerminal
+// openDeviceDeleteTerminal and callDeviceDeletion are replaced in tests.
+var (
+	openDeviceDeleteTerminal = openGatewayTerminal
+	callDeviceDeletion       = func(ctx context.Context, client *localapi.Client, method string, params any) (json.RawMessage, error) {
+		return client.CallDeviceDeletion(ctx, method, params)
+	}
+)
+
+var errDeviceDeleteOutcomeUnknown = errors.New("the controller's answer to the confirmed deletion was lost or unreadable, so whether the device was deleted is unknown; " +
+	"check with `cozysoc device deletions` before trying again")
+
+// deviceDeleteCommandError reports a failed device.delete call. The controller
+// decides every error code before the deletion commits, except
+// internal_error, which it writes when it cannot encode a result. Anything
+// that is not a controller answer, such as a dropped connection or a timeout,
+// may have come after the commit.
+func deviceDeleteCommandError(err error) error {
+	var response *localapi.ResponseError
+	if errors.As(err, &response) && response.Code != "internal_error" {
+		return fmt.Errorf("nothing was deleted: %w", err)
+	}
+	return errDeviceDeleteOutcomeUnknown
+}
 
 func runDeviceCommand(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	if len(args) == 0 {
@@ -74,7 +95,7 @@ func runDeviceDeleteCommand(ctx context.Context, args []string, stdout, stderr *
 		return err
 	}
 	client := localapi.NewClient(dir)
-	raw, err := client.CallDeviceDeletion(ctx, api.MethodDeviceDeletePreview, api.DeviceDeletePreviewParams{DeviceID: deviceID})
+	raw, err := callDeviceDeletion(ctx, client, api.MethodDeviceDeletePreview, api.DeviceDeletePreviewParams{DeviceID: deviceID})
 	if err != nil {
 		return err
 	}
@@ -119,14 +140,14 @@ func runDeviceDeleteCommand(ctx context.Context, args []string, stdout, stderr *
 	if strings.TrimRight(line, "\r\n") != deviceDeleteConfirmation {
 		return errors.New("cancelled; nothing was deleted")
 	}
-	raw, err = client.CallDeviceDeletion(ctx, api.MethodDeviceDelete, api.DeviceDeleteParams{ReviewID: preview.ReviewID})
+	raw, err = callDeviceDeletion(ctx, client, api.MethodDeviceDelete, api.DeviceDeleteParams{ReviewID: preview.ReviewID})
 	if err != nil {
-		return err
+		return deviceDeleteCommandError(err)
 	}
 	var result api.DeviceDeleteResult
 	if json.Unmarshal(raw, &result) != nil || result.SchemaVersion != 1 || result.Deletion.DeviceID != deviceID ||
 		(result.Outcome != api.DeviceDeleteAccepted && result.Outcome != api.DeviceDeleteAlreadyPending) {
-		return errors.New("the controller returned an unexpected deletion result")
+		return errDeviceDeleteOutcomeUnknown
 	}
 	var b strings.Builder
 	if result.Outcome == api.DeviceDeleteAccepted {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -488,6 +489,56 @@ func TestFormatDeviceDeletionRecords(t *testing.T) {
 		"More deletions exist"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("status lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// After the typed confirmation, a lost or unreadable answer leaves the outcome
+// unknown; only a controller error code means nothing was deleted.
+func TestDeviceDeleteCLIReportsAnUnknownOutcomeAfterConfirmation(t *testing.T) {
+	ctx := context.Background()
+	out, _ := outputFile(t)
+	originalTerminal, originalCall := openDeviceDeleteTerminal, callDeviceDeletion
+	t.Cleanup(func() { openDeviceDeleteTerminal, callDeviceDeletion = originalTerminal, originalCall })
+	openDeviceDeleteTerminal = func(_, _ *os.File) (gatewayCheckTerminal, error) { return &restorePromptTerminal{line: "delete\n"}, nil }
+	// apply confirms a deletion on a fresh controller whose answer to
+	// device.delete is replaced after the real call.
+	apply := func(after func(json.RawMessage, error) (json.RawMessage, error)) ([]api.DeviceDeletionRecord, error) {
+		h, _, _, _ := deletionHandler(t)
+		dir := startRestoreServer(t, h)
+		callDeviceDeletion = func(ctx context.Context, client *localapi.Client, method string, params any) (json.RawMessage, error) {
+			raw, err := client.CallDeviceDeletion(ctx, method, params)
+			if method != api.MethodDeviceDelete {
+				return raw, err
+			}
+			return after(raw, err)
+		}
+		err := run(ctx, []string{"device", "delete", "--state-dir", dir, "--apply", deletionDevice}, out, out)
+		return deletionList(t, h), err
+	}
+
+	// A controller error code is decided before the commit.
+	_, err := apply(func(json.RawMessage, error) (json.RawMessage, error) {
+		return nil, &localapi.ResponseError{Code: localapi.DeletionReviewExpired, Message: "expired"}
+	})
+	if err == nil || !strings.Contains(err.Error(), "nothing was deleted") || errors.Is(err, errDeviceDeleteOutcomeUnknown) {
+		t.Fatal("error code", err)
+	}
+	for name, lost := range map[string]func(json.RawMessage, error) (json.RawMessage, error){
+		"connection dropped": func(json.RawMessage, error) (json.RawMessage, error) { return nil, io.ErrUnexpectedEOF },
+		"timeout":            func(json.RawMessage, error) (json.RawMessage, error) { return nil, context.DeadlineExceeded },
+		"unreadable result":  func(json.RawMessage, error) (json.RawMessage, error) { return json.RawMessage(`{"schema_version":1}`), nil },
+		"encoding failure": func(json.RawMessage, error) (json.RawMessage, error) {
+			return nil, &localapi.ResponseError{Code: "internal_error", Message: "unable to encode response"}
+		},
+	} {
+		list, err := apply(lost)
+		if !errors.Is(err, errDeviceDeleteOutcomeUnknown) || !strings.Contains(err.Error(), "cozysoc device deletions") || strings.Contains(err.Error(), "nothing was deleted") {
+			t.Fatal(name, err)
+		}
+		// Each answer was lost after the deletion committed.
+		if len(list) != 1 || list[0].State != "pending" {
+			t.Fatalf("%s: status = %+v", name, list)
 		}
 	}
 }
