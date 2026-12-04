@@ -90,18 +90,19 @@ type webCapabilityList struct {
 }
 
 type webStorageOverview struct {
-	AsOf                     time.Time              `json:"as_of"`
-	QuotaState               string                 `json:"quota_state"`
-	DatabaseBytes            int64                  `json:"database_bytes"`
-	UsedBytes                int64                  `json:"used_bytes"`
-	ReusableBytes            int64                  `json:"reusable_bytes"`
-	MaxBytes                 int64                  `json:"max_bytes"`
-	FilesystemState          string                 `json:"filesystem_state"`
-	FilesystemSupported      bool                   `json:"filesystem_supported"`
-	FilesystemTotalBytes     int64                  `json:"filesystem_total_bytes,omitempty"`
-	FilesystemAvailableBytes int64                  `json:"filesystem_available_bytes,omitempty"`
-	Retention                []api.StorageRetention `json:"retention"`
-	Inventory                api.StorageInventory   `json:"inventory"`
+	AsOf                     time.Time                  `json:"as_of"`
+	QuotaState               string                     `json:"quota_state"`
+	DatabaseBytes            int64                      `json:"database_bytes"`
+	UsedBytes                int64                      `json:"used_bytes"`
+	ReusableBytes            int64                      `json:"reusable_bytes"`
+	MaxBytes                 int64                      `json:"max_bytes"`
+	FilesystemState          string                     `json:"filesystem_state"`
+	FilesystemSupported      bool                       `json:"filesystem_supported"`
+	FilesystemTotalBytes     int64                      `json:"filesystem_total_bytes,omitempty"`
+	FilesystemAvailableBytes int64                      `json:"filesystem_available_bytes,omitempty"`
+	Retention                []api.StorageRetention     `json:"retention"`
+	Inventory                api.StorageInventory       `json:"inventory"`
+	DeviceDeletions          api.StorageDeviceDeletions `json:"device_deletions"`
 }
 
 func loadStorageOverviewFromController(ctx context.Context, stateDir string) (api.StorageOverview, error) {
@@ -125,9 +126,27 @@ func projectWebStorageOverview(native api.StorageOverview) webStorageOverview {
 		ReusableBytes: native.ReusableBytes, MaxBytes: native.MaxBytes,
 		FilesystemState: native.FilesystemState, FilesystemSupported: native.FilesystemSupported,
 		FilesystemTotalBytes: native.FilesystemTotalBytes, FilesystemAvailableBytes: native.FilesystemAvailableBytes,
-		Retention: append([]api.StorageRetention(nil), native.Retention...),
-		Inventory: native.Inventory,
+		Retention:       append([]api.StorageRetention(nil), native.Retention...),
+		Inventory:       native.Inventory,
+		DeviceDeletions: webStorageDeviceDeletions(native.DeviceDeletions),
 	}
+}
+
+// webStorageDeviceDeletions passes only the fixed error classes, so the
+// browser shows display text, never a value it did not expect.
+func webStorageDeviceDeletions(native api.StorageDeviceDeletions) api.StorageDeviceDeletions {
+	out := api.StorageDeviceDeletions{Pending: max(native.Pending, 0), Stuck: max(native.Stuck, 0), StuckErrorClasses: []string{}}
+	if native.OldestStuckRequestedAt != nil {
+		oldest := native.OldestStuckRequestedAt.UTC()
+		out.OldestStuckRequestedAt = &oldest
+	}
+	for _, class := range native.StuckErrorClasses {
+		switch class {
+		case "corrupt-evidence", "work-budget", "storage":
+			out.StuckErrorClasses = append(out.StuckErrorClasses, class)
+		}
+	}
+	return out
 }
 
 func loadStatusFromController(ctx context.Context, stateDir string) (api.Status, error) {

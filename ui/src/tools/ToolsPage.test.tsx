@@ -44,6 +44,7 @@ describe("ToolsPage", () => {
         { class: "standard", duration_seconds: 30 * 86400 }, { class: "audit", duration_seconds: 180 * 86400 },
       ],
       inventory: { batch_evidence_records: 12, other_observations: 1, identity_claims: 2, coverage_samples: 3, findings: 0, audit_events: 4, saved_check_selections: 1, labeled_devices: 2 },
+      device_deletions: { pending: 1, stuck: 2, oldest_stuck_requested_at: "2026-09-25T11:00:00Z", stuck_error_classes: ["work-budget", "storage"] },
     });
     render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} storage={storage} onNavigate={() => undefined} />);
     expect(screen.getByText("70 MiB")).toBeTruthy();
@@ -52,5 +53,6 @@ describe("ToolsPage", () => {
     expect(screen.getByText("180 days")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Stored data inventory" })).toBeTruthy();
     expect(screen.getByText("Device Watch evidence records")).toBeTruthy();
+    expect(screen.getByText(/^2 stuck, not complete, oldest requested .+ \(work budget exhausted, storage error\) · 1 in progress$/)).toBeTruthy();
   });
 });

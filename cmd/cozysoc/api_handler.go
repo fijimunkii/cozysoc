@@ -57,6 +57,7 @@ type deviceWatchOperationalControl interface {
 type storageOverviewReader interface {
 	Health(context.Context) (storage.Health, error)
 	Inventory(context.Context) (storage.Inventory, error)
+	DeviceDeletionHealth(context.Context) (storage.DeviceDeletionHealth, error)
 	RetentionDurations() map[domain.RetentionClass]time.Duration
 }
 
@@ -158,6 +159,18 @@ func (h *controllerAPIHandler) StorageOverview(ctx context.Context) (api.Storage
 	if err != nil {
 		return api.StorageOverview{}, err
 	}
+	deletions, err := h.storageOverview.DeviceDeletionHealth(ctx)
+	if err != nil {
+		return api.StorageOverview{}, err
+	}
+	deviceDeletions := api.StorageDeviceDeletions{Pending: deletions.Pending, Stuck: deletions.Stuck, StuckErrorClasses: make([]string, 0, len(deletions.StuckErrorClasses))}
+	if deletions.OldestStuckRequestedAt != nil {
+		oldest := deletions.OldestStuckRequestedAt.UTC()
+		deviceDeletions.OldestStuckRequestedAt = &oldest
+	}
+	for _, class := range deletions.StuckErrorClasses {
+		deviceDeletions.StuckErrorClasses = append(deviceDeletions.StuckErrorClasses, string(class))
+	}
 	durations := h.storageOverview.RetentionDurations()
 	retention := make([]api.StorageRetention, 0, 4)
 	for _, class := range []domain.RetentionClass{domain.RetentionEphemeral, domain.RetentionShort, domain.RetentionStandard, domain.RetentionAudit} {
@@ -183,6 +196,7 @@ func (h *controllerAPIHandler) StorageOverview(ctx context.Context) (api.Storage
 			SavedCheckSelections: inventory.SavedCheckSelections,
 			LabeledDevices:       inventory.LabeledDevices,
 		},
+		DeviceDeletions: deviceDeletions,
 	}, nil
 }
 

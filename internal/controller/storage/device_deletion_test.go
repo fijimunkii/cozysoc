@@ -920,6 +920,45 @@ func TestReadOnlySnapshotWaitsForACommitInProgress(t *testing.T) {
 	}
 }
 
+func TestDeviceDeletionHealthSummarizesUnfinishedDeletions(t *testing.T) {
+	s, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	if health, err := s.DeviceDeletionHealth(ctx); err != nil || health.Pending != 0 || health.Stuck != 0 || health.OldestStuckRequestedAt != nil ||
+		health.StuckErrorClasses == nil || len(health.StuckErrorClasses) != 0 {
+		t.Fatalf("empty health = %+v %v", health, err)
+	}
+	appendDeletionRecords(t, db,
+		deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"),
+		deletionRecord(2, "device.other", otherMAC, "192.168.50.20"))
+	var requested time.Time
+	for _, id := range []string{"device.fixture", "device.other"} {
+		record, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requested = record.RequestedAt
+	}
+	if _, err := s.conn.ExecContext(ctx, `UPDATE device_deletions SET hardware_addresses='["not-a-mac"]' WHERE device_id='device.fixture'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RunDeviceDeletionStep(ctx, "device.fixture"); !errors.Is(err, ErrDeviceDeletionStuck) {
+		t.Fatal(err)
+	}
+	health, err := s.DeviceDeletionHealth(ctx)
+	if err != nil || health.Pending != 1 || health.Stuck != 1 || health.OldestStuckRequestedAt == nil || !health.OldestStuckRequestedAt.Equal(requested) ||
+		!reflect.DeepEqual(health.StuckErrorClasses, []DeviceDeletionErrorClass{DeviceDeletionCorruptEvidence}) {
+		t.Fatalf("health = %+v %v", health, err)
+	}
+	if err := s.MarkDeviceDeletionContended(ctx, "device.other"); err != nil {
+		t.Fatal(err)
+	}
+	health, err = s.DeviceDeletionHealth(ctx)
+	if err != nil || health.Pending != 0 || health.Stuck != 2 ||
+		!reflect.DeepEqual(health.StuckErrorClasses, []DeviceDeletionErrorClass{DeviceDeletionCorruptEvidence, DeviceDeletionStorageError}) {
+		t.Fatalf("health = %+v %v", health, err)
+	}
+}
+
 // A caller escalates a deletion that is always busy: it becomes stuck with
 // the normal backoff, so the next due deletion is picked first.
 func TestContendedDeviceDeletionIsMarkedStuck(t *testing.T) {

@@ -3,6 +3,8 @@ import { readBoundedWebJSON } from "../web-json";
 const QUOTA_STATES = new Set(["current", "pressure", "at-quota"]);
 const FILESYSTEM_STATES = new Set(["current", "pressure", "full", "unavailable", "unsupported"]);
 const RETENTION_CLASSES = ["ephemeral", "short", "standard", "audit"] as const;
+const DELETION_ERROR_CLASSES = ["corrupt-evidence", "work-budget", "storage"] as const;
+export type DeletionErrorClass = typeof DELETION_ERROR_CLASSES[number];
 
 export interface StorageOverview {
   as_of: string;
@@ -17,6 +19,15 @@ export interface StorageOverview {
   filesystem_available_bytes: number;
   retention: { class: typeof RETENTION_CLASSES[number]; duration_seconds: number }[];
   inventory: StorageInventory;
+  device_deletions: StorageDeviceDeletions;
+}
+
+/** Unfinished device deletions. A stuck deletion is not complete. */
+export interface StorageDeviceDeletions {
+  pending: number;
+  stuck: number;
+  oldest_stuck_requested_at: string | null;
+  stuck_error_classes: DeletionErrorClass[];
 }
 
 export interface StorageInventory {
@@ -70,11 +81,27 @@ export function parseStorageOverview(raw: unknown): StorageOverview {
     saved_check_selections: count(rawInventory.saved_check_selections),
     labeled_devices: count(rawInventory.labeled_devices),
   };
+  const rawDeletions = object(value.device_deletions);
+  const oldestStuck = rawDeletions.oldest_stuck_requested_at;
+  if (oldestStuck !== undefined && (typeof oldestStuck !== "string" || !Number.isFinite(Date.parse(oldestStuck)))) throw new Error("Storage deletion time is invalid.");
+  const rawClasses = rawDeletions.stuck_error_classes;
+  if (!Array.isArray(rawClasses) || rawClasses.length > DELETION_ERROR_CLASSES.length) throw new Error("Storage deletion error classes are invalid.");
+  const stuckErrorClasses = rawClasses.map((item) => {
+    const known = DELETION_ERROR_CLASSES.find((errorClass) => errorClass === item);
+    if (known === undefined) throw new Error("Storage deletion error class is invalid.");
+    return known;
+  });
+  const deviceDeletions: StorageDeviceDeletions = {
+    pending: count(rawDeletions.pending), stuck: count(rawDeletions.stuck),
+    oldest_stuck_requested_at: oldestStuck ?? null, stuck_error_classes: stuckErrorClasses,
+  };
+  if ((deviceDeletions.stuck === 0) !== (deviceDeletions.oldest_stuck_requested_at === null)) throw new Error("Storage deletion state is invalid.");
   return {
     as_of: asOf, quota_state: value.quota_state as StorageOverview["quota_state"],
     database_bytes: databaseBytes, used_bytes: usedBytes, reusable_bytes: reusableBytes, max_bytes: maxBytes,
     filesystem_state: value.filesystem_state, filesystem_supported: value.filesystem_supported,
     filesystem_total_bytes: totalBytes, filesystem_available_bytes: availableBytes, retention, inventory,
+    device_deletions: deviceDeletions,
   };
 }
 

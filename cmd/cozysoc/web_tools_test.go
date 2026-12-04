@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,6 +95,25 @@ func TestWebStorageOverviewIsAuthenticatedAndReadOnly(t *testing.T) {
 		if strings.Contains(response.Body.String(), forbidden) {
 			t.Fatalf("storage response leaked %s", forbidden)
 		}
+	}
+}
+
+// The browser receives the stuck-deletion summary with only the fixed error
+// classes, and an empty list rather than null.
+func TestWebStorageOverviewProjectsDeviceDeletionHealth(t *testing.T) {
+	oldest := time.Date(2026, 12, 4, 9, 0, 0, 0, time.FixedZone("x", 3600))
+	got := projectWebStorageOverview(api.StorageOverview{DeviceDeletions: api.StorageDeviceDeletions{Pending: 1, Stuck: 2, OldestStuckRequestedAt: &oldest,
+		StuckErrorClasses: []string{"corrupt-evidence", "<script>", "storage"}}})
+	encoded, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"device_deletions":{"pending":1,"stuck":2,"oldest_stuck_requested_at":"2026-12-04T08:00:00Z","stuck_error_classes":["corrupt-evidence","storage"]}`; !strings.Contains(string(encoded), want) {
+		t.Fatalf("projection = %s", encoded)
+	}
+	encoded, err = json.Marshal(projectWebStorageOverview(api.StorageOverview{}))
+	if err != nil || !strings.Contains(string(encoded), `"device_deletions":{"pending":0,"stuck":0,"stuck_error_classes":[]}`) {
+		t.Fatalf("empty projection = %s %v", encoded, err)
 	}
 }
 

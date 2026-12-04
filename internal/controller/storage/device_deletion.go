@@ -407,6 +407,56 @@ func (s *Store) MarkDeviceDeletionContended(ctx context.Context, deviceID string
 	return nil
 }
 
+// DeviceDeletionHealth summarizes unfinished deletions for storage health. It
+// carries no device IDs or addresses.
+type DeviceDeletionHealth struct {
+	Pending, Stuck int
+	// OldestStuckRequestedAt is when the oldest stuck deletion was accepted.
+	OldestStuckRequestedAt *time.Time
+	// StuckErrorClasses lists each class among stuck deletions once, sorted.
+	StuckErrorClasses []DeviceDeletionErrorClass
+}
+
+// DeviceDeletionHealth reads the summary from one read-only snapshot.
+func (s *Store) DeviceDeletionHealth(ctx context.Context) (DeviceDeletionHealth, error) {
+	if s == nil || s.gatewayHistoryDB == nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("storage is unavailable")
+	}
+	tx, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("begin device deletion health: %w", err)
+	}
+	defer tx.Rollback()
+	var health DeviceDeletionHealth
+	var oldest sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE state='pending'), count(*) FILTER (WHERE state='stuck'),
+		min(requested_at_ns) FILTER (WHERE state='stuck') FROM device_deletions`).Scan(&health.Pending, &health.Stuck, &oldest); err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("read device deletion health: %w", err)
+	}
+	if oldest.Valid {
+		at := time.Unix(0, oldest.Int64).UTC()
+		health.OldestStuckRequestedAt = &at
+	}
+	// error_class is bounded by its CHECK constraint to three values.
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT error_class FROM device_deletions WHERE state='stuck' ORDER BY 1 LIMIT 8`)
+	if err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("read device deletion health: %w", err)
+	}
+	defer rows.Close()
+	health.StuckErrorClasses = []DeviceDeletionErrorClass{}
+	for rows.Next() {
+		var class string
+		if err := rows.Scan(&class); err != nil {
+			return DeviceDeletionHealth{}, err
+		}
+		health.StuckErrorClasses = append(health.StuckErrorClasses, DeviceDeletionErrorClass(class))
+	}
+	if err := rows.Err(); err != nil {
+		return DeviceDeletionHealth{}, fmt.Errorf("read device deletion health: %w", err)
+	}
+	return health, nil
+}
+
 // ListDeviceDeletions reports pending and stuck deletions, then recently
 // completed ones whose audit retention has not expired, bounded in total.
 func (s *Store) ListDeviceDeletions(ctx context.Context) ([]DeviceDeletion, bool, error) {
