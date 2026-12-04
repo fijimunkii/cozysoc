@@ -53,13 +53,18 @@ describe("historical diagnosis boundary", () => {
       (v) => { (v.cycle as Record<string, unknown>).started_at = "2026-09-12T12:00:01Z"; },
       // A compared run cannot predate its cycle.
       (v) => { (v.cycle as Record<string, unknown>).started_at = "2026-09-12T11:59:59Z"; },
-      // HTTPS is not part of automatic cycles.
-      (v) => { v.selected = [...(v.selected as unknown[]), ...httpsDiagnosisFixture().selected.filter((r) => r.kind === "https")]; },
     ];
     for (const edit of edits) {
       const v = structuredClone(cycle()) as unknown as Record<string, unknown>; edit(v);
       expect(() => parseQualityDiagnosis(v)).toThrow();
     }
+    // HTTPS is not part of automatic cycles: a consistent three-layer
+    // comparison is accepted as one-shot and refused as a cycle.
+    const https = httpsDiagnosisFixture();
+    expect(() => parseQualityDiagnosis(structuredClone(https))).not.toThrow();
+    const earliest = https.selected.map((r) => r.last_audit_at).sort()[0]!;
+    const inCycle = { ...structuredClone(https), basis: "automatic-cycle", cycle: { started_at: earliest, finished: true, gateway: "ran", resolver: "ran" } };
+    expect(() => parseQualityDiagnosis(inCycle)).toThrow();
   });
   it("accepts each controller continuity conclusion and owns the controller gap", () => {
     for (const conclusion of ["controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"] satisfies DiagnosisConclusion[]) {
