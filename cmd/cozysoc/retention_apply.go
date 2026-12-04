@@ -87,7 +87,7 @@ func runRetentionApplyOnce(ctx context.Context, store retentionApplyStore, logge
 		return retentionApplyBusyRetry
 	case errors.Is(err, storage.ErrRetentionApplyStuck):
 		// Storage recorded the error class and backoff; the poll retries it.
-		logger.Warn("retention_apply_stuck")
+		logger.Warn("retention_apply_stuck", "error_class", retentionApplyErrorClassLabel(step.ErrorClass))
 		return retentionApplyPollInterval
 	case err != nil:
 		logger.Warn("retention_apply_step_failed")
@@ -97,9 +97,23 @@ func runRetentionApplyOnce(ctx context.Context, store retentionApplyStore, logge
 	for _, n := range step.Clamped {
 		clamped += n
 	}
+	if step.Superseded {
+		// A new change replaced the one this step failed on; start on it.
+		logger.Info("retention_apply_superseded")
+		return retentionApplyStepPace
+	}
 	logger.Info("retention_apply_step", "clamped", clamped, "batches", step.Batches, "done", step.Done)
 	if step.Applying && !step.Done && !step.Stuck {
 		return retentionApplyStepPace
 	}
 	return retentionApplyPollInterval
+}
+
+// retentionApplyErrorClassLabel passes only the fixed error classes to logs.
+func retentionApplyErrorClassLabel(class storage.RetentionApplyErrorClass) string {
+	switch class {
+	case storage.RetentionApplyCorruptEvidence, storage.RetentionApplyWorkBudget, storage.RetentionApplyStorageError:
+		return string(class)
+	}
+	return "unknown"
 }

@@ -26,6 +26,17 @@ const (
 	retentionApplyMaxBackoff  = 6 * time.Hour
 )
 
+// Test hooks. retentionApplyBeforeMark runs between a failed step's rollback
+// and its stuck mark; retentionClampStepHook runs at the start of a step's
+// work and fails the step when it returns an error.
+var (
+	// Recording a step that overran its deadline gets this long.
+	retentionApplyMarkTimeout = 10 * time.Second
+
+	retentionApplyBeforeMark func()
+	retentionClampStepHook   func(context.Context) error
+)
+
 // Per-step work bounds of the clamp. Reaching either is progress; the next
 // step continues from the stored cursor. The preview decodes at most
 // retentionPreviewBatchCap batches. Tests lower them.
@@ -63,7 +74,8 @@ var (
 	// the apply stuck with an error class and backoff. It is not finished.
 	ErrRetentionApplyStuck = errors.New("retention change step stopped; it will retry later")
 	// ErrRetentionApplyBusy reports a step that could not get the database
-	// within the busy timeout. It rolled back and recorded nothing.
+	// within the busy timeout, or a failed step whose stuck state could not be
+	// recorded. It rolled back and recorded nothing; retry later.
 	ErrRetentionApplyBusy = errors.New("retention change step could not get the database; retry later")
 )
 
@@ -161,6 +173,10 @@ type RetentionApplyStep struct {
 	Batches int
 	// Done is set when this step finished the change.
 	Done bool
+	// Superseded is set when this step failed but a new change replaced the
+	// one it worked on before the failure was recorded. Nothing was recorded,
+	// and the next step works on the new change.
+	Superseded bool
 	// Stuck is set when the apply is stuck: this step failed and recorded
 	// ErrorClass with a backoff, or the backoff has not passed and nothing
 	// ran.
@@ -215,6 +231,8 @@ type retentionState struct {
 	errorClass      sql.NullString
 	attempts        int
 	nextAttempt     sql.NullInt64
+	// generation identifies the change; each change increments it.
+	generation int64
 }
 
 type retentionStateReader interface {
@@ -225,8 +243,8 @@ func readRetentionState(ctx context.Context, q retentionStateReader) (retentionS
 	var st retentionState
 	var state string
 	err := q.QueryRowContext(ctx, `SELECT standard_seconds,state,target_seconds,previous_seconds,changed_at_ns,phase,cursor,upper_bound,
-		error_class,attempts,next_attempt_at_ns FROM retention_settings WHERE id=1`).Scan(&st.standard, &state, &st.target, &st.previous,
-		&st.changedAt, &st.phase, &st.cursor, &st.upper, &st.errorClass, &st.attempts, &st.nextAttempt)
+		error_class,attempts,next_attempt_at_ns,generation FROM retention_settings WHERE id=1`).Scan(&st.standard, &state, &st.target, &st.previous,
+		&st.changedAt, &st.phase, &st.cursor, &st.upper, &st.errorClass, &st.attempts, &st.nextAttempt, &st.generation)
 	if err != nil {
 		return st, fmt.Errorf("read retention settings: %w", err)
 	}
@@ -350,28 +368,28 @@ func (s *Store) RetentionSettings(ctx context.Context) (RetentionSettings, error
 }
 
 // RetentionApplyHealth reads the state of a retention change for storage
-// health, on the store connection like RetentionSettings.
+// health from one read of the settings row, on the store connection like
+// RetentionSettings.
 func (s *Store) RetentionApplyHealth(ctx context.Context) (RetentionApplyHealth, error) {
-	settings, err := s.RetentionSettings(ctx)
-	if err != nil {
-		return RetentionApplyHealth{}, err
-	}
-	health := RetentionApplyHealth{State: RetentionApplyIdle}
-	if !settings.Applying {
-		return health, nil
-	}
-	health.State, health.Phase = RetentionApplyApplying, settings.Phase
-	if !settings.ChangedAt.IsZero() {
-		at := settings.ChangedAt
-		health.ChangedAt = &at
+	if s == nil || s.conn == nil {
+		return RetentionApplyHealth{}, fmt.Errorf("storage is unavailable")
 	}
 	st, err := readRetentionState(ctx, s.conn)
 	if err != nil {
 		return RetentionApplyHealth{}, err
 	}
-	health.Attempts = st.attempts
-	if settings.Stuck {
-		health.State, health.ErrorClass, health.NextAttemptAt = RetentionApplyStuck, settings.ErrorClass, settings.NextAttemptAt
+	health := RetentionApplyHealth{State: RetentionApplyIdle}
+	if !st.applying {
+		return health, nil
+	}
+	health.State, health.Phase, health.Attempts = RetentionApplyApplying, st.phase.String, st.attempts
+	if st.changedAt.Valid {
+		at := time.Unix(0, st.changedAt.Int64).UTC()
+		health.ChangedAt = &at
+	}
+	if st.stuck {
+		at := time.Unix(0, st.nextAttempt.Int64).UTC()
+		health.State, health.ErrorClass, health.NextAttemptAt = RetentionApplyStuck, RetentionApplyErrorClass(st.errorClass.String), &at
 	}
 	return health, nil
 }
@@ -550,10 +568,11 @@ func (s *Store) ApplyRetentionChange(ctx context.Context, class domain.Retention
 	newSeconds := int64(duration / time.Second)
 	if change.Clamping {
 		_, err = tx.ExecContext(ctx, `UPDATE retention_settings SET standard_seconds=?,previous_seconds=?,changed_at_ns=?,
-			state='applying',target_seconds=?,phase=?,cursor=0,upper_bound=NULL,error_class=NULL,attempts=0,next_attempt_at_ns=NULL WHERE id=1`,
+			state='applying',target_seconds=?,phase=?,cursor=0,upper_bound=NULL,error_class=NULL,attempts=0,next_attempt_at_ns=NULL,
+			generation=generation+1 WHERE id=1`,
 			newSeconds, previous, now.UnixNano(), newSeconds, retentionClampTables[0].name)
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE retention_settings SET standard_seconds=?,previous_seconds=?,changed_at_ns=? WHERE id=1`,
+		_, err = tx.ExecContext(ctx, `UPDATE retention_settings SET standard_seconds=?,previous_seconds=?,changed_at_ns=?,generation=generation+1 WHERE id=1`,
 			newSeconds, previous, now.UnixNano())
 	}
 	if err != nil {
@@ -641,15 +660,34 @@ func (s *Store) RunRetentionApplyStep(ctx context.Context) (RetentionApplyStep, 
 		return step, nil
 	}
 	_ = tx.Rollback()
-	if ctx.Err() != nil {
+	markCtx := ctx
+	var class RetentionApplyErrorClass
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		// A step that overran its deadline would overrun it on every retry:
+		// it is stuck on its work budget. The mark gets its own short
+		// deadline.
+		class = RetentionApplyWorkBudget
+		var cancel context.CancelFunc
+		markCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), retentionApplyMarkTimeout)
+		defer cancel()
+	case ctx.Err() != nil:
+		// Cancelled, for example at shutdown: nothing is wrong with the step.
 		return RetentionApplyStep{}, ctx.Err()
-	}
-	if retentionSQLiteBusy(err) {
+	case retentionSQLiteBusy(err):
 		return RetentionApplyStep{}, retentionApplyBusy(err)
+	default:
+		class = classifyRetentionApplyError(err)
 	}
-	class := classifyRetentionApplyError(err)
-	if markErr := markRetentionApplyStuck(ctx, writer.conn, class, now); markErr != nil {
-		return RetentionApplyStep{}, errors.Join(err, markErr)
+	if retentionApplyBeforeMark != nil {
+		retentionApplyBeforeMark()
+	}
+	marked, markErr := markRetentionApplyStuck(markCtx, writer.conn, st, class, now)
+	if markErr != nil {
+		return RetentionApplyStep{}, fmt.Errorf("%w: record stuck retention change: %w", ErrRetentionApplyBusy, markErr)
+	}
+	if !marked {
+		return RetentionApplyStep{Applying: true, Phase: st.phase.String, Superseded: true}, nil
 	}
 	return RetentionApplyStep{Applying: true, Phase: st.phase.String, Stuck: true, ErrorClass: class}, ErrRetentionApplyStuck
 }
@@ -657,6 +695,11 @@ func (s *Store) RunRetentionApplyStep(ctx context.Context) (RetentionApplyStep, 
 // runRetentionClampStep stages one step in the caller's transaction.
 func runRetentionClampStep(ctx context.Context, tx *sql.Tx, writer *Store, st retentionState, now time.Time) (RetentionApplyStep, error) {
 	var err error
+	if retentionClampStepHook != nil {
+		if err := retentionClampStepHook(ctx); err != nil {
+			return RetentionApplyStep{}, err
+		}
+	}
 	target := seconds(time.Duration(st.target.Int64))
 	step := RetentionApplyStep{Applying: true, Phase: st.phase.String, Clamped: map[string]int64{}}
 	cursor, upper := st.cursor, st.upper
@@ -728,28 +771,37 @@ func runRetentionClampStep(ctx context.Context, tx *sql.Tx, writer *Store, st re
 }
 
 // markRetentionApplyStuck records a failed step's error class and the next
-// attempt time in its own transaction.
-func markRetentionApplyStuck(ctx context.Context, conn *sql.Conn, class RetentionApplyErrorClass, now time.Time) error {
+// attempt time in its own transaction, only if the settings row still holds
+// the change and position the step read. A change that replaced it in the
+// meantime (it can commit between the step's rollback and this transaction)
+// is left alone, and marked is false.
+func markRetentionApplyStuck(ctx context.Context, conn *sql.Conn, read retentionState, class RetentionApplyErrorClass, now time.Time) (marked bool, err error) {
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
-	var attempts int
-	if err := tx.QueryRowContext(ctx, `SELECT attempts FROM retention_settings WHERE id=1 AND state IN ('applying','stuck')`).Scan(&attempts); err != nil {
-		return err
+	current, err := readRetentionState(ctx, tx)
+	if err != nil {
+		return false, err
 	}
-	attempts++
+	if !current.applying || current.generation != read.generation || current.phase != read.phase || current.cursor != read.cursor {
+		return false, nil
+	}
+	attempts := current.attempts + 1
 	delay := retentionApplyBaseBackoff
 	for i := 1; i < attempts && delay < retentionApplyMaxBackoff; i++ {
 		delay *= 2
 	}
 	delay = min(delay, retentionApplyMaxBackoff)
 	if _, err := tx.ExecContext(ctx, `UPDATE retention_settings SET state='stuck',error_class=?,attempts=?,next_attempt_at_ns=?
-		WHERE id=1 AND state IN ('applying','stuck')`, string(class), attempts, now.Add(delay).UnixNano()); err != nil {
-		return err
+		WHERE id=1 AND state IN ('applying','stuck') AND generation=?`, string(class), attempts, now.Add(delay).UnixNano(), read.generation); err != nil {
+		return false, err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func classifyRetentionApplyError(err error) RetentionApplyErrorClass {

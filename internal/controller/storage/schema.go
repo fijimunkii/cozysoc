@@ -446,7 +446,9 @@ CREATE INDEX device_deletions_expiry ON device_deletions(audit_expires_at_ns, de
 // duration (NULL keeps the controller default) and the state of a shortening
 // being applied: the target, the previous duration, the clamp phase, and its
 // cursor and frozen upper bound. A clamp step that fails for any reason but a
-// busy database leaves the apply stuck with an error class and a backoff. The
+// busy database leaves the apply stuck with an error class and a backoff.
+// generation counts changes, so a stuck mark lands only on the change whose
+// step failed. The
 // cycle update guard gains a second branch so a clamp can lower a cycle's
 // expiry and change nothing else.
 const migrationV10 = `
@@ -464,6 +466,7 @@ CREATE TABLE retention_settings (
  error_class TEXT CHECK (error_class IS NULL OR error_class IN ('corrupt-evidence', 'work-budget', 'storage')),
  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
  next_attempt_at_ns INTEGER,
+ generation INTEGER NOT NULL DEFAULT 0 CHECK (generation >= 0),
  CHECK ((state != 'idle') = (target_seconds IS NOT NULL)),
  CHECK ((state != 'idle') = (phase IS NOT NULL)),
  CHECK ((state = 'stuck') = (error_class IS NOT NULL)),

@@ -225,8 +225,15 @@ change it.
   and the step is retried. Any other failure, such as a batch that fails
   validation, marks the apply `stuck` with an error class
   (`corrupt-evidence`, `work-budget` or `storage`) and a backoff of one minute
-  doubling to six hours. A stuck apply is still being applied: rewrites keep
-  clamping, the setting stays in force, and a later change replaces it.
+  doubling to six hours. A step that overruns its deadline (one minute in the
+  controller) is stuck as `work-budget`; a cancelled step, as at shutdown,
+  records nothing. The mark is recorded only if the settings row still holds
+  the change and position the step read: each change increments a
+  `generation` counter, so a change that replaced it while the step failed
+  is not marked, and the step reports itself superseded. If the mark itself
+  cannot be written, the step reports a busy database and is retried. A stuck
+  apply is still being applied: rewrites keep clamping, the setting stays in
+  force, and a later change replaces it.
   `RetentionApplyHealth` reports the state, phase, attempts, error class and
   next attempt time, with no identifiers, in the storage overview.
 - **Preview.** `PreviewRetentionChange` counts, in one read-only snapshot and
