@@ -34,7 +34,8 @@ Deleting a device removes these from the controller's database:
 - every identity claim (hardware or IP address) linked to it;
 - unlinked claims in the same network that carry one of its hardware
   addresses. These are sightings Device Watch could not assign because more
-  than one device matched;
+  than one device matched. Any other device that shares the address loses them
+  too; they were not part of its view, but the preview says so;
 - each original observation that supplied a removed claim, once it has no
   claim left; and
 - arrival findings whose evidence was a removed observation.
@@ -54,8 +55,9 @@ The preview names each of these before the person confirms:
 - **Saved checks and automatic checks.** If the device's address is the
   gateway, a saved DNS or HTTPS check target, or an automatic-check target, the
   setting and its run history keep that address. The preview names any that
-  match the device's current addresses. Deleting the device does not retire
-  them.
+  match the device's current addresses. An address the device used earlier can
+  remain in run history without being named. Deleting the device does not
+  retire them.
 - **Other sources.** Router neighbor reports and DNS query observations are
   matched to devices by address when read, not by link. Deleting a device does
   not delete them; they expire on their own retention.
@@ -93,11 +95,18 @@ and no correction is left pointing at a deleted device.
    the device ID.
    - Every reader treats a retired device as gone, whatever time it is asked
      about.
+   - The arrival inbox resolves each finding's device through its evidence.
+     It hides a retired device's findings, and acknowledgement refuses them.
+     Today neither checks the device, so both change.
    - Device Watch matching never links any sighting to a retired device, even
      one captured before acceptance.
+   - Ingestion never writes a link to a retired device. A re-collection within
+     the same minute can plan the same device ID, because device IDs derive
+     from the observation. That sighting is stored unlinked and, because it
+     carries a deleted hardware address, the worker removes it.
    - Backups skip it.
-   - Label, merge, split, restore and acknowledgement already refuse a device
-     that is not in the current view, so nothing new can reference it.
+   - Label, merge, split and restore already refuse a device that is not in
+     the current view, so nothing new can reference it.
 2. **Remove.** A controller-owned worker removes evidence in bounded
    transactions on its own pinned writer.
    - Each transaction removes whole observations: the observation, its claims
@@ -120,7 +129,15 @@ and no correction is left pointing at a deleted device.
 A step that finds corrupt evidence or exhausts its work budget stops and
 retries later with backoff. The device stays hidden and storage health reports
 the deletion as stuck, with the error class. A stuck deletion is never reported
-as complete.
+as complete. Until it finishes, the pending record keeps the device's hardware
+addresses, and the status says so.
+
+Unlinked sightings are found through the unlinked group of each source in the
+scope. Each group holds every ambiguous sighting from that source, so a very
+large group can exhaust the budget and leave the deletion stuck. Two surviving
+devices that share an address can keep adding ambiguous sightings while the
+deletion runs. Finish waits until none is left, so the deletion may also show
+as stuck.
 
 ### 5. Interfaces
 
@@ -141,7 +158,8 @@ as complete.
   excluded, not only one retired before the time asked about.
 - A new bounded primitive removes a device's observations, together with their
   claims, links and findings, batch by batch. It finds them through the
-  device's routes and through the unlinked group of the same scope. The
+  device's routes, and through the unlinked group of each source in the
+  scope. The
   existing per-claim scan is not reused.
 - Every writer connection turns on `secure_delete`.
 - Deletion is not instant on disk. Status shows progress, and counts are
