@@ -39,7 +39,12 @@ preview shows database use against the database limit (1 GiB by default),
 because longer retention uses more of it. Records already clamped to an
 earlier, shorter setting keep that shorter expiry. A change made while an
 earlier one is still being applied, stuck or not, replaces it, and the preview
-says so.
+says so. The clamp then starts again at the new target, so a lengthening that
+replaces a shortening still being applied still shortens stored standard
+records the clamp has not reached yet: each expires at the earlier of its
+current expiry and its own time plus the new duration. The preview of such a
+lengthening says this instead of "applies only to records written from now
+on", and the browser asks for the same acknowledgement as for a shortening.
 
 ## Commands
 
@@ -100,15 +105,20 @@ parameters, and runs under a 15-second bound.
   only in controller memory, valid for two minutes of host elapsed time (which
   keeps counting while the Mac sleeps), and at most eight are kept. It is bound
   to a digest of the standard duration in force, whether it was saved and when
-  it last changed, whether a change is being applied, and the target. Counts,
-  which move with time, are not in the digest.
+  it last changed, the apply state (whether a change is being applied, and
+  whether it is stuck), and the target. Counts, which move with time, are not
+  in the digest, so a stuck apply that a retry moves on, or an apply that
+  finishes, between preview and confirmation needs a new preview.
 - `storage.retention-apply {"review_id": ID}` consumes the review whatever
   happens next. It re-reads the setting and refuses with `review_changed` if
   the digest differs, then applies the change in one storage transaction.
   Applies are serialized in the controller, so no other change can commit
-  between the check and the commit. It returns `outcome` (`changed`), the
+  between the check and the commit. It returns `outcome`, the
   previous and new durations, `shortened`, `replaced`, `clamping` and the
-  setting after the change. Once the change has committed the method always
+  setting after the change. `outcome` is `changed`, or `unchanged` if the
+  duration was already in force; a review is issued only for a different
+  duration and the setting is re-checked under the lock, so `unchanged` is not
+  expected in practice. Once the change has committed the method always
   returns a result; if the fresh read fails, the result reports the change and
   marks the apply state unavailable.
 
@@ -123,13 +133,14 @@ either commits, after which the method succeeds, or rolls back.
 The Tools storage section shows the control once the storage overview has been
 read, in live mode only. It reads `GET /api/storage/retention` on its own and
 shows the setting, the change in progress, the fixed classes with their
-reasons, and the presets as radio buttons. "Applying…" means a shortening is
-being applied to stored records; "Stopped, not complete" shows the error class
+reasons, and the presets as radio buttons. "Applying…" means stored records are
+being brought within the setting in bounded steps; "Stopped, not complete" shows the error class
 and next retry time. Choosing a preset other than the current one and
 selecting **Preview change** posts `/api/storage/retention/preview`, which
-shows the same preview as the command. A shortening must be acknowledged with
-a checkbox before **Set standard retention to N days** is enabled; a
-lengthening needs only that button. **Cancel** sends nothing.
+shows the same preview as the command. A shortening, or a lengthening that
+replaces a change still being applied, must be acknowledged with a checkbox
+before **Set standard retention to N days** is enabled; any other lengthening
+needs only that button. **Cancel** sends nothing.
 
 Confirming posts `/api/storage/retention/apply` with the browser's review ID.
 Both posts go through the authenticated mutation path (session cookie, exact
@@ -145,7 +156,9 @@ After a confirmation, `review_expired`, `review_changed`, `invalid_duration`,
 including `status_unknown`, a lost connection or an unreadable answer, is
 reported as an unknown outcome: the panel clears the setting it showed, reads
 it again, and asks the storage overview to refresh. A confirmed change also
-refreshes the overview.
+refreshes the overview. Once shown, the control stays in the storage section
+even if that overview re-read fails, so its result or unknown-outcome notice
+remains visible beside the overview's unavailable notice.
 
 ## Limits
 
