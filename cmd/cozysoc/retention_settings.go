@@ -146,9 +146,11 @@ func (r *retentionReviews) consume(id string) (retentionReview, bool) {
 }
 
 // retentionDigest digests what a person reviews: the standard duration in
-// force, whether it was saved and when it last changed, whether a change is
-// still being applied (the preview says a new change replaces it), and the
-// target. Expiring counts, which move with time, are left out.
+// force, whether it was saved and when it last changed, the apply state
+// (whether a change is still being applied, which the preview says a new change
+// replaces, and whether it is stuck), and the target. A stuck apply that a
+// retry moves on, or one that finishes, therefore needs a new preview.
+// Expiring counts, which move with time, are left out.
 func retentionDigest(s storage.RetentionSettings, target time.Duration) [32]byte {
 	var changed int64
 	if !s.ChangedAt.IsZero() {
@@ -159,8 +161,9 @@ func retentionDigest(s storage.RetentionSettings, target time.Duration) [32]byte
 		Saved     bool
 		ChangedAt int64
 		Applying  bool
+		Stuck     bool
 		Target    int64
-	}{int64(s.Standard), s.Saved, changed, s.Applying, int64(target)})
+	}{int64(s.Standard), s.Saved, changed, s.Applying, s.Stuck, int64(target)})
 	return sha256.Sum256(encoded)
 }
 

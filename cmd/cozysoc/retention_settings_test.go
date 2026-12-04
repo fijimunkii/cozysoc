@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,6 +244,83 @@ func TestRetentionReviewIsBoundToTheSettingAndApplyState(t *testing.T) {
 	finish()
 	if err := apply(back); retentionCode(t, err) != localapi.RetentionReviewChanged {
 		t.Fatal("review accepted after a change and back", err)
+	}
+}
+
+// stuckRetentionStore reports the apply as stuck when told to, as storage does
+// after a failed clamp step.
+type stuckRetentionStore struct {
+	*storage.Store
+	stuck atomic.Bool
+}
+
+func (s *stuckRetentionStore) RetentionSettings(ctx context.Context) (storage.RetentionSettings, error) {
+	settings, err := s.Store.RetentionSettings(ctx)
+	if err == nil && settings.Applying && s.stuck.Load() {
+		settings.Stuck = true
+	}
+	return settings, err
+}
+
+func TestRetentionReviewIsBoundToWhetherTheApplyIsStuck(t *testing.T) {
+	h, s := retentionHandler(t)
+	ctx := context.Background()
+	wrapped := &stuckRetentionStore{Store: s}
+	h.retentionSettings = wrapped
+	if _, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: mustNativeRetentionReview(t, h, 7)}); err != nil {
+		t.Fatal(err)
+	}
+	// Previewed while applying; stuck by the time it is confirmed.
+	id := mustNativeRetentionReview(t, h, 14)
+	wrapped.stuck.Store(true)
+	if _, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: id}); retentionCode(t, err) != localapi.RetentionReviewChanged {
+		t.Fatal("review accepted after the apply became stuck", err)
+	}
+	// Previewed while stuck; a retry moved it on before it was confirmed.
+	id = mustNativeRetentionReview(t, h, 14)
+	wrapped.stuck.Store(false)
+	if _, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: id}); retentionCode(t, err) != localapi.RetentionReviewChanged {
+		t.Fatal("review accepted after the stuck apply moved on", err)
+	}
+	// Previewed and confirmed while stuck: the review holds.
+	wrapped.stuck.Store(true)
+	result, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: mustNativeRetentionReview(t, h, 14)})
+	if err != nil || !result.Replaced || result.StandardSeconds != 14*86400 {
+		t.Fatalf("stuck review = %+v, %v", result, err)
+	}
+}
+
+func TestRetentionParallelAppliesWithOneReviewApplyOnce(t *testing.T) {
+	h, s := retentionHandler(t)
+	ctx := context.Background()
+	id := mustNativeRetentionReview(t, h, 14)
+	const callers = 16
+	var wins, expired atomic.Int32
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: id})
+			var public localapi.PublicError
+			switch {
+			case err == nil:
+				wins.Add(1)
+			case errors.As(err, &public) && public.Code == localapi.RetentionReviewExpired:
+				expired.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if wins.Load() != 1 || expired.Load() != callers-1 {
+		t.Fatalf("%d applied, %d refused as used", wins.Load(), expired.Load())
+	}
+	got, err := s.RetentionSettings(ctx)
+	if err != nil || got.Standard != 14*24*time.Hour {
+		t.Fatalf("setting = %+v, %v", got, err)
 	}
 }
 
