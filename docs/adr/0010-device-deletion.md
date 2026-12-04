@@ -130,7 +130,9 @@ A step that finds corrupt evidence or exhausts its work budget stops and
 retries later with backoff. The device stays hidden and storage health reports
 the deletion as stuck, with the error class. A stuck deletion is never reported
 as complete. Until it finishes, the pending record keeps the device's hardware
-addresses, and the status says so.
+addresses, and the status says so. While it is pending or stuck, replay repair
+also skips any legacy sighting that carries one of those addresses, including
+one belonging to another device that shares the address.
 
 Unlinked sightings are found through the unlinked group of each source in the
 scope. Each group holds every ambiguous sighting from that source, so a very

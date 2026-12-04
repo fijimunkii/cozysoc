@@ -83,8 +83,11 @@ func (s *EvidenceBatchStager) Stage(ctx context.Context, tx *sql.Tx, o domain.Ob
 	// Ingestion never links a sighting to a retired device. Matching already
 	// excludes them, but a re-collection in the same minute can plan the same
 	// derived ID as a device whose deletion is pending. Drop only the links to
-	// retired devices; claims they named stay unlinked, and the deletion worker
-	// removes them by address. Links to other devices are kept.
+	// retired devices; links to other devices are kept. When every link is
+	// dropped the record joins its source's unlinked group, where the deletion
+	// worker removes it by address. The planner links one observation to one
+	// device, so a record keeping a live link beside a dropped one does not
+	// arise today; its dropped claim would not be found by address.
 	if plan, err = withoutRetiredDevices(ctx, tx, plan); err != nil {
 		return empty, false, err
 	}
