@@ -37,7 +37,16 @@ func (r HTTPSConfiguration) Disclosure() httpsplan.Configuration { return r.conf
 // and create a new one; neither operation enables checks or recovers consent.
 // There are at most 16 active and 256 lifetime records in one state directory.
 func (s *Store) CreateHTTPSConfiguration(ctx context.Context, scopeID string, config httpsplan.Configuration) (HTTPSConfiguration, error) {
-	if s == nil || s.conn == nil || len(scopeID) == 0 || len(scopeID) > 128 || config.Selection.ID != "" || config.Selection.EndpointID != "" || config.Selection.RequestID != "" {
+	if s == nil || s.conn == nil {
+		return HTTPSConfiguration{}, ErrHTTPSConfiguration
+	}
+	return s.createHTTPSConfiguration(ctx, s.conn, scopeID, config)
+}
+
+// createHTTPSConfiguration is CreateHTTPSConfiguration through the caller's
+// writer: the pinned connection, or a restore's write transaction.
+func (s *Store) createHTTPSConfiguration(ctx context.Context, writer identityQueryWriter, scopeID string, config httpsplan.Configuration) (HTTPSConfiguration, error) {
+	if s == nil || writer == nil || s.now == nil || len(scopeID) == 0 || len(scopeID) > 128 || config.Selection.ID != "" || config.Selection.EndpointID != "" || config.Selection.RequestID != "" {
 		return HTTPSConfiguration{}, ErrHTTPSConfiguration
 	}
 	var err error
@@ -72,7 +81,7 @@ func (s *Store) CreateHTTPSConfiguration(ctx context.Context, scopeID string, co
 	// Explicitly encoded private disclosure belongs only in this protected table.
 	// The trigger inserts a redacted audit in this same statement. No long-lived
 	// writer transaction can capture concurrent run-admission or terminal audits.
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO https_configurations
+	_, err = writer.ExecContext(ctx, `INSERT INTO https_configurations
  (id, scope_id, endpoint_id, request_id, profile, configuration, created_at_ns, audit_expires_at_ns)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, config.Selection.ID, scopeID, config.Selection.EndpointID, config.Selection.RequestID, httpsplan.Profile, string(encoded), now.UnixNano(), expires)
 	if err != nil {

@@ -36,7 +36,16 @@ func (r ResolverConfiguration) Disclosure() resolverplan.Configuration { return 
 // and create a new one; neither operation enables checks or recovers consent.
 // There are at most 16 active and 256 lifetime records in one state directory.
 func (s *Store) CreateResolverConfiguration(ctx context.Context, scopeID string, config resolverplan.Configuration) (ResolverConfiguration, error) {
-	if s == nil || s.conn == nil || len(scopeID) == 0 || len(scopeID) > 128 || config.Selection.ID != "" || config.Selection.ResolverID != "" || config.Selection.QueryID != "" {
+	if s == nil || s.conn == nil {
+		return ResolverConfiguration{}, ErrResolverConfiguration
+	}
+	return s.createResolverConfiguration(ctx, s.conn, scopeID, config)
+}
+
+// createResolverConfiguration is CreateResolverConfiguration through the
+// caller's writer: the pinned connection, or a restore's write transaction.
+func (s *Store) createResolverConfiguration(ctx context.Context, writer identityQueryWriter, scopeID string, config resolverplan.Configuration) (ResolverConfiguration, error) {
+	if s == nil || writer == nil || s.now == nil || len(scopeID) == 0 || len(scopeID) > 128 || config.Selection.ID != "" || config.Selection.ResolverID != "" || config.Selection.QueryID != "" {
 		return ResolverConfiguration{}, ErrResolverConfiguration
 	}
 	var err error
@@ -70,7 +79,7 @@ func (s *Store) CreateResolverConfiguration(ctx context.Context, scopeID string,
 	}
 	// The trigger inserts a redacted audit in this same statement. No long-lived
 	// writer transaction can capture concurrent run-admission or terminal audits.
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO resolver_configurations
+	_, err = writer.ExecContext(ctx, `INSERT INTO resolver_configurations
  (id, scope_id, resolver_id, query_id, configuration, created_at_ns, audit_expires_at_ns)
  VALUES (?, ?, ?, ?, ?, ?, ?)`, config.Selection.ID, scopeID, config.Selection.ResolverID, config.Selection.QueryID, string(encoded), now.UnixNano(), expires)
 	if err != nil {

@@ -15,39 +15,12 @@ func openEvidenceBatchWriter(ctx context.Context, store *Store) (*Store, error) 
 	if store == nil || store.conn == nil {
 		return nil, fmt.Errorf("batch writer requires storage")
 	}
-	limits, err := normalizeLimits(store.limits)
+	writer, err := openPinnedWriter(ctx, store, "mode=rw", time.Now)
 	if err != nil {
 		return nil, err
 	}
-	dsn, err := sqliteFileURI(store.path)
-	if err != nil {
-		return nil, err
-	}
-	// A separate pinned connection prevents any Store autocommit operation or
-	// history reader from joining its transaction. mode=rw cannot create
-	// a replacement database if the original path disappears.
-	db, err := sql.Open("sqlite", dsn+"?mode=rw")
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		_ = db.Close()
-		return nil, err
-	}
-	writer := &Store{db: db, conn: conn, path: store.path, limits: limits, now: time.Now}
 	fail := func(err error) (*Store, error) { return nil, errors.Join(err, writer.Close()) }
-	if err := writer.configure(ctx); err != nil {
-		return fail(err)
-	}
-	// max_page_count is connection-local. A fresh writer must not bypass the
-	// parent's quota, even though both connections write the same database file.
-	if err := writer.applyQuota(ctx); err != nil {
-		return fail(err)
-	}
-	rows, err := conn.QueryContext(ctx, `SELECT b.data,b.entries,b.next_expiry_ns,b.first_claim_ns,b.last_claim_ns,b.last_claim_expiry_ns,
+	rows, err := writer.conn.QueryContext(ctx, `SELECT b.data,b.entries,b.next_expiry_ns,b.first_claim_ns,b.last_claim_ns,b.last_claim_expiry_ns,
  b.first_observation_ns,b.last_observation_ns,b.last_observation_expiry_ns,
  l.slot,s.scope_id,g.routing,r.kind FROM evidence_batches b
 	 JOIN evidence_batch_lookup l ON l.batch_id=b.id JOIN evidence_batch_sources s ON s.id=b.source_id
@@ -58,6 +31,47 @@ func openEvidenceBatchWriter(ctx context.Context, store *Store) (*Store, error) 
 	}
 	if err := rows.Close(); err != nil {
 		return fail(err)
+	}
+	return writer, nil
+}
+
+// openPinnedWriter opens a separate single-connection writer on the store's
+// database. A separate pinned connection prevents any Store autocommit
+// operation or history reader from joining its transactions, as they would
+// join a transaction on Store.conn. query is the SQLite URI query and must
+// include mode=rw, which cannot create a replacement database if the original
+// path disappears. The caller closes the writer before the parent store.
+func openPinnedWriter(ctx context.Context, store *Store, query string, now func() time.Time) (*Store, error) {
+	if store == nil || store.conn == nil || now == nil {
+		return nil, fmt.Errorf("writer requires storage")
+	}
+	limits, err := normalizeLimits(store.limits)
+	if err != nil {
+		return nil, err
+	}
+	dsn, err := sqliteFileURI(store.path)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn+"?"+query)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	writer := &Store{db: db, conn: conn, path: store.path, limits: limits, now: now}
+	if err := writer.configure(ctx); err != nil {
+		return nil, errors.Join(err, writer.Close())
+	}
+	// max_page_count is connection-local. A fresh writer must not bypass the
+	// parent's quota, even though both connections write the same database file.
+	if err := writer.applyQuota(ctx); err != nil {
+		return nil, errors.Join(err, writer.Close())
 	}
 	return writer, nil
 }
