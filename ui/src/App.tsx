@@ -7,7 +7,7 @@ import "./app-shell.css";
 import { type AppData, loadAppDataFromWeb } from "./app-data";
 import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
-import { DevicesPage } from "./devices/DevicesPage";
+import { DevicesPage, emptyDeviceDeletionMemory, type DeviceDeletionMemory } from "./devices/DevicesPage";
 import { loadDeviceDetailFromWeb } from "./devices/detail";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionClient, type DeviceDeletionStatusLoader } from "./devices/deletion";
 import { parseDeviceList } from "./devices/devices";
@@ -122,6 +122,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
     currentView.current = value;
     setRenderedView(value);
   }, []);
+  // Device deletion outcomes outlive the Devices page, so one that settles
+  // while another page is open is shown on return.
+  const [deviceDeletions, setDeviceDeletions] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef<Page>(page);
   // The read in flight, if any. interrupted means the page was hidden or shown
@@ -297,7 +300,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : view.mode === "live"
-            ? <DevicesPage devices={activeData.devices} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} />
+            ? <DevicesPage devices={activeData.devices} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
             : <DevicesPage devices={activeData.devices} />
         ) : null}
         {activeData && page === "activity" ? (

@@ -172,6 +172,9 @@ test("deleting a device shows the preview, requires the typed word and reports p
   expect(requests.map((request) => request.path)).toEqual(["/api/devices/delete/preview"]);
   await remove.click();
   await expect(page.getByRole("heading", { name: "Deletion in progress" })).toBeFocused();
+  // The reload still returns a list read before the deletion; the device stays out of it.
+  await expect(page.getByRole("button", { name: "View evidence" })).toHaveCount(0);
+  await expect(page.getByText("left out of this list")).toBeVisible();
   await expect(page.getByRole("list", { name: "Device deletion records" })).toContainText("Stuck, not complete: a step found evidence it could not safely read");
   expect(requests).toEqual([
     { path: "/api/devices/delete/preview", body: { device_id: "device.one" }, csrf: "a".repeat(43) },

@@ -209,8 +209,9 @@ A preview answers `not_found` (404) or `unavailable` (503). The web process
 waits up to 21 seconds for each controller call, covering the controller's
 15-second bound.
 
-The UI treats only a refusal before sending, a 4xx answer and `unavailable` as
-"nothing was deleted". It then says so and needs a fresh preview. Anything
+The UI treats only a failure before the request was sent (including a failed
+read of the session token), a 4xx answer and `unavailable` as "nothing was
+deleted". It then says so and needs a fresh preview. Anything
 else, including `status_unknown`, a lost connection or an answer it cannot
 read, is an unknown outcome, as in the CLI.
 
@@ -228,15 +229,23 @@ read, is an unknown outcome, as in the CLI.
   Devices page ("Group duplicate devices" or "Separate an observation") and the
   `cozysoc device-unmerge` or `device-unsplit` command, and offers no
   confirmation. A `pending` preview shows that deletion's status instead.
-- On `accepted` or `already_pending`, the evidence view closes, the device list
-  is read again, and a **Deletion in progress** notice takes focus. It says the
-  device is hidden, that its hardware addresses are kept until the deletion
-  completes, and that it can come back as a new device while Device Watch is
-  on. Below it, the deletion status is read once.
-- On an unknown outcome the evidence view also closes and the list is read
-  again. A **Deletion result unknown** notice says whether the device was
+- On `accepted` or `already_pending`, that device's evidence view closes (an
+  evidence view the person opened for another device meanwhile stays open),
+  the device list is read again, and a **Deletion in progress** notice takes
+  focus. It says the controller hides the device and it is left out of the
+  list, that its hardware addresses are kept until the deletion completes, and
+  that it can come back as a new device while Device Watch is on. Below it, the
+  deletion status is read once. Until a device list read after the deletion
+  arrives, the device is left out of the list shown, even if the new read
+  fails.
+- On an unknown outcome that device's evidence view also closes and the list is
+  read again. A **Deletion result unknown** notice says whether the device was
   deleted is unknown and to read the status before trying again, and the status
-  is read once.
+  is read once. Until a list read after the deletion arrives, the device stays
+  listed, marked "Deletion may be in progress".
+- The app keeps the last eight outcomes while the page is open, so an outcome
+  that settles after the person leaves Devices is shown when they return. A
+  reload of the page forgets them; the Tools status still lists the deletion.
 - **Device deletions** on the Tools page reads the same status on request.
   Each record is shown as in progress, stuck with a plain-language reason
   (evidence it could not safely read, its work budget ran out, or the database

@@ -123,6 +123,7 @@
 .device-deletion-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .device-deletion-actions button { max-width: 100%; white-space: normal; }
 .device-deletion-status { margin-top: 14px; min-width: 0; }
+.device-deletion-mark { display: inline-flex; margin-top: 6px; padding: 3px 8px; border-radius: 999px; background: #f6e7e3; color: #7d403b; font-size: .74rem; font-weight: 700; }
 .device-deletion-status h2, .device-deletion-status h3 { margin: 0 0 6px; }
 @media (max-width: 720px) {
   .device-deletion-card, .device-deletion-notice, .product-card.device-deletion-status { padding: 20px 18px; }
