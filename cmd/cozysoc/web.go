@@ -109,6 +109,11 @@ type webHandler struct {
 	httpsReviewMu          sync.Mutex
 	httpsReview            *webHTTPSReviewState
 	labelDevice            deviceLabelMutator
+	previewDeviceDeletion  func(context.Context, string) (api.DeviceDeletionPreview, error)
+	confirmDeviceDeletion  func(context.Context, string) (api.DeviceDeleteResult, error)
+	loadDeviceDeletions    func(context.Context) (api.DeviceDeletionList, error)
+	deviceDeletionReviewMu sync.Mutex
+	deviceDeletionReview   *webDeviceDeletionReviewState
 	loadDeviceMerges       deviceMergeLoader
 	mergeDevice            deviceMergeMutator
 	unmergeDevice          deviceUnmergeMutator
@@ -263,6 +268,7 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return err
 	}
 	configureWebDeviceLabel(handler, dir)
+	configureWebDeviceDeletion(handler, dir)
 	configureWebDeviceIdentity(handler, dir)
 	configureWebDeviceSplits(handler, dir)
 	configureWebLocalQuality(handler, dir)
@@ -455,6 +461,12 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleDeviceDetail(w, r)
 	case "/api/devices/label":
 		h.handleDeviceLabel(w, r)
+	case "/api/devices/delete/preview":
+		h.handleDeviceDeletePreview(w, r)
+	case "/api/devices/delete/confirm":
+		h.handleDeviceDeleteConfirm(w, r)
+	case "/api/devices/deletions":
+		h.handleDeviceDeletions(w, r)
 	case "/api/devices/merges":
 		h.handleDeviceMerges(w, r)
 	case "/api/devices/merge":
