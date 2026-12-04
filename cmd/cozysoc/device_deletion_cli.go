@@ -194,24 +194,24 @@ func runDeviceDeletionsCommand(ctx context.Context, args []string, stdout, stder
 func formatDeviceDeletionPreview(p api.DeviceDeletionPreview) string {
 	var b strings.Builder
 	if p.Pending != nil {
-		fmt.Fprintf(&b, "Device %s already has a deletion in progress; nothing more to confirm.\n  %s\n%s\n", p.DeviceID, formatDeviceDeletionRecord(*p.Pending), deviceDeletionsHint)
+		fmt.Fprintf(&b, "Device %s already has a deletion in progress; nothing more to confirm.\n  %s\n%s\n", printableText(p.DeviceID), formatDeviceDeletionRecord(*p.Pending), deviceDeletionsHint)
 		return b.String()
 	}
 	if p.Refusal != nil {
-		fmt.Fprintf(&b, "Cozy SOC cannot delete device %s: %s\n", p.DeviceID, printableText(p.Refusal.Message))
+		fmt.Fprintf(&b, "Cozy SOC cannot delete device %s: %s\n", printableText(p.DeviceID), printableText(p.Refusal.Message))
 		for _, c := range p.Refusal.Corrections {
 			switch c.Kind {
 			case "merge":
-				fmt.Fprintf(&b, "  merge of %s into %s; undo it with `cozysoc device-unmerge %s`\n", c.SourceDeviceID, c.TargetDeviceID, c.SourceDeviceID)
+				fmt.Fprintf(&b, "  merge of %s into %s; undo it with `cozysoc device-unmerge %s`\n", printableText(c.SourceDeviceID), printableText(c.TargetDeviceID), printableText(c.SourceDeviceID))
 			case "split":
-				fmt.Fprintf(&b, "  split of observation %s from %s to %s; undo it with `cozysoc device-unsplit %s`\n", c.ObservationID, c.SourceDeviceID, c.TargetDeviceID, c.ObservationID)
+				fmt.Fprintf(&b, "  split of observation %s from %s to %s; undo it with `cozysoc device-unsplit %s`\n", printableText(c.ObservationID), printableText(c.SourceDeviceID), printableText(c.TargetDeviceID), printableText(c.ObservationID))
 			}
 		}
 		b.WriteString("Nothing was changed.\n")
 		return b.String()
 	}
 	b.WriteString("Cozy SOC device deletion preview (nothing has been changed)\n")
-	fmt.Fprintf(&b, "  device: %s\n", p.DeviceID)
+	fmt.Fprintf(&b, "  device: %s\n", printableText(p.DeviceID))
 	if p.Label != "" {
 		fmt.Fprintf(&b, "  label: %q\n", p.Label)
 	} else {
@@ -220,15 +220,11 @@ func formatDeviceDeletionPreview(p api.DeviceDeletionPreview) string {
 	if p.CreatedAt != nil {
 		fmt.Fprintf(&b, "  first recorded: %s\n", p.CreatedAt.UTC().Format(time.RFC3339))
 	}
-	fmt.Fprintf(&b, "  hardware addresses: %s\n", formatAddresses(p.HardwareAddresses))
-	current := "none"
-	if len(p.CurrentAddresses) != 0 {
-		current = strings.Join(p.CurrentAddresses, ", ")
-	}
-	fmt.Fprintf(&b, "  current IP addresses: %s\n", current)
+	fmt.Fprintf(&b, "  hardware addresses: %s\n", printableList(p.HardwareAddresses, "no hardware addresses"))
+	fmt.Fprintf(&b, "  current IP addresses: %s\n", printableList(p.CurrentAddresses, "none"))
 	b.WriteString("\nDeleting it removes:\n")
 	for _, line := range p.Removes.Text {
-		fmt.Fprintf(&b, "  - %s\n", line)
+		fmt.Fprintf(&b, "  - %s\n", printableText(line))
 	}
 	if len(p.Settings) != 0 {
 		b.WriteString("\nSaved settings that target its current addresses, and are kept:\n")
@@ -238,7 +234,7 @@ func formatDeviceDeletionPreview(p api.DeviceDeletionPreview) string {
 	}
 	b.WriteString("\nDeleting it does not remove:\n")
 	for _, item := range p.Remains {
-		fmt.Fprintf(&b, "  - %s\n", item.Text)
+		fmt.Fprintf(&b, "  - %s\n", printableText(item.Text))
 	}
 	return b.String()
 }
@@ -252,22 +248,22 @@ func formatDeviceDeletionRecord(r api.DeviceDeletionRecord) string {
 	kept += "."
 	switch r.State {
 	case string(storage.DeviceDeletionPending):
-		return fmt.Sprintf("%s: pending, requested %s. %s", r.DeviceID, at(r.RequestedAt), kept)
+		return fmt.Sprintf("%s: pending, requested %s. %s", printableText(r.DeviceID), at(r.RequestedAt), kept)
 	case string(storage.DeviceDeletionStuck):
 		next := "unknown"
 		if r.NextAttemptAt != nil {
 			next = at(*r.NextAttemptAt)
 		}
 		return fmt.Sprintf("%s: stuck (%s), requested %s; %d failed attempts, next retry at %s. It is not complete. %s",
-			r.DeviceID, printableText(r.ErrorClass), at(r.RequestedAt), r.Attempts, next, kept)
+			printableText(r.DeviceID), printableText(r.ErrorClass), at(r.RequestedAt), r.Attempts, next, kept)
 	case string(storage.DeviceDeletionComplete):
 		if r.CompletedAt == nil || r.Removed == nil {
-			return fmt.Sprintf("%s: complete", r.DeviceID)
+			return fmt.Sprintf("%s: complete", printableText(r.DeviceID))
 		}
 		return fmt.Sprintf("%s: complete at %s; removed %d observations, %d identity claims, %d links and %d findings.",
-			r.DeviceID, at(*r.CompletedAt), r.Removed.Observations, r.Removed.Claims, r.Removed.Links, r.Removed.Findings)
+			printableText(r.DeviceID), at(*r.CompletedAt), r.Removed.Observations, r.Removed.Claims, r.Removed.Links, r.Removed.Findings)
 	}
-	return fmt.Sprintf("%s: %s", r.DeviceID, printableText(r.State))
+	return fmt.Sprintf("%s: %s", printableText(r.DeviceID), printableText(r.State))
 }
 
 func formatDeviceDeletions(list api.DeviceDeletionList) string {
@@ -283,4 +279,17 @@ func formatDeviceDeletions(list api.DeviceDeletionList) string {
 		b.WriteString("  More deletions exist than are listed.\n")
 	}
 	return b.String()
+}
+
+// printableList joins values for the terminal, each through printableText, so
+// no value from the controller can change the display.
+func printableList(values []string, empty string) string {
+	if len(values) == 0 {
+		return empty
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		out = append(out, printableText(value))
+	}
+	return strings.Join(out, ", ")
 }

@@ -547,6 +547,37 @@ func TestDeviceDeleteCLIUnknownOutcome(t *testing.T) {
 	}
 }
 
+// Every identifier and address from the controller is escaped before it
+// reaches the terminal, as the label is.
+func TestFormatDeviceDeletionEscapesControllerValues(t *testing.T) {
+	escape := "\x1b]0;owned\a"
+	at := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	texts := []string{
+		formatDeviceDeletionPreview(api.DeviceDeletionPreview{SchemaVersion: 1, DeviceID: "device." + escape, Label: "TV" + escape,
+			HardwareAddresses: []string{"02:00:00:00:00:01", escape}, CurrentAddresses: []string{"192.0.2.1" + escape},
+			Settings: []api.DeviceDeletionSetting{{Kind: "resolver-check", ID: escape, Text: "check " + escape}}}),
+		formatDeviceDeletionPreview(api.DeviceDeletionPreview{SchemaVersion: 1, DeviceID: "device." + escape, Refusal: &api.DeviceDeletionRefusal{
+			Code: api.DeviceDeletionRefusedCorrected, Message: "refused" + escape, Corrections: []api.DeviceDeletionCorrection{
+				{Kind: "merge", SourceDeviceID: "device.a" + escape, TargetDeviceID: "device.b" + escape},
+				{Kind: "split", SourceDeviceID: "device.a" + escape, TargetDeviceID: "device.b" + escape, ObservationID: "observation." + escape}}}}),
+		formatDeviceDeletionPreview(api.DeviceDeletionPreview{SchemaVersion: 1, DeviceID: "device." + escape, Pending: &api.DeviceDeletionRecord{DeviceID: "device." + escape, State: "pending", RequestedAt: at}}),
+		formatDeviceDeletions(api.DeviceDeletionList{SchemaVersion: 1, Deletions: []api.DeviceDeletionRecord{
+			{DeviceID: "device." + escape, State: "stuck", RequestedAt: at, ErrorClass: escape},
+			{DeviceID: "device." + escape, State: "complete", RequestedAt: at, CompletedAt: &at, Removed: &api.DeviceDeletionCounts{}},
+			{DeviceID: "device." + escape, State: "complete", RequestedAt: at},
+			{DeviceID: "device." + escape, State: escape, RequestedAt: at},
+		}}),
+	}
+	for _, text := range texts {
+		if strings.ContainsAny(text, "\x1b\a") || !strings.Contains(text, `\x1b]0;owned\a`) {
+			t.Errorf("unescaped output:\n%q", text)
+		}
+	}
+	if !strings.Contains(texts[0], `02:00:00:00:00:01, "\x1b]0;owned\a"`) {
+		t.Errorf("addresses not escaped one by one:\n%s", texts[0])
+	}
+}
+
 // An unlinked sighting that carries the device's hardware address, arriving
 // after the preview, adds the warning that other devices lose it too, so the
 // earlier review no longer matches.
