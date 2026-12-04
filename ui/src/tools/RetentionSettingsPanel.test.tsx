@@ -1,0 +1,172 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SetupRequestError } from "../setup/setup";
+import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
+import { parseRetentionApplyResult, parseRetentionPreview, parseRetentionSettings, type RetentionSettingsClient, type RetentionSettings } from "./retention";
+import { retentionApplyFixture, retentionPreviewFixture, retentionSettingsFixture } from "./retention-fixtures.test-helper";
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const idle = () => parseRetentionSettings(retentionSettingsFixture());
+function client(overrides: Partial<RetentionSettingsClient> = {}): RetentionSettingsClient {
+  return {
+    previewRetention: vi.fn(async (days: number) => parseRetentionPreview(retentionPreviewFixture(days), days)),
+    applyRetention: vi.fn(async (_id: string, days: number) => parseRetentionApplyResult(retentionApplyFixture(days), days)),
+    ...overrides,
+  };
+}
+async function renderPanel(c: RetentionSettingsClient, load: (signal: AbortSignal) => Promise<RetentionSettings> = vi.fn(async () => idle()), onChanged = vi.fn()) {
+  await act(async () => { render(<RetentionSettingsPanel client={c} load={load} onChanged={onChanged} />); });
+  return { load, onChanged };
+}
+async function click(name: string | RegExp) { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
+async function choose(days: number) { await act(async () => fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${days} days`) }))); }
+
+describe("retention settings panel", () => {
+  it("shows the setting, the presets and why the other classes are fixed", async () => {
+    const c = client();
+    await renderPanel(c);
+    expect(screen.getByText(/Standard evidence is kept for 30 days/).parentElement?.textContent).toContain("(the default)");
+    expect(screen.getByText("No change is being applied.")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "30 days (current) (default)" })).toHaveProperty("checked", true);
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+    expect(screen.getByText(/router neighbor and DNS query views/)).toBeTruthy();
+    expect(screen.getByText(/a weekend asleep into a false claim/)).toBeTruthy();
+    expect(screen.getByText(/approvals, revocations and identity corrections/)).toBeTruthy();
+    expect(screen.getByText(/Records already clamped to an earlier, shorter setting keep that shorter expiry/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview change" })).toHaveProperty("disabled", true);
+    expect(c.previewRetention).not.toHaveBeenCalled();
+  });
+
+  it("previews a shortening and applies it only after an explicit confirmation", async () => {
+    const c = client();
+    const { onChanged } = await renderPanel(c);
+    await choose(7);
+    await click("Preview change");
+    expect(c.previewRetention).toHaveBeenCalledWith(7);
+    const group = screen.getByRole("group", { name: "Retention change preview" });
+    expect(group.textContent).toContain("30 days → 7 days (shorter)");
+    expect(group.textContent).toContain("applies to records already stored");
+    expect(group.textContent).toContain("Device Watch observationsat least 12");
+    expect(group.textContent).toContain("Other identity claims3");
+    expect(group.textContent).toContain("keep that shorter expiry");
+    const confirm = screen.getByRole("button", { name: "Set standard retention to 7 days" });
+    expect(confirm).toHaveProperty("disabled", true);
+    expect(screen.getByRole("group", { name: "Keep standard evidence for" })).toHaveProperty("disabled", true);
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: /expire and cannot be brought back/ })));
+    expect(c.applyRetention).not.toHaveBeenCalled();
+    await click("Set standard retention to 7 days");
+    expect(c.applyRetention).toHaveBeenCalledWith("r".repeat(43), 7);
+    expect(screen.getByText(/Standard retention is now 7 days \(was 30 days\)/)).toBeTruthy();
+    expect(screen.getByText("Applying…")).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Retention change preview" })).toBeNull();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows database use for a lengthening and needs no acknowledgement", async () => {
+    const c = client();
+    await renderPanel(c);
+    await choose(90);
+    await click("Preview change");
+    const group = screen.getByRole("group", { name: "Retention change preview" });
+    expect(group.textContent).toContain("applies only to records written from now on");
+    expect(group.textContent).toMatch(/10 MiB used of the 1,024 MiB limit \(within quota\)/);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await click("Set standard retention to 90 days");
+    expect(c.applyRetention).toHaveBeenCalledWith("r".repeat(43), 90);
+    expect(screen.getByText(/never given a later expiry/)).toBeTruthy();
+  });
+
+  it("cancels without sending anything", async () => {
+    const c = client();
+    await renderPanel(c);
+    await choose(14);
+    await click("Preview change");
+    await click("Cancel");
+    expect(c.applyRetention).not.toHaveBeenCalled();
+    expect(screen.getByText("Cancelled. Nothing was changed.")).toBeTruthy();
+  });
+
+  it("renders a change being applied and a stuck change", async () => {
+    const load = vi.fn()
+      .mockResolvedValueOnce(parseRetentionSettings(retentionSettingsFixture({ saved: true, standard_seconds: 7 * 86400, previous_seconds: 30 * 86400, changed_at: "2026-12-04T10:00:00Z",
+        apply: { state: "applying", phase: "batches", changed_at: "2026-12-04T10:00:00Z" } })))
+      .mockResolvedValueOnce(parseRetentionSettings(retentionSettingsFixture({ saved: true, standard_seconds: 7 * 86400,
+        apply: { state: "stuck", phase: "sweep", attempts: 3, error_class: "corrupt-evidence", next_attempt_at: "2026-12-04T10:08:00Z" } })))
+      .mockResolvedValueOnce(parseRetentionSettings(retentionSettingsFixture({ apply: { unavailable: true } })));
+    const c = client();
+    await renderPanel(c, load);
+    expect(screen.getByText("Applying…")).toBeTruthy();
+    expect(screen.getByText(/previously 30 days/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "7 days (current)" })).toHaveProperty("checked", true);
+    await click("Refresh retention setting");
+    const stuck = screen.getByRole("alert");
+    expect(stuck.textContent).toContain("Stopped, not complete");
+    expect(stuck.textContent).toContain("corrupt evidence");
+    expect(stuck.querySelector('time[datetime="2026-12-04T10:08:00Z"]')).toBeTruthy();
+    await click("Refresh retention setting");
+    expect(screen.getByText("Whether a change is being applied is unavailable.")).toBeTruthy();
+  });
+
+  it("says a preview of a change being applied replaces it", async () => {
+    const c = client({ previewRetention: vi.fn(async () => parseRetentionPreview(retentionPreviewFixture(14, { replaces_applying: true }), 14)) });
+    await renderPanel(c);
+    await choose(14);
+    await click("Preview change");
+    expect(screen.getByText(/This change replaces it, and the clamp starts again/)).toBeTruthy();
+  });
+
+  it("treats only definite refusals as nothing changed", async () => {
+    const refusal = new SetupRequestError("review_changed", "the retention setting or a change being applied changed since the preview; nothing was changed. Preview the change again", 409);
+    const c = client({ applyRetention: vi.fn(async () => { throw refusal; }) });
+    const { load, onChanged } = await renderPanel(c);
+    await choose(60);
+    await click("Preview change");
+    await click("Set standard retention to 60 days");
+    expect(screen.getByRole("alert").textContent).toBe(refusal.message);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  for (const [name, error] of [
+    ["status_unknown", new SetupRequestError("status_unknown", "read the retention setting to see whether it changed", 503)],
+    ["lost connection", new SetupRequestError("controller_unavailable", "Unable to reach the local Cozy SOC web service.")],
+    ["unreadable answer", new SetupRequestError("invalid_response", "The answer to the retention change was unreadable.")],
+    ["thrown error", new TypeError("network")],
+  ] as const) {
+    it(`reports an unknown outcome and reads the setting again: ${name}`, async () => {
+      let resolveSecond: (value: RetentionSettings) => void = () => undefined;
+      const load = vi.fn()
+        .mockResolvedValueOnce(idle())
+        .mockImplementationOnce(() => new Promise<RetentionSettings>((resolve) => { resolveSecond = resolve; }));
+      const c = client({ applyRetention: vi.fn(async () => { throw error; }) });
+      const { onChanged } = await renderPanel(c, load);
+      await choose(7);
+      await click("Preview change");
+      await act(async () => fireEvent.click(screen.getByRole("checkbox")));
+      await click("Set standard retention to 7 days");
+      const alert = screen.getByRole("alert").textContent ?? "";
+      expect(alert).toContain("The result is unknown");
+      expect(alert).not.toContain("Nothing was changed");
+      // The setting shown before is gone until the new read answers.
+      expect(screen.queryByText(/Standard evidence is kept for/)).toBeNull();
+      expect(screen.getByText("Reading the retention setting…")).toBeTruthy();
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      await act(async () => { resolveSecond(parseRetentionSettings(retentionApplyFixture(7).settings)); });
+      expect(screen.getByText(/Standard evidence is kept for 7 days/)).toBeTruthy();
+    });
+  }
+
+  it("contains preview and read errors without leaking detail", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("/Users/someone/state")).mockResolvedValueOnce(idle());
+    const c = client({ previewRetention: vi.fn(async () => { throw new SetupRequestError("invalid_response", "/Users/someone"); }) });
+    await renderPanel(c, load);
+    expect(screen.getByRole("alert").textContent).not.toContain("someone");
+    await click("Retry retention read");
+    await choose(7);
+    await click("Preview change");
+    expect(screen.getByRole("alert").textContent).toBe("The retention preview is unavailable. Nothing was changed.");
+    expect(screen.queryByRole("group", { name: "Retention change preview" })).toBeNull();
+  });
+});

@@ -40,6 +40,7 @@ import { loadLocalQualityFromWeb, type LocalQualityLoader } from "./quality/loca
 import { SetupPanel } from "./setup/SetupPanel";
 import { createWebSetupClient, loadDeviceMergesFromWeb, loadDeviceSplitsFromWeb, parseNetworkList, type DeviceCorrectionClient, type DeviceLabelClient, type DeviceMergeList, type DeviceSplitClient, type DeviceSplitList, type SetupClient, type ResolverSettingsClient, type HTTPSSettingsClient } from "./setup/setup";
 import { ToolsPage } from "./tools/ToolsPage";
+import { loadRetentionSettingsFromWeb, type RetentionSettingsClient, type RetentionSettingsLoader } from "./tools/retention";
 import { parseToolsSnapshot } from "./tools/tools";
 
 type Page = "overview" | "devices" | "activity" | "findings" | "coverage" | "tools";
@@ -92,6 +93,8 @@ export interface AppProps {
   loadGatewayHistory?: GatewayHistoryLoader;
   loadAutomaticStatus?: AutomaticStatusLoader;
   automaticControlClient?: AutomaticControlClient;
+  retentionClient?: RetentionSettingsClient;
+  loadRetention?: RetentionSettingsLoader;
   loadHTTPSHistory?: HTTPSHistoryLoader;
   loadResolverHistory?: ResolverHistoryLoader;
   loadQualityDiagnosis?: QualityDiagnosisLoader;
@@ -106,7 +109,7 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
   tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "Capability ownership, operating state, support evidence, and resource limits without turning a running process into a protection claim." },
 };
 
-export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient }: AppProps) {
+export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient, retentionClient, loadRetention = loadRetentionSettingsFromWeb }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
@@ -135,6 +138,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const liveDeviceSplitClient = deviceSplitClient ?? defaultMutationClient;
   const liveGatewayCheckClient = gatewayCheckClient ?? defaultMutationClient;
   const liveAutomaticControlClient = automaticControlClient ?? defaultMutationClient;
+  const liveRetentionClient = retentionClient ?? defaultMutationClient;
   const liveResolverCheckClient = resolverCheckClient ?? defaultMutationClient;
   const liveHTTPSCheckClient = httpsCheckClient ?? defaultMutationClient;
   const liveResolverSettingsClient = resolverSettingsClient ?? defaultMutationClient;
@@ -309,7 +313,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "tools" ? (
           activeData.tools === null
             ? <section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>
-            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={view.mode === "live" ? "live" : "demo"} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} />
+            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={view.mode === "live" ? "live" : "demo"} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} retentionClient={view.mode === "live" ? liveRetentionClient : undefined} loadRetention={loadRetention} />
         ) : null}
       </main>
     </div>

@@ -1,9 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { demoCapabilitiesRaw, demoStatusRaw } from "../demo/tools";
 import { parseToolsSnapshot } from "./tools";
 import { ToolsPage } from "./ToolsPage";
 import { parseStorageOverview } from "./storage";
+import { parseRetentionSettings } from "./retention";
+import { retentionSettingsFixture } from "./retention-fixtures.test-helper";
 
 describe("ToolsPage", () => {
   it("keeps candidate and unmeasured claims explicit", () => {
@@ -74,5 +76,31 @@ describe("ToolsPage", () => {
     render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} storage={storage} onNavigate={() => undefined} />);
     expect(screen.getAllByText("Status unavailable")).toHaveLength(2);
     expect(screen.getByText("70 MiB")).toBeTruthy();
+  });
+
+  it("offers the retention setting only in live mode, with storage read and a mutation client", async () => {
+    const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
+    const storage = parseStorageOverview({
+      as_of: "2026-09-25T12:00:00Z", quota_state: "current", database_bytes: 1048576, used_bytes: 1048576, reusable_bytes: 0, max_bytes: 100 * 1048576,
+      filesystem_state: "current", filesystem_supported: true, filesystem_total_bytes: 1000 * 1048576, filesystem_available_bytes: 500 * 1048576,
+      retention: [{ class: "ephemeral", duration_seconds: 86400 }, { class: "short", duration_seconds: 7 * 86400 },
+        { class: "standard", duration_seconds: 30 * 86400 }, { class: "audit", duration_seconds: 180 * 86400 }],
+      inventory: { batch_evidence_records: 0, other_observations: 0, identity_claims: 0, coverage_samples: 0, findings: 0, audit_events: 0, saved_check_selections: 0, labeled_devices: 0 },
+      device_deletions: { pending: 0, stuck: 0, stuck_error_classes: [] }, retention_apply: { state: "idle" },
+    });
+    const load = vi.fn(async () => parseRetentionSettings(retentionSettingsFixture()));
+    const client = { previewRetention: vi.fn(), applyRetention: vi.fn() };
+    const demo = render(<ToolsPage tools={tools} storage={storage} mode="demo" retentionClient={client} loadRetention={load} onNavigate={() => undefined} />);
+    expect(screen.queryByRole("heading", { name: "Standard retention setting" })).toBeNull();
+    demo.unmount();
+    // Without the storage overview, its unavailable notice stands alone.
+    const unread = render(<ToolsPage tools={tools} storage={null} storageError="Storage information is temporarily unavailable." mode="live" retentionClient={client} loadRetention={load} onNavigate={() => undefined} />);
+    expect(screen.queryByRole("heading", { name: "Standard retention setting" })).toBeNull();
+    unread.unmount();
+    expect(load).not.toHaveBeenCalled();
+    await act(async () => { render(<ToolsPage tools={tools} storage={storage} mode="live" retentionClient={client} loadRetention={load} onNavigate={() => undefined} />); });
+    expect(screen.getByRole("heading", { name: "Standard retention setting" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(client.previewRetention).not.toHaveBeenCalled();
   });
 });

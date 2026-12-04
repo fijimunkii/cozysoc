@@ -4,6 +4,8 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdGuardStatusPanel } from "./AdGuardStatusPanel";
 import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
+import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
+import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import "./tools.css";
 
 export interface ToolsPageProps {
@@ -13,9 +15,11 @@ export interface ToolsPageProps {
   mode?: "live" | "demo";
   onRetryStorage?: () => void;
   onNavigate: (page: "devices" | "activity" | "coverage") => void;
+  retentionClient?: RetentionSettingsClient | undefined;
+  loadRetention?: RetentionSettingsLoader | undefined;
 }
 
-export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate }: ToolsPageProps) {
+export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, retentionClient, loadRetention }: ToolsPageProps) {
   return (
     <div className="tools-stack">
       <section className="product-card tools-controller" aria-labelledby="controller-title">
@@ -39,6 +43,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
           <p role={mode === "live" ? "alert" : undefined}>{storageError ?? "Live storage information is unavailable in this view."}</p>
           {mode === "live" && onRetryStorage ? <button type="button" className="primary-action" onClick={onRetryStorage}>Retry storage read</button> : null}
         </>}
+        {storage && mode === "live" && retentionClient && loadRetention ? <RetentionSettingsPanel client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
       </section>
 
       <AdGuardStatusPanel mode={mode} />
