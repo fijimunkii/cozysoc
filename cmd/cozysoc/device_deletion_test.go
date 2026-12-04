@@ -495,7 +495,7 @@ func TestFormatDeviceDeletionRecords(t *testing.T) {
 
 // After the typed confirmation, a lost or unreadable answer leaves the outcome
 // unknown; only a controller error code means nothing was deleted.
-func TestDeviceDeleteCLIReportsAnUnknownOutcomeAfterConfirmation(t *testing.T) {
+func TestDeviceDeleteCLIUnknownOutcome(t *testing.T) {
 	ctx := context.Background()
 	out, _ := outputFile(t)
 	originalTerminal, originalCall := openDeviceDeleteTerminal, callDeviceDeletion
