@@ -91,7 +91,9 @@ func TestDarwinMalformedAndForeignReplies(t *testing.T) {
 			t.Fatalf("accepted prefix %d", i)
 		}
 	}
-	for _, flag := range []uint32{syscall.RTF_REJECT, syscall.RTF_BLACKHOLE, syscall.RTF_LOCAL, syscall.RTF_MULTICAST, syscall.RTF_BROADCAST, syscall.RTF_DYNAMIC, 0x80000000} {
+	// 0x20000000 is RTF_DEAD, 0x8000000 RTF_PROXY and 0x2000000 RTF_CONDEMNED
+	// in macOS net/route.h; DEAD sits beside the accepted GLOBAL bit.
+	for _, flag := range []uint32{syscall.RTF_REJECT, syscall.RTF_BLACKHOLE, syscall.RTF_LOCAL, syscall.RTF_MULTICAST, syscall.RTF_BROADCAST, syscall.RTF_DYNAMIC, syscall.RTF_XRESOLVE, 0x20000000, 0x8000000, 0x2000000, 0x80000000} {
 		b := packet(t, false)
 		binary.LittleEndian.PutUint32(b[8:], binary.LittleEndian.Uint32(b[8:])|flag)
 		if _, _, e := parseReply(b, 123, 456); !errors.Is(e, ErrMismatch) {
