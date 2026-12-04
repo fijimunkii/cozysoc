@@ -441,6 +441,21 @@ func pruneLegacyExpired(ctx context.Context, writer identityQueryWriter, now tim
 			total += rows
 		}
 	}
+	// A completed device deletion keeps only its device ID and counts, and
+	// expires with its audit. Pending and stuck deletions never expire.
+	result, err := writer.ExecContext(ctx, `DELETE FROM device_deletions WHERE device_id IN (SELECT device_id FROM device_deletions
+		WHERE state = 'complete' AND audit_expires_at_ns <= ? ORDER BY audit_expires_at_ns, device_id LIMIT ?)`, unixNanos(now), maxRows)
+	if err != nil {
+		return nil, 0, wrapWrite("prune device_deletions", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return nil, 0, fmt.Errorf("read prune result for device_deletions: %w", err)
+	}
+	if rows > 0 {
+		counts["device_deletions"] = rows
+		total += rows
+	}
 	return counts, total, nil
 }
 
@@ -458,6 +473,9 @@ func (s *Store) configure(ctx context.Context) error {
 		"PRAGMA synchronous = FULL",
 		"PRAGMA busy_timeout = 5000",
 		"PRAGMA trusted_schema = OFF",
+		// Overwrite freed pages, so deleted evidence does not linger in free
+		// pages of the database file (ADR 0010). Every writer comes here.
+		"PRAGMA secure_delete = ON",
 	} {
 		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
 			return fmt.Errorf("configure SQLite (%s): %w", statement, err)
@@ -491,7 +509,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version == schemaVersion {
 		return nil
 	}
-	if version < 0 || version > 7 {
+	if version < 0 || version > 8 {
 		return fmt.Errorf("no migration path from storage schema version %d", version)
 	}
 	tx, err := s.conn.BeginTx(ctx, nil)
@@ -537,6 +555,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version < 8 {
 		if _, err := tx.ExecContext(ctx, migrationV8); err != nil {
 			return fmt.Errorf("apply storage schema v8: %w", err)
+		}
+	}
+	if version < 9 {
+		if _, err := tx.ExecContext(ctx, migrationV9); err != nil {
+			return fmt.Errorf("apply storage schema v9: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {

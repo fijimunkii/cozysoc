@@ -80,6 +80,17 @@ func (s *EvidenceBatchStager) Stage(ctx context.Context, tx *sql.Tx, o domain.Ob
 	if len(plan.Claims) > EvidenceBatchMaxAssociations || len(plan.Links) > EvidenceBatchMaxAssociations {
 		return empty, false, ErrEvidenceBatchLimit
 	}
+	// Ingestion never links a sighting to a retired device. Matching already
+	// excludes them, but a re-collection in the same minute can plan the same
+	// derived ID as a device whose deletion is pending. Drop only the links to
+	// retired devices; links to other devices are kept. When every link is
+	// dropped the record joins its source's unlinked group, where the deletion
+	// worker removes it by address. The planner links one observation to one
+	// device, so a record keeping a live link beside a dropped one does not
+	// arise today; its dropped claim would not be found by address.
+	if plan, err = withoutRetiredDevices(ctx, tx, plan); err != nil {
+		return empty, false, err
+	}
 	expiry, err := s.expiry(o.Retention)
 	if err != nil {
 		return empty, false, err
@@ -161,6 +172,56 @@ func (s *EvidenceBatchStager) Stage(ctx context.Context, tx *sql.Tx, o domain.Ob
 		}
 	}
 	return record, true, nil
+}
+
+// withoutRetiredDevices removes links to retired devices from a plan. A new
+// device that is retired is dropped with the arrival finding it would have
+// raised; its links were removed with the others.
+func withoutRetiredDevices(ctx context.Context, tx *sql.Tx, plan EvidenceBatchPlan) (EvidenceBatchPlan, error) {
+	retired := map[string]bool{}
+	check := func(id string) (bool, error) {
+		if value, ok := retired[id]; ok {
+			return value, nil
+		}
+		value, err := deviceRetired(ctx, tx, id)
+		retired[id] = value
+		return value, err
+	}
+	links := make([]domain.DeviceClaimLink, 0, len(plan.Links))
+	for _, l := range plan.Links {
+		gone, err := check(l.DeviceID)
+		if err != nil {
+			return plan, err
+		}
+		if !gone {
+			links = append(links, l)
+		}
+	}
+	if len(links) == len(plan.Links) {
+		links = plan.Links
+	}
+	plan.Links = links
+	if plan.NewDevice != nil {
+		gone, err := check(plan.NewDevice.ID)
+		if err != nil {
+			return plan, err
+		}
+		if gone {
+			plan.NewDevice, plan.ArrivalFinding = nil, nil
+		}
+	}
+	return plan, nil
+}
+
+// deviceRetired reports whether a device row exists and is retired. A missing
+// device is not retired.
+func deviceRetired(ctx context.Context, q identityQueryWriter, id string) (bool, error) {
+	var retired bool
+	err := q.QueryRowContext(ctx, `SELECT retired_at_ns IS NOT NULL FROM devices WHERE id=?`, id).Scan(&retired)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return retired, err
 }
 
 func (s *EvidenceBatchStager) expiry(class domain.RetentionClass) (time.Time, error) {

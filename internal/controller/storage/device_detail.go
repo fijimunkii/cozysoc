@@ -124,9 +124,9 @@ func getLegacyDeviceEvidenceDetail(ctx context.Context, reader deviceEvidenceRea
 		  AND c.observed_at_ns <= ?
 		  AND c.expires_at_ns > ?
 		  AND l.valid_from_ns <= ?
-		  AND (d.retired_at_ns IS NULL OR d.retired_at_ns >= ?)
+		  AND d.retired_at_ns IS NULL
 		GROUP BY d.id, d.user_label, d.created_at_ns, d.retired_at_ns`,
-		query.DeviceID, query.ScopeID, unixNanos(query.AsOf), unixNanos(now), unixNanos(query.AsOf), unixNanos(query.AsOf)).
+		query.DeviceID, query.ScopeID, unixNanos(query.AsOf), unixNanos(now), unixNanos(query.AsOf)).
 		Scan(&summary.Device.ID, &userLabel, &createdAt, &retiredAt, &lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return deviceEvidenceDetailRows{}, fmt.Errorf("%w: %s", ErrDeviceEvidenceNotFound, query.DeviceID)

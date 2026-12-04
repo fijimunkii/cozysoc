@@ -90,7 +90,7 @@ func appendLegacyActivityRows(ctx context.Context, tx *sql.Tx, now time.Time, q 
 	// Bound materialized text before it reaches Go, including corrupt stored data.
 	text := func(column string) string { return "CAST(substr(CAST(" + column + " AS BLOB),1,513) AS TEXT)" }
 	columns := []string{text("observation_id"), "observed_at_ns", text("hardware_address"), text("address_family"), text("address"), text("sensor_id"), text("source_kind"), text("source_stream"), "ingested_at_ns", text("attribution")}
-	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(columns, ",")+" FROM ("+legacyActivityRawSQL(true)+") ORDER BY observed_at_ns,observation_id LIMIT ?", q.ScopeID, now.UnixNano(), now.UnixNano(), q.AsOf.Add(-deviceActivityHistoryWindow).UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), device, activityMaxDeviceRows+1)
+	rows, err := tx.QueryContext(ctx, "SELECT "+strings.Join(columns, ",")+" FROM ("+legacyActivityRawSQL(true)+") ORDER BY observed_at_ns,observation_id LIMIT ?", q.ScopeID, now.UnixNano(), now.UnixNano(), q.AsOf.Add(-deviceActivityHistoryWindow).UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), device, activityMaxDeviceRows+1)
 	if err != nil {
 		return err
 	}

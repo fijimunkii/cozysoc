@@ -35,7 +35,7 @@ func (s *Store) Inventory(ctx context.Context) (Inventory, error) {
 		(SELECT count(*) FROM findings),
 		(SELECT count(*) FROM audit_events),
 		(SELECT count(*) FROM resolver_configurations) + (SELECT count(*) FROM https_configurations),
-		(SELECT count(*) FROM devices WHERE user_label IS NOT NULL AND user_label != '')`).Scan(
+		(SELECT count(*) FROM devices WHERE user_label IS NOT NULL AND user_label != '' AND retired_at_ns IS NULL)`).Scan(
 		&out.BatchEvidenceRecords, &out.OtherObservations, &out.IdentityClaims,
 		&out.CoverageSamples, &out.Findings, &out.AuditEvents,
 		&out.SavedCheckSelections, &out.LabeledDevices)

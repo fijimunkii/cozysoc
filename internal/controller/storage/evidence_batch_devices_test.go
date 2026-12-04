@@ -208,7 +208,7 @@ func TestMixedDeviceListSnapshotRetirementAndClosedTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("UPDATE devices SET user_label='staged',retired_at_ns=?", base.UnixNano()); err != nil {
+	if _, err := tx.Exec("UPDATE devices SET user_label='staged'"); err != nil {
 		t.Fatal(err)
 	}
 	q := DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: base}
@@ -216,7 +216,10 @@ func TestMixedDeviceListSnapshotRetirementAndClosedTransaction(t *testing.T) {
 	if err != nil || len(got.Devices) != 1 || got.Devices[0].Device.UserLabel != "staged" {
 		t.Fatal(got, err)
 	}
-	q.AsOf = base.Add(time.Nanosecond)
+	// A retired device is gone at every asOf, including before its retirement.
+	if _, err := tx.Exec("UPDATE devices SET retired_at_ns=?", base.Add(time.Hour).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := reader.ListDeviceEvidence(context.Background(), q); err != nil || len(got.Devices) != 0 {
 		t.Fatal(got, err)
 	}
@@ -263,7 +266,7 @@ func TestMixedDeviceListStopsAtLegacyPageBoundary(t *testing.T) {
 func TestMixedDeviceListUsesDeviceRoutingIndex(t *testing.T) {
 	_, db := detailBatchFixture(t)
 	at := batchRecordFixture().Claims[0].Claim.ObservedAt.UnixNano()
-	rows, err := db.Query("EXPLAIN QUERY PLAN "+batchDeviceListCandidateSQL, "scope.fixture", at, at, at, "", "", "", false, int64(0), int64(0), int64(0), "", "")
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+batchDeviceListCandidateSQL, "scope.fixture", at, at, "", "", "", false, int64(0), int64(0), int64(0), "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

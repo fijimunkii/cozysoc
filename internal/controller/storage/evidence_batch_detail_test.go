@@ -159,14 +159,17 @@ func TestMixedDeviceDetailRetirementSnapshotAndClosedTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("UPDATE devices SET user_label='staged label',retired_at_ns=?", at.UnixNano()); err != nil {
+	if _, err := tx.Exec("UPDATE devices SET user_label='staged label'"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := reader.GetDeviceEvidenceDetail(context.Background(), q)
 	if err != nil || got.Summary.Device.UserLabel != "staged label" {
 		t.Fatal(got, err)
 	}
-	q.AsOf = at.Add(time.Nanosecond)
+	// A retired device is gone at every asOf, including before its retirement.
+	if _, err := tx.Exec("UPDATE devices SET retired_at_ns=?", at.Add(time.Hour).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reader.GetDeviceEvidenceDetail(context.Background(), q); !errors.Is(err, ErrDeviceEvidenceNotFound) {
 		t.Fatal(err)
 	}
@@ -224,7 +227,7 @@ func TestMixedDeviceDetailBoundsWorkAndUsesDeviceIndex(t *testing.T) {
 	if got, err := readMixedDetail(t, db, base, q); !errors.Is(err, ErrEvidenceBatchQueryLimit) || !reflect.DeepEqual(got, DeviceEvidenceDetail{}) {
 		t.Fatal("work limit returned false completeness", got, err)
 	}
-	rows, err := db.Query("EXPLAIN QUERY PLAN "+batchDeviceDetailCandidateSQL, q.DeviceID, q.ScopeID, base.UnixNano(), base.UnixNano(), base.UnixNano(), true, int64(1<<63-1), int64(1<<63-1), int64(1<<63-1))
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+batchDeviceDetailCandidateSQL, q.DeviceID, q.ScopeID, base.UnixNano(), base.UnixNano(), true, int64(1<<63-1), int64(1<<63-1), int64(1<<63-1))
 	if err != nil {
 		t.Fatal(err)
 	}

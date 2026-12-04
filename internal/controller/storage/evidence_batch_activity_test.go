@@ -238,7 +238,7 @@ func TestMixedActivitySnapshotRetirementAndClosedTransaction(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("UPDATE devices SET user_label='staged',retired_at_ns=?", base.UnixNano()); err != nil {
+	if _, err := tx.Exec("UPDATE devices SET user_label='staged'"); err != nil {
 		t.Fatal(err)
 	}
 	q := DeviceActivityQuery{ScopeID: "scope.fixture", AsOf: base}
@@ -246,7 +246,10 @@ func TestMixedActivitySnapshotRetirementAndClosedTransaction(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].UserLabel != "staged" {
 		t.Fatal(page, err)
 	}
-	q.AsOf = base.Add(time.Nanosecond)
+	// A retired device is gone at every asOf, including before its retirement.
+	if _, err := tx.Exec("UPDATE devices SET retired_at_ns=?", base.Add(time.Hour).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
 	if page, err := reader.ListDeviceActivity(context.Background(), q); err != nil || len(page.Items) != 0 {
 		t.Fatal(page, err)
 	}
@@ -334,7 +337,7 @@ func TestMixedActivityUsesIndexedDeviceBatchSelection(t *testing.T) {
 		sql  string
 		args []any
 	}{
-		{activityCandidateDeviceSQL, []any{"", at, "scope.fixture", at, at, at, at, at, "scope.fixture", at, at, at}},
+		{activityCandidateDeviceSQL, []any{"", "scope.fixture", at, at, at, at, at, "scope.fixture", at, at, at}},
 		{activityCandidateBatchSQL, []any{"device.fixture", "scope.fixture", at, at, at, true, int64(0)}},
 	}
 	for _, q := range queries {

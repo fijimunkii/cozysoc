@@ -91,7 +91,7 @@ commit. The collector does not run a second reconciliation pass.
 `storage.NewLegacyIdentitySnapshot` supplies the legacy-table identity reader for
 an exclusively owned SQL transaction and fixed retention-evaluation time. It shares
 the live store's query implementation, including normalization, inclusive observed
-time bounds, retained-claim expiry, retirement at the query's upper bound, distinct
+time bounds, retained-claim expiry, exclusion of every retired device, distinct
 device ordering and the three-candidate ambiguity limit. Claim/link validity is not
 substituted for the existing recent-evidence continuity rule. Queries see the
 transaction's own staged changes and fail once it is committed or rolled back;
@@ -199,8 +199,9 @@ Each batch stores the minimum/maximum original claim observation time and maximu
 claim expiry for candidate selection. These broad bounds never establish an event
 inside a gap or allow one claim to borrow another claim's expiry. Candidate reads
 verify the original batch, routing dictionary and time metadata, then check exact
-claim kind/value, observation time, expiry and device link. They retain the legacy
-retirement rule and do not substitute presence validity for recent continuity.
+claim kind/value, observation time, expiry and device link. Like the legacy reader,
+they never return a retired device, and they do not substitute presence validity
+for recent continuity.
 
 `NewMixedIdentitySnapshot` combines the legacy reader and reserved batch reader in
 one caller-owned transaction, deduplicates devices, sorts by ID and returns at most
@@ -247,7 +248,14 @@ cannot rewrite original evidence. Storage assigns independent write-time expiry
 to the observation and each claim. It validates the complete bounded bundle,
 stages any referenced new device without overwriting existing creation evidence,
 checks that every linked device exists, and appends the bundle and all indexes in
-that transaction. Ambiguity may retain claims without a device or links.
+that transaction. Ambiguity may retain claims without a device or links. The
+stager never links a sighting to a retired device: it drops only the plan's
+links to retired devices, so the claims they named are stored unlinked while
+links to other devices stay. A retired new device (a same-minute re-collection
+of a device being deleted derives the same ID) is dropped with its arrival
+finding. The legacy link writer likewise skips a link to a retired device, and
+legacy replay repair leaves an original that a pending deletion covers to that
+deletion instead of re-planning it.
 
 The returned record and inserted flag are provisional. The owner must roll back
 any error and acknowledge only after successful commit. The stager never opens,
@@ -458,7 +466,7 @@ claim and link validity intervals. A retained claim must have been observed by
 the requested as-of time, and its validity end must be absent or at least that
 time. The linked device must match, the link must have started, and its validity
 end must also be absent or at least that time. Claim expiry uses the fixed
-retention clock; device retirement is inclusive at the as-of boundary. Original
+retention clock; a retired device is excluded at every as-of time. Original
 observation expiry does not erase independently retained claims. Historical
 evidence alone does not establish scope membership or fill presence gaps.
 
@@ -663,6 +671,70 @@ an earlier rewrite, late SQL
 failure, foreign-key prerequisites, cancellation and owner-only commit. Arbitrary
 global uniqueness and the unchanged full
 controller resource measurement remain required.
+
+## Bounded device deletion with its evidence
+
+`Store.PreviewDeviceDeletion`, `Store.AcceptDeviceDeletion`,
+`Store.RunDeviceDeletionStep` and `Store.ListDeviceDeletions` implement the
+storage half of [ADR 0010](../adr/0010-device-deletion.md). No native method,
+CLI or browser action calls them yet.
+
+- **Preview** reads one snapshot on the read-only pool. It returns the device's
+  label, scope, hardware addresses (both formats, every scope, at most 64),
+  current IP addresses (the latest of each family in detail evidence), linked
+  observation and claim counts (computed from routes and lookups without
+  decoding batches; lower bounds past 4,096), unlinked sightings in the scope
+  that carry one of its hardware addresses, saved DNS/HTTPS checks and the
+  automatic-check gateway whose target equals a current address (kind and ID
+  only), and the fixed reason codes for what deletion leaves. A device named by
+  a merge or split in any scope is refused with the corrections listed; a device
+  outside the current view returns `ErrDeviceNotInScope`; a device with a
+  pending or stuck deletion returns that record instead.
+- **Accept** runs on its own pinned writer with an immediate transaction,
+  repeats the preview, sets `devices.retired_at_ns`, records a pending
+  `device_deletions` row with the hardware addresses and writes a
+  `device-deletion` audit naming the device. Accepting a pending device returns
+  the existing record. A completed record for a reused device ID is replaced.
+- **Step** runs one bounded transaction on its own pinned writer. It removes
+  whole observations: each targeted record loses its links to the device and
+  every claim no other link names, and the record and its observation go once
+  no claim is left. Records whose claims link to another device keep those
+  claims, links and the observation exactly. It first rewrites at most 64
+  batches selected through the device routing index and at most 256 legacy
+  claims linked to the device. Once those are exhausted it removes legacy
+  unlinked claims with a recorded hardware address and scans every batch of
+  each unlinked group (routing `[]`) of each source in the scope, inspecting at
+  most 1,024 batches and rewriting at most 64. Every selected payload, routing
+  group, lookup and bound validates before rewriting, through the shared
+  rewrite path. Findings that cite a removed observation are
+  deleted in the same transaction; `finding_evidence` has no observation index,
+  so the step scans it once and refuses a table over 262,144 rows.
+- **Finish** happens in the same transaction when no route or legacy link names
+  the device and the complete unlinked scan left no matching claim: the device
+  row is deleted, the stored addresses are cleared, the record is marked
+  complete with cumulative counts and a completion audit is written.
+- **Stuck:** corrupt evidence, an exhausted scan budget or another SQL failure
+  rolls the step back. A separate small transaction records `stuck`, the error
+  class (`corrupt-evidence`, `work-budget` or `storage`), the attempt count and
+  an exponential backoff from one minute up to six hours. A stuck deletion is
+  never complete, keeps its addresses and still hides the device; a later step
+  retries from whatever evidence is left. Cancellation records nothing.
+
+Status lists pending and stuck deletions, then completed ones until their audit
+retention expires (64 in total). Counts are reported only once complete, and
+pending records say how many hardware addresses they still keep. Retention
+pruning removes a completed record with its audit expiry; pending and stuck
+records never expire.
+
+Tests cover exact survival of other devices' batch and legacy evidence,
+observations with a claim linked to another device, ambiguous unlinked
+sightings in both formats, findings removed with their observation, merge and
+split refusal, idempotent accept, the per-step bound and resume after reopen
+with a sighting added between steps, a corrupt batch leaving the deletion stuck
+with nothing removed, unlinked-scan budget exhaustion, hidden readers,
+matching, inbox and acknowledgement, a same-minute re-collection stored
+unlinked and then removed, settings at current addresses, record expiry and the
+schema 9 migration.
 
 ## Schema migration
 

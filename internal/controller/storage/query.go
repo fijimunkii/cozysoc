@@ -151,7 +151,6 @@ func listLegacyDevicesForScope(ctx context.Context, reader deviceEvidenceReader,
 		unixNanos(query.AsOf), unixNanos(query.AsOf),
 		unixNanos(query.AsOf), unixNanos(query.AsOf),
 		unixNanos(now),
-		unixNanos(query.AsOf),
 	}
 	cursorClause := ""
 	if query.AfterID != "" {
@@ -170,7 +169,7 @@ func listLegacyDevicesForScope(ctx context.Context, reader deviceEvidenceReader,
 		  AND l.valid_from_ns <= ?
 		  AND (l.valid_until_ns IS NULL OR l.valid_until_ns >= ?)
 		  AND c.expires_at_ns > ?
-		  AND (d.retired_at_ns IS NULL OR d.retired_at_ns >= ?)`+cursorClause+`
+		  AND d.retired_at_ns IS NULL`+cursorClause+`
 		ORDER BY d.id ASC LIMIT ?`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list devices for scope: %w", err)

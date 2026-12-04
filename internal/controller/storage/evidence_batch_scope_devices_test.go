@@ -183,14 +183,17 @@ func TestMixedScopeDevicesSnapshotAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.Exec("UPDATE devices SET user_label='staged',retired_at_ns=?", base.UnixNano()); err != nil {
+	if _, err := tx.Exec("UPDATE devices SET user_label='staged'"); err != nil {
 		t.Fatal(err)
 	}
 	q := DeviceQuery{ScopeID: "scope.fixture", AsOf: base}
 	if got, err := reader.ListDevicesForScope(context.Background(), q); err != nil || len(got.Devices) != 1 || got.Devices[0].UserLabel != "staged" {
 		t.Fatal(got, err)
 	}
-	q.AsOf = base.Add(time.Nanosecond)
+	// A retired device is gone at every asOf, including before its retirement.
+	if _, err := tx.Exec("UPDATE devices SET retired_at_ns=?", base.Add(time.Hour).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := reader.ListDevicesForScope(context.Background(), q); err != nil || len(got.Devices) != 0 {
 		t.Fatal(got, err)
 	}

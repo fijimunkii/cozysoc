@@ -13,6 +13,10 @@ import (
 
 const MaxRecentArrivalFindings = 100
 
+// arrivalFindingScanLimit bounds the rows read to fill one page when findings
+// of retired devices are hidden. Reaching it marks the page truncated.
+const arrivalFindingScanLimit = 4 * (MaxRecentArrivalFindings + 1)
+
 type ArrivalFinding struct {
 	ID                    string
 	ScopeID               string
@@ -45,11 +49,12 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 		WHERE f.detector_id='device-watch-arrival' AND f.detector_version='1'
 		AND f.category='new-device' AND f.severity='informational'
 		AND f.expires_at_ns>? AND f.created_at_ns<=?
-		ORDER BY f.created_at_ns DESC,f.id DESC LIMIT ?`, asOf.UnixNano(), asOf.UnixNano(), MaxRecentArrivalFindings+1)
+		ORDER BY f.created_at_ns DESC,f.id DESC LIMIT ?`, asOf.UnixNano(), asOf.UnixNano(), arrivalFindingScanLimit+1)
 	if err != nil {
 		return ArrivalFindingPage{}, fmt.Errorf("read arrival findings: %w", err)
 	}
 	page := ArrivalFindingPage{Findings: make([]ArrivalFinding, 0, MaxRecentArrivalFindings)}
+	scanned := make([]ArrivalFinding, 0, MaxRecentArrivalFindings+1)
 	for rows.Next() {
 		var item ArrivalFinding
 		var observed, recorded int64
@@ -76,7 +81,7 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 			at := time.Unix(0, acknowledged.Int64).UTC()
 			item.AcknowledgedAt = &at
 		}
-		page.Findings = append(page.Findings, item)
+		scanned = append(scanned, item)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -84,6 +89,28 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 	}
 	if err := rows.Close(); err != nil {
 		return ArrivalFindingPage{}, fmt.Errorf("close arrival findings: %w", err)
+	}
+	// A retired device is gone: hide findings whose evidence links only to
+	// retired devices. Evidence with no surviving link stays visible.
+	// One row past the scan limit only shows that more exist.
+	more := len(scanned) > arrivalFindingScanLimit
+	if more {
+		scanned = scanned[:arrivalFindingScanLimit]
+	}
+	for _, item := range scanned {
+		if len(page.Findings) > MaxRecentArrivalFindings {
+			break
+		}
+		hidden, err := arrivalEvidenceRetiredOnly(ctx, tx, item.EvidenceObservationID)
+		if err != nil {
+			return ArrivalFindingPage{}, fmt.Errorf("read arrival finding device: %w", err)
+		}
+		if !hidden {
+			page.Findings = append(page.Findings, item)
+		}
+	}
+	if more && len(page.Findings) <= MaxRecentArrivalFindings {
+		page.Truncated = true
 	}
 	if len(page.Findings) > MaxRecentArrivalFindings {
 		page.Findings = page.Findings[:MaxRecentArrivalFindings]
@@ -134,6 +161,13 @@ func (s *Store) AcknowledgeArrivalFinding(ctx context.Context, findingID string)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("read arrival finding: %w", err)
 	}
+	hidden, err := arrivalFindingRetiredOnly(ctx, tx, findingID)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read arrival finding device: %w", err)
+	}
+	if hidden {
+		return time.Time{}, false, ErrArrivalFindingNotFound
+	}
 	if acknowledged.Valid {
 		return time.Unix(0, acknowledged.Int64).UTC(), false, nil
 	}
@@ -165,4 +199,50 @@ func (s *Store) AcknowledgeArrivalFinding(ctx context.Context, findingID string)
 		return time.Time{}, false, wrapWrite("commit arrival acknowledgement", err)
 	}
 	return now, true, nil
+}
+
+// arrivalEvidenceDevicesSQL lists the devices an observation's evidence links
+// to, in both formats. Every record in a batch shares its group's routes.
+const arrivalEvidenceDevicesSQL = `SELECT l.device_id FROM identity_claims c JOIN device_claim_links l ON l.claim_id=c.id WHERE c.source_observation_id=?
+ UNION SELECT r.device_id FROM evidence_batch_lookup k JOIN evidence_batches b ON b.id=k.batch_id
+ JOIN evidence_batch_identity_routes r ON r.group_id=b.identity_group WHERE k.id=?`
+
+// arrivalEvidenceRetiredOnly reports whether an observation's evidence links to
+// at least one device and every linked device is retired.
+func arrivalEvidenceRetiredOnly(ctx context.Context, q deviceEvidenceReader, observationID string) (bool, error) {
+	key := packedEvidenceKey(observationID, "obs.dw.")
+	var retired, active bool
+	err := q.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM devices WHERE retired_at_ns IS NOT NULL AND id IN (`+arrivalEvidenceDevicesSQL+`)),
+		EXISTS(SELECT 1 FROM devices WHERE retired_at_ns IS NULL AND id IN (`+arrivalEvidenceDevicesSQL+`))`,
+		observationID, key, observationID, key).Scan(&retired, &active)
+	return retired && !active, err
+}
+
+// arrivalFindingRetiredOnly applies arrivalEvidenceRetiredOnly to each of a
+// finding's evidence observations; arrival findings have exactly one.
+func arrivalFindingRetiredOnly(ctx context.Context, tx *sql.Tx, findingID string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT observation_id FROM finding_evidence WHERE finding_id=? ORDER BY observation_id LIMIT ?`, findingID, EvidenceBatchMaxAssociations)
+	if err != nil {
+		return false, err
+	}
+	var observations []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return false, err
+		}
+		observations = append(observations, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	for _, id := range observations {
+		hidden, err := arrivalEvidenceRetiredOnly(ctx, tx, id)
+		if err != nil || hidden {
+			return hidden, err
+		}
+	}
+	return false, nil
 }

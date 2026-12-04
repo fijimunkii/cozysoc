@@ -45,7 +45,7 @@ func (s *MixedIdentitySnapshot) ListDeviceActivity(ctx context.Context, q Device
 
 const activityCandidateDeviceSQL = `SELECT CAST(substr(CAST(d.id AS BLOB),1,129) AS TEXT),
  CAST(substr(CAST(d.user_label AS BLOB),1,513) AS TEXT),d.created_at_ns,d.retired_at_ns
- FROM devices d WHERE d.id>? AND (d.retired_at_ns IS NULL OR d.retired_at_ns>=?) AND (
+ FROM devices d WHERE d.id>? AND d.retired_at_ns IS NULL AND (
  EXISTS(SELECT 1 FROM device_claim_links l JOIN identity_claims c ON c.id=l.claim_id
  JOIN observations o ON o.id=l.evidence_observation_id AND o.id=c.source_observation_id
  WHERE l.device_id=d.id AND o.scope_id=? AND o.kind='device-neighbor-seen'
@@ -93,7 +93,7 @@ func readMixedDeviceActivity(ctx context.Context, tx *sql.Tx, now time.Time, q D
 		var label sql.NullString
 		var created int64
 		var retired sql.NullInt64
-		err := tx.QueryRowContext(ctx, activityCandidateDeviceSQL, cursor, q.AsOf.UnixNano(), q.ScopeID, now.UnixNano(), now.UnixNano(), historySince.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.ScopeID, q.AsOf.UnixNano(), historySince.UnixNano(), now.UnixNano()).Scan(&device.ID, &label, &created, &retired)
+		err := tx.QueryRowContext(ctx, activityCandidateDeviceSQL, cursor, q.ScopeID, now.UnixNano(), now.UnixNano(), historySince.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.ScopeID, q.AsOf.UnixNano(), historySince.UnixNano(), now.UnixNano()).Scan(&device.ID, &label, &created, &retired)
 		if errors.Is(err, sql.ErrNoRows) {
 			break
 		}

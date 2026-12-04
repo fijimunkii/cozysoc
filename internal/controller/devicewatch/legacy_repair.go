@@ -10,7 +10,9 @@ import (
 
 // RepairLegacyObservation handles ErrEvidenceBatchLegacyReplay with the original
 // stored evidence. The owner acknowledges only after committing this transaction.
-// False means the original is absent/expired; no old evidence is resurrected.
+// False means the original is absent/expired, or belongs to a device whose
+// deletion is pending and is left for that deletion; no old evidence is
+// resurrected or relinked.
 func RepairLegacyObservation(ctx context.Context, tx *sql.Tx, limits storage.Limits, retry domain.Observation) (bool, error) {
 	store, retained, err := storage.NewLegacyRepairStore(ctx, tx, limits, retry)
 	if err != nil || !retained {

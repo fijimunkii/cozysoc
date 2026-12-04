@@ -113,7 +113,7 @@ const batchIdentityCandidateSQL = `SELECT d.id,d.user_label,d.created_at_ns,d.re
  JOIN devices d ON d.id=r.device_id
  WHERE r.kind=? AND r.value=? AND s.scope_id=?
  AND b.first_claim_ns<=? AND b.last_claim_ns>=? AND b.last_claim_expiry_ns>?
- AND (d.retired_at_ns IS NULL OR d.retired_at_ns>=?)
+ AND d.retired_at_ns IS NULL
  AND (r.device_id>? OR (r.device_id=? AND (r.group_id>? OR (r.group_id=? AND b.id<?))))
  ORDER BY r.device_id,r.group_id,b.id DESC LIMIT 1`
 
@@ -142,7 +142,7 @@ func findRecentBatchDevicesByClaimLimit(ctx context.Context, tx *sql.Tx, now tim
 		var entries int
 		var data []byte
 		var sensor, stream string
-		err := tx.QueryRowContext(ctx, batchIdentityCandidateSQL, kind, normalized, scope, until.UnixNano(), since.UnixNano(), now.UnixNano(), until.UnixNano(), cursorDevice, cursorDevice, cursorGroup, cursorGroup, cursorBatch).Scan(&d.ID, &label, &created, &retired, &batch, &source, &group, &entries, &nextExpiry, &first, &last, &expiry, &data, &sensor, &stream)
+		err := tx.QueryRowContext(ctx, batchIdentityCandidateSQL, kind, normalized, scope, until.UnixNano(), since.UnixNano(), now.UnixNano(), cursorDevice, cursorDevice, cursorGroup, cursorGroup, cursorBatch).Scan(&d.ID, &label, &created, &retired, &batch, &source, &group, &entries, &nextExpiry, &first, &last, &expiry, &data, &sensor, &stream)
 		if errors.Is(err, sql.ErrNoRows) {
 			return devices, nil
 		}

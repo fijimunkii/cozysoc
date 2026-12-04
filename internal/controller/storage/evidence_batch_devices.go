@@ -67,7 +67,7 @@ const batchDeviceListCandidateSQL = `SELECT d.id,d.user_label,d.created_at_ns,d.
  CROSS JOIN evidence_batches b ON b.identity_group=r.group_id
  JOIN evidence_batch_sources s ON s.id=b.source_id
  WHERE s.scope_id=? AND b.first_claim_ns<=? AND b.last_claim_expiry_ns>?
- AND (d.retired_at_ns IS NULL OR d.retired_at_ns>=?)
+ AND d.retired_at_ns IS NULL
  AND d.id>=?
  AND (d.id>? OR (d.id=? AND ? AND (b.last_claim_ns<? OR (b.last_claim_ns=? AND b.id<?))))
  AND (?='' OR d.id<=?)
@@ -90,7 +90,7 @@ func listBatchDeviceCandidates(ctx context.Context, tx *sql.Tx, now time.Time, q
 		var created int64
 		var retired sql.NullInt64
 		var candidate evidenceBatchCandidate
-		err := tx.QueryRowContext(ctx, batchDeviceListCandidateSQL, q.ScopeID, q.AsOf.UnixNano(), now.UnixNano(), q.AsOf.UnixNano(), cursorDevice, cursorDevice, cursorDevice, allowSame, cursorTime, cursorTime, cursorBatch, throughID, throughID).Scan(&device.ID, &label, &created, &retired, &candidate.ID, &candidate.SourceID, &candidate.GroupID, &candidate.Entries, &candidate.NextExpiry, &candidate.FirstClaim, &candidate.LastClaim, &candidate.LastClaimExpiry, &candidate.Data, &candidate.Sensor, &candidate.Stream)
+		err := tx.QueryRowContext(ctx, batchDeviceListCandidateSQL, q.ScopeID, q.AsOf.UnixNano(), now.UnixNano(), cursorDevice, cursorDevice, cursorDevice, allowSame, cursorTime, cursorTime, cursorBatch, throughID, throughID).Scan(&device.ID, &label, &created, &retired, &candidate.ID, &candidate.SourceID, &candidate.GroupID, &candidate.Entries, &candidate.NextExpiry, &candidate.FirstClaim, &candidate.LastClaim, &candidate.LastClaimExpiry, &candidate.Data, &candidate.Sensor, &candidate.Stream)
 		if errors.Is(err, sql.ErrNoRows) {
 			return devices, nil
 		}

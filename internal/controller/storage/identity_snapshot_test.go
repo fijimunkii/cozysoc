@@ -60,6 +60,7 @@ func TestLegacyIdentitySnapshotPreservesQuerySemantics(t *testing.T) {
 		retired           *time.Time
 	}{
 		{"device.a", "scope.home", "sensor.home", since, now.Add(time.Hour), nil},
+		// Retired at any time, even after the query window, is gone.
 		{"device.b", "scope.home", "sensor.home", until, now.Add(time.Hour), &until},
 		{"device.c", "scope.home", "sensor.home", since.Add(time.Minute), now.Add(time.Hour), nil},
 		{"device.d", "scope.home", "sensor.home", since.Add(time.Minute), now.Add(time.Hour), nil},
@@ -88,7 +89,7 @@ func TestLegacyIdentitySnapshotPreservesQuerySemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, err := s.FindRecentDevicesByClaim(context.Background(), "scope.home", domain.ClaimMAC, "02:aa:bb:cc:dd:01", since, until)
-	if err != nil || !reflect.DeepEqual(got, want) || len(got) != 3 || got[0].ID != "device.a" || got[1].ID != "device.b" || got[2].ID != "device.c" {
+	if err != nil || !reflect.DeepEqual(got, want) || len(got) != 3 || got[0].ID != "device.a" || got[1].ID != "device.c" || got[2].ID != "device.d" {
 		t.Fatal("changed ordering, boundaries or ambiguity cap", got, want, err)
 	}
 	// The validity interval is deliberately past. Recent identity continuity uses

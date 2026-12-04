@@ -38,7 +38,7 @@ Deleting a device removes these from the controller's database:
   too; they were not part of its view, but the preview says so;
 - each original observation that supplied a removed claim, once it has no
   claim left; and
-- arrival findings whose evidence was a removed observation.
+- findings that cite a removed observation (today only arrival findings do).
 
 ### 2. What it leaves, and says so
 
@@ -110,9 +110,9 @@ and no correction is left pointing at a deleted device.
 2. **Remove.** A controller-owned worker removes evidence in bounded
    transactions on its own pinned writer.
    - Each transaction removes whole observations: the observation, its claims
-     and links to this device, and its arrival findings, together. A crash can
-     never leave an observation that can no longer be traced back to the
-     device.
+     and links to this device, and the findings that cite it, together. A
+     crash can never leave an observation that can no longer be traced back
+     to the device.
    - Each transaction commits on its own and leaves storage valid.
    - After a crash or restart, the worker resumes from whatever links, routes
      and matching unlinked claims are left.
@@ -130,7 +130,9 @@ A step that finds corrupt evidence or exhausts its work budget stops and
 retries later with backoff. The device stays hidden and storage health reports
 the deletion as stuck, with the error class. A stuck deletion is never reported
 as complete. Until it finishes, the pending record keeps the device's hardware
-addresses, and the status says so.
+addresses, and the status says so. While it is pending or stuck, replay repair
+also skips any legacy sighting that carries one of those addresses, including
+one belonging to another device that shares the address.
 
 Unlinked sightings are found through the unlinked group of each source in the
 scope. Each group holds every ambiguous sighting from that source, so a very
