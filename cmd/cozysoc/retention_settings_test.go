@@ -469,7 +469,7 @@ func TestRetentionCLIRequiresTypedConfirmation(t *testing.T) {
 // A lengthening that replaces a shortening still being applied restarts the
 // clamp at the longer target, so the preview says stored records it has not
 // reached are still shortened.
-func TestRetentionCLILengtheningThatReplacesAnApplySaysStoredRecordsAreShortened(t *testing.T) {
+func TestRetentionCLIReplacingLengtheningShortens(t *testing.T) {
 	h, _, dir := retentionCLIServer(t)
 	ctx := context.Background()
 	if _, err := h.StorageRetentionApply(ctx, api.StorageRetentionApplyParams{ReviewID: mustNativeRetentionReview(t, h, 7)}); err != nil {
