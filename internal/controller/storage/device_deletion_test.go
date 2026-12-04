@@ -841,3 +841,40 @@ func TestDeviceDeletionSchemaV9MigratesAndRetriesAtomically(t *testing.T) {
 		})
 	}
 }
+
+// A step that cannot get the database within the busy timeout records
+// nothing: it is retried later, never reported as stuck.
+func TestDeviceDeletionStepIsBusyNotStuckWhenAReaderHoldsTheDatabase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the SQLite busy timeout")
+	}
+	s, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db, deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"))
+	if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", "device.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	// In rollback-journal mode an open read transaction holds a shared lock,
+	// so the step's commit cannot take the exclusive lock it needs.
+	reader, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := reader.QueryRowContext(ctx, `SELECT count(*) FROM devices`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	step, err := s.RunDeviceDeletionStep(ctx, "")
+	_ = reader.Rollback()
+	if !errors.Is(err, ErrDeviceDeletionBusy) || errors.Is(err, ErrDeviceDeletionStuck) || step.Found {
+		t.Fatalf("step = %+v %v", step, err)
+	}
+	list, _, err := s.ListDeviceDeletions(ctx)
+	if err != nil || len(list) != 1 || list[0].State != DeviceDeletionPending || list[0].Attempts != 0 || list[0].ErrorClass != "" {
+		t.Fatalf("status after a busy step = %+v %v", list, err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM devices WHERE id='device.fixture'`); n != 1 {
+		t.Fatal("busy step committed")
+	}
+	runDeletionToCompletion(t, s, "")
+}
