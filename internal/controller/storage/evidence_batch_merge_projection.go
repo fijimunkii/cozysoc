@@ -25,7 +25,9 @@ func mergedDeviceSummary(previous, next DeviceEvidenceSummary) DeviceEvidenceSum
 	return previous
 }
 
-func loadMergeTargetDevice(ctx context.Context, tx *sql.Tx, id string, asOf time.Time) (domain.Device, error) {
+// A merge target is never retired: deletion refuses a corrected device, and a
+// retired device is gone at every time, so a retired target is inconsistent.
+func loadMergeTargetDevice(ctx context.Context, tx *sql.Tx, id string, _ time.Time) (domain.Device, error) {
 	var d domain.Device
 	var label sql.NullString
 	var created int64
@@ -39,9 +41,7 @@ func loadMergeTargetDevice(ctx context.Context, tx *sql.Tx, id string, asOf time
 	if retired.Valid {
 		at := time.Unix(0, retired.Int64).UTC()
 		d.RetiredAt = &at
-		if at.Before(asOf) {
-			return domain.Device{}, ErrEvidenceBatchData
-		}
+		return domain.Device{}, ErrEvidenceBatchData
 	}
 	if err := domain.ValidateDevice(d); err != nil {
 		return domain.Device{}, err

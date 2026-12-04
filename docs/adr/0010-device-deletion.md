@@ -38,7 +38,7 @@ Deleting a device removes these from the controller's database:
   too; they were not part of its view, but the preview says so;
 - each original observation that supplied a removed claim, once it has no
   claim left; and
-- arrival findings whose evidence was a removed observation.
+- findings that cite a removed observation (today only arrival findings do).
 
 ### 2. What it leaves, and says so
 
@@ -110,9 +110,9 @@ and no correction is left pointing at a deleted device.
 2. **Remove.** A controller-owned worker removes evidence in bounded
    transactions on its own pinned writer.
    - Each transaction removes whole observations: the observation, its claims
-     and links to this device, and its arrival findings, together. A crash can
-     never leave an observation that can no longer be traced back to the
-     device.
+     and links to this device, and the findings that cite it, together. A
+     crash can never leave an observation that can no longer be traced back
+     to the device.
    - Each transaction commits on its own and leaves storage valid.
    - After a crash or restart, the worker resumes from whatever links, routes
      and matching unlinked claims are left.

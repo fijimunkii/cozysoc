@@ -49,7 +49,7 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 		WHERE f.detector_id='device-watch-arrival' AND f.detector_version='1'
 		AND f.category='new-device' AND f.severity='informational'
 		AND f.expires_at_ns>? AND f.created_at_ns<=?
-		ORDER BY f.created_at_ns DESC,f.id DESC LIMIT ?`, asOf.UnixNano(), asOf.UnixNano(), arrivalFindingScanLimit)
+		ORDER BY f.created_at_ns DESC,f.id DESC LIMIT ?`, asOf.UnixNano(), asOf.UnixNano(), arrivalFindingScanLimit+1)
 	if err != nil {
 		return ArrivalFindingPage{}, fmt.Errorf("read arrival findings: %w", err)
 	}
@@ -92,6 +92,11 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 	}
 	// A retired device is gone: hide findings whose evidence links only to
 	// retired devices. Evidence with no surviving link stays visible.
+	// One row past the scan limit only shows that more exist.
+	more := len(scanned) > arrivalFindingScanLimit
+	if more {
+		scanned = scanned[:arrivalFindingScanLimit]
+	}
 	for _, item := range scanned {
 		if len(page.Findings) > MaxRecentArrivalFindings {
 			break
@@ -104,7 +109,7 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 			page.Findings = append(page.Findings, item)
 		}
 	}
-	if len(scanned) == arrivalFindingScanLimit && len(page.Findings) <= MaxRecentArrivalFindings {
+	if more && len(page.Findings) <= MaxRecentArrivalFindings {
 		page.Truncated = true
 	}
 	if len(page.Findings) > MaxRecentArrivalFindings {

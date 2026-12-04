@@ -520,6 +520,89 @@ func TestRetiredDeviceIsHiddenFromReadersMatchingAndInbox(t *testing.T) {
 	}
 }
 
+func TestInboxHidesLegacyEvidenceOfRetiredDeviceAndScansPastTheLimit(t *testing.T) {
+	s, _, now := deletionFixture(t)
+	ctx := context.Background()
+	target := deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10")
+	other := deletionRecord(2, "device.other", otherMAC, "192.168.50.20")
+	storeLegacyDetailRecord(t, s, target)
+	storeLegacyDetailRecord(t, s, other)
+	// Exactly the scan limit of rows: the retired device's findings are newer,
+	// and exactly a page of visible findings follows them.
+	hidden := arrivalFindingScanLimit - MaxRecentArrivalFindings
+	for i := 0; i < arrivalFindingScanLimit; i++ {
+		observation, at := other.Observation.ID, now.Add(-time.Duration(i+1)*time.Second)
+		if i < hidden {
+			observation = target.Observation.ID
+		}
+		if err := s.InsertFinding(ctx, arrivalFinding(fmt.Sprintf("finding.dw.arrival.%04d", i), observation, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", "device.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.ListRecentArrivalFindings(ctx, now)
+	if err != nil || len(page.Findings) != MaxRecentArrivalFindings || page.Truncated {
+		t.Fatal("inbox", len(page.Findings), page.Truncated, err)
+	}
+	for _, f := range page.Findings {
+		if f.EvidenceObservationID != other.Observation.ID {
+			t.Fatal("legacy finding of a retired device shown", f.ID)
+		}
+	}
+	if _, _, err := s.AcknowledgeArrivalFinding(ctx, "finding.dw.arrival.0000"); !errors.Is(err, ErrArrivalFindingNotFound) {
+		t.Fatal("acknowledged a retired device's legacy finding", err)
+	}
+	// One more row than the scan limit is truncated.
+	if err := s.InsertFinding(ctx, arrivalFinding("finding.dw.arrival.extra", other.Observation.ID, now.Add(-time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := s.ListRecentArrivalFindings(ctx, now); err != nil || len(page.Findings) != MaxRecentArrivalFindings || !page.Truncated {
+		t.Fatal("truncation", len(page.Findings), page.Truncated, err)
+	}
+}
+
+func TestRetiredMergeTargetIsRejectedAtEveryTime(t *testing.T) {
+	s, db, now := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db, deletionRecord(1, "device.other", otherMAC, "192.168.50.20"))
+	if _, err := s.conn.ExecContext(ctx, `INSERT INTO device_identity_merges VALUES('scope.fixture','device.other','device.fixture',1)`); err != nil {
+		t.Fatal(err)
+	}
+	// Retired after the time asked about: still gone.
+	if _, err := s.conn.ExecContext(ctx, `UPDATE devices SET retired_at_ns=? WHERE id='device.fixture'`, now.Add(time.Hour).UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	reader, err := NewMixedIdentitySnapshot(tx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ListDeviceEvidence(ctx, DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now}); !errors.Is(err, ErrEvidenceBatchData) {
+		t.Fatal("retired merge target accepted", err)
+	}
+}
+
+func TestInventoryLabeledDevicesExcludesPendingDeletion(t *testing.T) {
+	s, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db, deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"))
+	if inv, err := s.Inventory(ctx); err != nil || inv.LabeledDevices != 1 {
+		t.Fatal(inv, err)
+	}
+	if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", "device.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if inv, err := s.Inventory(ctx); err != nil || inv.LabeledDevices != 0 {
+		t.Fatal(inv, err)
+	}
+}
+
 func TestStagerDropsOnlyLinksToRetiredDevices(t *testing.T) {
 	_, db, _ := deletionFixture(t)
 	ctx := context.Background()

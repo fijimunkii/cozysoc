@@ -706,7 +706,7 @@ CLI or browser action calls them yet.
   each unlinked group (routing `[]`) of each source in the scope, inspecting at
   most 1,024 batches and rewriting at most 64. Every selected payload, routing
   group, lookup and bound validates before rewriting, through the shared
-  rewrite path. Findings whose evidence names a removed observation are
+  rewrite path. Findings that cite a removed observation are
   deleted in the same transaction; `finding_evidence` has no observation index,
   so the step scans it once and refuses a table over 262,144 rows.
 - **Finish** happens in the same transaction when no route or legacy link names
