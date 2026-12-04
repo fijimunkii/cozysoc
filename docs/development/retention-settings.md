@@ -131,6 +131,7 @@ shows the same preview as the command. A shortening must be acknowledged with
 a checkbox before **Set standard retention to N days** is enabled; a
 lengthening needs only that button. **Cancel** sends nothing.
 
+Confirming posts `/api/storage/retention/apply` with the browser's review ID.
 Both posts go through the authenticated mutation path (session cookie, exact
 origin, CSRF header and JSON body). The web process keeps the controller's
 review ID and gives the browser its own random 43-character review ID, which
