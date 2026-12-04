@@ -203,7 +203,9 @@ func openGatewayHistoryDB(path string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", dsn+"?mode=ro")
+	// A read waits, like a writer, for a commit in progress instead of failing
+	// at once: rollback-journal commits briefly lock readers out.
+	db, err := sql.Open("sqlite", dsn+"?mode=ro&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}

@@ -121,18 +121,28 @@ type StorageRetention struct {
 }
 
 type StorageOverview struct {
-	AsOf                     time.Time          `json:"as_of"`
-	QuotaState               string             `json:"quota_state"`
-	DatabaseBytes            int64              `json:"database_bytes"`
-	UsedBytes                int64              `json:"used_bytes"`
-	ReusableBytes            int64              `json:"reusable_bytes"`
-	MaxBytes                 int64              `json:"max_bytes"`
-	FilesystemState          string             `json:"filesystem_state"`
-	FilesystemSupported      bool               `json:"filesystem_supported"`
-	FilesystemTotalBytes     int64              `json:"filesystem_total_bytes"`
-	FilesystemAvailableBytes int64              `json:"filesystem_available_bytes"`
-	Retention                []StorageRetention `json:"retention"`
-	Inventory                StorageInventory   `json:"inventory"`
+	AsOf                     time.Time              `json:"as_of"`
+	QuotaState               string                 `json:"quota_state"`
+	DatabaseBytes            int64                  `json:"database_bytes"`
+	UsedBytes                int64                  `json:"used_bytes"`
+	ReusableBytes            int64                  `json:"reusable_bytes"`
+	MaxBytes                 int64                  `json:"max_bytes"`
+	FilesystemState          string                 `json:"filesystem_state"`
+	FilesystemSupported      bool                   `json:"filesystem_supported"`
+	FilesystemTotalBytes     int64                  `json:"filesystem_total_bytes"`
+	FilesystemAvailableBytes int64                  `json:"filesystem_available_bytes"`
+	Retention                []StorageRetention     `json:"retention"`
+	Inventory                StorageInventory       `json:"inventory"`
+	DeviceDeletions          StorageDeviceDeletions `json:"device_deletions"`
+}
+
+// StorageDeviceDeletions summarizes unfinished device deletions (ADR 0010). A
+// stuck deletion is not complete. It names no device.
+type StorageDeviceDeletions struct {
+	Pending                int        `json:"pending"`
+	Stuck                  int        `json:"stuck"`
+	OldestStuckRequestedAt *time.Time `json:"oldest_stuck_requested_at,omitempty"`
+	StuckErrorClasses      []string   `json:"stuck_error_classes"`
 }
 
 // StorageInventory is a count of stored records, not a per-class byte estimate.

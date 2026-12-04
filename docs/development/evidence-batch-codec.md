@@ -688,8 +688,9 @@ controller resource measurement remain required.
 
 `Store.PreviewDeviceDeletion`, `Store.AcceptDeviceDeletion`,
 `Store.RunDeviceDeletionStep` and `Store.ListDeviceDeletions` implement the
-storage half of [ADR 0010](../adr/0010-device-deletion.md). No native method,
-CLI or browser action calls them yet.
+storage half of [ADR 0010](../adr/0010-device-deletion.md). The controller's
+native methods, CLI and deletion worker call them ([device
+deletion](device-deletion.md)); no browser action does yet.
 
 - **Preview** reads one snapshot on the read-only pool. It returns the device's
   label, scope, hardware addresses (both formats, every scope, at most 64),
@@ -731,6 +732,16 @@ CLI or browser action calls them yet.
   an exponential backoff from one minute up to six hours. A stuck deletion is
   never complete, keeps its addresses and still hides the device; a later step
   retries from whatever evidence is left. Cancellation records nothing.
+- **Busy:** a step that cannot open its writer, begin, or commit within the
+  busy timeout (`SQLITE_BUSY` or `SQLITE_LOCKED`, for example because a reader
+  holds the database at commit) is rolled back, records nothing and returns
+  `ErrDeviceDeletionBusy`. It is not stuck and has no backoff; the caller
+  retries. When the deletion was already picked, the step names it, and
+  `Store.MarkDeviceDeletionContended` lets the caller record one that stays
+  busy as stuck, with the `storage` class and the normal backoff.
+  `Store.DeviceDeletionHealth` summarizes pending and stuck deletions for the
+  storage overview without device IDs. The read-only snapshot pool waits up to
+  five seconds for a commit in progress, as writers do.
 
 Status lists pending and stuck deletions, then completed ones until their audit
 retention expires (64 in total). Counts are reported only once complete, and
@@ -745,8 +756,9 @@ split refusal, idempotent accept, the per-step bound and resume after reopen
 with a sighting added between steps, a corrupt batch leaving the deletion stuck
 with nothing removed, unlinked-scan budget exhaustion, hidden readers,
 matching, inbox and acknowledgement, a same-minute re-collection stored
-unlinked and then removed, settings at current addresses, record expiry and the
-schema 9 migration.
+unlinked and then removed, settings at current addresses, record expiry, the
+schema 9 migration, and a commit blocked by a reader reported as busy, not
+stuck.
 
 ## Schema migration
 

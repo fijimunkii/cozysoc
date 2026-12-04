@@ -841,3 +841,152 @@ func TestDeviceDeletionSchemaV9MigratesAndRetriesAtomically(t *testing.T) {
 		})
 	}
 }
+
+// A step that cannot get the database within the busy timeout records
+// nothing: it is retried later, never reported as stuck.
+func TestDeviceDeletionStepIsBusyNotStuckWhenAReaderHoldsTheDatabase(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the SQLite busy timeout")
+	}
+	s, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db, deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"))
+	if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", "device.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	// In rollback-journal mode an open read transaction holds a shared lock,
+	// so the step's commit cannot take the exclusive lock it needs.
+	reader, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := reader.QueryRowContext(ctx, `SELECT count(*) FROM devices`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	step, err := s.RunDeviceDeletionStep(ctx, "")
+	_ = reader.Rollback()
+	if !errors.Is(err, ErrDeviceDeletionBusy) || errors.Is(err, ErrDeviceDeletionStuck) || step.DeviceID != "device.fixture" || step.Done {
+		t.Fatalf("step = %+v %v", step, err)
+	}
+	list, _, err := s.ListDeviceDeletions(ctx)
+	if err != nil || len(list) != 1 || list[0].State != DeviceDeletionPending || list[0].Attempts != 0 || list[0].ErrorClass != "" {
+		t.Fatalf("status after a busy step = %+v %v", list, err)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM devices WHERE id='device.fixture'`); n != 1 {
+		t.Fatal("busy step committed")
+	}
+	runDeletionToCompletion(t, s, "")
+}
+
+// The read-only pool waits out a commit instead of failing at once, so status
+// and previews do not fail while the deletion worker commits a step.
+func TestReadOnlySnapshotWaitsForACommitInProgress(t *testing.T) {
+	s, _, _ := deletionFixture(t)
+	ctx := context.Background()
+	dsn, err := sqliteFileURI(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	conn, err := other.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// An exclusive lock is what a committing writer holds.
+	if _, err := conn.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_, err := conn.ExecContext(ctx, `COMMIT`)
+		released <- err
+	}()
+	start := time.Now()
+	if _, _, err := s.ListDeviceDeletions(ctx); err != nil {
+		t.Fatal("read failed during a commit", err)
+	}
+	if waited := time.Since(start); waited < 250*time.Millisecond {
+		t.Fatal("read did not wait for the lock", waited)
+	}
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeviceDeletionHealthSummarizesUnfinishedDeletions(t *testing.T) {
+	s, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	if health, err := s.DeviceDeletionHealth(ctx); err != nil || health.Pending != 0 || health.Stuck != 0 || health.OldestStuckRequestedAt != nil ||
+		health.StuckErrorClasses == nil || len(health.StuckErrorClasses) != 0 {
+		t.Fatalf("empty health = %+v %v", health, err)
+	}
+	appendDeletionRecords(t, db,
+		deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"),
+		deletionRecord(2, "device.other", otherMAC, "192.168.50.20"))
+	var requested time.Time
+	for _, id := range []string{"device.fixture", "device.other"} {
+		record, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requested = record.RequestedAt
+	}
+	if _, err := s.conn.ExecContext(ctx, `UPDATE device_deletions SET hardware_addresses='["not-a-mac"]' WHERE device_id='device.fixture'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RunDeviceDeletionStep(ctx, "device.fixture"); !errors.Is(err, ErrDeviceDeletionStuck) {
+		t.Fatal(err)
+	}
+	health, err := s.DeviceDeletionHealth(ctx)
+	if err != nil || health.Pending != 1 || health.Stuck != 1 || health.OldestStuckRequestedAt == nil || !health.OldestStuckRequestedAt.Equal(requested) ||
+		!reflect.DeepEqual(health.StuckErrorClasses, []DeviceDeletionErrorClass{DeviceDeletionCorruptEvidence}) {
+		t.Fatalf("health = %+v %v", health, err)
+	}
+	if err := s.MarkDeviceDeletionContended(ctx, "device.other"); err != nil {
+		t.Fatal(err)
+	}
+	health, err = s.DeviceDeletionHealth(ctx)
+	if err != nil || health.Pending != 0 || health.Stuck != 2 ||
+		!reflect.DeepEqual(health.StuckErrorClasses, []DeviceDeletionErrorClass{DeviceDeletionCorruptEvidence, DeviceDeletionStorageError}) {
+		t.Fatalf("health = %+v %v", health, err)
+	}
+}
+
+// A caller escalates a deletion that is always busy: it becomes stuck with
+// the normal backoff, so the next due deletion is picked first.
+func TestContendedDeviceDeletionIsMarkedStuck(t *testing.T) {
+	s, db, now := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db,
+		deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"),
+		deletionRecord(2, "device.other", otherMAC, "192.168.50.20"))
+	for _, id := range []string{"device.fixture", "device.other"} {
+		if _, _, err := s.AcceptDeviceDeletion(ctx, "scope.fixture", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkDeviceDeletionContended(ctx, "device.fixture"); err != nil {
+		t.Fatal(err)
+	}
+	list, _, err := s.ListDeviceDeletions(ctx)
+	if err != nil || len(list) != 2 || list[0].DeviceID != "device.fixture" || list[0].State != DeviceDeletionStuck ||
+		list[0].ErrorClass != DeviceDeletionStorageError || list[0].Attempts != 1 || !list[0].NextAttemptAt.Equal(now.Add(deviceDeletionBaseBackoff)) {
+		t.Fatalf("status = %+v %v", list, err)
+	}
+	steps := runDeletionToCompletion(t, s, "")
+	if steps[len(steps)-1].DeviceID != "device.other" {
+		t.Fatal("the contended deletion still held up the next one", steps)
+	}
+	for _, id := range []string{"device.other", "device.unknown"} {
+		if err := s.MarkDeviceDeletionContended(ctx, id); !errors.Is(err, ErrDeviceDeletionNotFound) {
+			t.Fatal(id, err)
+		}
+	}
+}

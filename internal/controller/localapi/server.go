@@ -732,6 +732,17 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = value
+	case api.MethodDeviceDeletePreview, api.MethodDeviceDelete, api.MethodDeviceDeletions:
+		// The preview names the device's hardware addresses and label.
+		if !identity.Verified {
+			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")
+			return
+		}
+		value, ok := s.deviceDeletion(ctx, conn, request)
+		if !ok {
+			return
+		}
+		result = value
 	case api.MethodBackupRestorePreview, api.MethodBackupRestoreApply:
 		if !identity.Verified {
 			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")

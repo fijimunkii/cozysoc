@@ -138,6 +138,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return runNetworkRetireCommand(ctx, args[1:], stdout, stderr)
 	case "backup":
 		return runBackupCommand(ctx, args[1:], stdout, stderr)
+	case "device":
+		return runDeviceCommand(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stdout, usageText())
 		return nil
@@ -205,6 +207,8 @@ Usage:
   cozysoc device-split [--state-dir PATH] SOURCE_DEVICE_ID OBSERVATION_ID [TARGET_DEVICE_ID]
   cozysoc device-unsplit [--state-dir PATH] OBSERVATION_ID
   cozysoc device-splits [--state-dir PATH]
+  cozysoc device delete [--state-dir PATH] [--apply] DEVICE_ID (previews; --apply asks for a typed confirmation in a foreground terminal)
+  cozysoc device deletions [--state-dir PATH]
   cozysoc network-enroll [--state-dir PATH] INTERFACE
   cozysoc network-retire [--state-dir PATH] SCOPE_ID
   cozysoc backup export [--state-dir PATH] FILE (device labels and saved checks; never overwrites FILE)
@@ -390,6 +394,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return fmt.Errorf("start retention apply: %w", err)
 	}
 	defer stopRetentionApply()
+	// The deletion worker resumes accepted deletions left by a previous run.
+	// It stops before storage closes (defers run last in, first out).
+	deletionWorker, err := newDeviceDeletionWorker(store, logger)
+	if err != nil {
+		return err
+	}
+	stopDeletionWorker := deletionWorker.start(ctx)
+	defer stopDeletionWorker()
+	apiHandler.deletionWake = deletionWorker.Wake
 	if _, enabled, currentErr := deviceWatchControl.Current(); currentErr != nil {
 		return currentErr
 	} else if enabled {

@@ -10,7 +10,8 @@ Current modes:
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
 - `cozysoc service install`, `status`, `uninstall` and `erase-data` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md);
 - `cozysoc automatic-checks status`, `on` and `off` — macOS-only standing approval for the gateway check, and optionally one saved resolver check, every 15 minutes, described in [automatic checks](automatic-checks.md); `on` asks for a typed approval in a foreground terminal;
-- `cozysoc backup export FILE` — writes device labels and saved checks to a new private file, and `cozysoc backup restore [--apply] FILE` — previews restoring them, and with `--apply` asks for the typed word `restore` in a foreground terminal (macOS only; there is no `--yes`) before writing them in one transaction; both are described in [backup](backup.md); and
+- `cozysoc backup export FILE` — writes device labels and saved checks to a new private file, and `cozysoc backup restore [--apply] FILE` — previews restoring them, and with `--apply` asks for the typed word `restore` in a foreground terminal (macOS only; there is no `--yes`) before writing them in one transaction; both are described in [backup](backup.md);
+- `cozysoc device delete [--apply] DEVICE_ID` — previews deleting a device with the evidence that identifies it, and with `--apply` asks for the typed word `delete` in a foreground terminal (macOS only; there is no `--yes`) before accepting it; `cozysoc device deletions` shows pending, stuck and completed deletions; both are described in [device deletion](device-deletion.md); and
 - `cozysoc dev` — **development-only** orchestration for the controller + web experience.
 
 The native external-router candidate uses `cozysoc opnsense-connect --endpoint

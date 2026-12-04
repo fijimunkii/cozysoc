@@ -315,7 +315,13 @@ func TestAutomaticReviewTokensAreSingleUseAndInvalidatedByStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.checks.Confirm(ctx, "00"+r.Token[2:]); !errors.Is(err, errAutomaticReview) {
+	// Change the first character so the token differs from the real one
+	// whatever it starts with.
+	other := "0"
+	if r.Token[0] == '0' {
+		other = "1"
+	}
+	if _, err := f.checks.Confirm(ctx, other+r.Token[1:]); !errors.Is(err, errAutomaticReview) {
 		t.Fatalf("unknown token: err = %v", err)
 	}
 	// A stop or retirement after the review rejects it, even if the token is
