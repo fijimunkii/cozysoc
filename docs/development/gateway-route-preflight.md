@@ -46,6 +46,8 @@ are structurally checked then discarded, not exposed or stored as neighbor data.
 Only understood direct-route flags are accepted. Gateway hops, rejection,
 blackholes, local/self routes, broadcast/multicast, redirects, proxy behavior,
 external resolution, condemned routes, and unknown flag semantics fail closed.
+macOS's `GLOBAL` flag, which only marks a route to a global-internet destination,
+is accepted.
 The target cannot be a local address; the associated source must be an eligible
 private IPv4 host in the same assigned subnet as the target. No source is guessed
 from prefix membership or interface order.

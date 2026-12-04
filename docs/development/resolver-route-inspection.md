@@ -36,7 +36,9 @@ resolver endpoints and link-local sources remain unsupported. A valid route
 through a next hop does not expand the reviewed exact-endpoint scope.
 
 Reject, blackhole, local, broadcast, multicast, redirect/dynamic and unknown route
-flags are rejected. No interface-scoped request overrides a VPN or OS route.
+flags are rejected; macOS's `GLOBAL` flag, which marks a route to a
+global-internet destination, is accepted. No interface-scoped request overrides
+a VPN or OS route.
 Physical interfaces selected through a different route remain mismatches. This
 is not comprehensive VPN or split-DNS support.
 
