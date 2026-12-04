@@ -152,8 +152,24 @@ func TestDiagnosisHonestGapsAndContextBoundaries(t *testing.T) {
 	}{
 		{"unenrolled", "not-enrolled", func(h *controllerAPIHandler, s *diagnosisStoreStub) { s.activeScopes = nil }},
 		{"empty", "insufficient-evidence", func(h *controllerAPIHandler, s *diagnosisStoreStub) { s.page = storage.QualityHistoryWithHTTPSPage{} }},
-		{"truncated", "history-incomplete", func(h *controllerAPIHandler, s *diagnosisStoreStub) { s.page.Gateway.Truncated = true }},
-		{"scan limited", "history-incomplete", func(h *controllerAPIHandler, s *diagnosisStoreStub) { s.page.Resolver.ScanTruncated = true }},
+		// A cut-short list still shows each layer's latest one-shot run when
+		// one is listed; with none listed, older one-shot runs may exist.
+		{"truncated without a listed run", "history-incomplete", func(h *controllerAPIHandler, s *diagnosisStoreStub) {
+			s.page.Gateway.Truncated, s.page.Gateway.Runs = true, nil
+		}},
+		{"scan limited without a listed run", "history-incomplete", func(h *controllerAPIHandler, s *diagnosisStoreStub) {
+			s.page.Resolver.ScanTruncated, s.page.Resolver.Runs = true, nil
+		}},
+		{"truncated with only automatic runs listed", "history-incomplete", func(h *controllerAPIHandler, s *diagnosisStoreStub) {
+			s.page.Gateway.Truncated = true
+			s.page.Gateway.Runs[0].Automatic = &gatewayrun.Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
+		}},
+		{"truncated with a listed one-shot run", "selected-checks-matched", func(h *controllerAPIHandler, s *diagnosisStoreStub) {
+			s.page.Gateway.Truncated, s.page.Resolver.ScanTruncated = true, true
+		}},
+		{"only automatic runs", "insufficient-evidence", func(h *controllerAPIHandler, s *diagnosisStoreStub) {
+			s.page.Gateway.Runs[0].Automatic = &gatewayrun.Automatic{AuthorizationID: "automatic-checks.0123", CycleID: "cycle.4567"}
+		}},
 		{"different family", "observation-context-mismatch", func(h *controllerAPIHandler, s *diagnosisStoreStub) {
 			s.page.Resolver.Runs[0].Selection.Family = nq.FamilyIPv6
 		}},

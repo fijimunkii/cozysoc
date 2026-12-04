@@ -115,6 +115,13 @@ it fails, checks resume at the next due cycle. If the
 revocation cannot be saved, a stop marker in the state directory keeps checks
 stopped across restarts until `off` succeeds.
 
+## Diagnosis
+
+When the approval includes a DNS check, the quality diagnosis compares the
+latest cycle's gateway and DNS runs as a unit; otherwise it compares one-shot
+runs and leaves automatic runs out. See
+[retained quality diagnosis](retained-quality-diagnosis.md#comparison-basis).
+
 ## Storage and audits
 
 Authorizations and cycle records are described in
@@ -129,7 +136,12 @@ show that block on each automatic run, and the browser history marks the run
 ## Not yet covered
 
 - The browser cannot include a DNS check in an approval.
-- The quality diagnosis does not yet compare the runs of one cycle as a unit.
+- One-shot comparisons still find each layer's latest one-shot run in the
+  bounded 24-hour list, not through an index (ADR 0008 §5). With automatic
+  checks on, a one-shot run older than the newest 20 runs of its layer is not
+  found, and that layer is reported incomplete.
+- Cycle records are kept for 30 days, but automatic run audits keep the
+  180-day audit retention rather than the 30 days ADR 0008 §5 proposes.
 
 ## Evidence
 

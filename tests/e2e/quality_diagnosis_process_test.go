@@ -97,7 +97,7 @@ func TestQualityDiagnosisProcessUsesRetainedEvidenceWithoutExecution(t *testing.
 	if first.Mode != "retained-comparison" || first.Conclusion != "icmp-misses-with-responses" || first.Confidence != "limited" || len(first.Compared) != 3 || first.AssessmentAt == nil || !first.AssessmentAt.Equal(dend) || first.EvidenceStart == nil || !first.EvidenceStart.Equal(now) || len(first.Selected) != 3 || first.Selected[1].Selection.Expect != "nxdomain" {
 		t.Fatalf("changed historical diagnosis: %+v", first)
 	}
-	if first.SchemaVersion != 3 || first.ControllerGap != nil {
+	if first.SchemaVersion != 4 || first.ControllerGap != nil || first.Basis != "one-shot" || first.Cycle != nil {
 		t.Fatalf("diagnosis schema or controller gap: %+v", first)
 	}
 	if first.Selected[2].HTTPS.Measurement.StatusCode != 503 || first.Selected[2].HTTPS.Assessment.ExpectationMatched == nil || !*first.Selected[2].HTTPS.Assessment.ExpectationMatched {

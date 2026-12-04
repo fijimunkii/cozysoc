@@ -30,11 +30,41 @@ describe("historical diagnosis boundary", () => {
     for (const raw of [null, { ...v, summary: "private" }, { ...v, assessment_at: null }, { ...v, selected: null }, { ...v, conclusion: "internet-up" }, { ...v, confidence: "high" }, { ...v, selected: [{ ...v.selected[0], selection: null }] }]) expect(() => parseQualityDiagnosis(raw)).toThrow();
   });
   it("refuses a projection from a web process that does not check controller continuity", () => {
-    for (const version of [undefined, 2, 4, "3"]) {
+    for (const version of [undefined, 3, 5, "4"]) {
       const v = diagnosisFixture() as unknown as Record<string, unknown>;
       if (version === undefined) delete v.schema_version; else v.schema_version = version;
       expect(() => parseQualityDiagnosis(v)).toThrow();
     }
+  });
+  it("accepts the automatic-cycle basis and rejects contradictions", () => {
+    const cycle = (): QualityDiagnosis => ({ ...diagnosisFixture(), basis: "automatic-cycle", cycle: { started_at: "2026-09-12T11:59:00Z", finished: true, gateway: "ran", resolver: "ran" } });
+    const ok = cycle();
+    expect(ok.selected.map((r) => r.kind)).toEqual(["gateway", "resolver"]);
+    expect(parseQualityDiagnosis(structuredClone(ok))).toEqual(ok);
+    const unfinished = cycle(); unfinished.cycle = { started_at: "2026-09-12T11:59:00Z", finished: false, gateway: "unknown", resolver: "unknown" };
+    expect(parseQualityDiagnosis(structuredClone(unfinished))).toEqual(unfinished);
+    const edits: ((v: Record<string, unknown>) => void)[] = [
+      (v) => { delete v.basis; }, (v) => { v.basis = "latest"; }, (v) => { delete v.cycle; },
+      (v) => { v.basis = "one-shot"; },
+      (v) => { (v.cycle as Record<string, unknown>).finished = false; },
+      (v) => { (v.cycle as Record<string, unknown>).gateway = "unknown"; },
+      (v) => { (v.cycle as Record<string, unknown>).resolver = "healthy"; },
+      (v) => { (v.cycle as Record<string, unknown>).id = "cycle.1"; },
+      (v) => { (v.cycle as Record<string, unknown>).started_at = "2026-09-12T12:00:01Z"; },
+      // A compared run cannot predate its cycle.
+      (v) => { (v.cycle as Record<string, unknown>).started_at = "2026-09-12T11:59:59Z"; },
+    ];
+    for (const edit of edits) {
+      const v = structuredClone(cycle()) as unknown as Record<string, unknown>; edit(v);
+      expect(() => parseQualityDiagnosis(v)).toThrow();
+    }
+    // HTTPS is not part of automatic cycles: a consistent three-layer
+    // comparison is accepted as one-shot and refused as a cycle.
+    const https = httpsDiagnosisFixture();
+    expect(() => parseQualityDiagnosis(structuredClone(https))).not.toThrow();
+    const earliest = https.selected.map((r) => r.last_audit_at).sort()[0]!;
+    const inCycle = { ...structuredClone(https), basis: "automatic-cycle", cycle: { started_at: earliest, finished: true, gateway: "ran", resolver: "ran" } };
+    expect(() => parseQualityDiagnosis(inCycle)).toThrow();
   });
   it("accepts each controller continuity conclusion and owns the controller gap", () => {
     for (const conclusion of ["controller-continuity-unknown", "controller-observation-gap", "controller-clock-changed"] satisfies DiagnosisConclusion[]) {

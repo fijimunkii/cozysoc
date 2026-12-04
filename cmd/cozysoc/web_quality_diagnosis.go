@@ -34,6 +34,16 @@ type webQualityDiagnosis struct {
 	// ControllerGap is about the controller between the selected checks,
 	// never a network result.
 	ControllerGap *api.QualityDiagnosisControllerGap `json:"controller_gap,omitempty"`
+	// Basis is "one-shot" or "automatic-cycle"; Cycle is present exactly for
+	// "automatic-cycle" and carries no identifier.
+	Basis string             `json:"basis"`
+	Cycle *webDiagnosisCycle `json:"cycle,omitempty"`
+}
+type webDiagnosisCycle struct {
+	StartedAt time.Time `json:"started_at"`
+	Finished  bool      `json:"finished"`
+	Gateway   string    `json:"gateway"`
+	Resolver  string    `json:"resolver"`
 }
 type webDiagnosisRun struct {
 	HTTPS            *webHTTPSHistoryRun           `json:"https,omitempty"`
@@ -84,8 +94,13 @@ func projectWebQualityDiagnosis(v api.QualityDiagnosis) (webQualityDiagnosis, er
 	if v.Enrolled != (v.ScopeID != "") || (!v.Enrolled && (len(v.Selected) > 0 || v.Truncated || v.ScanTruncated)) {
 		return invalid()
 	}
+	cycle, ok := projectWebDiagnosisCycle(v)
+	if !ok {
+		return invalid()
+	}
 	out := webQualityDiagnosis{SchemaVersion: qualityDiagnosisSchemaVersion, Enrolled: v.Enrolled, ReadAt: v.ReadAt.UTC(), Since: v.Since.UTC(), Truncated: v.Truncated, ScanTruncated: v.ScanTruncated, AssessmentAt: diagnosisTimeCopy(v.AssessmentAt),
-		Selected: []webDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, EvidenceStart: diagnosisTimeCopy(v.EvidenceStart), EvidenceEnd: diagnosisTimeCopy(v.EvidenceEnd), Conclusion: v.Conclusion, Confidence: v.Confidence}
+		Selected: []webDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, EvidenceStart: diagnosisTimeCopy(v.EvidenceStart), EvidenceEnd: diagnosisTimeCopy(v.EvidenceEnd), Conclusion: v.Conclusion, Confidence: v.Confidence,
+		Basis: v.Basis, Cycle: cycle}
 	selected := map[string]api.QualityDiagnosisRun{}
 	var anchor, start, end time.Time
 	for _, r := range v.Selected {
@@ -293,4 +308,31 @@ func (h *webHandler) handleQualityDiagnosis(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writeWebJSON(w, http.StatusOK, out)
+}
+
+// projectWebDiagnosisCycle checks the comparison basis. An automatic cycle
+// started inside the read window, has no HTTPS run, and reports each layer as
+// the cycle recorded it, or "unknown" for both while it is unfinished.
+func projectWebDiagnosisCycle(v api.QualityDiagnosis) (*webDiagnosisCycle, bool) {
+	switch v.Basis {
+	case "one-shot":
+		return nil, v.Cycle == nil
+	case "automatic-cycle":
+	default:
+		return nil, false
+	}
+	c := v.Cycle
+	if c == nil || !v.Enrolled || c.ID == "" || !webHistoryTime(c.StartedAt) || c.StartedAt.Before(v.Since) || c.StartedAt.After(v.ReadAt) {
+		return nil, false
+	}
+	for _, r := range v.Selected {
+		if r.Kind == "https" || r.LastAuditAt.Before(c.StartedAt) {
+			return nil, false
+		}
+	}
+	layer := func(s string) bool { return s == "ran" || s == "skipped" || s == "disabled" }
+	if c.Finished != (layer(c.Gateway) && layer(c.Resolver)) || (!c.Finished && (c.Gateway != "unknown" || c.Resolver != "unknown")) {
+		return nil, false
+	}
+	return &webDiagnosisCycle{StartedAt: c.StartedAt.UTC(), Finished: c.Finished, Gateway: c.Gateway, Resolver: c.Resolver}, true
 }
