@@ -2,6 +2,7 @@ import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClie
 import { parseResolverSelections, parseResolverReview, parseResolverResult, type ResolverCheckClient, type ResolverSelection, type ResolverSettings } from "../quality/resolver-check";
 import { parseHTTPSSelections, parseHTTPSReview, parseHTTPSResult, type HTTPSCheckClient, type HTTPSSelection, type HTTPSSettings } from "../quality/https-check";
 import { automaticReviewIDPattern, parseAutomaticDecision, parseAutomaticReview, parseAutomaticStatus, type AutomaticControlClient } from "../quality/automatic-checks";
+import { parseRetentionApplyResult, parseRetentionPreview, retentionReviewIDPattern, type RetentionSettingsClient } from "../tools/retention";
 import { deviceDeletionReviewIDPattern, parseDeviceDeleteResult, parseDeviceDeletionPreview, type DeviceDeletionClient } from "../devices/deletion";
 import { maxWebErrorJSONBytes, readBoundedWebJSON } from "../web-json";
 
@@ -192,7 +193,7 @@ export async function loadDeviceSplitsFromWeb(): Promise<DeviceSplitList> {
   return parseDeviceSplitList(await readJSON(response, "Device split response"));
 }
 
-export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient & DeviceDeletionClient {
+export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient & DeviceDeletionClient & RetentionSettingsClient {
   let csrfToken: string | undefined;
 
   async function csrf(): Promise<string> {
@@ -318,6 +319,25 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
     },
     async turnOffAutomatic() {
       return parseAutomaticStatus(await mutate("/api/network-quality/automatic/off", {}));
+    },
+    async previewRetention(days: number) {
+      if (!Number.isSafeInteger(days) || days < 1 || days > 3650) throw new SetupRequestError("invalid_request", "Choose one of the standard retention presets.");
+      const raw = await mutate("/api/storage/retention/preview", { standard_days: days });
+      try {
+        return parseRetentionPreview(raw, days);
+      } catch {
+        throw new SetupRequestError("invalid_response", "The retention preview was invalid. Nothing was changed.");
+      }
+    },
+    async applyRetention(reviewID: string, days: number) {
+      if (!retentionReviewIDPattern.test(reviewID)) throw new SetupRequestError("invalid_request", "The retention review is invalid. Preview the change again; nothing was changed.");
+      // A malformed answer after confirmation leaves the outcome unknown.
+      const raw = await mutate("/api/storage/retention/apply", { review_id: reviewID });
+      try {
+        return parseRetentionApplyResult(raw, days);
+      } catch {
+        throw new SetupRequestError("invalid_response", "The answer to the retention change was unreadable.");
+      }
     },
     async reviewGateway(target: string) {
       return parseGatewayCheckReview(await mutate("/api/network-quality/gateway/review", { target }));

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/adguard"
@@ -108,6 +109,9 @@ type controllerAPIHandler struct {
 	opnsenseCollector      opnsenseCollectionControl
 	deletionReviews        deviceDeletionReviews
 	deletionWake           func() // wakes the deletion worker; nil until it starts
+	retentionSettings      retentionSettingsStore
+	retentionReviews       retentionReviews
+	retentionMu            sync.Mutex // serializes retention changes
 	now                    func() time.Time
 }
 

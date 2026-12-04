@@ -140,6 +140,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return runBackupCommand(ctx, args[1:], stdout, stderr)
 	case "device":
 		return runDeviceCommand(ctx, args[1:], stdout, stderr)
+	case "storage":
+		return runStorageCommand(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stdout, usageText())
 		return nil
@@ -213,6 +215,8 @@ Usage:
   cozysoc network-retire [--state-dir PATH] SCOPE_ID
   cozysoc backup export [--state-dir PATH] FILE (device labels and saved checks; never overwrites FILE)
   cozysoc backup restore [--state-dir PATH] [--apply] FILE (previews; --apply asks for a typed confirmation in a foreground terminal)
+  cozysoc storage retention [--state-dir PATH]
+  cozysoc storage retention set [--state-dir PATH] [--apply] standard DAYS (previews; --apply asks for the typed number of days in a foreground terminal)
 
 The controller mode uses a permissioned Unix socket, requires a per-controller session secret, verifies OS peer identity on the current macOS and Linux reference paths, and keeps write operations explicitly allowlisted and controller-authorized.
 
@@ -356,6 +360,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return err
 	}
 	apiHandler.storageOverview = store
+	apiHandler.retentionSettings = store
 	adguardConnections, err := adguard.NewConnections(configManager, store, lifecycle, secretstore.NewDesktop)
 	if err != nil {
 		return fmt.Errorf("initialize AdGuard Home connection: %w", err)

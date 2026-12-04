@@ -1,9 +1,12 @@
+import { useState } from "react";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdGuardStatusPanel } from "./AdGuardStatusPanel";
 import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
+import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
+import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import { DeviceDeletionStatus } from "../devices/DeviceDeletionPanel";
 import type { DeviceDeletionStatusLoader } from "../devices/deletion";
 import "./tools.css";
@@ -16,9 +19,17 @@ export interface ToolsPageProps {
   onRetryStorage?: () => void;
   onNavigate: (page: "devices" | "activity" | "coverage") => void;
   loadDeletions?: DeviceDeletionStatusLoader | undefined;
+  retentionClient?: RetentionSettingsClient | undefined;
+  loadRetention?: RetentionSettingsLoader | undefined;
 }
 
-export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, loadDeletions }: ToolsPageProps) {
+export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, loadDeletions, retentionClient, loadRetention }: ToolsPageProps) {
+  // The retention control first appears with the storage overview. Once shown
+  // it stays, so a failed overview re-read after a change does not take its
+  // result or unknown-outcome notice with it.
+  const [retentionShown, setRetentionShown] = useState(false);
+  const showRetention = mode === "live" && retentionClient !== undefined && loadRetention !== undefined && (storage != null || retentionShown);
+  if (showRetention && !retentionShown) setRetentionShown(true);
   return (
     <div className="tools-stack">
       <section className="product-card tools-controller" aria-labelledby="controller-title">
@@ -42,6 +53,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
           <p role={mode === "live" ? "alert" : undefined}>{storageError ?? "Live storage information is unavailable in this view."}</p>
           {mode === "live" && onRetryStorage ? <button type="button" className="primary-action" onClick={onRetryStorage}>Retry storage read</button> : null}
         </>}
+        {showRetention ? <RetentionSettingsPanel client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
       </section>
 
       {mode === "live" ? <DeviceDeletionStatus className="product-card device-deletion-status" headingLevel={2} load={loadDeletions} /> : null}

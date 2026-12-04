@@ -743,6 +743,16 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = value
+	case api.MethodStorageRetention, api.MethodStorageRetentionPreview, api.MethodStorageRetentionApply:
+		if !identity.Verified {
+			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")
+			return
+		}
+		value, ok := s.retentionSettings(ctx, conn, request)
+		if !ok {
+			return
+		}
+		result = value
 	case api.MethodBackupRestorePreview, api.MethodBackupRestoreApply:
 		if !identity.Verified {
 			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")

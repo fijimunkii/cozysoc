@@ -127,7 +127,7 @@ function parseDeviceDeletions(rawDeletions: Record<string, unknown>): StorageDev
   return deviceDeletions;
 }
 
-function parseRetentionApply(raw: Record<string, unknown>): StorageRetentionApply {
+export function parseRetentionApply(raw: Record<string, unknown>): StorageRetentionApply {
   if (raw.unavailable === true) return { state: "unavailable" };
   if (raw.unavailable !== undefined && raw.unavailable !== false) throw new Error("Storage retention change is invalid.");
   if (raw.state === "idle") return { state: "idle" };
