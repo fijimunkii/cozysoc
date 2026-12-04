@@ -1,11 +1,11 @@
 # Device deletion
 
 [ADR 0010](../adr/0010-device-deletion.md) defines deleting a device with the
-evidence that identifies it. It is built from the command line and the native
-local API: the controller previews a deletion, accepts it after a typed
-confirmation, and a controller-owned worker removes the evidence in bounded
-steps that survive a restart. There is no browser action yet. What the v0.1
-"Privacy controls and retention" gate still needs is in the [gate
+evidence that identifies it. It is built from the command line, the native
+local API and the browser: the controller previews a deletion, accepts it after
+a typed confirmation, and a controller-owned worker removes the evidence in
+bounded steps that survive a restart. What the v0.1 "Privacy controls and
+retention" gate still needs is in the [gate
 status](../architecture/v0.1-gate-status.md).
 
 ## Commands
@@ -149,6 +149,104 @@ step of the next due deletion at a time:
 - Logs carry counts and error classes only, never device IDs, labels or
   addresses.
 
+## Browser
+
+A live device's evidence view on Devices has a **Delete this device** card.
+`cozysoc web` serves three routes for it, backed by the three native methods
+above. The two POST routes use the same authenticated mutation path as the
+other browser changes: the web-session cookie, the exact local `Origin` and the
+`X-Cozy-CSRF` token, each exactly once, JSON with no unknown or trailing
+fields and no query ([frontend](frontend.md#separate-browser-session)).
+
+- `POST /api/devices/delete/preview {"device_id": ID}` calls
+  `device.delete-preview` and returns a browser projection with `state`:
+  - `ready`: the device, its label, first-recorded time, hardware and current
+    IP addresses, `removes` (counts and lines), `remains` (each reason code with
+    its text, all seven in order), `settings` that keep a current address, and a
+    browser `review_id` with `expires_at`;
+  - `refused`: `refusal` with `code` (`corrected` or `address-limit`), a fixed
+    message and, for `corrected`, each merge or split; or
+  - `pending`: the deletion the device already has.
+- `POST /api/devices/delete/confirm {"review_id": ID, "device_id": ID}` calls
+  `device.delete` and returns `{"outcome": "accepted" | "already_pending",
+  "deletion": RECORD}`.
+- `GET /api/devices/deletions` calls `device.deletions` and returns
+  `{"deletions": [RECORD, ...], "truncated": BOOL}`. It is a read: it needs the
+  web session but no CSRF token.
+
+The web process validates every value before projecting it and rebuilds every
+line of text from codes and counts, with the same wording as the CLI; no
+controller message or error text reaches the browser. An unknown remainder,
+setting kind, refusal code, correction kind, record state or error class, a
+missing remainder, an address that is not in its normalized form, or a review
+that expires more than two minutes ahead makes the preview or status
+unavailable rather than partly shown.
+
+### Browser review IDs
+
+The controller's review ID never leaves the web process. A `ready` preview
+stores it with the device ID and its expiry and gives the browser a separate
+random 32-byte ID. The web process keeps one: a newer preview replaces it. A
+confirmation removes it before calling the controller, whatever happens next,
+so it is used at most once. An unknown, replaced, expired or already used ID,
+or one sent with another device ID, is refused as `review_expired` without
+contacting the controller. A refused or pending preview issues no ID.
+
+### Outcomes
+
+The browser receives fixed codes. On confirmation:
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `review_expired` | 409 | The browser or controller review is unknown, used, replaced or expired. Nothing was deleted |
+| `review_changed` | 409 | The device or what its deletion would leave changed. Nothing was deleted |
+| `refused` | 409 | The device became part of a merge or split, or has too many hardware addresses. Nothing was deleted |
+| `not_found` | 404 | The device is not in the current device view. Nothing was deleted |
+| `unavailable` | 503 | The controller answered with `unavailable` or another error code it decides before committing. Nothing was deleted |
+| `status_unknown` | 503 | No controller answer, an `internal_error` answer, a timeout, or an answer that does not decode or does not match the reviewed device. The deletion may have been accepted |
+
+A preview answers `not_found` (404) or `unavailable` (503). The web process
+waits up to 21 seconds for each controller call, covering the controller's
+15-second bound.
+
+The UI treats only a refusal before sending, a 4xx answer and `unavailable` as
+"nothing was deleted". It then says so and needs a fresh preview. Anything
+else, including `status_unknown`, a lost connection or an answer it cannot
+read, is an unknown outcome, as in the CLI.
+
+### What the UI shows
+
+- **Preview deletion** reads the preview. Nothing changes until the person
+  confirms.
+- A `ready` preview lists what the deletion removes (including, when there are
+  any, the unlinked sightings that any other device sharing the address loses
+  too), the saved and automatic checks that keep one of the device's current
+  addresses, everything the deletion leaves, and when the review expires.
+- **Delete device** is enabled only after the person types `delete` exactly in
+  the labelled confirmation field. **Cancel** leaves without sending anything.
+- A `refused` preview names each merge or split, where to undo it on the
+  Devices page ("Group duplicate devices" or "Separate an observation") and the
+  `cozysoc device-unmerge` or `device-unsplit` command, and offers no
+  confirmation. A `pending` preview shows that deletion's status instead.
+- On `accepted` or `already_pending`, the evidence view closes, the device list
+  is read again, and a **Deletion in progress** notice takes focus. It says the
+  device is hidden, that its hardware addresses are kept until the deletion
+  completes, and that it can come back as a new device while Device Watch is
+  on. Below it, the deletion status is read once.
+- On an unknown outcome the evidence view also closes and the list is read
+  again. A **Deletion result unknown** notice says whether the device was
+  deleted is unknown and to read the status before trying again, and the status
+  is read once.
+- **Device deletions** on the Tools page reads the same status on request.
+  Each record is shown as in progress, stuck with a plain-language reason
+  (evidence it could not safely read, its work budget ran out, or the database
+  stayed busy or could not be written), its failed attempts and next retry, or
+  complete with the counts it removed. A stuck deletion is never shown as
+  complete. There is no background polling.
+
+Labels, IDs and addresses are rendered as text. The synthetic demo has no
+delete action.
+
 ## Storage overview
 
 `storage.overview`, and the browser Tools page through `/api/storage`, report
@@ -156,7 +254,8 @@ step of the next due deletion at a time:
 deletion was accepted, and the distinct error classes among stuck deletions.
 They name no device and no address. The Tools page shows this as display text
 only, for example "2 stuck, not complete, oldest requested ... (work budget
-exhausted) · 1 in progress". The browser has no deletion action.
+exhausted) · 1 in progress". The per-deletion list is the separate [browser
+status read](#browser).
 
 ## Gaps
 
@@ -164,5 +263,4 @@ exhausted) · 1 in progress". The browser has no deletion action.
   recorded only in a network that was later retired is never in that view, so
   its preview is `not_found` and it cannot be deleted. Its evidence still
   expires with retention, but its device row and label do not.
-- **Browser.** The browser has no Delete action.
 - **Reference Mac.** The flow has not been run on the reference Mac.

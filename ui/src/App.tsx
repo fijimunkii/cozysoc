@@ -9,6 +9,7 @@ import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
 import { DevicesPage } from "./devices/DevicesPage";
 import { loadDeviceDetailFromWeb } from "./devices/detail";
+import { loadDeviceDeletionsFromWeb, type DeviceDeletionClient, type DeviceDeletionStatusLoader } from "./devices/deletion";
 import { parseDeviceList } from "./devices/devices";
 import { demoCoverageRaw } from "./demo/coverage";
 import { demoActivityRaw } from "./demo/activity";
@@ -83,6 +84,8 @@ export interface AppProps {
   loadDeviceMerges?: () => Promise<DeviceMergeList>;
   deviceSplitClient?: DeviceSplitClient;
   loadDeviceSplits?: () => Promise<DeviceSplitList>;
+  deviceDeletionClient?: DeviceDeletionClient;
+  loadDeviceDeletions?: DeviceDeletionStatusLoader;
   gatewayCheckClient?: GatewayCheckClient;
   resolverCheckClient?: ResolverCheckClient;
   httpsCheckClient?: HTTPSCheckClient;
@@ -106,7 +109,7 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
   tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "Capability ownership, operating state, support evidence, and resource limits without turning a running process into a protection claim." },
 };
 
-export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient }: AppProps) {
+export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, deviceDeletionClient, loadDeviceDeletions = loadDeviceDeletionsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
@@ -133,6 +136,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const liveDeviceLabelClient = deviceLabelClient ?? defaultMutationClient;
   const liveDeviceCorrectionClient = deviceCorrectionClient ?? defaultMutationClient;
   const liveDeviceSplitClient = deviceSplitClient ?? defaultMutationClient;
+  const liveDeviceDeletionClient = deviceDeletionClient ?? defaultMutationClient;
   const liveGatewayCheckClient = gatewayCheckClient ?? defaultMutationClient;
   const liveAutomaticControlClient = automaticControlClient ?? defaultMutationClient;
   const liveResolverCheckClient = resolverCheckClient ?? defaultMutationClient;
@@ -293,7 +297,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : view.mode === "live"
-            ? <DevicesPage devices={activeData.devices} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} />
+            ? <DevicesPage devices={activeData.devices} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} />
             : <DevicesPage devices={activeData.devices} />
         ) : null}
         {activeData && page === "activity" ? (
@@ -309,7 +313,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "tools" ? (
           activeData.tools === null
             ? <section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>
-            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={view.mode === "live" ? "live" : "demo"} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} />
+            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={view.mode === "live" ? "live" : "demo"} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={view.mode === "live" ? loadDeviceDeletions : undefined} />
         ) : null}
       </main>
     </div>

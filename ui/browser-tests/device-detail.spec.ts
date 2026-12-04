@@ -127,6 +127,60 @@ test("clearing a label requires an accessible review and keeps saved exports sep
   await expect(page.locator(".device-label-actions")).toBeFocused();
 });
 
+test("deleting a device shows the preview, requires the typed word and reports progress accessibly", async ({ page }) => {
+  await mockLiveDevice(page, false);
+  const requests: { path: string; body: unknown; csrf: string | null }[] = [];
+  const now = Date.now();
+  const iso = (offset: number) => new Date(now + offset).toISOString();
+  const remains = ["audit-history", "saved-checks", "other-sources", "other-device-records", "files-outside-controller", "disk-contents", "can-reappear"]
+    .map((code) => ({ code, text: code === "can-reappear" ? "It can come back. If Device Watch is on and the device is still on the network, its next sighting creates a new, unlabeled device." : `Kept: ${code}.` }));
+  await page.route("**/api/session", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ csrf_token: "a".repeat(43) }) }));
+  await page.route("**/api/devices/delete/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push({ path, body: route.request().postDataJSON(), csrf: await route.request().headerValue("X-Cozy-CSRF") });
+    const body = path.endsWith("/preview")
+      ? { device_id: "device.one", state: "ready", review_id: "r".repeat(43), expires_at: iso(120_000), label: "Speaker", created_at: iso(-3_600_000),
+        hardware_addresses: ["02:00:00:00:00:01"], current_addresses: ["192.168.1.20"],
+        removes: { observations: 2, claims: 4, counts_at_least: false, unlinked_sightings: 1, unlinked_at_least: false,
+          text: ["The device record and its label.", "2 observations and 4 identity claims (hardware and IP addresses) linked to it, in both evidence formats.",
+            "1 unlinked sighting in this network that carry one of its hardware addresses. Device Watch could not assign them because more than one device matched; any other device that shares the address loses them too."] },
+        remains, settings: [{ kind: "automatic-check-gateway", id: "automatic-checks.one", text: "Automatic checks (authorization automatic-checks.one) use one of this device's current addresses as the gateway; they and their run history keep that address." }] }
+      : { outcome: "accepted", deletion: { device_id: "device.one", state: "pending", requested_at: iso(0), hardware_addresses_kept: 1 } };
+    await route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
+  });
+  await page.route("**/api/devices/deletions", (route) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ truncated: false,
+    deletions: [{ device_id: "device.one", state: "pending", requested_at: iso(0), hardware_addresses_kept: 1 },
+      { device_id: "device.two", state: "stuck", requested_at: iso(-7_200_000), hardware_addresses_kept: 2, error_class: "corrupt-evidence", attempts: 2, next_attempt_at: iso(3_600_000) }] }) }));
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openDeviceList(page);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  await page.getByRole("button", { name: "View evidence" }).click();
+  await page.getByRole("button", { name: "Preview deletion" }).press("Enter");
+  const review = page.getByRole("group", { name: "Review device deletion" });
+  await expect(page.getByRole("heading", { name: "Review device deletion" })).toBeFocused();
+  await expect(review).toContainText("any other device that shares the address loses them too");
+  await expect(review).toContainText("It can come back.");
+  await expect(review).toContainText("Automatic checks (authorization automatic-checks.one)");
+  const remove = page.getByRole("button", { name: "Delete device" });
+  await expect(remove).toBeDisabled();
+  await checkPage(page);
+  await expectNoHorizontalOverflow(page);
+  await page.getByLabel("Type “delete” to delete this device").fill("Delete");
+  await expect(remove).toBeDisabled();
+  await page.getByLabel("Type “delete” to delete this device").fill("delete");
+  await expect(remove).toBeEnabled();
+  expect(requests.map((request) => request.path)).toEqual(["/api/devices/delete/preview"]);
+  await remove.click();
+  await expect(page.getByRole("heading", { name: "Deletion in progress" })).toBeFocused();
+  await expect(page.getByRole("list", { name: "Device deletion records" })).toContainText("Stuck, not complete: a step found evidence it could not safely read");
+  expect(requests).toEqual([
+    { path: "/api/devices/delete/preview", body: { device_id: "device.one" }, csrf: "a".repeat(43) },
+    { path: "/api/devices/delete/confirm", body: { review_id: "r".repeat(43), device_id: "device.one" }, csrf: "a".repeat(43) },
+  ]);
+  await checkPage(page);
+  await expectNoHorizontalOverflow(page);
+});
+
 async function expectNoHorizontalOverflow(page: Page) {
   const widths = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));
   expect(widths.content).toBeLessThanOrEqual(widths.viewport + 1);
