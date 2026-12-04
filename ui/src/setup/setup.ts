@@ -130,12 +130,15 @@ export interface DeviceSplitClient {
 export class SetupRequestError extends Error {
   readonly code: string;
   readonly status: number;
+  /** True when the change itself was never sent, so nothing was changed. */
+  readonly notSent: boolean;
 
-  constructor(code: string, message: string, status = 0) {
+  constructor(code: string, message: string, status = 0, notSent = false) {
     super(message);
     this.name = "SetupRequestError";
     this.code = code;
     this.status = status;
+    this.notSent = notSent;
   }
 }
 
@@ -204,7 +207,16 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
   }
 
   async function mutate(path: string, body?: unknown): Promise<unknown> {
-    const token = await csrf();
+    let token: string;
+    try {
+      token = await csrf();
+    } catch (error: unknown) {
+      // The change is sent only after the session token is read, so a failure
+      // here, even a lost connection, changed nothing.
+      if (!(error instanceof SetupRequestError)) throw error;
+      const message = error.code === "controller_unavailable" ? "Unable to reach the local Cozy SOC web service; nothing was sent." : error.message;
+      throw new SetupRequestError(error.code, message, error.status, true);
+    }
     const headers: Record<string, string> = {
       Accept: "application/json",
       "X-Cozy-CSRF": token,

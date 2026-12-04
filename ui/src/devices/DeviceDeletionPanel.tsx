@@ -13,16 +13,17 @@ type View =
   | { kind: "preview"; preview: DeviceDeletionPreview }
   | { kind: "used"; message: string };
 
-// Only these answers mean the confirmation certainly deleted nothing: a refusal
-// before the request was sent, a 4xx answer, or the web process reporting the
-// controller's "unavailable" answer. Anything else, such as a lost
+// Only these answers mean the confirmation certainly deleted nothing: a failure
+// before the request was sent (including reading the session token), a 4xx
+// answer, or the web process reporting the controller's "unavailable" answer. Anything else, such as a lost
 // connection, a timeout or an unreadable answer, leaves the outcome unknown.
 export function deviceDeletionErrorIsDefinite(error: unknown): error is SetupRequestError {
-  return error instanceof SetupRequestError &&
-    ((error.status >= 400 && error.status < 500) || (error.status === 503 && error.code === "unavailable") || (error.status === 0 && error.code === "invalid_request"));
+  return error instanceof SetupRequestError && (error.notSent ||
+    (error.status >= 400 && error.status < 500) || (error.status === 503 && error.code === "unavailable") || (error.status === 0 && error.code === "invalid_request"));
 }
 
 function confirmErrorMessage(error: SetupRequestError): string {
+  if (error.notSent && error.code === "controller_unavailable") return "The local Cozy SOC web service could not be reached, so the deletion was not sent. Nothing was deleted.";
   switch (error.code) {
     case "review_expired": return "The review expired or was already used. Nothing was deleted. Preview the deletion again.";
     case "review_changed": return "The device, or what its deletion would leave, changed since the preview. Nothing was deleted. Preview the deletion again.";

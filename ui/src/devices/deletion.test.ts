@@ -82,6 +82,19 @@ describe("device deletion web client", () => {
     for (const call of mutations) expect(new Headers(call.init?.headers).get("X-Cozy-CSRF")).toBe("A".repeat(43));
   });
 
+  it("marks a change that failed while reading the session token as never sent", async () => {
+    const fetchMock = vi.fn(async () => { throw new TypeError("Failed to fetch"); });
+    vi.stubGlobal("fetch", fetchMock);
+    const error = await createWebSetupClient().confirmDeviceDeletion(reviewID, "device.one").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(SetupRequestError);
+    expect(error).toMatchObject({ code: "controller_unavailable", status: 0, notSent: true });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe("/api/session");
+    // Once the change itself is sent, a lost connection is not "never sent".
+    stub(() => { throw new TypeError("Failed to fetch"); });
+    await expect(createWebSetupClient().confirmDeviceDeletion(reviewID, "device.one")).rejects.toMatchObject({ code: "controller_unavailable", notSent: false });
+  });
+
   it("reports an unreadable confirmation answer as invalid_response, and server codes with their status", async () => {
     stub(() => json({ outcome: "accepted", deletion: { ...pendingRecord, device_id: "device.two" } }));
     const client = createWebSetupClient();
