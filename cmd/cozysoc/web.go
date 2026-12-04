@@ -66,6 +66,11 @@ type webHandler struct {
 	loadStatus             statusLoader
 	loadCapabilities       capabilityLoader
 	loadStorageOverview    storageOverviewLoader
+	loadRetentionSettings  func(context.Context) (api.RetentionSettingsView, error)
+	previewRetention       func(context.Context, int) (api.RetentionPreview, error)
+	applyRetention         func(context.Context, string) (api.RetentionApplyResult, error)
+	retentionReviewMu      sync.Mutex
+	retentionReview        *webRetentionReviewState
 	loadAdGuardStatus      adguardStatusLoader
 	loadOPNsenseStatus     opnsenseStatusLoader
 	loadOPNsenseNeighbors  opnsenseNeighborLoader
@@ -278,6 +283,7 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	configureWebHTTPSCheck(handler, dir)
 	configureWebResolverSettings(handler, dir)
 	configureWebHTTPSSettings(handler, dir)
+	configureWebRetentionSettings(handler, dir)
 	server := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 3 * time.Second,
@@ -423,6 +429,12 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleCapabilities(w, r)
 	case "/api/storage":
 		h.handleStorageOverview(w, r)
+	case "/api/storage/retention":
+		h.handleRetentionSettings(w, r)
+	case "/api/storage/retention/preview":
+		h.handleRetentionPreview(w, r)
+	case "/api/storage/retention/apply":
+		h.handleRetentionApply(w, r)
 	case "/api/adguard/status":
 		h.handleAdGuardStatus(w, r)
 	case "/api/opnsense/status":
