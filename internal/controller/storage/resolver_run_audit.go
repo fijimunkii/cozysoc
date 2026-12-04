@@ -35,6 +35,6 @@ func (s *Store) InsertResolverRunAudit(ctx context.Context, event resolverrun.Ev
 	return s.InsertAuditEvent(ctx, domain.AuditEvent{
 		ID:   "audit.resolver-run." + event.RunID + "." + event.State,
 		Kind: ResolverRunAuditKind, Actor: actor, OccurredAt: event.At.UTC(), SchemaVersion: event.SchemaVersion,
-		Payload: payload, Retention: domain.RetentionAudit,
+		Payload: payload, Retention: runAuditRetentionFor(event.Automatic != nil),
 	})
 }

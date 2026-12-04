@@ -152,3 +152,60 @@ func TestLatestAutomaticCycleReadsItsDNSRun(t *testing.T) {
 		t.Fatalf("ok=%v err=%v cycle=%+v resolver=%+v", ok, err, got, got.Resolver)
 	}
 }
+
+func TestAutomaticRunAuditsKeepTheStandardRetention(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	start := time.Now().UTC().Round(0).Add(-time.Minute).Truncate(time.Millisecond)
+	s.now = func() time.Time { return start }
+	a, err := s.CreateAutomaticAuthorization(ctx, automaticAuthorization(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle, err := s.StartAutomaticCycle(ctx, AutomaticCycle{AuthorizationID: a.ID, ScopeID: "scope.home", BootSession: "boot-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	automatic, oneShot := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	insertHistory(t, s, cycleGatewayRun(automatic, start.Add(time.Second), &gatewayrun.Automatic{AuthorizationID: a.ID, CycleID: cycle.ID}))
+	insertHistory(t, s, cycleGatewayRun(oneShot, start.Add(10*time.Second), nil))
+	class := func(run string) (string, time.Duration) {
+		var retention string
+		var expires int64
+		if err := s.conn.QueryRowContext(ctx, `SELECT retention_class, expires_at_ns FROM audit_events WHERE id = ?`, "audit.gateway-run."+run+".finished").Scan(&retention, &expires); err != nil {
+			t.Fatal(err)
+		}
+		return retention, time.Duration(expires - start.UnixNano())
+	}
+	if c, life := class(automatic); c != "standard" || life > 31*24*time.Hour {
+		t.Fatalf("automatic run audit kept as %s for %v", c, life)
+	}
+	if c, life := class(oneShot); c != "audit" || life < 179*24*time.Hour {
+		t.Fatalf("one-shot run audit kept as %s for %v", c, life)
+	}
+	decodes := func(id string) bool {
+		row, err := scanGatewayAudit(s.conn.QueryRowContext(ctx, `SELECT `+gatewayHistoryColumns+` FROM audit_events WHERE id = ?`, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = row.event()
+		return err == nil
+	}
+	if !decodes("audit.gateway-run."+automatic+".finished") || !decodes("audit.gateway-run."+oneShot+".finished") {
+		t.Fatal("a run audit as written does not read")
+	}
+	// An automatic run saved before the change keeps the audit class and still reads.
+	if _, err := s.conn.ExecContext(ctx, `UPDATE audit_events SET retention_class = 'audit' WHERE id = ?`, "audit.gateway-run."+automatic+".finished"); err != nil {
+		t.Fatal(err)
+	}
+	if !decodes("audit.gateway-run." + automatic + ".finished") {
+		t.Fatal("legacy automatic audit does not read")
+	}
+	// A one-shot run audit in the standard class is not one its writer made.
+	if _, err := s.conn.ExecContext(ctx, `UPDATE audit_events SET retention_class = 'standard' WHERE id = ?`, "audit.gateway-run."+oneShot+".finished"); err != nil {
+		t.Fatal(err)
+	}
+	if decodes("audit.gateway-run." + oneShot + ".finished") {
+		t.Fatal("read a one-shot run audit in the standard class")
+	}
+}

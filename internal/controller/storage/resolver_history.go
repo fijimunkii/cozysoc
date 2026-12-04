@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverrun"
 )
 
@@ -54,7 +53,7 @@ func scanResolverAudit(scanner resolverRowScanner) (resolverAuditRow, error) {
 }
 
 func (row resolverAuditRow) event() (resolverrun.Event, error) {
-	if row.kind != ResolverRunAuditKind || row.retention != string(domain.RetentionAudit) || !row.payload.Valid {
+	if row.kind != ResolverRunAuditKind || !row.payload.Valid {
 		return resolverrun.Event{}, resolverrun.ErrHistory
 	}
 	e, err := resolverrun.DecodeRetainedEvent([]byte(row.payload.String))
@@ -64,7 +63,7 @@ func (row resolverAuditRow) event() (resolverrun.Event, error) {
 	if e.State == "authorized" && e.Automatic == nil {
 		actor = "local-os-user"
 	}
-	if err != nil || row.version != e.SchemaVersion || row.at != e.At.UnixNano() || row.actor != actor ||
+	if err != nil || !runAuditRetention(row.retention, e.Automatic != nil) || row.version != e.SchemaVersion || row.at != e.At.UnixNano() || row.actor != actor ||
 		row.id != "audit.resolver-run."+e.RunID+"."+e.State {
 		return resolverrun.Event{}, resolverrun.ErrHistory
 	}

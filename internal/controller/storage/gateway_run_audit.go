@@ -35,6 +35,23 @@ func (s *Store) InsertGatewayRunAudit(ctx context.Context, event gatewayrun.Even
 	return s.InsertAuditEvent(ctx, domain.AuditEvent{
 		ID:   "audit.gateway-run." + event.RunID + "." + event.State,
 		Kind: GatewayRunAuditKind, Actor: actor, OccurredAt: event.At.UTC(), SchemaVersion: event.SchemaVersion,
-		Payload: payload, Retention: domain.RetentionAudit,
+		Payload: payload, Retention: runAuditRetentionFor(event.Automatic != nil),
 	})
+}
+
+// runAuditRetentionFor is a run audit's retention class. A person-approved
+// run keeps the audit retention; an automatic run, about 96 a day per layer,
+// is kept for the standard 30 days (ADR 0008 §5).
+func runAuditRetentionFor(automatic bool) domain.RetentionClass {
+	if automatic {
+		return domain.RetentionStandard
+	}
+	return domain.RetentionAudit
+}
+
+// runAuditRetention reports whether a stored run audit's class is one its
+// writer could have used. Automatic runs saved before they moved to the
+// standard class keep the audit class.
+func runAuditRetention(class string, automatic bool) bool {
+	return class == string(domain.RetentionAudit) || (automatic && class == string(domain.RetentionStandard))
 }

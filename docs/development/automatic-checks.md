@@ -127,7 +127,10 @@ runs and leaves automatic runs out. See
 Authorizations and cycle records are described in
 [storage](storage.md#automatic-check-authorizations). Automatic runs write the
 same three audits as one-shot runs, with an `automatic` block naming the
-authorization and cycle, and the controller as the approving actor; see
+authorization and cycle, and the controller as the approving actor. They and
+the cycle records are kept for the standard 30 days rather than the 180-day
+audit retention (about 96 cycles a day); automatic runs saved before this
+change keep the audit retention; see
 [gateway run control](gateway-run-control.md) and
 [resolver run control](resolver-run-control.md). The native history commands
 show that block on each automatic run, and the browser history marks the run
@@ -140,8 +143,6 @@ show that block on each automatic run, and the browser history marks the run
   bounded 24-hour list, not through an index (ADR 0008 §5). With automatic
   checks on, a one-shot run older than the newest 20 runs of its layer is not
   found, and that layer is reported incomplete.
-- Cycle records are kept for 30 days, but automatic run audits keep the
-  180-day audit retention rather than the 30 days ADR 0008 §5 proposes.
 
 ## Evidence
 

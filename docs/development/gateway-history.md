@@ -69,7 +69,9 @@ can therefore be retained without fabricating an absent lifecycle phase.
 
 Persisted envelopes and payloads must agree on ID, schema version, actor and
 original audit time. The `authorized` actor is `local-os-user`, or `controller`
-for an automatic run. A version 4 event's optional `automatic` block must have
+for an automatic run. A one-shot run's audits use the `audit` retention class;
+an automatic run's use `standard` (30 days), or `audit` if saved before
+automatic runs moved to it. A version 4 event's optional `automatic` block must have
 exactly its two identifiers, and every retained phase of a run must carry the
 same one or none; native retained runs keep it, and the history command shows
 it as `automatic` (`authorization_id`, `cycle_id`), omitted for a run a person
