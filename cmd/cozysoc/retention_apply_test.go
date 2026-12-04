@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -18,9 +19,12 @@ type fakeRetentionApplyStore struct {
 	mu        sync.Mutex
 	remaining int
 	steps     int
-	fail      bool
+	fail      error
 	finished  chan struct{}
+	wake      chan struct{}
 }
+
+func (s *fakeRetentionApplyStore) RetentionApplyWake() <-chan struct{} { return s.wake }
 
 func (s *fakeRetentionApplyStore) RetentionApplyPending(context.Context) (bool, error) {
 	s.mu.Lock()
@@ -31,8 +35,8 @@ func (s *fakeRetentionApplyStore) RetentionApplyPending(context.Context) (bool, 
 func (s *fakeRetentionApplyStore) RunRetentionApplyStep(ctx context.Context) (storage.RetentionApplyStep, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fail {
-		return storage.RetentionApplyStep{}, errors.New("scope.home 02:00:00:00:00:01")
+	if s.fail != nil {
+		return storage.RetentionApplyStep{}, s.fail
 	}
 	s.steps++
 	s.remaining--
@@ -85,12 +89,20 @@ func TestRetentionApplyWorkerRunsPendingStepsAndStops(t *testing.T) {
 func TestRetentionApplyWorkerLogsNoErrorDetails(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	store := &fakeRetentionApplyStore{remaining: 1, fail: true}
-	if more := runRetentionApplyOnce(context.Background(), store, logger); more {
-		t.Fatal("failed step reported progress")
-	}
-	if !strings.Contains(logs.String(), "retention_apply_step_failed") || strings.Contains(logs.String(), "scope.home") || strings.Contains(logs.String(), "02:00") {
-		t.Fatal(logs.String())
+	for err, want := range map[error]string{
+		errors.New("scope.home 02:00:00:00:00:01"):                                     "retention_apply_step_failed",
+		fmt.Errorf("%w: scope.home 02:00:00:00:00:01", storage.ErrRetentionApplyStuck): "retention_apply_stuck",
+		fmt.Errorf("%w: scope.home 02:00:00:00:00:01", storage.ErrRetentionApplyBusy):  "retention_apply_busy",
+	} {
+		logs.Reset()
+		store := &fakeRetentionApplyStore{remaining: 1, fail: err}
+		wait := runRetentionApplyOnce(context.Background(), store, logger)
+		if (want == "retention_apply_busy") != (wait == retentionApplyBusyRetry) || (want != "retention_apply_busy" && wait != retentionApplyPollInterval) {
+			t.Fatal(want, wait)
+		}
+		if !strings.Contains(logs.String(), want) || strings.Contains(logs.String(), "scope.home") || strings.Contains(logs.String(), "02:00") {
+			t.Fatal(logs.String())
+		}
 	}
 }
 
@@ -121,6 +133,41 @@ func TestRetentionApplyWorkerFinishesAStoredChange(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("stored change not finished")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRetentionApplyWorkerWakesWhenAChangeCommits(t *testing.T) {
+	// The poll never fires: only the wake can start the steps.
+	withRetentionApplyTiming(t, time.Hour, time.Millisecond)
+	store, err := storage.Open(t.TempDir(), storage.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	stop, err := startRetentionApplyWorker(ctx, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	// Let the worker finish its first, idle check and wait on its poll.
+	time.Sleep(50 * time.Millisecond)
+	if _, err := store.ApplyRetentionChange(ctx, domain.RetentionStandard, 7*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		settings, err := store.RetentionSettings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !settings.Applying {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("worker was not woken by the change")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

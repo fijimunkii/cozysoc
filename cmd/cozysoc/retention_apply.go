@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -10,18 +11,21 @@ import (
 )
 
 // A shortened retention setting clamps stored records in bounded steps
-// (ADR 0011). The worker checks for pending steps on a slow poll and, while a
-// change is being applied, runs one step at a modest pace. Variables let tests
-// shorten the waits.
+// (ADR 0011). Storage signals the worker when a change that needs steps
+// commits; otherwise it checks on a slow poll, which also retries a stuck
+// apply once its backoff passes. While a change is being applied it runs one
+// step at a modest pace. Variables let tests shorten the waits.
 var (
 	retentionApplyPollInterval = time.Minute
 	retentionApplyStepPace     = 2 * time.Second
+	retentionApplyBusyRetry    = 5 * time.Second
 	retentionApplyStepTimeout  = time.Minute
 )
 
 type retentionApplyStore interface {
 	RetentionApplyPending(context.Context) (bool, error)
 	RunRetentionApplyStep(context.Context) (storage.RetentionApplyStep, error)
+	RetentionApplyWake() <-chan struct{}
 }
 
 // startRetentionApplyWorker resumes any change left pending by a restart. The
@@ -37,18 +41,18 @@ func startRetentionApplyWorker(ctx context.Context, store retentionApplyStore, l
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	wake := store.RetentionApplyWake()
 	go func() {
 		defer close(done)
 		for {
-			wait := retentionApplyPollInterval
-			if more := runRetentionApplyOnce(runCtx, store, logger); more {
-				wait = retentionApplyStepPace
-			}
+			wait := runRetentionApplyOnce(runCtx, store, logger)
 			timer := time.NewTimer(wait)
 			select {
 			case <-runCtx.Done():
 				timer.Stop()
 				return
+			case <-wake:
+				timer.Stop()
 			case <-timer.C:
 			}
 		}
@@ -59,9 +63,9 @@ func startRetentionApplyWorker(ctx context.Context, store retentionApplyStore, l
 	}, nil
 }
 
-// runRetentionApplyOnce runs at most one clamp step and reports whether more
-// steps remain.
-func runRetentionApplyOnce(ctx context.Context, store retentionApplyStore, logger *slog.Logger) bool {
+// runRetentionApplyOnce runs at most one clamp step and returns how long to
+// wait before the next one when nothing wakes the worker.
+func runRetentionApplyOnce(ctx context.Context, store retentionApplyStore, logger *slog.Logger) time.Duration {
 	stepCtx, cancel := context.WithTimeout(ctx, retentionApplyStepTimeout)
 	defer cancel()
 	pending, err := store.RetentionApplyPending(stepCtx)
@@ -69,22 +73,33 @@ func runRetentionApplyOnce(ctx context.Context, store retentionApplyStore, logge
 		if ctx.Err() == nil {
 			logger.Warn("retention_apply_check_failed")
 		}
-		return false
+		return retentionApplyPollInterval
 	}
 	if !pending {
-		return false
+		return retentionApplyPollInterval
 	}
 	step, err := store.RunRetentionApplyStep(stepCtx)
-	if err != nil {
-		if ctx.Err() == nil {
-			logger.Warn("retention_apply_step_failed")
-		}
-		return false
+	switch {
+	case ctx.Err() != nil:
+		return retentionApplyPollInterval
+	case errors.Is(err, storage.ErrRetentionApplyBusy):
+		logger.Info("retention_apply_busy")
+		return retentionApplyBusyRetry
+	case errors.Is(err, storage.ErrRetentionApplyStuck):
+		// Storage recorded the error class and backoff; the poll retries it.
+		logger.Warn("retention_apply_stuck")
+		return retentionApplyPollInterval
+	case err != nil:
+		logger.Warn("retention_apply_step_failed")
+		return retentionApplyPollInterval
 	}
 	var clamped int64
 	for _, n := range step.Clamped {
 		clamped += n
 	}
 	logger.Info("retention_apply_step", "clamped", clamped, "batches", step.Batches, "done", step.Done)
-	return step.Applying && !step.Done
+	if step.Applying && !step.Done && !step.Stuck {
+		return retentionApplyStepPace
+	}
+	return retentionApplyPollInterval
 }
