@@ -86,3 +86,18 @@ it("shows original HTTP status and expectation with separate execution and phase
  expect(screen.getByText(/not-sent does not rule out connection or TLS traffic/)).toBeTruthy();
  expect(screen.queryByRole("button", { name: /approve|run|enable/i })).toBeNull();
 });
+it("says which runs it compared", async () => {
+  const oneShot = diagnosisFixture();
+  const cycle: QualityDiagnosis = { ...diagnosisFixture(), basis: "automatic-cycle", cycle: { started_at: "2026-09-12T11:59:50Z", finished: true, gateway: "ran", resolver: "skipped" } };
+  const unfinished: QualityDiagnosis = { ...diagnosisFixture("insufficient-evidence"), basis: "automatic-cycle", cycle: { started_at: "2026-09-12T11:59:50Z", finished: false, gateway: "unknown", resolver: "unknown" } };
+  const load = vi.fn().mockResolvedValueOnce(oneShot).mockResolvedValueOnce(cycle).mockResolvedValueOnce(unfinished);
+  const { container } = render(<QualityDiagnosisPanel mode="live" load={load} />);
+  await read(); expect(screen.getByText(/latest check that a person approved\. Automatic checks are left out/)).toBeTruthy();
+  await read("Refresh comparison");
+  expect(screen.getByText(/The automatic cycle that started at/)).toBeTruthy();
+  expect(container.querySelector('time[datetime="2026-09-12T11:59:50Z"]')).toBeTruthy();
+  expect(screen.getByText("Gateway: completed · DNS: did not complete")).toBeTruthy();
+  await read("Refresh comparison");
+  expect(screen.getByText(/has not finished; its missing checks are unknown/)).toBeTruthy();
+  expect(screen.queryByText("What the cycle ran")).toBeNull();
+});

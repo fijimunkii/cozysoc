@@ -37,6 +37,22 @@ type QualityDiagnosis struct {
 	// ControllerGap is present exactly when Conclusion is
 	// "controller-observation-gap".
 	ControllerGap *QualityDiagnosisControllerGap `json:"controller_gap,omitempty"`
+	// Basis is "one-shot" (the latest run of each layer that a person
+	// approved) or "automatic-cycle" (the runs of the latest automatic cycle).
+	Basis string `json:"basis"`
+	// Cycle is present exactly when Basis is "automatic-cycle".
+	Cycle *QualityDiagnosisCycle `json:"cycle,omitempty"`
+}
+
+// QualityDiagnosisCycle describes the automatic cycle a comparison is based
+// on. Gateway and Resolver are the cycle's own record of each layer ("ran",
+// "skipped", "disabled"), or "unknown" while the cycle has no summary.
+type QualityDiagnosisCycle struct {
+	ID        string    `json:"id"`
+	StartedAt time.Time `json:"started_at"`
+	Finished  bool      `json:"finished"`
+	Gateway   string    `json:"gateway"`
+	Resolver  string    `json:"resolver"`
 }
 
 // QualityDiagnosisControllerGap is what the selected runs' controller stamps

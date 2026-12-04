@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { loadQualityDiagnosisFromWeb, type QualityDiagnosis, type QualityDiagnosisLoader, type DiagnosisConclusion, type DiagnosisControllerGap, type DiagnosisRun } from "./quality-diagnosis";
+import { type DiagnosisCycleLayer, loadQualityDiagnosisFromWeb, type QualityDiagnosis, type QualityDiagnosisLoader, type DiagnosisConclusion, type DiagnosisControllerGap, type DiagnosisRun } from "./quality-diagnosis";
 import "./local-quality.css";
 import "./gateway-history.css";
 type View = { kind: "idle" | "loading" | "error" } | { kind: "history"; data: QualityDiagnosis };
@@ -71,6 +71,7 @@ function LiveDiagnosisPanel({ load }: { load: QualityDiagnosisLoader }) {
     <p className="gateway-history-limits">This interpretation describes retained evidence, not current connectivity. Nearby times do not prove the same route or a shared cause. Saved runs do not provide a complete sleep, offline or network-change timeline. No local-link measurement is included. HTTPS describes only its selected endpoint and request, not general internet availability.</p>
   </section>;
 }
+const cycleLayerCopy: Record<DiagnosisCycleLayer, string> = { ran: "completed", skipped: "did not complete", disabled: "disabled in this controller", unknown: "unknown" };
 function DiagnosisDetails({ data }: { data: QualityDiagnosis }) {
   const text = copy[data.conclusion];
   return <>
@@ -79,6 +80,10 @@ function DiagnosisDetails({ data }: { data: QualityDiagnosis }) {
     <p><strong>Next step:</strong> {text.next}</p>
     <dl className="local-quality-facts">
       <div><dt>Confidence</dt><dd>{data.confidence === "limited" ? "Limited to the selected historical checks" : "Unknown — no supported comparison"}</dd></div>
+      <div><dt>Compared runs</dt><dd>{data.cycle
+        ? <>The automatic cycle that started at <HistoryTime value={data.cycle.started_at} />{data.cycle.finished ? "" : ", which has not finished; its missing checks are unknown"}</>
+        : "Each layer's latest check that a person approved. Automatic checks are left out."}</dd></div>
+      {data.cycle?.finished ? <div><dt>What the cycle ran</dt><dd>Gateway: {cycleLayerCopy[data.cycle.gateway]} · DNS: {cycleLayerCopy[data.cycle.resolver]}</dd></div> : null}
       <div><dt>History read at</dt><dd><HistoryTime value={data.read_at} /></dd></div>
       {data.assessment_at ? <div><dt>Original comparison time</dt><dd><HistoryTime value={data.assessment_at} /></dd></div> : null}
       {data.evidence_start && data.evidence_end ? <div><dt>Compared evidence window</dt><dd><HistoryTime value={data.evidence_start} /> to <HistoryTime value={data.evidence_end} /></dd></div> : null}

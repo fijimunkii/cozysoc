@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -18,7 +19,7 @@ import (
 )
 
 const (
-	qualityDiagnosisSchemaVersion = 3
+	qualityDiagnosisSchemaVersion = 4
 	// qualityCompletionSkew is how far apart the selected samples may complete
 	// on the wall clock: each within this of the latest audit.
 	qualityCompletionSkew = 30 * time.Second
@@ -52,6 +53,77 @@ type qualityHistoryReader interface {
 	ReadQualityHistoryWithHTTPS(context.Context, string, time.Time) (storage.QualityHistoryWithHTTPSPage, error)
 }
 
+type automaticCycleReader interface {
+	ReadLatestAutomaticCycle(context.Context, string, time.Time) (storage.AutomaticCycleRuns, bool, error)
+}
+
+// oneShotQualityPage keeps only runs a person approved (ADR 0008 §5). The
+// lists are newest first, so a layer's latest one-shot run is known whenever
+// one is listed, even if the list was cut short; a cut-short layer with none
+// listed stays incomplete.
+func oneShotQualityPage(page storage.QualityHistoryWithHTTPSPage) storage.QualityHistoryWithHTTPSPage {
+	gateway := page.Gateway.Runs[:0:0]
+	for _, r := range page.Gateway.Runs {
+		if r.Automatic == nil {
+			gateway = append(gateway, r)
+		}
+	}
+	if len(gateway) > 0 {
+		page.Gateway.Truncated, page.Gateway.ScanTruncated = false, false
+	}
+	resolver := page.Resolver.Runs[:0:0]
+	for _, r := range page.Resolver.Runs {
+		if r.Automatic == nil {
+			resolver = append(resolver, r)
+		}
+	}
+	if len(resolver) > 0 {
+		page.Resolver.Truncated, page.Resolver.ScanTruncated = false, false
+	}
+	page.Gateway.Runs, page.Resolver.Runs = gateway, resolver
+	return page
+}
+
+// automaticCyclePage is the latest cycle's runs as a comparison input. HTTPS
+// is not part of automatic cycles.
+func automaticCyclePage(c storage.AutomaticCycleRuns) storage.QualityHistoryWithHTTPSPage {
+	var page storage.QualityHistoryWithHTTPSPage
+	page.Gateway.ScanTruncated, page.Resolver.ScanTruncated = c.ScanTruncated, c.ScanTruncated
+	if c.Gateway != nil {
+		page.Gateway.Runs = []gatewayrun.RetainedRun{*c.Gateway}
+	}
+	if c.Resolver != nil {
+		page.Resolver.Runs = []resolverrun.RetainedRun{*c.Resolver}
+	}
+	return page
+}
+
+// diagnosisCycle validates the cycle's own summary. An unfinished cycle's
+// layers are unknown, never filled in from an earlier cycle.
+func diagnosisCycle(c storage.AutomaticCycleRuns) (api.QualityDiagnosisCycle, error) {
+	out := api.QualityDiagnosisCycle{ID: c.Cycle.ID, StartedAt: c.Cycle.StartedAt.UTC(), Gateway: "unknown", Resolver: "unknown"}
+	if !webHistoryTime(out.StartedAt) || c.Cycle.ID == "" {
+		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+	}
+	if c.Cycle.FinishedAt.IsZero() {
+		return out, nil
+	}
+	var summary map[string]string
+	if json.Unmarshal(c.Cycle.Summary, &summary) != nil || len(summary) != 2 {
+		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+	}
+	for layer, value := range summary {
+		switch {
+		case layer != "gateway" && layer != "resolver":
+			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+		case value != "ran" && value != "skipped" && value != "disabled":
+			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+		}
+	}
+	out.Finished, out.Gateway, out.Resolver = true, summary["gateway"], summary["resolver"]
+	return out, nil
+}
+
 func (h *controllerAPIHandler) QualityDiagnosis(ctx context.Context) (api.QualityDiagnosis, error) {
 	if h == nil || h.store == nil || h.now == nil {
 		return api.QualityDiagnosis{}, storage.ErrQualityHistory
@@ -62,7 +134,7 @@ func (h *controllerAPIHandler) QualityDiagnosis(ctx context.Context) (api.Qualit
 		return api.QualityDiagnosis{}, storage.ErrQualityHistory
 	}
 	out := api.QualityDiagnosis{SchemaVersion: qualityDiagnosisSchemaVersion, Mode: "retained-comparison", ReadAt: readAt, Since: since, RunLimitPerLayer: storage.MaxGatewayHistoryRuns, ScanLimitPerLayer: storage.MaxGatewayHistoryScan,
-		MaxCompletionSkewMS: int(qualityCompletionSkew / time.Millisecond), FreshnessMS: 30000, Selected: []api.QualityDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, Conclusion: "not-enrolled", Confidence: "unknown",
+		MaxCompletionSkewMS: int(qualityCompletionSkew / time.Millisecond), FreshnessMS: 30000, Basis: "one-shot", Selected: []api.QualityDiagnosisRun{}, Compared: []api.QualityDiagnosisReference{}, Conclusion: "not-enrolled", Confidence: "unknown",
 		Summary: "No enrolled network was selected for this historical comparison.", NextStep: "Review network enrollment. Enrollment does not enable monitoring or authorize active checks.",
 		Limitations: []string{
 			"This compares retained evidence from this controller's local audit store, not current connectivity. Reading sends no probes, collects no OS metadata and restores no approval.",
@@ -88,6 +160,28 @@ func (h *controllerAPIHandler) QualityDiagnosis(ctx context.Context) (api.Qualit
 	}
 	if err != nil {
 		return api.QualityDiagnosis{}, err
+	}
+	// Automatic cycles that include a DNS check compare as a unit. A
+	// gateway-only cycle has nothing to compare with, so one-shot runs are used.
+	out.Basis = "one-shot"
+	if cycles, ok := h.store.(automaticCycleReader); ok {
+		latest, found, err := cycles.ReadLatestAutomaticCycle(ctx, binding.ScopeID, readAt)
+		if err != nil {
+			return api.QualityDiagnosis{}, err
+		}
+		if found && latest.ResolverIncluded {
+			cycle, err := diagnosisCycle(latest)
+			if err != nil {
+				return api.QualityDiagnosis{}, err
+			}
+			out.Basis, out.Cycle, page = "automatic-cycle", &cycle, automaticCyclePage(latest)
+		}
+	}
+	if out.Basis == "one-shot" {
+		page = oneShotQualityPage(page)
+		out.Limitations = append(out.Limitations, "Runs made by automatic checks are left out; each layer's latest run that a person approved is used.")
+	} else {
+		out.Limitations = append(out.Limitations, "Only the latest automatic cycle's gateway and DNS runs are compared; HTTPS is not part of automatic cycles. A layer the cycle skipped, or one without a final record, is not replaced by an earlier run.")
 	}
 	current, _, err := h.enrolledGatewayBinding(ctx)
 	if err != nil {

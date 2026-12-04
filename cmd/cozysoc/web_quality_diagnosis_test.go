@@ -118,7 +118,7 @@ func TestWebDiagnosisProjectionMinimizesAndOwnsInterpretation(t *testing.T) {
 	}
 	// The projection carries its own version, so a browser can refuse one
 	// from a web process that does not check controller continuity.
-	if out.SchemaVersion != qualityDiagnosisSchemaVersion || !strings.Contains(string(raw), `"schema_version":3`) {
+	if out.SchemaVersion != qualityDiagnosisSchemaVersion || !strings.Contains(string(raw), `"schema_version":4`) {
 		t.Fatalf("projection schema version = %d in %s", out.SchemaVersion, raw)
 	}
 	original := *out.AssessmentAt
@@ -131,7 +131,12 @@ func TestWebDiagnosisProjectionMinimizesAndOwnsInterpretation(t *testing.T) {
 }
 func TestWebDiagnosisRejectsContradictoryContext(t *testing.T) {
 	for name, edit := range map[string]func(*api.QualityDiagnosis){
-		"schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 2 }, "newer schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 4 }, "mode": func(v *api.QualityDiagnosis) { v.Mode = "current" },
+		"schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 3 }, "newer schema": func(v *api.QualityDiagnosis) { v.SchemaVersion = 5 },
+		"no basis": func(v *api.QualityDiagnosis) { v.Basis = "" }, "unknown basis": func(v *api.QualityDiagnosis) { v.Basis = "latest" },
+		"one-shot with a cycle": func(v *api.QualityDiagnosis) {
+			v.Cycle = &api.QualityDiagnosisCycle{ID: "cycle.1", StartedAt: v.Since, Gateway: "unknown", Resolver: "unknown"}
+		},
+		"cycle without one": func(v *api.QualityDiagnosis) { v.Basis = "automatic-cycle" }, "mode": func(v *api.QualityDiagnosis) { v.Mode = "current" },
 		"window": func(v *api.QualityDiagnosis) { v.Since = v.ReadAt }, "limits": func(v *api.QualityDiagnosis) { v.RunLimitPerLayer = 21 }, "skew": func(v *api.QualityDiagnosis) { v.MaxCompletionSkewMS = 31000 },
 		"arrays": func(v *api.QualityDiagnosis) { v.Compared = nil }, "enrollment": func(v *api.QualityDiagnosis) { v.Enrolled = false },
 		"anchor": func(v *api.QualityDiagnosis) { v.AssessmentAt = &v.ReadAt }, "missing anchor": func(v *api.QualityDiagnosis) { v.AssessmentAt = nil },
@@ -187,6 +192,44 @@ func TestWebDiagnosisAcceptsControllerUnknownStates(t *testing.T) {
 			out, err := projectWebQualityDiagnosis(v)
 			if err != nil || out.Conclusion != v.Conclusion {
 				t.Fatalf("rejected controller diagnosis: %s %v", v.Conclusion, err)
+			}
+		})
+	}
+}
+
+func TestWebDiagnosisProjectsTheCycleBasisWithoutItsID(t *testing.T) {
+	base := func() api.QualityDiagnosis {
+		v := diagnosisWebFixture(t)
+		started := v.Selected[0].LastAuditAt.Add(-5 * time.Second)
+		v.Basis, v.Cycle = "automatic-cycle", &api.QualityDiagnosisCycle{ID: "cycle.4567", StartedAt: started, Finished: true, Gateway: "ran", Resolver: "ran"}
+		return v
+	}
+	out, err := projectWebQualityDiagnosis(base())
+	if err != nil || out.Basis != "automatic-cycle" || out.Cycle == nil || !out.Cycle.Finished || out.Cycle.Gateway != "ran" {
+		t.Fatalf("%+v %v", out, err)
+	}
+	if raw, _ := json.Marshal(out); strings.Contains(string(raw), "cycle.4567") {
+		t.Fatal("leaked the cycle ID")
+	}
+	unfinished := base()
+	unfinished.Cycle.Finished, unfinished.Cycle.Gateway, unfinished.Cycle.Resolver = false, "unknown", "unknown"
+	if _, err := projectWebQualityDiagnosis(unfinished); err != nil {
+		t.Fatalf("unfinished cycle: %v", err)
+	}
+	for name, edit := range map[string]func(*api.QualityDiagnosis){
+		"unfinished with results":  func(v *api.QualityDiagnosis) { v.Cycle.Finished = false },
+		"finished without results": func(v *api.QualityDiagnosis) { v.Cycle.Gateway = "unknown" },
+		"unknown result":           func(v *api.QualityDiagnosis) { v.Cycle.Resolver = "healthy" },
+		"no ID":                    func(v *api.QualityDiagnosis) { v.Cycle.ID = "" },
+		"future cycle":             func(v *api.QualityDiagnosis) { v.Cycle.StartedAt = v.ReadAt.Add(time.Second) },
+		"run before the cycle":     func(v *api.QualityDiagnosis) { v.Cycle.StartedAt = v.Selected[1].LastAuditAt.Add(time.Second) },
+		"HTTPS in a cycle":         func(v *api.QualityDiagnosis) { v.Selected[0].Kind = "https" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			v := base()
+			edit(&v)
+			if _, err := projectWebQualityDiagnosis(v); err == nil {
+				t.Fatal("accepted an invalid cycle")
 			}
 		})
 	}

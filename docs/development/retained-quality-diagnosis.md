@@ -29,15 +29,39 @@ scope and retention cutoff. Enrollment is rechecked before publication.
 its own completeness flags; any corrupt included history rejects the entire read.
 Empty HTTPS history remains explicit. The older two-layer storage method remains
 available, but diagnosis now uses the three-layer method. The native diagnosis
-schema is version 3, which adds the controller continuity conclusions and
-`controller_gap` described below. The browser projection validates that version
-before publishing its minimized shape. Older diagnosis responses, including
-version 2, fail closed.
+schema is version 4: version 3 added the controller continuity conclusions and
+`controller_gap` described below, and version 4 adds the comparison `basis`
+and `cycle`. The browser projection validates that version before publishing
+its minimized shape. Older diagnosis responses fail closed.
+
+## Comparison basis
+
+A diagnosis compares either one-shot runs or one automatic cycle
+([automatic checks](automatic-checks.md), ADR 0008 §5); `basis` says which.
+
+- **`automatic-cycle`** is used when automatic checks are on with a DNS check
+  included and their latest cycle started in the 24-hour window. In a separate
+  read-only snapshot, the controller reads the active authorization, its
+  latest cycle by commit order, and the gateway and resolver runs whose every
+  phase names that authorization and cycle, from at most 64 audit rows per
+  layer in the two minutes after the cycle started. Those runs, and only those,
+  are compared; HTTPS is not part of automatic cycles. `cycle` gives the
+  cycle's ID, start, and what its summary recorded for each layer (`ran`,
+  `skipped` or `disabled`). A cycle without a summary is unfinished: both
+  layers are `unknown`, and a missing run is never replaced by an earlier
+  cycle's or a one-shot run. More than one run of a layer in a cycle fails the
+  read.
+- **`one-shot`** is used otherwise, including for gateway-only automatic
+  checks, which have nothing to compare with. Automatic runs are removed
+  before each layer's latest run is chosen. Because each layer's list is
+  newest first, a layer's latest one-shot run is known whenever one is listed,
+  even if the list was cut short, so that layer's truncation flags are
+  cleared; a cut-short layer with no one-shot run listed stays incomplete.
 
 The newest retained run in each layer is selected by its last audit timestamp.
 Tied latest runs are rejected as ambiguous. The adapter does not search for a
 convenient older success or aggregate every saved target into a network verdict.
-Any run/scan truncation suppresses comparison and remains explicit. At least two
+Any remaining run/scan truncation suppresses comparison and remains explicit. At least two
 layers must be available. A newer missing terminal, execution-only
 record, incomplete sample or stale sample in any selected layer keeps comparison
 unknown while exposing the selected run references and execution
@@ -212,9 +236,11 @@ The route accepts no query or body, uses a bounded controller request and return
 `Cache-Control: no-store`. The browser performs no background/focus polling and
 cancels reads on timeout or departure. Demo mode never requests live diagnosis.
 
-The minimized projection carries its own `schema_version`, 3, and the browser refuses
+The minimized projection carries its own `schema_version`, 4, and the browser refuses
 a projection without it: one from an older web process never checked controller
-continuity, so its comparisons must not be shown as if it had. It includes original timestamps, selected run references,
+continuity or said which runs it compared, so its comparisons must not be shown
+as if it had. It carries the `basis`, and for an automatic cycle its start and
+per-layer record but not its ID; the card says which runs were compared. It includes original timestamps, selected run references,
 interface context, execution outcomes, DNS and HTTPS expectations, comparison references
 and unknown/limited confidence. It excludes scope identifiers, native prose,
 private destinations/query names and approval material. Go and TypeScript validate
