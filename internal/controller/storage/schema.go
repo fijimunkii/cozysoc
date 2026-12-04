@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 8
+const schemaVersion = 9
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -409,4 +409,35 @@ CREATE TRIGGER automatic_check_cycle_update_guard BEFORE UPDATE ON automatic_che
  OR NEW.expires_at_ns != OLD.expires_at_ns OR OLD.finished_at_ns IS NOT NULL OR NEW.finished_at_ns IS NULL
  THEN RAISE(ABORT, 'automatic check cycle is finished or immutable') END;
 END;
+`
+
+// Device deletion records (ADR 0010). A pending or stuck record keeps the
+// deleted device's hardware addresses so the worker can find unlinked
+// sightings; completion clears them and keeps only the device ID and counts
+// until the audit retention expires. The device row itself is not referenced:
+// it is deleted when the deletion completes.
+const migrationV9 = `
+CREATE TABLE device_deletions (
+ device_id TEXT PRIMARY KEY CHECK (length(device_id) BETWEEN 1 AND 128),
+ scope_id TEXT NOT NULL REFERENCES network_scopes(id) ON DELETE RESTRICT,
+ requested_at_ns INTEGER NOT NULL CHECK (requested_at_ns > 0),
+ hardware_addresses TEXT CHECK (hardware_addresses IS NULL OR (length(hardware_addresses) <= 2048
+  AND json_valid(hardware_addresses) AND json_type(hardware_addresses) = 'array'
+  AND json_array_length(hardware_addresses) <= 64)),
+ state TEXT NOT NULL CHECK (state IN ('pending', 'stuck', 'complete')),
+ error_class TEXT CHECK (error_class IS NULL OR error_class IN ('corrupt-evidence', 'work-budget', 'storage')),
+ attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+ next_attempt_at_ns INTEGER NOT NULL,
+ removed_observations INTEGER NOT NULL DEFAULT 0 CHECK (removed_observations >= 0),
+ removed_claims INTEGER NOT NULL DEFAULT 0 CHECK (removed_claims >= 0),
+ removed_links INTEGER NOT NULL DEFAULT 0 CHECK (removed_links >= 0),
+ removed_findings INTEGER NOT NULL DEFAULT 0 CHECK (removed_findings >= 0),
+ completed_at_ns INTEGER CHECK (completed_at_ns IS NULL OR completed_at_ns >= requested_at_ns),
+ audit_expires_at_ns INTEGER NOT NULL CHECK (audit_expires_at_ns > requested_at_ns),
+ CHECK ((state = 'complete') = (completed_at_ns IS NOT NULL)),
+ CHECK ((state = 'complete') = (hardware_addresses IS NULL)),
+ CHECK ((state = 'stuck') = (error_class IS NOT NULL))
+) STRICT;
+CREATE INDEX device_deletions_work ON device_deletions(state, next_attempt_at_ns, device_id);
+CREATE INDEX device_deletions_expiry ON device_deletions(audit_expires_at_ns, device_id);
 `

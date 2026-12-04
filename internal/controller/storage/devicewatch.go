@@ -151,6 +151,11 @@ func ensureIdentityLink(ctx context.Context, writer identityQueryWriter, link do
 	if err := domain.ValidateDeviceClaimLink(link); err != nil {
 		return err
 	}
+	// A retired device is being deleted: never link new evidence to it. The
+	// claim stays unlinked, and the deletion removes it by hardware address.
+	if retired, err := deviceRetired(ctx, writer, link.DeviceID); err != nil || retired {
+		return err
+	}
 	if _, err := writer.ExecContext(ctx, `INSERT INTO device_claim_links
 		(id, device_id, claim_id, valid_from_ns, valid_until_ns, confidence, authority, reason,
 		 evidence_observation_id, created_at_ns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
