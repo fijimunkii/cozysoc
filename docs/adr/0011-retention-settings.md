@@ -77,9 +77,10 @@ when it starts. Every writer and stager reads the current duration from one
 shared, synchronized policy when it computes an expiry. It does not keep a copy
 taken when it opened.
 
-A change commits to the table and updates the shared policy before any
-rewriting of stored records begins. Records written after that point already
-use the new duration.
+A change commits to the table and updates the shared policy while the store
+holds out evidence writes, so no write can compute an expiry from the old
+duration after the change commits. Rewriting stored records starts only after
+that. Records written from then on already use the new duration.
 
 Each change writes a `retention-settings` audit with the old and new
 durations.
@@ -107,11 +108,22 @@ The rewrite runs in bounded steps, and a restart resumes it:
   `retention_class`, because audit-class and standard-class rows share the
   table.
 - **Packed evidence** goes through the shared batch rewrite path. That path
-  keeps the record, lookup and batch-summary expiries equal. A cursor over a
-  frozen upper batch ID handles batches that the rewrite splits.
+  keeps the record, lookup and batch-summary expiries equal.
+  - A cursor over a frozen upper batch ID handles batches that the clamp
+    itself splits.
+  - Pruning and deletion also rewrite batches through the same path, and can
+    split an unclamped batch past the frozen bound. While a change is being
+    applied, that path therefore clamps every record it rewrites to the
+    target.
+  - The apply ends with a sweep over the batch-summary expiry columns. It
+    finds any batch whose latest expiry is still beyond the target, and
+    clamps it before the change is reported as done.
 - **Automatic-check cycles** need a schema migration first. Their update
-  trigger refuses any change to expiry; it will allow an expiry to decrease and
-  nothing else.
+  trigger refuses any change to expiry, and refuses every update to a finished
+  cycle. The new trigger has two separate branches, each with tests:
+  - finishing a cycle, as today, with its expiry unchanged; and
+  - an expiry-only decrease, on a finished or unfinished cycle, with every
+    other column unchanged.
 
 The target duration, the apply state and the cursor are stored with the
 setting. Because the clamp only ever lowers an expiry, repeating a step is
