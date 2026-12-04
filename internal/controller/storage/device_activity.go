@@ -93,7 +93,7 @@ func (s *Store) ListDeviceActivity(ctx context.Context, query DeviceActivityQuer
 	ORDER BY observed_at_ns DESC, observation_id ASC, device_id ASC
 	LIMIT ?`,
 		query.ScopeID,
-		unixNanos(now), unixNanos(now), unixNanos(historySince), unixNanos(query.AsOf), unixNanos(query.AsOf), unixNanos(query.AsOf),
+		unixNanos(now), unixNanos(now), unixNanos(historySince), unixNanos(query.AsOf), unixNanos(query.AsOf),
 		unixNanos(since), query.Limit+1,
 	)
 	if err != nil {
@@ -163,7 +163,7 @@ func legacyActivityRawSQL(forDevice bool) string {
 		  AND c.observed_at_ns >= ?
 		  AND c.observed_at_ns <= ?
 		  AND l.valid_from_ns <= ?
-		  AND (d.retired_at_ns IS NULL OR d.retired_at_ns >= ?)`
+		  AND d.retired_at_ns IS NULL`
 	if forDevice {
 		sql += " AND d.id = ?"
 	}

@@ -191,9 +191,9 @@ func findRecentDevicesByClaim(ctx context.Context, reader identityQueryReader, n
 		WHERE c.scope_id = ? AND c.kind = ? AND c.value = ?
 		  AND c.observed_at_ns >= ? AND c.observed_at_ns <= ?
 		  AND c.expires_at_ns > ?
-		  AND (d.retired_at_ns IS NULL OR d.retired_at_ns >= ?)
+		  AND d.retired_at_ns IS NULL
 		ORDER BY d.id ASC LIMIT ?`, scopeID, kind, normalized, unixNanos(since.UTC()), unixNanos(until.UTC()),
-		unixNanos(now), unixNanos(until.UTC()), limit)
+		unixNanos(now), limit)
 	if err != nil {
 		return nil, fmt.Errorf("find recent devices by claim: %w", err)
 	}
@@ -260,7 +260,7 @@ func (s *Store) ListDeviceEvidence(ctx context.Context, query DeviceEvidenceQuer
 	return deviceEvidencePage(devices, q.Limit), nil
 }
 func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, now time.Time, query DeviceEvidenceQuery) ([]DeviceEvidenceSummary, error) {
-	args := []any{query.ScopeID, unixNanos(query.AsOf), unixNanos(now), unixNanos(query.AsOf)}
+	args := []any{query.ScopeID, unixNanos(query.AsOf), unixNanos(now)}
 	cursor := ""
 	if query.AfterID != "" {
 		cursor = " AND d.id > ?"
@@ -275,7 +275,7 @@ func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, n
 		WHERE c.scope_id = ?
 		  AND c.observed_at_ns <= ?
 		  AND c.expires_at_ns > ?
-		  AND (d.retired_at_ns IS NULL OR d.retired_at_ns >= ?)`+cursor+`
+		  AND d.retired_at_ns IS NULL`+cursor+`
 		GROUP BY d.id, d.user_label, d.created_at_ns, d.retired_at_ns
 		ORDER BY d.id ASC LIMIT ?`, args...)
 	if err != nil {

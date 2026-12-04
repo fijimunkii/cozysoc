@@ -107,7 +107,7 @@ const batchDeviceDetailCandidateSQL = `SELECT d.id,d.user_label,d.created_at_ns,
  JOIN devices d ON d.id=?
  WHERE b.identity_group IN (SELECT group_id FROM evidence_batch_identity_routes WHERE device_id=d.id)
  AND s.scope_id=? AND b.first_claim_ns<=? AND b.last_claim_expiry_ns>?
- AND (d.retired_at_ns IS NULL OR d.retired_at_ns>=?)
+ AND d.retired_at_ns IS NULL
  AND (? OR b.last_claim_ns<? OR (b.last_claim_ns=? AND b.id<?))
  ORDER BY b.last_claim_ns DESC,b.id DESC LIMIT 1`
 
@@ -121,7 +121,7 @@ func getBatchDeviceEvidenceDetail(ctx context.Context, tx *sql.Tx, now time.Time
 		var created int64
 		var retired sql.NullInt64
 		var candidate evidenceBatchCandidate
-		err := tx.QueryRowContext(ctx, batchDeviceDetailCandidateSQL, q.DeviceID, q.ScopeID, q.AsOf.UnixNano(), now.UnixNano(), q.AsOf.UnixNano(), inspected == 0, cursorTime, cursorTime, cursorBatch).Scan(&device.ID, &label, &created, &retired, &candidate.ID, &candidate.SourceID, &candidate.GroupID, &candidate.Entries, &candidate.NextExpiry, &candidate.FirstClaim, &candidate.LastClaim, &candidate.LastClaimExpiry, &candidate.Data, &candidate.Sensor, &candidate.Stream)
+		err := tx.QueryRowContext(ctx, batchDeviceDetailCandidateSQL, q.DeviceID, q.ScopeID, q.AsOf.UnixNano(), now.UnixNano(), inspected == 0, cursorTime, cursorTime, cursorBatch).Scan(&device.ID, &label, &created, &retired, &candidate.ID, &candidate.SourceID, &candidate.GroupID, &candidate.Entries, &candidate.NextExpiry, &candidate.FirstClaim, &candidate.LastClaim, &candidate.LastClaimExpiry, &candidate.Data, &candidate.Sensor, &candidate.Stream)
 		if errors.Is(err, sql.ErrNoRows) {
 			return result, nil
 		}

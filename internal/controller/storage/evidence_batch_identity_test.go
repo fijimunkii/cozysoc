@@ -257,7 +257,7 @@ func TestBatchIdentityQueryUsesIndexAndReturnsNoPartialOnCorruption(t *testing.T
 	if _, err := batchSQLAppend(t, db, r); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := db.Query("EXPLAIN QUERY PLAN "+batchIdentityCandidateSQL, domain.ClaimMAC, r.Claims[0].Claim.Value, r.Observation.ScopeID, at.UnixNano(), at.UnixNano(), at.UnixNano(), at.UnixNano(), "", "", 0, 0, int64(1<<62))
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+batchIdentityCandidateSQL, domain.ClaimMAC, r.Claims[0].Claim.Value, r.Observation.ScopeID, at.UnixNano(), at.UnixNano(), at.UnixNano(), "", "", 0, 0, int64(1<<62))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -193,8 +193,8 @@ func hasOriginalScopeMembership(ctx context.Context, tx *sql.Tx, now time.Time, 
 		WHERE d.id=? AND c.scope_id=? AND c.observed_at_ns<=?
 		AND (c.valid_until_ns IS NULL OR c.valid_until_ns>=?)
 		AND l.valid_from_ns<=? AND (l.valid_until_ns IS NULL OR l.valid_until_ns>=?)
-		AND c.expires_at_ns>? AND (d.retired_at_ns IS NULL OR d.retired_at_ns>=?))`,
-		deviceID, q.ScopeID, q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), now.UnixNano(), q.AsOf.UnixNano()).Scan(&legacy)
+		AND c.expires_at_ns>? AND d.retired_at_ns IS NULL)`,
+		deviceID, q.ScopeID, q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), q.AsOf.UnixNano(), now.UnixNano()).Scan(&legacy)
 	if err != nil || legacy {
 		return legacy, err
 	}
