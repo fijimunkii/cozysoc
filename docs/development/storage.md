@@ -357,6 +357,6 @@ contracts](evidence-batch-codec.md#transactional-mixed-device-deletion).
 Store-owned device deletion previews, accepts, steps and lists a deletion that
 removes the device with its identifying evidence in bounded transactions, each
 on its own pinned writer. The controller's [device deletion](device-deletion.md)
-CLI, native methods and worker use it; no browser action does yet. See [bounded
+CLI, native methods, browser routes and worker use it. See [bounded
 device
 deletion](evidence-batch-codec.md#bounded-device-deletion-with-its-evidence).
