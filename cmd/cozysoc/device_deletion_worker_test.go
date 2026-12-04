@@ -36,10 +36,26 @@ func (b *lockedBuffer) String() string {
 // scriptedStepper answers each step from a function and records when it was
 // called.
 type scriptedStepper struct {
-	mu    sync.Mutex
-	calls []time.Time
-	next  func(ctx context.Context, n int) (storage.DeviceDeletionStep, error)
-	step  chan struct{}
+	mu     sync.Mutex
+	calls  []time.Time
+	next   func(ctx context.Context, n int) (storage.DeviceDeletionStep, error)
+	step   chan struct{}
+	marked []string
+	// markErr answers MarkDeviceDeletionContended.
+	markErr error
+}
+
+func (s *scriptedStepper) MarkDeviceDeletionContended(_ context.Context, deviceID string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.marked = append(s.marked, deviceID)
+	return s.markErr
+}
+
+func (s *scriptedStepper) markedDevices() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.marked...)
 }
 
 func newScriptedStepper(next func(context.Context, int) (storage.DeviceDeletionStep, error)) *scriptedStepper {
@@ -81,7 +97,7 @@ func testDeletionWorker(t *testing.T, store deviceDeletionStepper) (*deviceDelet
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.poll, w.pause, w.retryMin = time.Hour, time.Millisecond, 50*time.Millisecond
+	w.poll, w.pause, w.retryMin, w.busyLimit = time.Hour, time.Millisecond, 50*time.Millisecond, deviceDeletionBusyLimit
 	return w, logs
 }
 
@@ -159,6 +175,59 @@ func TestDeletionWorkerTreatsBusyAsRetryLater(t *testing.T) {
 	// After the busy spell the delay starts over.
 	if w.retry != 0 {
 		t.Fatal("backoff not reset", w.retry)
+	}
+}
+
+// A deletion that is busy on every attempt is marked stuck after the limit;
+// busy steps that name no deletion never count against one.
+func TestDeletionWorkerEscalatesADeletionThatIsAlwaysBusy(t *testing.T) {
+	busy := fmt.Errorf("%w: database is locked", storage.ErrDeviceDeletionBusy)
+	stepper := newScriptedStepper(func(_ context.Context, n int) (storage.DeviceDeletionStep, error) {
+		switch {
+		case n <= 2: // busy before any deletion was picked
+			return storage.DeviceDeletionStep{}, busy
+		case n == 3:
+			return storage.DeviceDeletionStep{Found: true, DeviceID: "device.secret"}, busy
+		case n == 4: // another deletion starts the count over
+			return storage.DeviceDeletionStep{Found: true, DeviceID: "device.other"}, busy
+		case n == 5: // and so does a busy step that names none
+			return storage.DeviceDeletionStep{}, busy
+		case n <= 8:
+			return storage.DeviceDeletionStep{Found: true, DeviceID: "device.secret"}, busy
+		}
+		return storage.DeviceDeletionStep{}, nil
+	})
+	stepper.markErr = fmt.Errorf("%w: still locked", storage.ErrDeviceDeletionBusy)
+	w, logs := testDeletionWorker(t, stepper)
+	w.retryMin, w.busyLimit = time.Millisecond, 2
+	stop := w.start(context.Background())
+	waitFor(t, "the steps", func() bool { return stepper.count() == 9 })
+	stop()
+	// Steps 6 and 7 reach the limit; marking fails, so step 8 tries again.
+	if got := strings.Join(stepper.markedDevices(), ","); got != "device.secret,device.secret" {
+		t.Fatal("marked", got)
+	}
+	if text := logs.String(); strings.Contains(text, "device.secret") || !strings.Contains(text, "device_deletion_contention_unrecorded") {
+		t.Fatalf("logs = %s", text)
+	}
+
+	// Once marked, the count starts over.
+	stepper = newScriptedStepper(func(_ context.Context, n int) (storage.DeviceDeletionStep, error) {
+		if n <= 3 {
+			return storage.DeviceDeletionStep{Found: true, DeviceID: "device.secret"}, busy
+		}
+		return storage.DeviceDeletionStep{}, nil
+	})
+	w, logs = testDeletionWorker(t, stepper)
+	w.retryMin, w.busyLimit = time.Millisecond, 2
+	stop = w.start(context.Background())
+	waitFor(t, "the steps", func() bool { return stepper.count() == 4 })
+	stop()
+	if got := strings.Join(stepper.markedDevices(), ","); got != "device.secret" || w.busyCount != 0 {
+		t.Fatal("marked", got, w.busyCount)
+	}
+	if text := logs.String(); !strings.Contains(text, `"error_class":"storage","reason":"database-busy"`) {
+		t.Fatalf("logs = %s", text)
 	}
 }
 

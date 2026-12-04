@@ -27,10 +27,16 @@ const (
 	deviceDeletionRetryMin = 5 * time.Second
 	// A pass that keeps making progress yields after this many steps.
 	deviceDeletionStepsPerPass = 256
+	// A deletion whose steps are busy this many times in a row is marked
+	// stuck, so it stops holding up the deletions behind it. With the retry
+	// delays above that is about nine minutes of contention. The count is
+	// kept in memory and starts over when the controller restarts.
+	deviceDeletionBusyLimit = 20
 )
 
 type deviceDeletionStepper interface {
 	RunDeviceDeletionStep(context.Context, string) (storage.DeviceDeletionStep, error)
+	MarkDeviceDeletionContended(context.Context, string) error
 }
 
 type deviceDeletionWorker struct {
@@ -39,7 +45,11 @@ type deviceDeletionWorker struct {
 	wake   chan struct{}
 	// Tests shorten these.
 	poll, pause, retryMin time.Duration
+	busyLimit             int
 	retry                 time.Duration
+	// The deletion whose consecutive steps were busy, and how many.
+	busyDevice string
+	busyCount  int
 }
 
 func newDeviceDeletionWorker(store deviceDeletionStepper, logger *slog.Logger) (*deviceDeletionWorker, error) {
@@ -50,7 +60,7 @@ func newDeviceDeletionWorker(store deviceDeletionStepper, logger *slog.Logger) (
 		logger = slog.Default()
 	}
 	return &deviceDeletionWorker{store: store, logger: logger, wake: make(chan struct{}, 1),
-		poll: deviceDeletionPoll, pause: deviceDeletionStepPause, retryMin: deviceDeletionRetryMin}, nil
+		poll: deviceDeletionPoll, pause: deviceDeletionStepPause, retryMin: deviceDeletionRetryMin, busyLimit: deviceDeletionBusyLimit}, nil
 }
 
 // Wake asks the worker to look for due deletions now. It never blocks.
@@ -101,6 +111,9 @@ func (w *deviceDeletionWorker) run(ctx context.Context) {
 func (w *deviceDeletionWorker) pass(ctx context.Context) time.Duration {
 	for steps := 0; steps < deviceDeletionStepsPerPass; steps++ {
 		step, err := w.store.RunDeviceDeletionStep(ctx, "")
+		if busy := errors.Is(err, storage.ErrDeviceDeletionBusy); !busy || (step.DeviceID != "" && step.DeviceID != w.busyDevice) {
+			w.busyDevice, w.busyCount = "", 0
+		}
 		switch {
 		case ctx.Err() != nil:
 			return 0
@@ -111,6 +124,7 @@ func (w *deviceDeletionWorker) pass(ctx context.Context) time.Duration {
 			w.logger.Warn("device_deletion_stuck", "error_class", string(step.ErrorClass))
 		case errors.Is(err, storage.ErrDeviceDeletionBusy):
 			w.logger.Info("device_deletion_deferred", "reason", "database-busy")
+			w.contended(ctx, step.DeviceID)
 			return w.backoff()
 		case err != nil:
 			w.logger.Warn("device_deletion_deferred", "reason", "step-failed")
@@ -131,6 +145,27 @@ func (w *deviceDeletionWorker) pass(ctx context.Context) time.Duration {
 		}
 	}
 	return w.pause
+}
+
+// contended counts consecutive busy steps of one deletion, and marks it stuck
+// once they reach the limit. A busy database before a deletion is picked
+// names none, and is not counted against any deletion.
+func (w *deviceDeletionWorker) contended(ctx context.Context, deviceID string) {
+	if deviceID == "" {
+		return
+	}
+	w.busyDevice = deviceID
+	w.busyCount++
+	if w.busyCount < w.busyLimit {
+		return
+	}
+	if err := w.store.MarkDeviceDeletionContended(ctx, deviceID); err != nil {
+		// Busy again, or gone: try again after the next busy step.
+		w.logger.Info("device_deletion_contention_unrecorded")
+		return
+	}
+	w.busyDevice, w.busyCount = "", 0
+	w.logger.Warn("device_deletion_stuck", "error_class", string(storage.DeviceDeletionStorageError), "reason", "database-busy")
 }
 
 func (w *deviceDeletionWorker) backoff() time.Duration {
