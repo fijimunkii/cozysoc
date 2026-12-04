@@ -134,15 +134,32 @@ type StorageOverview struct {
 	Retention                []StorageRetention     `json:"retention"`
 	Inventory                StorageInventory       `json:"inventory"`
 	DeviceDeletions          StorageDeviceDeletions `json:"device_deletions"`
+	RetentionApply           StorageRetentionApply  `json:"retention_apply"`
 }
 
 // StorageDeviceDeletions summarizes unfinished device deletions (ADR 0010). A
-// stuck deletion is not complete. It names no device.
+// stuck deletion is not complete. It names no device. Unavailable means the
+// summary could not be read; the counts are then zero and mean nothing.
 type StorageDeviceDeletions struct {
+	Unavailable            bool       `json:"unavailable,omitempty"`
 	Pending                int        `json:"pending"`
 	Stuck                  int        `json:"stuck"`
 	OldestStuckRequestedAt *time.Time `json:"oldest_stuck_requested_at,omitempty"`
 	StuckErrorClasses      []string   `json:"stuck_error_classes"`
+}
+
+// StorageRetentionApply reports a retention change still being applied
+// (ADR 0011): State is idle, applying or stuck. A stuck apply is not finished;
+// it has a fixed error class and a next attempt time. It carries no stored
+// values. Unavailable means it could not be read, and State is then empty.
+type StorageRetentionApply struct {
+	Unavailable   bool       `json:"unavailable,omitempty"`
+	State         string     `json:"state,omitempty"`
+	Phase         string     `json:"phase,omitempty"`
+	ChangedAt     *time.Time `json:"changed_at,omitempty"`
+	Attempts      int        `json:"attempts,omitempty"`
+	ErrorClass    string     `json:"error_class,omitempty"`
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
 }
 
 // StorageInventory is a count of stored records, not a per-class byte estimate.

@@ -29,23 +29,26 @@ type EvidenceBatchPlanner func(context.Context, *MixedIdentitySnapshot, domain.O
 var ErrEvidenceBatchLegacyReplay = errors.New("legacy observation replay requires compatibility handling")
 
 type EvidenceBatchStager struct {
-	retention map[domain.RetentionClass]time.Duration
+	retention *retentionPolicy
 	planner   EvidenceBatchPlanner
 	now       func() time.Time
 }
 
-// NewEvidenceBatchStager copies the configured retention policy. The connection
-// owner still configures quota, durability and foreign keys. This constructor
-// does not open storage or install the schema.
+// NewEvidenceBatchStager reads the live retention policy of limits taken from
+// an open store at every Stage, so a retention change reaches a stager that is
+// already open. Limits built by a caller get their own policy. The connection
+// owner still configures quota, durability and foreign keys, and holds out a
+// retention change across each staged transaction (see retentionPolicy). This
+// constructor does not open storage or install the schema.
 func NewEvidenceBatchStager(limits Limits, planner EvidenceBatchPlanner) (*EvidenceBatchStager, error) {
 	if planner == nil {
 		return nil, fmt.Errorf("batch planner is required")
 	}
-	normalized, err := normalizeLimits(limits)
+	policy, err := limits.retentionPolicy()
 	if err != nil {
 		return nil, err
 	}
-	return &EvidenceBatchStager{retention: normalized.Retention, planner: planner, now: time.Now}, nil
+	return &EvidenceBatchStager{retention: policy, planner: planner, now: time.Now}, nil
 }
 
 // Stage checks replay in both representations before planning, then stages the
@@ -225,7 +228,7 @@ func deviceRetired(ctx context.Context, q identityQueryWriter, id string) (bool,
 }
 
 func (s *EvidenceBatchStager) expiry(class domain.RetentionClass) (time.Time, error) {
-	duration, ok := s.retention[class]
+	duration, ok := s.retention.duration(class)
 	if !ok || duration <= 0 {
 		return time.Time{}, ErrEvidenceBatchData
 	}

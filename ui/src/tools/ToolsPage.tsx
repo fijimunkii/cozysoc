@@ -73,6 +73,7 @@ function StorageFacts({ storage }: { storage: StorageOverview }) {
       <Fact label="Database quota" value={`${formatBytes(storage.max_bytes)} · ${quotaLabel(storage.quota_state)}`} />
       <Fact label="Host volume" value={storage.filesystem_supported && storage.filesystem_state !== "unavailable" ? `${formatBytes(storage.filesystem_available_bytes)} available · ${volumeLabel(storage.filesystem_state)}` : "Capacity unavailable"} />
       <Fact label="Device deletions" value={deletionSummary(storage.device_deletions)} />
+      <Fact label="Retention change" value={retentionApplySummary(storage.retention_apply)} />
     </dl>
     <h3>Current evidence expiry</h3>
     <p>These are the controller's current class durations. Individual evidence is hidden when its expiry ends, even if cleanup has not reclaimed its pages yet.</p>
@@ -97,6 +98,7 @@ function StorageFacts({ storage }: { storage: StorageOverview }) {
 }
 
 function deletionSummary(value: StorageOverview["device_deletions"]): string {
+  if (value.unavailable) return "Status unavailable";
   const parts: string[] = [];
   if (value.stuck > 0) {
     const since = value.oldest_stuck_requested_at === null ? "" : `, oldest requested ${formatTimestamp(value.oldest_stuck_requested_at)}`;
@@ -105,6 +107,15 @@ function deletionSummary(value: StorageOverview["device_deletions"]): string {
   }
   if (value.pending > 0) parts.push(`${value.pending.toLocaleString()} in progress`);
   return parts.length === 0 ? "None in progress" : parts.join(" · ");
+}
+
+function retentionApplySummary(value: StorageOverview["retention_apply"]): string {
+  switch (value.state) {
+    case "unavailable": return "Status unavailable";
+    case "idle": return "None in progress";
+    case "applying": return "Applying a shorter retention to stored evidence";
+    case "stuck": return `Stopped, not complete (${deletionErrorLabel(value.error_class)}); retrying ${formatTimestamp(value.next_attempt_at)}`;
+  }
 }
 
 function deletionErrorLabel(value: StorageOverview["device_deletions"]["stuck_error_classes"][number]): string {

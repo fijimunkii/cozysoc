@@ -829,7 +829,7 @@ func TestDeviceDeletionSchemaV9MigratesAndRetriesAtomically(t *testing.T) {
 				t.Fatal("v9 migration", err)
 			}
 			defer s.Close()
-			if version, err := s.SchemaVersion(context.Background()); err != nil || version != schemaVersion || schemaVersion != 9 {
+			if version, err := s.SchemaVersion(context.Background()); err != nil || version != schemaVersion || schemaVersion < 9 {
 				t.Fatal("schema version", version, err)
 			}
 			if n := countRows(t, s, `SELECT count(*) FROM devices WHERE id='device.existing'`); n != 1 {

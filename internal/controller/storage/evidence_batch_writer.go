@@ -11,11 +11,19 @@ import (
 // openEvidenceBatchWriter owns a separate pinned connection. Its caller must
 // serialize use, finish every transaction and close it before the parent store.
 // Opening never installs the reserved schema or creates a missing database.
+//
+// Its transactions begin immediately. A deferred transaction that reads first
+// and then writes fails with SQLITE_BUSY at once when another immediate
+// writer (a retention clamp or deletion step) holds the write lock, because
+// SQLite skips the busy handler for that promotion. Beginning immediately
+// waits under busy_timeout instead. Ingestion takes the retention policy hold
+// before it begins, and a retention change takes the policy lock before it
+// touches SQLite, so the two waits cannot form a cycle.
 func openEvidenceBatchWriter(ctx context.Context, store *Store) (*Store, error) {
 	if store == nil || store.conn == nil {
 		return nil, fmt.Errorf("batch writer requires storage")
 	}
-	writer, err := openPinnedWriter(ctx, store, "mode=rw", time.Now)
+	writer, err := openPinnedWriter(ctx, store, "mode=rw&_txlock=immediate", time.Now)
 	if err != nil {
 		return nil, err
 	}

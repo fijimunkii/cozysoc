@@ -103,6 +103,7 @@ type webStorageOverview struct {
 	Retention                []api.StorageRetention     `json:"retention"`
 	Inventory                api.StorageInventory       `json:"inventory"`
 	DeviceDeletions          api.StorageDeviceDeletions `json:"device_deletions"`
+	RetentionApply           api.StorageRetentionApply  `json:"retention_apply"`
 }
 
 func loadStorageOverviewFromController(ctx context.Context, stateDir string) (api.StorageOverview, error) {
@@ -129,12 +130,16 @@ func projectWebStorageOverview(native api.StorageOverview) webStorageOverview {
 		Retention:       append([]api.StorageRetention(nil), native.Retention...),
 		Inventory:       native.Inventory,
 		DeviceDeletions: webStorageDeviceDeletions(native.DeviceDeletions),
+		RetentionApply:  webStorageRetentionApply(native.RetentionApply),
 	}
 }
 
 // webStorageDeviceDeletions passes only the fixed error classes, so the
 // browser shows display text, never a value it did not expect.
 func webStorageDeviceDeletions(native api.StorageDeviceDeletions) api.StorageDeviceDeletions {
+	if native.Unavailable {
+		return api.StorageDeviceDeletions{Unavailable: true, StuckErrorClasses: []string{}}
+	}
 	out := api.StorageDeviceDeletions{Pending: max(native.Pending, 0), Stuck: max(native.Stuck, 0), StuckErrorClasses: []string{}}
 	if native.OldestStuckRequestedAt != nil {
 		oldest := native.OldestStuckRequestedAt.UTC()
@@ -145,6 +150,45 @@ func webStorageDeviceDeletions(native api.StorageDeviceDeletions) api.StorageDev
 		case "corrupt-evidence", "work-budget", "storage":
 			out.StuckErrorClasses = append(out.StuckErrorClasses, class)
 		}
+	}
+	return out
+}
+
+// webStorageRetentionApply passes only the fixed states, phases and error
+// classes. Anything else is reported as unavailable.
+func webStorageRetentionApply(native api.StorageRetentionApply) api.StorageRetentionApply {
+	unavailable := api.StorageRetentionApply{Unavailable: true}
+	if native.Unavailable {
+		return unavailable
+	}
+	switch native.State {
+	case "idle":
+		return api.StorageRetentionApply{State: "idle"}
+	case "applying", "stuck":
+	default:
+		return unavailable
+	}
+	switch native.Phase {
+	case "observations", "identity_claims", "findings", "audit_events", "automatic_check_cycles", "batches", "sweep":
+	default:
+		return unavailable
+	}
+	out := api.StorageRetentionApply{State: native.State, Phase: native.Phase, Attempts: max(native.Attempts, 0)}
+	if native.ChangedAt != nil {
+		at := native.ChangedAt.UTC()
+		out.ChangedAt = &at
+	}
+	if native.State == "stuck" {
+		switch native.ErrorClass {
+		case "corrupt-evidence", "work-budget", "storage":
+		default:
+			return unavailable
+		}
+		if native.NextAttemptAt == nil {
+			return unavailable
+		}
+		at := native.NextAttemptAt.UTC()
+		out.ErrorClass, out.NextAttemptAt = native.ErrorClass, &at
 	}
 	return out
 }

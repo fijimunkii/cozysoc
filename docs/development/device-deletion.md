@@ -264,7 +264,10 @@ deletion was accepted, and the distinct error classes among stuck deletions.
 They name no device and no address. The Tools page shows this as display text
 only, for example "2 stuck, not complete, oldest requested ... (work budget
 exhausted) · 1 in progress". The per-deletion list is the separate [browser
-status read](#browser).
+status read](#browser). If the summary cannot be read, `device_deletions` is
+`{"unavailable": true}` with zero counts and the page says "Status
+unavailable"; the rest of the overview, including the retention change
+summary, is still shown.
 
 ## Gaps
 
