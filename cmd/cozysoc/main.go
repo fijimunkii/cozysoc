@@ -385,6 +385,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return fmt.Errorf("start storage maintenance: %w", err)
 	}
 	defer stopStorageMaintenance()
+	stopRetentionApply, err := startRetentionApplyWorker(ctx, store, logger)
+	if err != nil {
+		return fmt.Errorf("start retention apply: %w", err)
+	}
+	defer stopRetentionApply()
 	if _, enabled, currentErr := deviceWatchControl.Current(); currentErr != nil {
 		return currentErr
 	} else if enabled {

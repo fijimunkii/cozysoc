@@ -22,9 +22,15 @@ const Filename = "cozysoc.db"
 
 const minimumSQLiteVersion = "3.51.3"
 
+// Limits configures a store. Retention gives the initial durations; an open
+// store replaces it with one shared live policy (retention_policy.go), which
+// every writer and stager opened from the store reads when it computes an
+// expiry. A standard duration saved in retention_settings overrides the
+// configured one.
 type Limits struct {
 	MaxBytes  int64
 	Retention map[domain.RetentionClass]time.Duration
+	policy    *retentionPolicy
 }
 
 func DefaultLimits() Limits {
@@ -85,7 +91,7 @@ func Open(stateDir string, limits Limits) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("acquire SQLite connection: %w", err)
 	}
-	store := &Store{db: db, conn: conn, path: path, limits: limits, now: time.Now}
+	store := &Store{db: db, conn: conn, path: path, limits: Limits{MaxBytes: limits.MaxBytes, policy: newRetentionPolicy(limits.Retention)}, now: time.Now}
 	cleanup := func(cause error) (*Store, error) {
 		if store.gatewayHistoryDB != nil {
 			_ = store.gatewayHistoryDB.Close()
@@ -104,6 +110,9 @@ func Open(stateDir string, limits Limits) (*Store, error) {
 		return cleanup(err)
 	}
 	if err := store.migrate(ctx); err != nil {
+		return cleanup(err)
+	}
+	if err := store.loadRetentionSettings(ctx); err != nil {
 		return cleanup(err)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
@@ -145,11 +154,7 @@ func (s *Store) Path() string {
 // RetentionDurations returns the active, controller-owned expiry policy without
 // giving callers access to the mutable limits map.
 func (s *Store) RetentionDurations() map[domain.RetentionClass]time.Duration {
-	result := make(map[domain.RetentionClass]time.Duration, len(s.limits.Retention))
-	for class, duration := range s.limits.Retention {
-		result[class] = duration
-	}
-	return result
+	return s.limits.policy.durations()
 }
 
 func (s *Store) SQLiteVersion(ctx context.Context) (string, error) {
@@ -208,6 +213,7 @@ func (s *Store) CreateSensor(ctx context.Context, sensor domain.Sensor) error {
 }
 
 func (s *Store) InsertObservation(ctx context.Context, observation domain.Observation) (bool, error) {
+	defer s.holdRetention()()
 	return insertObservation(ctx, s.conn, observation, s.expiry)
 }
 
@@ -249,6 +255,7 @@ func (s *Store) CreateDevice(ctx context.Context, device domain.Device) error {
 }
 
 func (s *Store) InsertIdentityClaim(ctx context.Context, claim domain.IdentityClaim) error {
+	defer s.holdRetention()()
 	if err := domain.ValidateIdentityClaim(claim); err != nil {
 		return err
 	}
@@ -282,6 +289,7 @@ func (s *Store) CreateDeviceClaimLink(ctx context.Context, link domain.DeviceCla
 }
 
 func (s *Store) InsertCoverageSample(ctx context.Context, sample domain.CoverageSample) error {
+	defer s.holdRetention()()
 	if err := domain.ValidateCoverageSample(sample); err != nil {
 		return err
 	}
@@ -298,6 +306,7 @@ func (s *Store) InsertCoverageSample(ctx context.Context, sample domain.Coverage
 }
 
 func (s *Store) InsertFinding(ctx context.Context, finding domain.Finding) error {
+	defer s.holdRetention()()
 	if err := domain.ValidateFinding(finding); err != nil {
 		return err
 	}
@@ -338,6 +347,7 @@ func insertFindingTx(ctx context.Context, tx *sql.Tx, finding domain.Finding, ex
 }
 
 func (s *Store) InsertAuditEvent(ctx context.Context, event domain.AuditEvent) error {
+	defer s.holdRetention()()
 	if err := domain.ValidateAuditEvent(event); err != nil {
 		return err
 	}
@@ -509,7 +519,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version == schemaVersion {
 		return nil
 	}
-	if version < 0 || version > 8 {
+	if version < 0 || version > 9 {
 		return fmt.Errorf("no migration path from storage schema version %d", version)
 	}
 	tx, err := s.conn.BeginTx(ctx, nil)
@@ -562,6 +572,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("apply storage schema v9: %w", err)
 		}
 	}
+	if version < 10 {
+		if _, err := tx.ExecContext(ctx, migrationV10); err != nil {
+			return fmt.Errorf("apply storage schema v10: %w", err)
+		}
+	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {
 		return fmt.Errorf("set storage schema version: %w", err)
 	}
@@ -597,8 +612,10 @@ func (s *Store) applyQuota(ctx context.Context) error {
 	return nil
 }
 
+// expiry reads the shared live policy. A caller that writes a standard-class
+// expiry holds holdRetention from before this call until its write commits.
 func (s *Store) expiry(class domain.RetentionClass) (int64, error) {
-	duration, ok := s.limits.Retention[class]
+	duration, ok := s.limits.policy.duration(class)
 	if !ok || duration <= 0 {
 		return 0, fmt.Errorf("retention class %q has no positive duration", class)
 	}
@@ -624,11 +641,16 @@ func insertStorageEvent(ctx context.Context, writer identityQueryWriter, kind st
 }
 
 func normalizeLimits(limits Limits) (Limits, error) {
-	if limits.MaxBytes == 0 && limits.Retention == nil {
+	if limits.MaxBytes == 0 && limits.Retention == nil && limits.policy == nil {
 		limits = DefaultLimits()
 	}
 	if limits.MaxBytes <= 0 {
 		return Limits{}, fmt.Errorf("storage MaxBytes must be positive")
+	}
+	// Limits taken from an open store share its live policy, never a copy.
+	if limits.policy != nil {
+		limits.Retention = nil
+		return limits, nil
 	}
 	if limits.Retention == nil {
 		limits.Retention = DefaultLimits().Retention

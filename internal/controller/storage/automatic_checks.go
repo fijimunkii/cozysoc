@@ -230,6 +230,7 @@ func (s *Store) StartAutomaticCycle(ctx context.Context, c AutomaticCycle) (Auto
 	if err != nil {
 		return AutomaticCycle{}, ErrAutomaticCycle
 	}
+	defer s.holdRetention()()
 	now := s.now().Round(0).UTC()
 	if now.IsZero() || !time.Unix(0, now.UnixNano()).Equal(now) {
 		return AutomaticCycle{}, ErrAutomaticCycle
