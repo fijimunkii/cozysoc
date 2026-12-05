@@ -23,13 +23,14 @@
 #      it, staple it and validate the ticket;
 #   5. mount the .dmg read-only, check the app inside it again and run
 #      Gatekeeper (spctl) on that app and on the .dmg;
-#   6. write the .dmg, SHA256SUMS, RELEASE-INFO.txt, the SBOM, the third-party
-#      notices and the license to dist/VERSION.
+#   6. write the .dmg, SHA256SUMS, RELEASE-INFO.txt, both notarization logs,
+#      the SBOM, the third-party notices and the license to dist/VERSION.
 #
 # --dry-run signs ad hoc unless COZYSOC_CODESIGN_IDENTITY names an identity,
 # prints every notarytool, stapler and spctl command instead of running it,
 # only warns about a missing tag, and writes to dist/VERSION-dry-run with
-# "DRY RUN, NOT NOTARIZED" in the .dmg name and in RELEASE-INFO.txt. It still
+# "DRY RUN, NOT NOTARIZED" in the .dmg name and in RELEASE-INFO.txt and the
+# volume name "Cozy SOC DRY RUN". It still
 # builds the .dmg and runs the lipo and codesign checks that apply to its
 # signature. A dirty tree is refused either way.
 #
@@ -129,7 +130,7 @@ fi
 if [[ $EUID -eq 0 ]]; then
   refuse "run as the maintainer, not as root: signing uses the login keychain"
 fi
-for tool in git go npm python3; do
+for tool in git go node npm python3; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     refuse "$tool is required"
   fi
@@ -181,12 +182,24 @@ if [[ -e $output || -L $output ]]; then
   refuse "the output directory already exists: $output"
 fi
 
-if [[ $dry_run -eq 0 ]]; then
-  # codesign refuses an ambiguous name; say so before building.
-  matches=$(/usr/bin/security find-identity -v -p codesigning | grep -cF -- "\"$identity\"" || true)
+# A named identity is resolved to the SHA-1 hash of its one valid certificate,
+# and everything is signed with that hash, so an expired or revoked duplicate
+# with the same name cannot make codesign fail as ambiguous. The name is still
+# what the signatures' Authority must show.
+signing_identity=$identity
+if [[ $adhoc -eq 0 ]]; then
+  hashes=$(/usr/bin/security find-identity -v -p codesigning |
+    grep -F -- " \"$identity\"" |
+    sed -n 's/^ *[0-9][0-9]*) \([0-9A-F]\{40\}\) ".*"$/\1/p' |
+    sort -u || true)
+  matches=0
+  if [[ -n $hashes ]]; then
+    matches=$(wc -l <<<"$hashes" | tr -d ' ')
+  fi
   if [[ $matches != 1 ]]; then
     refuse "expected exactly one valid '$identity' in the keychain, found $matches (security find-identity -v -p codesigning)"
   fi
+  signing_identity=$hashes
 fi
 
 umask 022
@@ -194,6 +207,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/cozysoc-release.XXXXXX")
 work=$(cd -- "$work" && pwd -P)
 mount_point=""
 output_stage=""
+output_created=""
 cleanup() {
   if [[ -n $mount_point ]]; then
     /usr/bin/hdiutil detach -quiet "$mount_point" 2>/dev/null ||
@@ -203,6 +217,10 @@ cleanup() {
   if [[ -n $output_stage ]]; then
     rm -rf -- "$output_stage"
   fi
+  # Only a directory this run created, and only if the run did not finish.
+  if [[ -n $output_created ]]; then
+    rm -rf -- "$output_created"
+  fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -211,14 +229,17 @@ trap 'exit 143' TERM
 # Python helpers, kept in files: bash 3.2 misparses some here documents inside
 # command substitution.
 helpers="$work/helpers"
-mkdir -p -- "$helpers"
+mkdir -p -- "$helpers" "$work/logs"
 cat >"$helpers/macho-files.py" <<'PY'
 import os
 import sys
 
+# Thin 32- and 64-bit Mach-O in both byte orders, and universal (fat) files
+# with 32- and 64-bit headers (FAT_MAGIC, FAT_MAGIC_64).
 MAGIC = {
     b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf",
     b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
 }
 root = sys.argv[1]
 found = []
@@ -247,12 +268,39 @@ if not isinstance(data, dict):
     data = {}
 submission = data.get("id")
 status = data.get("status")
-if not isinstance(submission, str) or not re.fullmatch(UUID, submission):
+if not isinstance(submission, str) or not re.fullmatch(UUID, submission, re.IGNORECASE):
     submission = ""
 if not isinstance(status, str) or not re.fullmatch(r"[A-Za-z ]{1,40}", status):
     status = ""
 print(submission)
 print(status)
+PY
+# notary-log.py LOG ID checks that the log is for submission ID and accepted,
+# and prints each issue it lists, one per line, as plain text.
+cat >"$helpers/notary-log.py" <<'PY'
+import json
+import sys
+
+def plain(value):
+    text = value if isinstance(value, str) else json.dumps(value)
+    return "".join(c if c.isprintable() else "?" for c in text)[:500]
+
+with open(sys.argv[1], encoding="utf-8") as source:
+    log = json.load(source)
+if not isinstance(log, dict):
+    sys.exit("the notarization log is not a JSON object")
+if str(log.get("jobId", "")).lower() != sys.argv[2].lower():
+    sys.exit("the notarization log is for another submission")
+if log.get("status") != "Accepted":
+    sys.exit("the notarization log does not say Accepted")
+issues = log.get("issues") or []
+if not isinstance(issues, list):
+    sys.exit("the notarization log's issues are not a list")
+for issue in issues:
+    if not isinstance(issue, dict):
+        issue = {"message": issue}
+    print("%s: %s: %s" % (plain(issue.get("severity", "issue")), plain(issue.get("path", "")),
+                          plain(issue.get("message", ""))))
 PY
 
 # The checking functions below report through globals rather than standard
@@ -386,13 +434,16 @@ verify_app() {
   fi
 }
 
-# notarize PATH LABEL submits PATH, waits for the result and sets
-# submission_id. The log is fetched when Apple does not accept the submission.
+# notarize PATH LABEL LOG_NAME submits PATH, waits for the result and sets
+# submission_id. It always fetches the notarization log: on rejection it prints
+# the log and stops; on acceptance it keeps the log as $work/logs/LOG_NAME for
+# the outputs and prints each issue the log lists as a warning.
 submission_id=""
 notarize() {
-  local path=$1 label=$2 result rc=0 parsed id status
+  local path=$1 label=$2 log_name=$3 result rc=0 parsed id status log issues
   if [[ $dry_run -eq 1 ]]; then
     apple xcrun notarytool submit "$path" --keychain-profile "$profile" --wait --output-format json
+    apple xcrun notarytool log SUBMISSION-ID --keychain-profile "$profile" "$work/logs/$log_name"
     submission_id="none (dry run, not submitted)"
     return 0
   fi
@@ -411,6 +462,15 @@ notarize() {
     fail "notarization of the $label was not accepted"
   fi
   echo "notarization of the $label accepted: $id"
+  log="$work/logs/$log_name"
+  xcrun notarytool log "$id" --keychain-profile "$profile" "$log" >/dev/null ||
+    fail "cannot fetch the notarization log for $id"
+  issues=$(python3 -I "$helpers/notary-log.py" "$log" "$id") || fail "the notarization log for $id is not usable"
+  if [[ -n $issues ]]; then
+    while IFS= read -r line; do
+      echo "release-macos: warning: notarization of the $label: $line" >&2
+    done <<<"$issues"
+  fi
   submission_id=$id
 }
 
@@ -436,8 +496,27 @@ gatekeeper() {
 }
 
 step "1. Building Cozy SOC $version ($build_number) from $commit"
+# The build uses the maintainer's installed toolchains, recorded below, with
+# the settings that could silently change what is built pinned: no go.work,
+# no automatic Go toolchain download, no inherited GOFLAGS, and no inherited
+# npm_config_* settings. npm ci still reads ~/.npmrc, but it installs only the
+# lockfile's packages and checks each against the lockfile's integrity hash,
+# with install scripts off.
+export GOWORK=off GOTOOLCHAIN=local GOFLAGS=
+for name in $(env | sed -n 's/^\([Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  unset "$name"
+done
+toolchain_go=$(go env GOVERSION) || fail "cannot read the Go version"
+toolchain_swift=$(xcrun swift --version 2>&1) || fail "cannot read the Swift version"
+toolchain_swift=${toolchain_swift%%$'\n'*}
+toolchain_xcode=$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | sed 's/ *$//') || toolchain_xcode=""
+toolchain_xcode=${toolchain_xcode:-unknown (no xcodebuild; Command Line Tools only?)}
+toolchain_sdk=$(xcrun --show-sdk-version 2>/dev/null) || toolchain_sdk=unknown
+toolchain_node=$(node --version) || fail "cannot read the Node version"
+toolchain_npm=$(npm --version) || fail "cannot read the npm version"
+toolchain_macos="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
 bundle="$work/bundle"
-COZYSOC_VERSION=$version COZYSOC_BUILD_NUMBER=$build_number COZYSOC_CODESIGN_IDENTITY=$identity \
+COZYSOC_VERSION=$version COZYSOC_BUILD_NUMBER=$build_number COZYSOC_CODESIGN_IDENTITY=$signing_identity \
   bash "$repo_root/scripts/build-dev-bundle.sh" "$bundle" || fail "the bundle build failed"
 app="$bundle/Cozy SOC.app"
 dirty=$(git status --porcelain --untracked-files=all)
@@ -459,7 +538,7 @@ echo "arm64 only, signatures verified, Team ID: $team"
 step "3. Notarizing the app"
 app_zip="$work/Cozy-SOC-$version-app.zip"
 /usr/bin/ditto -c -k --keepParent "$app" "$app_zip" || fail "cannot zip the app"
-notarize "$app_zip" app
+notarize "$app_zip" app notarization-log-app.json
 app_submission=$submission_id
 rm -f -- "$app_zip"
 apple xcrun stapler staple "$app" || fail "stapling the app failed"
@@ -472,10 +551,14 @@ mkdir -p -- "$dmg_root"
 /usr/bin/ditto "$app" "$dmg_root/Cozy SOC.app" || fail "cannot stage the app"
 ln -s /Applications "$dmg_root/Applications"
 dmg="$work/$dmg_name"
+volume_name="Cozy SOC"
+if [[ $dry_run -eq 1 ]]; then
+  volume_name="Cozy SOC DRY RUN"
+fi
 # A freshly written image can be briefly busy while macOS scans it, so a
-# failed create is retried.
+# failed create is retried, for three attempts in all.
 attempt=1
-until /usr/bin/hdiutil create -quiet -volname "Cozy SOC" -srcfolder "$dmg_root" -format UDZO -o "$dmg"; do
+until /usr/bin/hdiutil create -quiet -volname "$volume_name" -srcfolder "$dmg_root" -format UDZO -o "$dmg"; do
   if [[ $attempt -ge 3 ]]; then
     fail "hdiutil create failed"
   fi
@@ -487,7 +570,7 @@ rm -rf -- "$dmg_root"
 if [[ $adhoc -eq 1 ]]; then
   /usr/bin/codesign --sign - --timestamp=none -- "$dmg" || fail "signing the disk image failed"
 else
-  /usr/bin/codesign --sign "$identity" --timestamp -- "$dmg" || fail "signing the disk image failed"
+  /usr/bin/codesign --sign "$signing_identity" --timestamp -- "$dmg" || fail "signing the disk image failed"
 fi
 /usr/bin/codesign --verify --strict --verbose=2 -- "$dmg" || fail "the disk image's signature does not verify"
 dmg_details=$(signature_details "$dmg") || fail "cannot read the disk image's signature"
@@ -500,7 +583,7 @@ elif ! grep -q '^Timestamp=' <<<"$dmg_details" ||
   ! grep -qxF -- "TeamIdentifier=$team" <<<"$dmg_details"; then
   fail "the disk image is not signed by $identity (Team ID $team) with a secure timestamp"
 fi
-notarize "$dmg" "disk image"
+notarize "$dmg" "disk image" notarization-log-dmg.json
 dmg_submission=$submission_id
 apple xcrun stapler staple "$dmg" || fail "stapling the disk image failed"
 apple xcrun stapler validate "$dmg" || fail "the disk image's stapled ticket does not validate"
@@ -535,6 +618,15 @@ mv -- "$dmg" "$output_stage/$dmg_name"
 cp -- "$bundle/SBOM.json" "$output_stage/SBOM.json"
 cp -- "$bundle/THIRD-PARTY-NOTICES.txt" "$output_stage/THIRD-PARTY-NOTICES.txt"
 cp -- "$bundle/LICENSE.txt" "$output_stage/LICENSE.txt"
+# The notarization logs, which a dry run does not have.
+logs=""
+for log in notarization-log-app.json notarization-log-dmg.json; do
+  if [[ -f $work/logs/$log ]]; then
+    cp -- "$work/logs/$log" "$output_stage/$log"
+    logs="${logs:+$logs, }$log"
+  fi
+done
+logs=${logs:-none (dry run, not submitted)}
 if [[ $dry_run -eq 1 ]]; then
   title="Cozy SOC $version: DRY RUN, NOT NOTARIZED. Do not publish or distribute."
   if [[ $adhoc -eq 1 ]]; then
@@ -559,7 +651,17 @@ Signed by: $signed_by
 Team ID: $team_line
 App notarization submission: $app_submission
 Disk image notarization submission: $dmg_submission
+Notarization logs: $logs
 Disk image: $dmg_name
+Disk image volume: $volume_name
+Built with the maintainer's toolchains:
+  macOS: $toolchain_macos
+  Xcode: $toolchain_xcode
+  macOS SDK: $toolchain_sdk
+  Swift: $toolchain_swift
+  Go: $toolchain_go (GOWORK=off GOTOOLCHAIN=local GOFLAGS empty)
+  Node: $toolchain_node
+  npm: $toolchain_npm
 SBOM: SBOM.json (CycloneDX)
 Third-party notices: THIRD-PARTY-NOTICES.txt
 License: LICENSE.txt
@@ -572,16 +674,24 @@ the Sparkle appcast are a later step.
 EOF
 (
   cd -- "$output_stage"
-  /usr/bin/shasum -a 256 -- "$dmg_name" LICENSE.txt RELEASE-INFO.txt SBOM.json THIRD-PARTY-NOTICES.txt >SHA256SUMS
+  # Every file written so far; names have no spaces.
+  # shellcheck disable=SC2035
+  /usr/bin/shasum -a 256 -- * >"$work/SHA256SUMS"
+  mv -- "$work/SHA256SUMS" SHA256SUMS
   /usr/bin/shasum -a 256 -c --quiet SHA256SUMS
 ) || fail "cannot write or verify SHA256SUMS"
-chmod 0755 "$output_stage"
 chmod 0644 "$output_stage"/*
-if [[ -e $output || -L $output ]]; then
-  fail "the output directory appeared during the release: $output"
-fi
-mv -- "$output_stage" "$output"
+# mkdir without -p fails if the target exists, so a directory that appeared
+# since the check above is never written into or replaced. The files are then
+# moved in; a failure removes the partial directory this run created.
+mkdir -m 0755 -- "$output" || fail "the output directory appeared during the release: $output"
+output_created=$output
+for file in "$output_stage"/*; do
+  mv -- "$file" "$output/" || fail "cannot move $(basename -- "$file") into $output"
+done
+rmdir -- "$output_stage"
 output_stage=""
+output_created=""
 
 if [[ $dry_run -eq 1 ]]; then
   printf '\nDRY RUN, NOT NOTARIZED: %s\n' "$output"
