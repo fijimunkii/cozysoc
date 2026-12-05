@@ -222,7 +222,7 @@ def sparkle_component(bundle: pathlib.Path, package: pathlib.Path = PACKAGE) -> 
     component = {
         "type": "framework", "name": "Sparkle", "version": version,
         "purl": f"pkg:swift/github.com/sparkle-project/Sparkle@{quote(version)}",
-        "licenses": [{"license": {"id": "MIT"}}],
+        "licenses": [{"expression": "MIT AND BSD-2-Clause AND Zlib"}],
         "hashes": [{"alg": "SHA-256", "content": checksums[0]}],
         "externalReferences": [{"type": "vcs", "url": SPARKLE_LOCATION}],
         "description": "Software update framework embedded in Cozy SOC.app (ADR 0012 section 4); "

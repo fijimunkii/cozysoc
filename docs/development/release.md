@@ -360,12 +360,28 @@ Step 6 writes `appcast-kN.xml`, the Sparkle feed for the
 
 ## Publishing
 
-Nothing is uploaded by the script. To publish, create the GitHub Release for
-the tag, not as a draft or pre-release (GitHub's `latest` skips both), and
-attach the `.dmg` and `appcast-kN.xml`, plus every frozen older
-`appcast-kM.xml` after a [rotation](#rotating-the-eddsa-key). `SHA256SUMS`,
-`RELEASE-INFO.txt`, the SBOM, the notices and the license may be attached
-beside them. Never attach a dry run's files.
+Nothing is uploaded by the script. To publish:
+
+1. Create the GitHub Release for the tag as a draft.
+2. Attach the `.dmg` and `appcast-kN.xml`, plus every frozen older
+   `appcast-kM.xml` after a [rotation](#rotating-the-eddsa-key). A k1 install
+   that never received the rotation release is stranded if `appcast-k1.xml`
+   is missing from the latest release. `SHA256SUMS`, `RELEASE-INFO.txt`, the
+   SBOM, the notices and the license may be attached beside them.
+3. Check that every attached appcast downloads, then publish the draft as a
+   full release, not a pre-release. GitHub's `latest` skips drafts and
+   pre-releases, so the feed URL does not change until this step, and never
+   returns 404 in between.
+
+`latest` follows whichever release was published most recently. Publishing
+a fix for an older version line would make it the served feed: Sparkle never
+installs a lower version, but newer installs would then see no updates. Only
+the newest line is published as a full release.
+
+The feed holds one item, the newest release. An install that release's
+`sparkle:minimumUpdateVersion` excludes is offered nothing in-app, not an
+intermediate release, and needs the manual path in the release notes. Never
+attach a dry run's files.
 
 ## Verifying a release
 

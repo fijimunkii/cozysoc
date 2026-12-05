@@ -368,7 +368,7 @@ dry_run_test() {
 sbom = json.load(open(sys.argv[1]))
 sparkle = [c for c in sbom["components"] if c.get("name") == "Sparkle"]
 assert len(sparkle) == 1 and sparkle[0]["version"] == sys.argv[2], sparkle
-assert sparkle[0]["licenses"] == [{"license": {"id": "MIT"}}], sparkle
+assert sparkle[0]["licenses"] == [{"expression": "MIT AND BSD-2-Clause AND Zlib"}], sparkle
 assert len(sparkle[0]["hashes"]) == 1 and sparkle[0]["hashes"][0]["alg"] == "SHA-256", sparkle' "$output/SBOM.json" "$sparkle_version" &&
     grep -qF "Swift package: Sparkle $sparkle_version" "$output/THIRD-PARTY-NOTICES.txt"; then
     pass "the SBOM and notices list Sparkle $sparkle_version under the MIT license"

@@ -148,7 +148,7 @@ class BundleMetadataTests(unittest.TestCase):
             self.assertEqual(component["name"], "Sparkle")
             self.assertEqual(component["version"], "2.10.1")
             self.assertEqual(component["purl"], "pkg:swift/github.com/sparkle-project/Sparkle@2.10.1")
-            self.assertEqual(component["licenses"], [{"license": {"id": "MIT"}}])
+            self.assertEqual(component["licenses"], [{"expression": "MIT AND BSD-2-Clause AND Zlib"}])
             self.assertEqual(component["hashes"], [{"alg": "SHA-256", "content": "4c" * 32}])
             self.assertIn({"name": "cozysoc:source-revision", "value": "ab" * 20}, component["properties"])
             self.assertIn({"name": "cozysoc:framework-build", "value": "2065"}, component["properties"])
