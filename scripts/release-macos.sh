@@ -154,6 +154,23 @@ if [[ -n $dirty ]]; then
   head -n 20 <<<"$dirty" >&2
   refuse "the working tree has uncommitted or untracked changes; a release is built only from a clean, committed tree"
 fi
+
+# The build uses the maintainer's installed toolchains, recorded in
+# RELEASE-INFO.txt, with the settings that could silently change what is built
+# pinned: no go.work, no automatic Go toolchain download, no inherited GOFLAGS,
+# and no inherited npm_config_* settings. npm ci still reads ~/.npmrc, but it
+# installs only the lockfile's packages and checks each against the lockfile's
+# integrity hash, with install scripts off.
+export GOWORK=off GOTOOLCHAIN=local GOFLAGS=
+for name in $(env | sed -n 's/^\([Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  unset "$name"
+done
+# With GOTOOLCHAIN=local an installed Go older than go.mod requires fails;
+# say so before building rather than halfway through.
+if ! go_check=$(go list -m 2>&1); then
+  printf '%s\n' "$go_check" >&2
+  refuse "the installed Go ($(go env GOVERSION 2>/dev/null || echo unknown)) cannot build this module with GOTOOLCHAIN=local; install the Go version go.mod requires"
+fi
 commit=$(git rev-parse --verify 'HEAD^{commit}')
 tag="v$version"
 tag_commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" || true)
@@ -496,16 +513,7 @@ gatekeeper() {
 }
 
 step "1. Building Cozy SOC $version ($build_number) from $commit"
-# The build uses the maintainer's installed toolchains, recorded below, with
-# the settings that could silently change what is built pinned: no go.work,
-# no automatic Go toolchain download, no inherited GOFLAGS, and no inherited
-# npm_config_* settings. npm ci still reads ~/.npmrc, but it installs only the
-# lockfile's packages and checks each against the lockfile's integrity hash,
-# with install scripts off.
-export GOWORK=off GOTOOLCHAIN=local GOFLAGS=
-for name in $(env | sed -n 's/^\([Nn][Pp][Mm]_[Cc][Oo][Nn][Ff][Ii][Gg]_[A-Za-z0-9_]*\)=.*/\1/p'); do
-  unset "$name"
-done
+# In the build environment set up before the refusals above.
 toolchain_go=$(go env GOVERSION) || fail "cannot read the Go version"
 toolchain_swift=$(xcrun swift --version 2>&1) || fail "cannot read the Swift version"
 toolchain_swift=${toolchain_swift%%$'\n'*}
