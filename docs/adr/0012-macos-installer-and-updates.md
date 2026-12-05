@@ -171,7 +171,7 @@ workflows hold no secrets, and there is no release job in this version.
 
 ### 4. Updates
 
-The menu app uses Sparkle 2 (2.9 or later). Its appcast lives at a fixed
+The menu app uses Sparkle 2, version 2.9 or later, pinned to a stable release. Its appcast lives at a fixed
 GitHub Releases URL, and its updates are the notarized `.dmg`s attached to
 releases.
 
@@ -192,8 +192,11 @@ publish an update that installs. Both are protected as release keys (section
 - `SURequireSignedFeed`, so the appcast itself is EdDSA-signed and its
   version, OS and hardware metadata is authenticated;
 - `SUVerifyUpdateBeforeExtraction`, so the archive is verified before it is
-  opened;
-- `SURequireFeedBundleIdentifier`, so a feed for another app is refused.
+  opened.
+
+`SURequireFeedBundleIdentifier` needs Sparkle 2.11, which is still in beta, so
+it is not relied on. The feed is ours and signed with our key, so a feed
+naming another app cannot verify anyway.
 
 **What is refused, and how.**
 
@@ -204,9 +207,9 @@ publish an update that installs. Both are protected as release keys (section
   filters look at the host, not the artifact, so the release script's `lipo`
   check is what guarantees the artifact's architecture.
 - **Incompatible versions.** `minimumAutoupdateVersion` only stops silent
-  installation; Sparkle still offers the update. A version that cannot be
-  updated from directly is published as an informational update for older
-  versions, so it links to instructions instead of installing.
+  installation; Sparkle still offers the update. A release that older versions
+  must not install directly sets `sparkle:minimumUpdateVersion`. Sparkle then
+  does not offer it to those versions, and the release notes say what to do.
 
 **Privacy.**
 
@@ -216,8 +219,9 @@ publish an update that installs. Both are protected as release keys (section
   asset host.
 - **What is not sent.** System profiling (`SUEnableSystemProfiling`) stays
   off.
-- **When checks run.** Automatic checks are off until the person agrees; the
-  app asks on first launch. Checking by hand always works.
+- **When checks run.** Automatic checks are off until the person agrees.
+  `SUEnableAutomaticChecks` stays unset and `SUPromptUserOnFirstLaunch` is set,
+  so the app asks on first launch. Checking by hand always works.
 - **Documentation.** The docs list this traffic separately from household
   data.
 
@@ -231,13 +235,23 @@ without relaunching, for example on quit, so nothing may depend on a relaunch:
   changed version. When it has, it shuts down cleanly and launchd's
   `KeepAlive` starts the new one from the same `BundleProgram` path.
 - When the new menu app launches, it checks that the running controller
-  matches its version and asks launchd to restart it if not.
+  matches its version. If not, it asks the controller to exit through its
+  local API, and `KeepAlive` starts the new one. If the controller does not
+  answer, it falls back to `launchctl kickstart -k
+  gui/<uid>/com.cozysoc.controller`, which needs no root for the person's own
+  job.
+- launchd keeps the job definition from registration time. The embedded plist
+  is therefore kept stable. A release that changes it makes the new menu app
+  unregister and register the agent once, after asking.
 
 **Recovery.**
 
-- *An interrupted install.* Sparkle swaps the app atomically, so either the
-  old or the new app is in place, and the registration points at whichever it
-  is.
+- *An interrupted install.* Sparkle swaps the app atomically when its
+  `Autoupdate` tool and the update are signed by the same team and are on the
+  same volume. Both hold for a release installed in `/Applications`. Either the
+  old or the new app is then in place, and the registration points at
+  whichever it is. Otherwise Sparkle falls back to a move that is not atomic,
+  and the release tests cover that case.
 - *A newer database schema.* A controller that finds a newer storage schema
   refuses to start, and the app reports it.
 - *Going back to an older release.* The supported way back is to restore a
@@ -258,18 +272,38 @@ There are two release keys, and either one can authorize an update.
 - Kept in the same keychain.
 - Its expiry and revocation follow Apple's process.
 
-**Rotation and loss.** Sparkle allows changing one of the two in a release,
-never both at once.
+**Rotation.** Sparkle allows changing only one of the two keys in a release.
+The signed feed is checked against the installed app's EdDSA key only, with no
+Developer ID fallback. So the feed's address changes whenever the EdDSA key
+changes: each EdDSA key has its own appcast file.
 
-- *To rotate the EdDSA key:* ship a release that carries the new public key,
-  signed with the same Developer ID. Signing it with the old EdDSA key as well
-  is better.
-- *If the EdDSA key is lost:* rotate the same way. Updates continue through the
-  Developer ID check, which relies on `SUVerifyUpdateBeforeExtraction` and the
-  Developer ID-signed `.dmg`.
-- *If the Developer ID changes:* keep the EdDSA key the same for that release.
-  Keychain items made under the old Team ID are still lost, so the release
-  notes say credentials must be entered again.
+*Rotating the EdDSA key:*
+
+1. Publish one rotation release in the old feed. Its feed entry and enclosure
+   are signed with the old key. The app it delivers carries the new
+   `SUPublicEDKey` and an `SUFeedURL` that points at the new key's feed.
+2. Sign every later release with the new key in the new feed.
+3. The old feed keeps the rotation release as its last entry, so an old
+   install reaches the new feed through that release.
+
+An enclosure carries one EdDSA signature, so a release is signed with one key,
+never both.
+
+*Changing the Developer ID:* keep the EdDSA key and the feed the same for that
+release. Keychain items made under the old Team ID are still lost, so the
+release notes say credentials must be entered again.
+
+**Losing the EdDSA key.** If the key is lost, the old feed cannot be signed
+again:
+
+- Installed apps refuse an unsigned or re-signed feed.
+- After `SUSignedFeedFailureExpirationInterval` (20 days by default), Sparkle
+  falls back to accepting the feed without authenticating its metadata. It
+  still checks the update itself through the Developer ID path.
+- The plan for a lost key is therefore:
+  1. Announce a manual reinstall of a release that carries a new key and feed.
+  2. Do not rely on that 20-day fallback.
+- The offline backup is what avoids this.
 
 **Compromise.** Either key alone can authorize an update, so a compromise of
 either one is treated as a compromise of updates:
