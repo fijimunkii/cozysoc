@@ -19,7 +19,8 @@ support through their open/closed status.
 - [Commands](development/unified-cli.md), [controller](development/controller.md) and
   [macOS service registration](development/service.md).
 - [macOS menu-bar app](development/macos-app.md): the native app of ADR 0012, the
-  main executable of the developer bundle's `Cozy SOC.app`, built and tested ad hoc.
+  main executable of the developer bundle's `Cozy SOC.app`, which nests the
+  controller as the main executable of its own app; built and tested ad hoc.
 - [Frontend and local web](development/frontend.md).
 - [Onboarding](development/onboarding.md), [Device Watch](development/device-watch.md)
   and [coverage](development/coverage.md).

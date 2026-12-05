@@ -82,8 +82,9 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	}
 	mustContain("install", output, fmt.Sprintf("pid %d, the process launchd reports", first), definition, stateDir, "gateway, resolver and HTTPS checks are enabled")
 	assertMode(t, definition, 0o600)
-	// The service enables the checks, and runs the copy inside Cozy SOC.app when
-	// the bundle has one, so macOS can grant it Local Network access.
+	// The service enables the checks, and runs the controller app nested in
+	// Cozy SOC.app when the bundle has one, so macOS can grant it Local Network
+	// access.
 	plist, err := os.ReadFile(definition)
 	if err != nil {
 		t.Fatal(err)
@@ -99,15 +100,17 @@ func TestServiceLaunchdLifecycle(t *testing.T) {
 	if absolute, err := filepath.Abs(located); err != nil {
 		t.Fatal(err)
 	} else if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+		nested := filepath.Join("Contents", "Helpers", "Cozy SOC Controller.app", "Contents", "MacOS", "cozysoc")
 		app := filepath.Join(filepath.Dir(resolved), "Cozy SOC.app")
-		if macos := filepath.Dir(resolved); filepath.Base(macos) == "MacOS" && filepath.Base(filepath.Dir(filepath.Dir(macos))) == "Cozy SOC.app" {
-			app = filepath.Dir(filepath.Dir(macos))
+		if inside, ok := strings.CutSuffix(resolved, string(filepath.Separator)+nested); ok && filepath.Base(inside) == "Cozy SOC.app" {
+			app = inside
 		}
 		if _, err := os.Stat(app); err == nil {
+			controller := filepath.Join(app, "Contents", "Helpers", "Cozy SOC Controller.app")
 			var escaped strings.Builder
-			_ = xml.EscapeText(&escaped, []byte(filepath.Join(app, "Contents", "MacOS", "cozysoc")))
+			_ = xml.EscapeText(&escaped, []byte(filepath.Join(app, nested)))
 			mustContain("definition", string(plist), "<string>"+escaped.String()+"</string>\n    <string>serve</string>", "<key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.cozysoc.controller</string>")
-			mustContain("install", output, "macOS app:  "+app)
+			mustContain("install", output, "macOS app:  "+controller+" (com.cozysoc.controller), inside "+app)
 		} else if !strings.Contains(string(plist), "AssociatedBundleIdentifiers") {
 			mustContain("install", output, "No Cozy SOC.app was found")
 		} else {

@@ -67,12 +67,14 @@ Install refuses, and registers nothing, when:
 - it runs as root;
 - the executable is not a regular executable file, is owned by another user, or
   is group- or world-writable;
-- a `Cozy SOC.app` is present but its directories, `Info.plist`, main
-  executable (`Contents/MacOS/Cozy SOC`) or `Contents/MacOS/cozysoc` are
-  missing, are symlinks, are owned by another user or are group- or
-  world-writable; its `Info.plist` differs from the one this build renders (see
-  [Versions](#versions)); or its `cozysoc` does not have the same Mach-O build
-  UUID as the `cozysoc` running install;
+- a `Cozy SOC.app` is present but its directories, its `Info.plist`, its main
+  executable (`Contents/MacOS/Cozy SOC`), or the nested
+  `Contents/Helpers/Cozy SOC Controller.app` with its directories, `Info.plist`
+  and main executable `cozysoc` are missing, are symlinks, are owned by another
+  user or are group- or world-writable; either `Info.plist` differs from the
+  one this build renders for it (see [Versions](#versions)); or the nested
+  `cozysoc` does not have the same Mach-O build UUID as the `cozysoc` running
+  install;
 - a directory above the executable is not owned by the user or root, or is
   group- or world-writable without being a root-owned sticky directory, so
   someone else could replace the program before launchd starts it; or an
@@ -110,38 +112,53 @@ is on the local network, so a resolver check of that server can pass without
 the permission. Apple documents command-line tools run from Terminal as exempt, which
 is why the same checks pass when `serve` is started from Terminal.
 
+Local Network privacy keys the permission on the responsible app's code
+signature and main executable. A controller that runs as a second executable
+of an app whose main executable is something else is denied: the first gateway
+check fails with `EHOSTUNREACH` and macOS shows no prompt. The controller
+therefore runs as the main executable of its own app,
+`com.cozysoc.controller`.
+
 On macOS, `scripts/build-dev-bundle.sh` therefore adds `Cozy SOC.app` next to
 `cozysoc`, built by `scripts/make-macos-app.sh` (layout in [macOS menu-bar
 app](macos-app.md#bundle-layout)); building it needs Xcode. Its main executable
-is the [menu-bar app](macos-app.md), `Contents/MacOS/Cozy SOC`, and it holds a
-copy of the executable beside it as `Contents/MacOS/cozysoc`, the embedded
-agent definition and the UI. Its `Info.plist` is rendered from
-`cmd/cozysoc/macos/Info.plist.template` (bundle identifier
-`com.cozysoc.controller`, main executable `Cozy SOC`, `LSUIElement`, a Local
+is the [menu-bar app](macos-app.md), `Contents/MacOS/Cozy SOC`, under the bundle
+identifier `com.cozysoc.app`. It nests the controller app,
+`Contents/Helpers/Cozy SOC Controller.app`, whose main executable is a copy of
+`cozysoc` and whose `Info.plist` is rendered from
+`cmd/cozysoc/macos/Controller-Info.plist.template` (bundle identifier
+`com.cozysoc.controller`, main executable `cozysoc`, `LSUIElement`, a Local
 Network usage description, macOS 13.0 as the minimum and the build's
-[version](#versions)). Signing the bundle rewrites only the copy's code
-signature, so the two `cozysoc` executables share their Mach-O build UUID
-(`LC_UUID`), which is also what Local Network privacy keys on, and the
-top-level one keeps a signature that verifies on its own.
+[version](#versions)). The outer app's `Info.plist` is rendered from
+`cmd/cozysoc/macos/App-Info.plist.template`. The outer app also holds the
+embedded agent definition and the UI. Signing the bundle rewrites only the
+copy's code signature, so the two `cozysoc` executables share their Mach-O
+build UUID (`LC_UUID`), which is also what Local Network privacy keys on, and
+the top-level one keeps a signature that verifies on its own.
 
 Install finds the app from the executable's path: when the executable is
-`Cozy SOC.app/Contents/MacOS/cozysoc`, the app around it; otherwise a
-`Cozy SOC.app` in the same directory, whose `Contents/MacOS/cozysoc` must have
-the same build UUID. Either way it checks the bundle as listed above, including
-the main executable it does not run. When install finds that app, it:
+`Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc`,
+the app around it; otherwise a `Cozy SOC.app` in the same directory, whose
+nested `cozysoc` must have the same build UUID. Either way it checks both apps
+as listed above, including the menu-bar executable it does not run. When
+install finds that app, it:
 
-1. runs the executable inside the app;
+1. runs the controller app's `cozysoc`, so the program launchd starts is the
+   main executable of `com.cozysoc.controller`;
 2. sets `AssociatedBundleIdentifiers` to `com.cozysoc.controller`, so macOS
-   attributes the agent's traffic to the app; and
-3. after writing the definition and before bootstrapping it, registers the app
-   with LaunchServices (`lsregister -f`). A refusal before that point leaves
-   LaunchServices untouched.
+   attributes the agent's traffic to the controller app (TN3179 asks for this
+   key on a launchd agent not installed with `SMAppService`); and
+3. after writing the definition and before bootstrapping it, registers the
+   controller app with LaunchServices (`lsregister -f`). A refusal before that
+   point leaves LaunchServices untouched.
 
-The first check that reaches the local network is expected to make macOS ask
-whether Cozy SOC may find and connect to devices on your local network. The
-controller is now a second executable inside the app, not its main executable,
-so this attribution with the current layout is expected under TN3179 but has not
-been confirmed; it must be checked on the reference Mac ([ADR 0012
+This is the relationship every developer build had before the menu-bar app
+existed, when `com.cozysoc.controller` was the whole app and `cozysoc` its main
+executable, and those builds kept their Local Network access across rebuilds
+and reinstalls. The first check that reaches the local network is expected to
+make macOS ask whether Cozy SOC may find and connect to devices on your local
+network; it must still be confirmed with this nested layout on the reference
+Mac ([ADR 0012
 §2](../adr/0012-macos-installer-and-updates.md#2-service-registration) and the
 [gate status](../architecture/v0.1-gate-status.md)). The attempt that raised
 the prompt fails; choose **Allow** and run the check again. After **Don't
@@ -152,24 +169,26 @@ so a newly installed developer build may need to be allowed again. To keep the
 permission across rebuilds, build with `COZYSOC_CODESIGN_IDENTITY` set to a
 code-signing identity in your keychain (for example a Developer ID Application
 or Apple Development identity listed by `security find-identity -v -p
-codesigning`); `make-macos-app.sh` then signs the controller inside the app and
-then the app with it instead of ad-hoc, with the hardened runtime
+codesigning`); `make-macos-app.sh` then signs the controller app and then the
+outer app with it instead of ad-hoc, with the hardened runtime
 (`--options runtime`) and a secure timestamp, which notarization needs. The timestamp comes from Apple's timestamp service, so
 signing with an identity needs network access; the ad-hoc path does not. It adds no entitlements. `BUILD-INFO.txt` records
-the signature kind and whether the hardened runtime and a secure timestamp were
-used, read back from the signatures; an ad-hoc build has neither. A named identity is still a local developer
+the signature kind, whether the hardened runtime and a secure timestamp were
+used, and each signature's identifier, read back from the signatures; an
+ad-hoc build has neither. A named identity is still a local developer
 signature, not the project's release signing, which
 [ADR 0012](../adr/0012-macos-installer-and-updates.md) describes. If
 LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
 
-The controller inside the app is signed under the fixed identifier
-`com.cozysoc.controller.cozysoc`; earlier developer builds used the file name,
-`cozysoc`. Keychain items that an earlier identity-signed developer build
-created may become unreadable to the new build, or macOS may prompt for access
-to them; re-enter those integration credentials if that happens. Ad-hoc
-installs, the default, are unaffected: their signature already changed with
-every build.
+The controller is signed under the identifier `com.cozysoc.controller`, as
+the main executable of that app, which is also what developer builds used
+before the menu-bar app existed. Builds that ran the controller beside the
+menu-bar app signed it as `com.cozysoc.controller.cozysoc`. Keychain items that
+an identity-signed build of that layout created may become unreadable to a
+newer build, or macOS may prompt for access to them; re-enter those
+integration credentials if that happens. Ad-hoc installs, the default, are
+unaffected: their signature already changed with every build.
 
 Without the app (for example, a `go build` executable, or a bundle built on
 another platform), install still enables the checks but warns that macOS 15
@@ -326,17 +345,19 @@ build channel.
 (`MAJOR.MINOR.PATCH` without leading zeros) and `COZYSOC_BUILD_NUMBER` (a positive
 integer) are both set, refuses other values and a partial stamp (one set without
 the other), and records both in `BUILD-INFO.txt` (`unstamped` when unset). `scripts/make-macos-app.sh` reads the same variables
-and fills them into the app's `Info.plist` as `CFBundleShortVersionString` and
+and fills them into both apps' `Info.plist`s as `CFBundleShortVersionString` and
 `CFBundleVersion`, or `0.0.0` and `0` when they are unset. The menu-bar app
 compares the same keys with `cozysoc version` before it registers the service,
 and treats `0.0.0` and `0` as an unstamped developer build.
 
-Install compares the app's `Info.plist` byte for byte with the template filled
-with the installing executable's own stamped version and build number. Both
-renderers replace two placeholders, each present exactly once, with values of
-digits and dots only, so they produce the same bytes. An app built with
-different values from its executable, or an unstamped executable beside a
-stamped app, is refused.
+Install compares each app's `Info.plist` byte for byte with its own template
+(`Controller-Info.plist.template` for the controller app,
+`App-Info.plist.template` for the outer app) filled with the installing
+executable's own stamped version and build number; the controller embeds both
+templates. Both renderers replace two placeholders, each present exactly once,
+with values of digits and dots only, so they produce the same bytes. An app
+built with different values from its executable, an unstamped executable
+beside a stamped app, or either `Info.plist` in the other's place, is refused.
 
 ## Running from a fixed launchd definition
 

@@ -9,10 +9,22 @@ public enum ServiceIdentity {
     /// The file under `Contents/Library/LaunchAgents` that `SMAppService.agent`
     /// names.
     public static let plistName = "com.cozysoc.controller.plist"
-    /// The app's bundle identifier. It equals the label, as the developer
-    /// bundle's does, so the agent's `AssociatedBundleIdentifiers` names the
-    /// same app identity in both install paths (TN3179).
+    /// The controller app's bundle identifier, which equals the label. The
+    /// controller is that app's main executable, so macOS attributes the
+    /// service's local network traffic to it and records the Local Network
+    /// grant for it (TN3179). The agent's `AssociatedBundleIdentifiers` names
+    /// it in both install paths.
     public static let bundleIdentifier = "com.cozysoc.controller"
+    /// The outer Cozy SOC.app's bundle identifier, whose main executable is
+    /// this menu-bar app. It differs from the controller's so that each
+    /// identity has exactly one main executable.
+    public static let appBundleIdentifier = "com.cozysoc.app"
+    /// The controller app inside Cozy SOC.app, where Apple places helper
+    /// apps.
+    public static let controllerAppPath = "Contents/Helpers/Cozy SOC Controller.app"
+    /// The controller inside Cozy SOC.app: the controller app's main
+    /// executable, which the agent's `BundleProgram` names.
+    public static let controllerExecutablePath = controllerAppPath + "/Contents/MacOS/cozysoc"
 }
 
 /// Per-user locations the controller uses by default. The app's agent runs

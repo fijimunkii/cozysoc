@@ -70,6 +70,15 @@ class BundleMetadataTests(unittest.TestCase):
             executable.write_bytes(b"menu app")
             (contents / "Info.plist").write_bytes(metadata.plistlib.dumps(
                 {"CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1"}))
+            with self.assertRaisesRegex(ValueError, "no regular controller"):
+                metadata.menu_app_component(bundle)
+            controller = contents / "Helpers" / "Cozy SOC Controller.app" / "Contents" / "MacOS" / "cozysoc"
+            controller.parent.mkdir(parents=True)
+            controller.symlink_to(executable)
+            with self.assertRaisesRegex(ValueError, "no regular controller"):
+                metadata.menu_app_component(bundle)
+            controller.unlink()
+            controller.write_bytes(b"controller")
 
             def otool(*libraries):
                 lines = [f"{executable}:"] + [f"\t{name} (compatibility version 1.0.0, current version 1.0.0)" for name in libraries]
@@ -83,6 +92,9 @@ class BundleMetadataTests(unittest.TestCase):
             self.assertEqual(component["version"], "0.1.0 (1)")
             self.assertIn("First-party", component["description"])
             self.assertIn({"name": "cozysoc:path", "value": "Cozy SOC.app/Contents/MacOS/Cozy SOC"}, component["properties"])
+            self.assertIn({"name": "cozysoc:controller-copy",
+                           "value": "Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc"},
+                          component["properties"])
             self.assertIn("/usr/lib/swift/libswiftCore.dylib", notice)
             for foreign in ("@rpath/Sparkle.framework/Versions/B/Sparkle", "/opt/homebrew/lib/libfoo.dylib",
                             "/System/Library/PrivateFrameworks/Foo.framework/Foo",

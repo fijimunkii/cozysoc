@@ -173,7 +173,7 @@ struct Harness {
             versionReader: FakeVersionReader(output: versionOutput, error: versionError),
             appVersion: appVersion,
             paths: paths,
-            controllerExecutable: "/Applications/Cozy SOC.app/Contents/MacOS/cozysoc",
+            controllerExecutable: "/Applications/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc",
             mustMoveToApplications: mustMoveToApplications,
             sleeper: InstantSleeper(),
             stopTimeout: 1,

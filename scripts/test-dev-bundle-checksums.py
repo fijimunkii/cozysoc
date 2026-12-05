@@ -41,8 +41,10 @@ class BundleChecksumTests(unittest.TestCase):
 
     def test_macos_app_must_be_complete(self):
         app = self.root / "Cozy SOC.app" / "Contents"
-        files = ["Info.plist", "MacOS/Cozy SOC", "MacOS/cozysoc",
-                 "Library/LaunchAgents/com.cozysoc.controller.plist", "_CodeSignature/CodeResources"]
+        controller = "Helpers/Cozy SOC Controller.app/Contents/"
+        files = ["Info.plist", "MacOS/Cozy SOC",
+                 "Library/LaunchAgents/com.cozysoc.controller.plist", "_CodeSignature/CodeResources",
+                 controller + "Info.plist", controller + "MacOS/cozysoc", controller + "_CodeSignature/CodeResources"]
         for relative in files:
             (app / relative).parent.mkdir(parents=True, exist_ok=True)
             (app / relative).write_bytes(relative.encode())
@@ -54,6 +56,28 @@ class BundleChecksumTests(unittest.TestCase):
         self.assertEqual(self.run_checker("verify").returncode, 0)
         (app / "MacOS" / "Cozy SOC").write_bytes(b"tampered")
         self.assertNotEqual(self.run_checker("verify").returncode, 0)
+
+    def test_macos_app_needs_its_nested_controller_app(self):
+        app = self.root / "Cozy SOC.app" / "Contents"
+        controller = "Helpers/Cozy SOC Controller.app/Contents/"
+        files = ["Info.plist", "MacOS/Cozy SOC",
+                 "Library/LaunchAgents/com.cozysoc.controller.plist", "_CodeSignature/CodeResources",
+                 controller + "Info.plist", controller + "MacOS/cozysoc", controller + "_CodeSignature/CodeResources"]
+        for relative in files:
+            (app / relative).parent.mkdir(parents=True, exist_ok=True)
+            (app / relative).write_bytes(relative.encode())
+        for relative in files[4:]:
+            (app / relative).unlink()
+            self.assertNotEqual(self.run_checker("create").returncode, 0, relative)
+            self.assertFalse((self.root / "CHECKSUMS.json").exists())
+            (app / relative).write_bytes(relative.encode())
+        # The earlier layout's controller beside the menu app is refused.
+        (app / "MacOS" / "cozysoc").write_bytes(b"controller")
+        self.assertNotEqual(self.run_checker("create").returncode, 0)
+        self.assertFalse((self.root / "CHECKSUMS.json").exists())
+        (app / "MacOS" / "cozysoc").unlink()
+        self.assertEqual(self.run_checker("create").returncode, 0)
+        self.assertEqual(self.run_checker("verify").returncode, 0)
 
     def test_changed_missing_and_extra_files_fail(self):
         self.assertEqual(self.run_checker("create").returncode, 0)

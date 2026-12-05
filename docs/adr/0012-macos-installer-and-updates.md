@@ -58,11 +58,31 @@ SEC-022 and the gate require:
 `Cozy SOC.app` becomes a small native Swift menu-bar app (`LSUIElement`). It is
 the bundle's main executable and contains:
 
-- **`Contents/MacOS/Cozy SOC`:** the menu-bar app.
-- **`Contents/MacOS/cozysoc`:** the Go controller, unchanged in role.
+- **`Contents/MacOS/Cozy SOC`:** the menu-bar app, under the bundle
+  identifier `com.cozysoc.app`.
+- **`Contents/Helpers/Cozy SOC Controller.app`:** the controller app, bundle
+  identifier `com.cozysoc.controller`, `LSUIElement`, with a Local Network
+  usage description. Its main executable, `Contents/MacOS/cozysoc`, is the Go
+  controller, unchanged in role. `Contents/Helpers` is where Apple places
+  helper apps.
 - **`Contents/Library/LaunchAgents/com.cozysoc.controller.plist`:** the
-  controller's LaunchAgent, which names the controller by `BundleProgram`.
+  controller's LaunchAgent, which names the controller app's executable by
+  `BundleProgram`.
 - **`Contents/Frameworks/Sparkle.framework`:** the updater.
+
+The controller is the main executable of its own nested app, not a second
+executable beside the menu app, because Local Network attribution follows the
+controller's own bundle. macOS keys the permission on the responsible app's
+code signature and main executable ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+Every developer build in which the controller was the main executable of
+`com.cozysoc.controller` kept its Local Network access across rebuilds and
+reinstalls. A build that made the menu app the main executable of
+`com.cozysoc.controller` and ran the controller beside it was denied: its
+first gateway check failed with `EHOSTUNREACH` and no prompt. Each bundle
+identity therefore has exactly one main executable, and the controller keeps
+the identity that holds the grant. This section was amended in place for that
+reason; it first placed the controller at `Contents/MacOS/cozysoc` of the menu
+app.
 
 The menu offers:
 
@@ -102,9 +122,15 @@ app is signed and launchd does not expand `~`, so the plist names only
 - The experimental check opt-ins that `cozysoc service install` passes as flags
   move into controller settings stored in its database.
 
-**Local Network permission.** The permission is attributed to the app, which
-is the agent's responsible code. Tests must show that the permission survives
-an update and is not split between copies of the app.
+**Local Network permission.** The permission is attributed to the controller
+app, `com.cozysoc.controller`, whose main executable the agent runs. The
+agent's `AssociatedBundleIdentifiers` names that app in both install paths,
+because it is the identity that holds the grant: TN3179 asks for the key on an
+agent not installed with `SMAppService`, which is the developer path, and the
+embedded plist names the same identity so both paths agree. Tests must show
+that the permission survives an update, is not split between copies of the
+app, and is attributed to the controller app when the agent is registered
+through `SMAppService` from the outer app.
 
 `cozysoc service install` remains for developer bundles.
 
@@ -141,7 +167,9 @@ CI.
 
 - Every Mach-O is signed inside-out with the Developer ID Application identity,
   with the hardened runtime and a secure timestamp. The order is: Sparkle's
-  `Autoupdate` and `Updater.app`, the framework, `cozysoc`, then the app.
+  `Autoupdate` and `Updater.app`, the framework, the controller app (which
+  signs `cozysoc` with the identifier `com.cozysoc.controller`), then the
+  outer app (which signs the menu app with `com.cozysoc.app`).
 - Sparkle's XPC services exist for sandboxed apps. They are removed from this
   non-sandboxed app, so no entitlement exceptions remain.
 - Any entitlement added later must first be justified here with a tested need.
