@@ -7,9 +7,23 @@ public struct AppVersion: Sendable, Equatable {
     /// `CFBundleVersion`, unset in developer builds.
     public var build: String?
 
+    /// What cmd/cozysoc/macos/Info.plist.template renders for an unstamped
+    /// build, whose controller prints `cozysoc dev`.
+    public static let unstampedShortVersion = "0.0.0"
+    public static let unstampedBuild = "0"
+
     public init(shortVersion: String?, build: String?) {
-        self.shortVersion = Self.normalized(shortVersion)
-        self.build = Self.normalized(build)
+        let shortVersion = Self.normalized(shortVersion)
+        let build = Self.normalized(build)
+        // Only the pair means unstamped; 0.0.0 with a real build number is a
+        // stamped version like any other.
+        if shortVersion == Self.unstampedShortVersion, build == Self.unstampedBuild {
+            self.shortVersion = nil
+            self.build = nil
+        } else {
+            self.shortVersion = shortVersion
+            self.build = build
+        }
     }
 
     public init(infoDictionary: [String: Any]?) {
@@ -19,8 +33,9 @@ public struct AppVersion: Sendable, Equatable {
         )
     }
 
-    /// A developer build carries no version: both keys are unset, or set to
-    /// "dev".
+    /// A developer build carries no version: both keys are unset, set to
+    /// "dev", or set to the unstamped 0.0.0 and 0 that the bundle build
+    /// renders.
     public var isDeveloperBuild: Bool { shortVersion == nil && build == nil }
 
     private static func normalized(_ value: String?) -> String? {
@@ -112,7 +127,8 @@ public enum VersionCheckResult: Sendable, Equatable {
 /// its own).
 ///
 /// Developer builds carry no version on either side: the app's Info.plist has
-/// no version keys and `cozysoc version` prints "dev" when the binary is built
+/// no version keys, or the unstamped 0.0.0 and 0, and `cozysoc version` prints
+/// "dev" when the binary is built
 /// without `-ldflags` stamping and with `-buildvcs=false`. A developer app
 /// with a developer controller is treated as a match. A developer build on
 /// one side only is a mismatch, and so is a binary built with VCS stamping,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,9 +133,35 @@ func TestServiceAppAcceptsOnlyThePlistItsOwnStampRenders(t *testing.T) {
 	}
 }
 
+// TestDevBundleRefusesAPartialStamp checks that scripts/build-dev-bundle.sh
+// refuses a version without a build number, or the reverse, before it builds
+// or creates anything.
+func TestDevBundleRefusesAPartialStamp(t *testing.T) {
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(repo, "scripts", "build-dev-bundle.sh")
+	for _, partial := range [][]string{{"COZYSOC_VERSION=1.2.3", "COZYSOC_BUILD_NUMBER="}, {"COZYSOC_VERSION=", "COZYSOC_BUILD_NUMBER=42"}} {
+		parent := t.TempDir()
+		destination := filepath.Join(parent, "bundle")
+		cmd := exec.Command("bash", script, destination)
+		cmd.Env = append(os.Environ(), partial...)
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(string(out), "set both COZYSOC_VERSION and COZYSOC_BUILD_NUMBER, or neither") {
+			t.Fatalf("%q: err %v, output:\n%s", partial, err, out)
+		}
+		if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+			t.Fatalf("%q: the refused build left %v (%v)", partial, entries, err)
+		}
+	}
+}
+
 // TestStampedBuildAndAdHocAppBundle builds cozysoc with the release stamp, wraps
-// it with scripts/make-macos-app.sh on the ad-hoc path, and checks that the
-// installed service would accept the result.
+// it with scripts/make-macos-app.sh on the ad-hoc path, which also builds the
+// Swift menu-bar app as the main executable, and checks that the installed
+// service would accept the result.
 func TestStampedBuildAndAdHocAppBundle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds cozysoc")
@@ -156,6 +183,9 @@ func TestStampedBuildAndAdHocAppBundle(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
+	if err := exec.Command("xcrun", "--find", "swift").Run(); err != nil {
+		t.Skip("the app bundle needs Xcode's Swift (xcrun swift)")
+	}
 	repo, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +196,14 @@ func TestStampedBuildAndAdHocAppBundle(t *testing.T) {
 		cmd.Env = append(append(os.Environ(), "COZYSOC_CODESIGN_IDENTITY="), env...)
 		return cmd.CombinedOutput()
 	}
-	for _, bad := range [][]string{{"COZYSOC_VERSION=v1.2.3"}, {"COZYSOC_VERSION=1.02.3"}, {"COZYSOC_BUILD_NUMBER=0"}, {"COZYSOC_BUILD_NUMBER=4x"}} {
+	for _, bad := range [][]string{
+		{"COZYSOC_VERSION=v1.2.3", "COZYSOC_BUILD_NUMBER=42"},
+		{"COZYSOC_VERSION=1.02.3", "COZYSOC_BUILD_NUMBER=42"},
+		{"COZYSOC_VERSION=1.2.3", "COZYSOC_BUILD_NUMBER=0"},
+		{"COZYSOC_VERSION=1.2.3", "COZYSOC_BUILD_NUMBER=4x"},
+		{"COZYSOC_VERSION=1.2.3"},
+		{"COZYSOC_BUILD_NUMBER=42"},
+	} {
 		app := filepath.Join(t.TempDir(), serviceAppName)
 		if out, err := makeApp(app, bad...); err == nil {
 			t.Fatalf("make-macos-app.sh accepted %q:\n%s", bad, out)
@@ -186,12 +223,33 @@ func TestStampedBuildAndAdHocAppBundle(t *testing.T) {
 	if want, _ := renderServiceAppInfoPlist("1.2.3", "42"); !bytes.Equal(plist, want) {
 		t.Fatalf("script and Go render different Info.plists:\n%s\n---\n%s", plist, want)
 	}
-	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--strict", app).CombinedOutput(); err != nil {
+	for _, path := range []string{
+		filepath.Join(app, "Contents", "MacOS", serviceAppMainExecName),
+		filepath.Join(app, "Contents", "MacOS", serviceAppExecName),
+		filepath.Join(app, "Contents", "Library", "LaunchAgents", serviceLabel+".plist"),
+	} {
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			t.Fatalf("bundle is missing %s: %v", path, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(app, "Contents", "Resources", "ui")); !os.IsNotExist(err) {
+		t.Fatalf("a bundle built without UI_DIST has a UI: %v", err)
+	}
+	if out, err := exec.Command("/usr/bin/codesign", "--verify", "--strict", "--deep", app).CombinedOutput(); err != nil {
 		t.Fatalf("codesign --verify: %v\n%s", err, out)
 	}
-	details, _ := exec.Command("/usr/bin/codesign", "-dv", "--verbose=2", app).CombinedOutput()
-	if !strings.Contains(string(details), "Signature=adhoc") || strings.Contains(string(details), "(runtime)") {
-		t.Fatalf("the ad-hoc path changed:\n%s", details)
+	for path, identifier := range map[string]string{
+		app: serviceBundleID,
+		filepath.Join(app, "Contents", "MacOS", serviceAppExecName): "com.cozysoc.controller.cozysoc",
+	} {
+		details, _ := exec.Command("/usr/bin/codesign", "-dv", "--verbose=2", path).CombinedOutput()
+		if !strings.Contains(string(details), "Signature=adhoc") || strings.Contains(string(details), "(runtime)") || !strings.Contains(string(details), "\nIdentifier="+identifier+"\n") {
+			t.Fatalf("the ad-hoc path changed for %s:\n%s", path, details)
+		}
+	}
+	out, err = exec.Command(filepath.Join(app, "Contents", "MacOS", serviceAppExecName), "version").Output()
+	if err != nil || !strings.HasPrefix(string(out), "cozysoc 1.2.3 (build 42)\n") {
+		t.Fatalf("bundled controller version: %v\n%s", err, out)
 	}
 	env, err := newServiceEnv()
 	if err != nil {

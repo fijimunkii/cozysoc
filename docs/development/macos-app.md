@@ -2,49 +2,86 @@
 
 `macos/CozySOCApp` is the native Swift menu-bar app that
 [ADR 0012](../adr/0012-macos-installer-and-updates.md) makes the main executable
-of `Cozy SOC.app`. It is built and tested ad hoc and is **not yet part of the
-developer bundle**: `scripts/build-dev-bundle.sh` still adds the minimal app from
-[macOS service registration](service.md). Nothing here is signed for release,
-notarized or updated; Sparkle, the `.dmg` and notarization are later steps.
+of `Cozy SOC.app`. On macOS, `scripts/build-dev-bundle.sh` builds it into the
+developer bundle's `Cozy SOC.app`, which the developer `cozysoc service install`
+of [macOS service registration](service.md) also uses. The bundle is signed ad
+hoc, or with a local identity; nothing here is signed for release, notarized or
+updated. Sparkle, the `.dmg` and notarization are later steps.
 
 ## Bundle layout
 
-`scripts/make-macos-menu-app.sh DEST COZYSOC_BINARY [UI_DIST]` builds the app
-with `xcrun swift build -c release --arch arm64` and assembles:
+`scripts/make-macos-app.sh EXECUTABLE APP_DIR [UI_DIST]` builds the app with
+`xcrun swift build -c release --arch arm64` and assembles:
 
 | Path | Contents |
 | --- | --- |
 | `Contents/MacOS/Cozy SOC` | the menu-bar app, the bundle's main executable |
-| `Contents/MacOS/cozysoc` | the controller binary given as `COZYSOC_BINARY`, unchanged |
+| `Contents/MacOS/cozysoc` | the controller binary given as `EXECUTABLE`, unchanged until signed |
 | `Contents/Library/LaunchAgents/com.cozysoc.controller.plist` | the agent the app registers, from `macos/CozySOCApp/Bundle/LaunchAgents` |
 | `Contents/Resources/ui/dist` | the built UI, only when `UI_DIST` is given |
-| `Contents/Info.plist` | from `macos/CozySOCApp/Bundle/Info.plist` |
+| `Contents/Info.plist` | `cmd/cozysoc/macos/Info.plist.template` with the [version](service.md#versions) filled in |
 
-`DEST` must be named `Cozy SOC.app` and must not exist. The script refuses an
-executable that is not arm64-only and a `UI_DIST` that contains a symlink
-anywhere, assembles in a temporary directory beside
-`DEST`, and moves the bundle into place only after signing succeeds.
+`scripts/build-dev-bundle.sh` runs it on macOS after the UI build, as
+`make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" ui/dist`, so the
+developer bundle holds the UI twice: in `ui/dist` beside the top-level
+`cozysoc`, and in the app's `Contents/Resources/ui/dist` for **Open Cozy SOC**.
+Building the bundle on macOS therefore needs Xcode; the build stops early
+without `xcrun swift`. The Linux bundle has no app.
 
-The script always signs ad hoc: first `cozysoc` with the fixed identifier
-`com.cozysoc.controller.cozysoc` (codesign would otherwise use the file name),
-then the app, which seals it. It then runs `codesign --verify --strict --deep`.
-There is no hardened runtime, secure timestamp or developer identity. It uses
+`APP_DIR` must be named `Cozy SOC.app` and must not exist. The script refuses
+an executable that is not arm64-only, a `UI_DIST` that contains a symlink
+anywhere and a malformed version, assembles in a temporary directory beside
+`APP_DIR`, and moves the bundle into place only after signing succeeds. It uses
 `xcrun` so that Xcode's Swift compiler, which matches the macOS SDK, is used even
 when another Swift toolchain comes first on `PATH`.
+
+### One Info.plist
+
+`cmd/cozysoc/macos/Info.plist.template` is the only `Info.plist` source. It
+names `Cozy SOC` as `CFBundleExecutable` and carries `LSUIElement`,
+`NSLocalNetworkUsageDescription`, `LSMinimumSystemVersion` 13.0 and the
+`@COZYSOC_VERSION@` and `@COZYSOC_BUILD_NUMBER@` placeholders. The script fills
+them from `COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER`, or with `0.0.0` and `0`
+when they are unset. The controller embeds the same template and renders it
+with its own stamp for the install check (see [How install checks the
+app](service.md#local-network-access)). The app treats the unstamped pair
+`0.0.0` and `0` as a developer build.
+
+### Signing
+
+One signing step signs inside-out: first `cozysoc` with the fixed identifier
+`com.cozysoc.controller.cozysoc` (codesign would otherwise use the file name),
+then the app, which signs the main executable and seals the rest. The script
+then runs `codesign --verify --strict --deep`.
+
+- Without `COZYSOC_CODESIGN_IDENTITY`, or with `-`, both are signed ad hoc with
+  no timestamp and no hardened runtime.
+- With a code-signing identity from your keychain, both are signed with it,
+  `--options runtime` and `--timestamp`. No entitlements are added. This is
+  still a local developer signature, not the release signing of ADR 0012.
+
+Before signing, the script clears extended attributes from the staged app
+(`xattr -cr`), so a quarantine or Finder attribute cannot break the signature or
+a later notarization. `BUILD-INFO.txt` names the signature kind in its first
+line and records whether the app and the controller inside it both carry the
+hardened runtime and a secure timestamp, as read back from their signatures.
+`COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER` must be set together or not at
+all. The controller's identifier is part of what
+Keychain access depends on across releases, so it must not change.
 
 The app targets macOS 13 on Apple Silicon. `LSUIElement` keeps it out of the
 Dock. Launching it registers nothing.
 
 ### Bundle identifier
 
-The app keeps the bundle identifier `com.cozysoc.controller`, which equals the
-launchd label, as the developer bundle's app does. Labels and bundle identifiers
+The app has the bundle identifier `com.cozysoc.controller`, which equals the
+launchd label and is the one the earlier developer app had. Labels and bundle identifiers
 are separate namespaces, so the equality is harmless. Under
 [TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
 the app is the agent's responsible code, and the agent's
 `AssociatedBundleIdentifiers` names that identifier. Keeping it means both
-install paths name the same app identity in Local Network privacy and Login
-Items, and the developer `service install` path needs no change. A separate
+install paths, the app's **Turn On** and the developer `service install`, name
+the same app identity in Local Network privacy and Login Items. A separate
 identifier would need both plists to change together and would gain nothing.
 
 ## Menu
@@ -131,10 +168,11 @@ only when the person chooses **Turn On**. In order:
 1. **Version check.** It runs `Contents/MacOS/cozysoc version` and compares the
    result with the app's `CFBundleShortVersionString` and `CFBundleVersion`.
    It refuses, registering nothing, on any mismatch:
-   - A **developer build** has neither key in the app (or has them set to
-     `dev`), and its controller prints `cozysoc dev`. A developer app with a
-     developer controller is treated as a match, because neither carries a
-     version to compare.
+   - A **developer build** has neither key in the app, has them set to `dev`,
+     or has the unstamped `0.0.0` and `0` that the bundle build renders, and
+     its controller prints `cozysoc dev`. A developer app with a developer
+     controller is treated as a match, because neither carries a version to
+     compare. `0.0.0` with any other build number is an ordinary version.
    - A developer build on one side only is a mismatch. That includes a
      controller built without `-buildvcs=false`, which reports a Go
      pseudo-version instead of `dev`.
@@ -231,8 +269,13 @@ reached), the version check, each migration step
 (refusal, success and failure at every step), Turn Off, the uninstall report and
 the checked-in plists.
 
-CI runs those tests and the assembly script on both native macOS runners. It
-registers nothing.
+CI runs those tests on both native macOS runners, builds the stamped developer
+bundle ad hoc and checks its layout, `Info.plist`, signatures, the version both
+controller copies report, the SBOM entry and the checksums. That step registers
+nothing. The real launchd lifecycle test then runs `cozysoc service install`
+from that bundle (see [Testing](testing.md)). On macOS,
+`TestStampedBuildAndAdHocAppBundle` in `cmd/cozysoc` also runs the assembly
+script and checks that install accepts the result.
 
 `cozysoc web --parent-pipe` has Go tests for the new one-time value and for
 stopping at end of input or on an overlong line.
@@ -243,38 +286,8 @@ Items, and Local Network attribution through the app. None of the reference-Mac
 evidence ADR 0012 requires exists yet, and no
 [gate status](../architecture/v0.1-gate-status.md) changes.
 
-## Pending integration
+## Not built yet
 
-The controller changes for running from a fixed plist are being made separately.
-Integrating the two needs:
-
-1. **Launchd mode.** `--launchd` in the embedded plist stands for the
-   controller's flag for running under launchd with no per-user arguments. If
-   the flag has another name, change the plist and `BundlePlistTests`. That mode
-   must use the default state and log paths above and read the check opt-ins
-   from stored settings.
-2. **Versions.** `cozysoc version` must print a release version and build number
-   in one of the accepted shapes above, and a developer build must keep printing
-   `cozysoc dev`. The release `Info.plist` must carry the same
-   `CFBundleShortVersionString` and `CFBundleVersion`.
-3. **One `Info.plist`.** The app's `Info.plist` names `Cozy SOC` as
-   `CFBundleExecutable`. `cozysoc service install` requires the bundle's
-   `Info.plist` to equal the embedded `cmd/cozysoc/macos/Info.plist`, which names
-   `cozysoc`, so today it refuses a menu-app bundle. Keep one template in
-   `cmd/cozysoc/macos/Info.plist` with the menu app's keys and the version
-   keys, have `make-macos-menu-app.sh` copy it instead of
-   `macos/CozySOCApp/Bundle/Info.plist`, and update the Go test that pins it.
-4. **Signing.** Move the ad hoc signing here into the hardened-runtime signing
-   of `make-macos-app.sh`, inside-out: `cozysoc` with a fixed identifier, then
-   the app. The identifier is part of what Keychain access depends on across
-   releases, so fix it before the first signed release.
-5. **Developer bundle.** In `build-dev-bundle.sh`, replace the
-   `make-macos-app.sh` call with
-   `bash scripts/make-macos-menu-app.sh "$stage/Cozy SOC.app" "$stage/cozysoc" ui/dist`
-   after the UI build. The Mac that builds the bundle then needs Xcode. The SBOM
-   and notices need an entry for the Swift executable, which uses only Apple
-   system frameworks. The launchd lifecycle test in CI may then use this script
-   too.
-6. **Running controller version.** ADR 0012 §4 has the app check, at launch,
-   that the running controller matches its version and ask it to restart. That
-   uses the controller's restart method and is not built here.
+ADR 0012 §4 has the app check, at launch, that the running controller matches
+its version and ask it to restart. That uses the controller's restart method
+and is not built.

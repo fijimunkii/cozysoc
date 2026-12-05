@@ -64,6 +64,19 @@ final class VersionCheckTests: XCTestCase {
         XCTAssertTrue(checkVersions(app: releaseApp, controllerOutput: output).allowsRegistration)
     }
 
+    func testUnstampedBundleIsADeveloperBuild() {
+        // An unstamped bundle renders 0.0.0 and 0; its controller prints "dev".
+        let unstamped = AppVersion(shortVersion: "0.0.0", build: "0")
+        XCTAssertTrue(unstamped.isDeveloperBuild)
+        XCTAssertTrue(checkVersions(app: unstamped, controllerOutput: developerVersionOutput).allowsRegistration)
+        XCTAssertFalse(checkVersions(app: unstamped, controllerOutput: "cozysoc 0.1.0 (build 1)").allowsRegistration)
+        // Only the pair is unstamped.
+        XCTAssertEqual(AppVersion(shortVersion: "0.0.0", build: "3"), AppVersion(shortVersion: "0.0.0", build: "3"))
+        XCTAssertFalse(AppVersion(shortVersion: "0.0.0", build: "3").isDeveloperBuild)
+        XCTAssertTrue(checkVersions(app: AppVersion(shortVersion: "0.0.0", build: "3"), controllerOutput: "cozysoc 0.0.0 (build 3)").allowsRegistration)
+        XCTAssertFalse(checkVersions(app: AppVersion(shortVersion: "0.1.0", build: "0"), controllerOutput: developerVersionOutput).allowsRegistration)
+    }
+
     func testAppVersionFromInfoDictionary() {
         XCTAssertEqual(AppVersion(infoDictionary: ["CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "14"]), releaseApp)
         XCTAssertTrue(AppVersion(infoDictionary: ["CFBundleIdentifier": "com.cozysoc.controller"]).isDeveloperBuild)

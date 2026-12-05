@@ -67,11 +67,12 @@ Install refuses, and registers nothing, when:
 - it runs as root;
 - the executable is not a regular executable file, is owned by another user, or
   is group- or world-writable;
-- a `Cozy SOC.app` is present but its directories, `Info.plist` or executable
-  are symlinks, are owned by another user or are group- or world-writable; its
-  `Info.plist` differs from the one this build renders (see
-  [Versions](#versions)); or its executable does not
-  have the same Mach-O build UUID as the `cozysoc` running install;
+- a `Cozy SOC.app` is present but its directories, `Info.plist`, main
+  executable (`Contents/MacOS/Cozy SOC`) or `Contents/MacOS/cozysoc` are
+  missing, are symlinks, are owned by another user or are group- or
+  world-writable; its `Info.plist` differs from the one this build renders (see
+  [Versions](#versions)); or its `cozysoc` does not have the same Mach-O build
+  UUID as the `cozysoc` running install;
 - a directory above the executable is not owned by the user or root, or is
   group- or world-writable without being a root-owned sticky directory, so
   someone else could replace the program before launchd starts it; or an
@@ -109,17 +110,25 @@ is on the local network, so a resolver check of that server can pass without
 the permission. Apple documents command-line tools run from Terminal as exempt, which
 is why the same checks pass when `serve` is started from Terminal.
 
-On macOS, `scripts/build-dev-bundle.sh` therefore adds a minimal `Cozy SOC.app`
-next to `cozysoc`. It holds an `Info.plist` rendered from
+On macOS, `scripts/build-dev-bundle.sh` therefore adds `Cozy SOC.app` next to
+`cozysoc`, built by `scripts/make-macos-app.sh` (layout in [macOS menu-bar
+app](macos-app.md#bundle-layout)); building it needs Xcode. Its main executable
+is the [menu-bar app](macos-app.md), `Contents/MacOS/Cozy SOC`, and it holds a
+copy of the executable beside it as `Contents/MacOS/cozysoc`, the embedded
+agent definition and the UI. Its `Info.plist` is rendered from
 `cmd/cozysoc/macos/Info.plist.template` (bundle identifier
-`com.cozysoc.controller`, a Local Network usage description, macOS 13.0 as the
-minimum and the build's [version](#versions)) and a copy of the executable, and
-it is ad-hoc signed by `scripts/make-macos-app.sh`. Signing the bundle rewrites only
-the copy's code signature, so the two executables share their Mach-O build
-UUID (`LC_UUID`), which is also what Local Network privacy keys on, and the
+`com.cozysoc.controller`, main executable `Cozy SOC`, `LSUIElement`, a Local
+Network usage description, macOS 13.0 as the minimum and the build's
+[version](#versions)). Signing the bundle rewrites only the copy's code
+signature, so the two `cozysoc` executables share their Mach-O build UUID
+(`LC_UUID`), which is also what Local Network privacy keys on, and the
 top-level one keeps a signature that verifies on its own.
 
-When install finds that app beside the executable (or runs from inside it), it:
+Install finds the app from the executable's path: when the executable is
+`Cozy SOC.app/Contents/MacOS/cozysoc`, the app around it; otherwise a
+`Cozy SOC.app` in the same directory, whose `Contents/MacOS/cozysoc` must have
+the same build UUID. Either way it checks the bundle as listed above, including
+the main executable it does not run. When install finds that app, it:
 
 1. runs the executable inside the app;
 2. sets `AssociatedBundleIdentifiers` to `com.cozysoc.controller`, so macOS
@@ -128,8 +137,13 @@ When install finds that app beside the executable (or runs from inside it), it:
    with LaunchServices (`lsregister -f`). A refusal before that point leaves
    LaunchServices untouched.
 
-The first check that reaches the local network makes macOS ask whether Cozy SOC
-may find and connect to devices on your local network. The attempt that raised
+The first check that reaches the local network is expected to make macOS ask
+whether Cozy SOC may find and connect to devices on your local network. The
+controller is now a second executable inside the app, not its main executable,
+so this attribution with the current layout is expected under TN3179 but has not
+been confirmed; it must be checked on the reference Mac ([ADR 0012
+§2](../adr/0012-macos-installer-and-updates.md#2-service-registration) and the
+[gate status](../architecture/v0.1-gate-status.md)). The attempt that raised
 the prompt fails; choose **Allow** and run the check again. After **Don't
 Allow**, macOS does not ask again; turn Cozy SOC on in System Settings > Privacy
 & Security > Local Network, where the choice can also be changed later. macOS identifies the
@@ -138,16 +152,24 @@ so a newly installed developer build may need to be allowed again. To keep the
 permission across rebuilds, build with `COZYSOC_CODESIGN_IDENTITY` set to a
 code-signing identity in your keychain (for example a Developer ID Application
 or Apple Development identity listed by `security find-identity -v -p
-codesigning`); `make-macos-app.sh` then signs the app with it instead of
-ad-hoc, with the hardened runtime (`--options runtime`) and a secure timestamp,
-which notarization needs. The timestamp comes from Apple's timestamp service, so
+codesigning`); `make-macos-app.sh` then signs the controller inside the app and
+then the app with it instead of ad-hoc, with the hardened runtime
+(`--options runtime`) and a secure timestamp, which notarization needs. The timestamp comes from Apple's timestamp service, so
 signing with an identity needs network access; the ad-hoc path does not. It adds no entitlements. `BUILD-INFO.txt` records
-whether the hardened runtime was used; an ad-hoc build keeps the ad-hoc
-signature without it or a timestamp. A named identity is still a local developer
+the signature kind and whether the hardened runtime and a secure timestamp were
+used, read back from the signatures; an ad-hoc build has neither. A named identity is still a local developer
 signature, not the project's release signing, which
 [ADR 0012](../adr/0012-macos-installer-and-updates.md) describes. If
 LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
+
+The controller inside the app is signed under the fixed identifier
+`com.cozysoc.controller.cozysoc`; earlier developer builds used the file name,
+`cozysoc`. Keychain items that an earlier identity-signed developer build
+created may become unreadable to the new build, or macOS may prompt for access
+to them; re-enter those integration credentials if that happens. Ad-hoc
+installs, the default, are unaffected: their signature already changed with
+every build.
 
 Without the app (for example, a `go build` executable, or a bundle built on
 another platform), install still enables the checks but warns that macOS 15
@@ -301,11 +323,13 @@ reports the same version in its status. Every build still reports the developer
 build channel.
 
 `scripts/build-dev-bundle.sh` stamps the build when `COZYSOC_VERSION`
-(`MAJOR.MINOR.PATCH` without leading zeros) or `COZYSOC_BUILD_NUMBER` (a positive
-integer) is set, refuses other values, and records both in `BUILD-INFO.txt`
-(`unstamped` when unset). `scripts/make-macos-app.sh` reads the same variables
+(`MAJOR.MINOR.PATCH` without leading zeros) and `COZYSOC_BUILD_NUMBER` (a positive
+integer) are both set, refuses other values and a partial stamp (one set without
+the other), and records both in `BUILD-INFO.txt` (`unstamped` when unset). `scripts/make-macos-app.sh` reads the same variables
 and fills them into the app's `Info.plist` as `CFBundleShortVersionString` and
-`CFBundleVersion`, or `0.0.0` and `0` when they are unset.
+`CFBundleVersion`, or `0.0.0` and `0` when they are unset. The menu-bar app
+compares the same keys with `cozysoc version` before it registers the service,
+and treats `0.0.0` and `0` as an unstamped developer build.
 
 Install compares the app's `Info.plist` byte for byte with the template filled
 with the installing executable's own stamped version and build number. Both

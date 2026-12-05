@@ -12,6 +12,13 @@ REQUIRED_FILES = {
     "cozysoc", "BUILD-INFO.txt", "LICENSE.txt", "SBOM.json",
     "THIRD-PARTY-NOTICES.txt", "ui/dist/index.html",
 }
+# A macOS bundle's Cozy SOC.app must be complete if it is present at all.
+APP_PREFIX = "Cozy SOC.app/"
+REQUIRED_APP_FILES = {APP_PREFIX + path for path in (
+    "Contents/Info.plist", "Contents/MacOS/Cozy SOC", "Contents/MacOS/cozysoc",
+    "Contents/Library/LaunchAgents/com.cozysoc.controller.plist",
+    "Contents/_CodeSignature/CodeResources",
+)}
 
 
 def inventory(root: pathlib.Path) -> list[dict[str, object]]:
@@ -42,8 +49,11 @@ def inventory(root: pathlib.Path) -> list[dict[str, object]]:
     files.sort(key=lambda item: item["path"])
     if not files or len(files) > 10000:
         raise ValueError("bundle file count is invalid")
-    if not REQUIRED_FILES.issubset({item["path"] for item in files}):
+    paths = {item["path"] for item in files}
+    if not REQUIRED_FILES.issubset(paths):
         raise ValueError("bundle is missing required files")
+    if any(path.startswith(APP_PREFIX) for path in paths) and not REQUIRED_APP_FILES.issubset(paths):
+        raise ValueError("bundle has an incomplete Cozy SOC.app")
     return files
 
 

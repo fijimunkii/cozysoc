@@ -17,18 +17,22 @@ import (
 // macOS gives a per-user launchd agent Local Network access only through an
 // app that LaunchServices knows (Apple TN3179). Without one, sends to the
 // gateway or a local resolver fail with EHOSTUNREACH and no prompt appears. The
-// developer bundle therefore carries a minimal Cozy SOC.app holding a copy of
-// the top-level cozysoc, and the service runs that copy. Signing the bundle
-// rewrites the copy's code signature, so install matches the two by their
-// Mach-O LC_UUID, the build identity Local Network privacy itself keys on.
+// developer bundle therefore carries Cozy SOC.app, whose main executable is the
+// menu-bar app and which holds a copy of the top-level cozysoc beside it in
+// Contents/MacOS; the service runs that copy. Signing the bundle rewrites the
+// copy's code signature, so install matches the two by their Mach-O LC_UUID,
+// the build identity Local Network privacy itself keys on.
 const (
 	serviceAppName     = "Cozy SOC.app"
 	serviceBundleID    = "com.cozysoc.controller"
 	serviceAppExecName = "cozysoc"
+	// serviceAppMainExecName is the bundle's CFBundleExecutable, the menu-bar
+	// app from macos/CozySOCApp.
+	serviceAppMainExecName = "Cozy SOC"
 )
 
 // serviceAppInfoPlistTemplate is the Info.plist scripts/make-macos-app.sh
-// renders into the bundle. The script and renderServiceAppInfoPlist replace
+// renders into the bundle, shared by the menu-bar app and the controller. The script and renderServiceAppInfoPlist replace
 // each placeholder, which occurs exactly once, with the same validated value:
 // digits and dots only, so neither needs escaping and both produce the same
 // bytes.
@@ -130,8 +134,9 @@ func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
 }
 
 // checkAppBundle requires the bundle and its directories to be real
-// directories that only the user can change, and the Info.plist to be the one
-// this build ships.
+// directories that only the user can change, its main executable to be a
+// regular executable file only the user can change, and the Info.plist to be
+// the one this build ships.
 func (e serviceEnv) checkAppBundle(bundle string) error {
 	refuse := func(what string) error {
 		return fmt.Errorf("refusing to register %s: %s. Rebuild the bundle; nothing was registered", bundle, what)
@@ -148,8 +153,19 @@ func (e serviceEnv) checkAppBundle(bundle string) error {
 			return err
 		}
 	}
+	mainExec := filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName)
+	info, err := os.Lstat(mainExec)
+	if err != nil {
+		return refuse("it has no main executable (Contents/MacOS/" + serviceAppMainExecName + ")")
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
+		return refuse("its main executable must be a regular executable file owned by you and not group- or world-writable")
+	}
+	if err := e.refuseOthersWrite(mainExec); err != nil {
+		return err
+	}
 	plist := filepath.Join(bundle, "Contents", "Info.plist")
-	info, err := os.Lstat(plist)
+	info, err = os.Lstat(plist)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
 		return refuse("its Info.plist must be a regular file owned by you and not group- or world-writable")
 	}

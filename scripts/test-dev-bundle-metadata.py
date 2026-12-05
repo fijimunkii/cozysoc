@@ -58,6 +58,44 @@ class BundleMetadataTests(unittest.TestCase):
             (package / "PATENTS").write_text("Patent grant\n")
             self.assertEqual(metadata.license_texts(package), [("LICENSE", "MIT\n"), ("PATENTS", "Patent grant\n")])
 
+    def test_menu_app_is_first_party_and_links_only_system_libraries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = pathlib.Path(temporary)
+            self.assertIsNone(metadata.menu_app_component(bundle))
+            contents = bundle / "Cozy SOC.app" / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            executable = contents / "MacOS" / "Cozy SOC"
+            with self.assertRaisesRegex(ValueError, "no regular menu-bar executable"):
+                metadata.menu_app_component(bundle)
+            executable.write_bytes(b"menu app")
+            (contents / "Info.plist").write_bytes(metadata.plistlib.dumps(
+                {"CFBundleShortVersionString": "0.1.0", "CFBundleVersion": "1"}))
+
+            def otool(*libraries):
+                lines = [f"{executable}:"] + [f"\t{name} (compatibility version 1.0.0, current version 1.0.0)" for name in libraries]
+                return SimpleNamespace(stdout="\n".join(lines) + "\n")
+
+            system = ["/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", "/usr/lib/libSystem.B.dylib",
+                      "/usr/lib/swift/libswiftCore.dylib"]
+            with mock.patch.object(metadata.subprocess, "run", return_value=otool(*system)):
+                component, notice = metadata.menu_app_component(bundle)
+            self.assertEqual(component["type"], "application")
+            self.assertEqual(component["version"], "0.1.0 (1)")
+            self.assertIn("First-party", component["description"])
+            self.assertIn({"name": "cozysoc:path", "value": "Cozy SOC.app/Contents/MacOS/Cozy SOC"}, component["properties"])
+            self.assertIn("/usr/lib/swift/libswiftCore.dylib", notice)
+            for foreign in ("@rpath/Sparkle.framework/Versions/B/Sparkle", "/opt/homebrew/lib/libfoo.dylib",
+                            "/System/Library/PrivateFrameworks/Foo.framework/Foo",
+                            "/usr/lib/../../opt/homebrew/lib/libfoo.dylib",
+                            "/System/Library/Frameworks/../../../Users/me/Foo.framework/Foo",
+                            "/usr/lib/./swift/libswiftCore.dylib", "/usr/lib//libfoo.dylib"):
+                with mock.patch.object(metadata.subprocess, "run", return_value=otool(*system, foreign)):
+                    with self.assertRaisesRegex(ValueError, "outside the operating system"):
+                        metadata.menu_app_component(bundle)
+            with mock.patch.object(metadata.subprocess, "run", return_value=SimpleNamespace(stdout="garbage\n")):
+                with self.assertRaisesRegex(ValueError, "unexpected otool output"):
+                    metadata.menu_app_component(bundle)
+
 
 if __name__ == "__main__":
     unittest.main()
