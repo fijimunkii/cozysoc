@@ -5,7 +5,8 @@
 #   identity outside a dry run, a dirty tree, an untagged commit and an
 #   existing output directory), which stop before anything is built; and
 # - an end-to-end --dry-run, signed ad hoc, whose .dmg must mount read-only
-#   and hold the app and the Applications link, and whose SHA256SUMS and
+#   and hold the app and the Applications link, whose app must have the nested
+#   controller-app layout with both identifiers, and whose SHA256SUMS and
 #   RELEASE-INFO.txt must match.
 #
 # Both run under the bash on PATH and again under /bin/bash (3.2) when that is
@@ -316,28 +317,58 @@ dry_run_test() {
     problem "Applications is not a link to /Applications"
   fi
   mounted_app="$mount_point/Cozy SOC.app"
+  controller_app="$mounted_app/Contents/Helpers/Cozy SOC Controller.app"
   if /usr/bin/codesign --verify --strict --deep -- "$mounted_app" &&
-    [[ $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$mounted_app/Contents/Info.plist") == "$version" &&
-      $(/usr/bin/plutil -extract CFBundleVersion raw -- "$mounted_app/Contents/Info.plist") == "$build_number" ]]; then
-    pass "the app in the disk image verifies and carries $version ($build_number)"
+    /usr/bin/codesign --verify --strict -- "$controller_app"; then
+    pass "the app and the nested controller app in the disk image verify"
   else
-    problem "the app in the disk image does not verify or carries the wrong version"
+    problem "the app or the nested controller app in the disk image does not verify"
+  fi
+  # The outer app and the controller app nested in it, with their own
+  # identities, both stamped with the release version.
+  for check in "$mounted_app|com.cozysoc.app|Cozy SOC" "$controller_app|com.cozysoc.controller|cozysoc"; do
+    bundle=${check%%|*}
+    rest=${check#*|}
+    identifier=${rest%%|*}
+    executable=${rest#*|}
+    plist="$bundle/Contents/Info.plist"
+    if [[ $(/usr/bin/plutil -extract CFBundleIdentifier raw -- "$plist") == "$identifier" &&
+      $(/usr/bin/plutil -extract CFBundleExecutable raw -- "$plist") == "$executable" &&
+      $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$plist") == "$version" &&
+      $(/usr/bin/plutil -extract CFBundleVersion raw -- "$plist") == "$build_number" ]]; then
+      pass "${bundle#"$mount_point/"} is $identifier running $executable at $version ($build_number)"
+    else
+      problem "${bundle#"$mount_point/"} is not $identifier running $executable at $version ($build_number)"
+    fi
+    for signed in "$bundle" "$bundle/Contents/MacOS/$executable"; do
+      details=$(/usr/bin/codesign --display --verbose=2 -- "$signed" 2>&1)
+      if grep -qxF -- "Identifier=$identifier" <<<"$details"; then
+        pass "${signed#"$mount_point/"} is signed as $identifier"
+      else
+        problem "${signed#"$mount_point/"} is not signed as $identifier"
+      fi
+    done
+  done
+  if [[ ! -e $mounted_app/Contents/MacOS/cozysoc ]]; then
+    pass "the outer app's Contents/MacOS holds no controller"
+  else
+    problem "the outer app's Contents/MacOS holds a controller"
   fi
   # Every Mach-O, wherever the layout puts it, independently of the release
-  # script's own search.
-  macho_count=0
+  # script's own search: exactly the two main executables, arm64 only.
+  machos=""
   while IFS= read -r -d '' file; do
     if [[ $(/usr/bin/file -b --mime-type -- "$file" | head -n 1) == application/x-mach-binary ]]; then
-      macho_count=$((macho_count + 1))
+      machos+="${file#"$mounted_app/"}"$'\n'
       if [[ $(/usr/bin/lipo -archs "$file") != arm64 ]]; then
         problem "not arm64 only: ${file#"$mounted_app/"}"
       fi
     fi
   done < <(find "$mounted_app" -type f -print0)
-  if [[ $macho_count -ge 2 ]]; then
-    pass "$macho_count Mach-O files in the disk image's app, each checked for arm64 only"
+  if [[ $(LC_ALL=C sort <<<"${machos%$'\n'}") == $'Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc\nContents/MacOS/Cozy SOC' ]]; then
+    pass "the disk image's app holds exactly the menu app and the nested controller as Mach-O files, arm64 only"
   else
-    problem "expected at least the menu app and the controller as Mach-O files, found $macho_count"
+    problem "unexpected Mach-O files in the disk image's app: $(tr '\n' ' ' <<<"$machos")"
   fi
   /usr/bin/hdiutil detach -quiet "$mount_point"
   mount_point=""
