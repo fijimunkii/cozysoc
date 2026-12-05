@@ -25,8 +25,10 @@ On an Apple Silicon Mac, not under Rosetta, as the maintainer and not as root:
 - **Developer ID.** The *Developer ID Application* certificate and its private
   key in the login keychain. `security find-identity -v -p codesigning` must
   list exactly one valid identity with its full name,
-  `Developer ID Application: NAME (TEAMID)`. Remove an expired duplicate
-  first, since codesign refuses an ambiguous name.
+  `Developer ID Application: NAME (TEAMID)`. The script resolves that name to
+  the certificate's SHA-1 hash and signs with the hash. An expired or revoked
+  certificate with the same name therefore cannot make codesign fail as
+  ambiguous.
 - **Notarization credentials.** A `notarytool` keychain profile, which the
   maintainer creates once:
 
@@ -71,10 +73,10 @@ The script refuses with exit status 2, before building anything, when:
 Each step then stops the release with exit status 1 if it fails:
 
 1. **Build.** It runs `scripts/build-dev-bundle.sh` with the version, build
-   number and identity, so `scripts/make-macos-app.sh` signs the controller
-   and then the app with the hardened runtime and a secure timestamp. It then
-   checks that the build left the tree clean and that `BUILD-INFO.txt` names
-   the clean commit.
+   number and identity hash, so `scripts/make-macos-app.sh` signs inside-out
+   with the hardened runtime and a secure timestamp. It then checks that the
+   build left the tree clean and that `BUILD-INFO.txt` names the clean commit.
+   See [Build environment](#build-environment).
 2. **Checks.** These do not assume where nested executables or helper apps
    sit inside `Cozy SOC.app`; they check whatever the bundle holds.
    - The app passes `codesign --verify --strict --deep`.
@@ -93,14 +95,19 @@ Each step then stops the release with exit status 1 if it fails:
    submitted with
    `xcrun notarytool submit --keychain-profile PROFILE --wait --output-format json`.
    The JSON result must name a submission ID and the status `Accepted`.
-   Otherwise the script prints `xcrun notarytool log ID` and stops. It then runs
-   `xcrun stapler staple` and `xcrun stapler validate` on the app.
+   Either way the script fetches the log with `xcrun notarytool log ID`:
+   - on rejection, it prints the log and stops;
+   - on acceptance, it keeps the log for the output, checks that the log is
+     for that submission and says `Accepted`, and prints each issue it lists
+     as a warning.
+
+   It then runs `xcrun stapler staple` and `xcrun stapler validate` on the app.
 4. **Disk image.** A staging folder holds the stapled app and an
    `Applications` link to `/Applications`. `hdiutil create -volname "Cozy SOC"
-   -srcfolder STAGING -format UDZO` makes the `.dmg`, retrying up to three
-   times if the image is busy. The image is signed with the identity and
-   `--timestamp`, notarized the same way as the app, then stapled and
-   validated.
+   -srcfolder STAGING -format UDZO` makes the `.dmg`. If the image is busy,
+   the script tries again, for three attempts in total. The image is signed
+   with the identity and `--timestamp`, notarized the same way as the app, then
+   stapled and validated.
 5. **Gatekeeper.** The `.dmg` is mounted read-only. It must hold only
    `Cozy SOC.app` and the `Applications` link. The mounted app gets the checks
    of step 2 again, plus `stapler validate`, and then
@@ -109,10 +116,30 @@ Each step then stops the release with exit status 1 if it fails:
    report `accepted`, `source=Notarized Developer ID` and the identity as
    `origin`.
 6. **Output.** It writes the files below into a temporary directory under
-   `dist/`, checks `SHA256SUMS`, and only then moves the directory into place.
+   `dist/` and checks `SHA256SUMS`. It then creates `dist/VERSION` with a
+   `mkdir` that fails if the directory has appeared in the meantime, and moves
+   the files in.
 
 Temporary files, including the zip, the staging folder and the mounted image,
-are removed or detached on exit, whether the release succeeds or not.
+are removed or detached on exit, whether the release succeeds or not. So is an
+output directory the run created but did not finish filling.
+
+### Build environment
+
+The release is built with the maintainer's installed toolchains, not pinned
+ones. `RELEASE-INFO.txt` records the macOS version, the Xcode version, the
+macOS SDK version and the Swift, Go, Node and npm versions used. For the build
+the script sets:
+
+- `GOWORK=off`, so no `go.work` file changes the modules;
+- `GOTOOLCHAIN=local`, so Go never downloads another toolchain;
+- an empty `GOFLAGS`, so no inherited flags change the build.
+
+It also unsets every inherited `npm_config_*` variable. `npm ci` still reads
+the maintainer's `~/.npmrc`. That file can change where packages are fetched
+from, but not which packages are installed: `npm ci` installs only what
+`ui/package-lock.json` lists, checks each package against the lockfile's
+integrity hash, and runs with install scripts off.
 
 ## Output
 
@@ -122,7 +149,8 @@ are removed or detached on exit, whether the release succeeds or not.
 | --- | --- |
 | `Cozy-SOC-VERSION.dmg` | the signed, notarized and stapled disk image |
 | `SHA256SUMS` | SHA-256 of every other file, in `shasum -a 256` format |
-| `RELEASE-INFO.txt` | version, build number, source commit, tag, signing identity, Team ID, both notarization submission IDs, the file names, and a reminder that the checksums are not a signature |
+| `RELEASE-INFO.txt` | version, build number, source commit, tag, signing identity, Team ID, both notarization submission IDs, the file names, the volume name, the [toolchain versions](#build-environment), and a reminder that the checksums are not a signature |
+| `notarization-log-app.json`, `notarization-log-dmg.json` | the `notarytool log` of each accepted submission |
 | `SBOM.json` | the bundle's CycloneDX SBOM from `scripts/dev-bundle-metadata.py` |
 | `THIRD-PARTY-NOTICES.txt` | the bundle's third-party license notices |
 | `LICENSE.txt` | the project license |
@@ -165,14 +193,18 @@ Apple:
   `codesign` checks. With an ad-hoc signature it requires `flags=0x2(adhoc)`
   and no entitlements instead of the runtime flag, timestamp and Team ID.
 - It writes to `dist/VERSION-dry-run/`, names the image
-  `Cozy-SOC-VERSION-DRY-RUN-NOT-NOTARIZED.dmg`, and starts `RELEASE-INFO.txt`
-  with `DRY RUN, NOT NOTARIZED`. A dry run's output must never be published.
+  `Cozy-SOC-VERSION-DRY-RUN-NOT-NOTARIZED.dmg` and its volume
+  `Cozy SOC DRY RUN`, and starts `RELEASE-INFO.txt` with
+  `DRY RUN, NOT NOTARIZED`. It has no notarization logs. A dry run's output
+  must never be published.
 
 ## Tests
 
 `scripts/test-release-macos.sh` needs no credentials and contacts no Apple
 service. It runs in both native macOS CI jobs, with `contents: read` and no
-secrets. It tests:
+secrets. Every part runs under the `bash` on `PATH` and again under macOS's
+`/bin/bash` 3.2. Each dry run takes about 30 seconds on an Apple Silicon Mac
+with warm caches. It tests:
 
 - **Refusals.** Unknown options; a missing version, build number or identity; a
   malformed version or build number; an ad-hoc, non-Developer ID or malformed
@@ -203,7 +235,15 @@ are not tested.
 - **Sparkle** ([ADR 0012 §4](../adr/0012-macos-installer-and-updates.md#4-updates)).
   The app does not embed Sparkle yet, so the signing order has no Sparkle
   items. There is no EdDSA signature, no appcast and no `generate_appcast` or
-  `sign_update` step.
+  `sign_update` step. Embedding `Sparkle.framework` will need the verifier
+  extended for:
+  - the framework's internal symlinks (`Versions/Current` and the top-level
+    links), which the script now refuses anywhere in the app;
+  - `org.sparkle-project.*` signing and bundle identifiers, and Sparkle's own
+    versions, where the script now requires `com.cozysoc.` identifiers and
+    the release version in every bundle;
+  - framework `Info.plist` files, which live at `Resources/Info.plist`, not
+    `Contents/Info.plist`.
 - **Publishing.** Nothing creates a GitHub Release, uploads the `.dmg` or its
   files, or writes release notes.
 - **Build-number history.** The script cannot check that the build number is
