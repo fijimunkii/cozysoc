@@ -23,3 +23,6 @@ dist/
 coverage/
 ui/playwright-report/
 ui/test-results/
+
+# Python bytecode (the script tests import scripts by path)
+__pycache__/
