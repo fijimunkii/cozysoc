@@ -26,25 +26,33 @@ func fakeMachO(id byte, extra string) []byte {
 }
 
 // addApp puts a Cozy SOC.app beside the fixture executable, as
-// scripts/build-dev-bundle.sh does on macOS, and returns its executable.
+// scripts/build-dev-bundle.sh does on macOS, and returns it and the controller
+// nested in it.
 func (f *serviceFixture) addApp(t *testing.T) (bundle, inner string) {
 	t.Helper()
 	bundle = filepath.Join(filepath.Dir(f.executable), serviceAppName)
-	if err := os.MkdirAll(filepath.Join(bundle, "Contents", "MacOS"), 0o755); err != nil {
+	controller := filepath.Join(bundle, serviceControllerAppPath)
+	for _, dir := range []string{filepath.Join(bundle, "Contents", "MacOS"), filepath.Join(controller, "Contents", "MacOS")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), ownMenuAppInfoPlist(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), ownInfoPlist(t), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(controller, "Contents", "Info.plist"), ownInfoPlist(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Same build, different signature bytes, as after signing the bundle.
 	if err := os.WriteFile(f.executable, fakeMachO(7, "linker signature"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	inner = filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
+	inner = filepath.Join(controller, "Contents", "MacOS", serviceAppExecName)
 	if err := os.WriteFile(inner, fakeMachO(7, "bundle signature"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// The menu-bar app, the bundle's main executable: another build entirely.
+	// The menu-bar app, the outer bundle's main executable: another build
+	// entirely.
 	if err := os.WriteFile(filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName), fakeMachO(9, "menu app"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -64,18 +72,37 @@ func (f *serviceFixture) definition(t *testing.T) (serviceDefinition, string) {
 	return def, string(data)
 }
 
-func TestServiceAppInfoPlistDeclaresTheAgentIdentity(t *testing.T) {
-	text := string(ownInfoPlist(t))
+func TestServiceAppInfoPlistsDeclareTheirIdentities(t *testing.T) {
+	// The controller app is the one launchd associates with the agent and
+	// macOS grants Local Network access to, so the controller is its main
+	// executable.
+	controller := string(ownInfoPlist(t))
 	for _, want := range []string{
 		"<key>CFBundleIdentifier</key><string>" + serviceBundleID + "</string>",
+		"<key>CFBundleExecutable</key><string>" + serviceAppExecName + "</string>",
+		"<key>CFBundlePackageType</key><string>APPL</string>",
+		"<key>LSUIElement</key><true/>",
+		"<key>LSMinimumSystemVersion</key><string>13.0</string>",
+		"<key>NSLocalNetworkUsageDescription</key><string>",
+	} {
+		if !strings.Contains(controller, want) {
+			t.Fatalf("controller Info.plist missing %q:\n%s", want, controller)
+		}
+	}
+	menu := string(ownMenuAppInfoPlist(t))
+	for _, want := range []string{
+		"<key>CFBundleIdentifier</key><string>" + serviceAppBundleID + "</string>",
 		"<key>CFBundleExecutable</key><string>" + serviceAppMainExecName + "</string>",
 		"<key>CFBundlePackageType</key><string>APPL</string>",
 		"<key>LSUIElement</key><true/>",
-		"<key>NSLocalNetworkUsageDescription</key><string>",
+		"<key>LSMinimumSystemVersion</key><string>13.0</string>",
 	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("Info.plist missing %q:\n%s", want, text)
+		if !strings.Contains(menu, want) {
+			t.Fatalf("menu app Info.plist missing %q:\n%s", want, menu)
 		}
+	}
+	if serviceAppBundleID == serviceBundleID || strings.Contains(menu, ">"+serviceBundleID+"<") {
+		t.Fatalf("the menu app must not claim the controller's identity:\n%s", menu)
 	}
 }
 
@@ -91,10 +118,13 @@ func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
 	if !strings.Contains(data, "  <key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>com.cozysoc.controller</string>\n  </array>\n") {
 		t.Fatalf("definition does not name the app bundle:\n%s", data)
 	}
-	if len(f.registered) != 1 || f.registered[0] != bundle {
-		t.Fatalf("LaunchServices registrations = %q; want %q", f.registered, bundle)
+	controller := filepath.Join(bundle, serviceControllerAppPath)
+	// The outer app first, so a stale record from a build that gave it the
+	// controller's identifier is replaced, then the controller app.
+	if len(f.registered) != 2 || f.registered[0] != bundle || f.registered[1] != controller {
+		t.Fatalf("LaunchServices registrations = %q; want %q then %q", f.registered, bundle, controller)
 	}
-	for _, want := range []string{"macOS app:  " + bundle + " (com.cozysoc.controller)", "Choose Allow, then run the check again", "Privacy & Security > Local Network", "an ad-hoc signed build may need to be allowed again"} {
+	for _, want := range []string{"macOS app:  " + controller + " (com.cozysoc.controller), inside " + bundle, "Choose Allow, then run the check again", "Privacy & Security > Local Network", "an ad-hoc signed build may need to be allowed again"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("install output missing %q:\n%s", want, out)
 		}
@@ -107,7 +137,7 @@ func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
 	if err := f.env.status(context.Background(), "", &status); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Runs: " + inner + " serve", "Checks: gateway, resolver and HTTPS checks enabled", "macOS app: " + bundle + ";"} {
+	for _, want := range []string{"Runs: " + inner + " serve", "Checks: gateway, resolver and HTTPS checks enabled", "macOS app: " + controller + ";"} {
 		if !strings.Contains(status.String(), want) {
 			t.Fatalf("status output missing %q:\n%s", want, status.String())
 		}
@@ -184,8 +214,90 @@ func TestServiceInstallFromInsideTheAppRunsItInPlace(t *testing.T) {
 	if def.Executable != inner || !def.AppBundle || !def.ActiveChecks {
 		t.Fatalf("definition = %+v; want the app executable with its bundle", def)
 	}
-	if len(f.registered) != 1 || f.registered[0] != bundle {
+	if len(f.registered) != 2 || f.registered[0] != bundle || f.registered[1] != filepath.Join(bundle, serviceControllerAppPath) {
 		t.Fatalf("LaunchServices registrations = %q", f.registered)
+	}
+}
+
+func TestServiceAppOnlyCountsTheNestedController(t *testing.T) {
+	bundle := filepath.Join(t.TempDir(), serviceAppName)
+	if got, ok := enclosingServiceApp(filepath.Join(bundle, serviceControllerExecPath)); !ok || got != bundle {
+		t.Fatalf("enclosingServiceApp = %q, %v; want %q", got, ok, bundle)
+	}
+	// A cozysoc in the outer app's own Contents/MacOS, as an earlier layout
+	// had, or a controller app that is not nested in Cozy SOC.app, is not the
+	// nested controller.
+	for _, executable := range []string{
+		filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName),
+		filepath.Join(filepath.Dir(bundle), serviceControllerAppName, "Contents", "MacOS", serviceAppExecName),
+		filepath.Join(filepath.Dir(bundle), "Other.app", serviceControllerExecPath),
+		filepath.Join(bundle, "Contents", "Library", "Helpers", serviceControllerAppName, "Contents", "MacOS", serviceAppExecName),
+	} {
+		if _, ok := enclosingServiceApp(executable); ok {
+			t.Fatalf("%s counted as the nested controller", executable)
+		}
+	}
+}
+
+func TestServiceInstallRefusesAnExecutableInsideAnotherApp(t *testing.T) {
+	for name, place := range map[string]func(bundle string) string{
+		// The earlier layout ran cozysoc from the outer app's Contents/MacOS,
+		// beside the menu-bar app.
+		"the earlier layout": func(bundle string) string {
+			return filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
+		},
+		"a controller app that is not nested": func(bundle string) string {
+			return filepath.Join(filepath.Dir(bundle), serviceControllerAppName, "Contents", "MacOS", serviceAppExecName)
+		},
+		"another app": func(bundle string) string {
+			return filepath.Join(filepath.Dir(bundle), "Other.app", "Contents", "Resources", serviceAppExecName)
+		},
+		"an app name in another case": func(bundle string) string {
+			return filepath.Join(filepath.Dir(bundle), "Tools.APP", "bin", serviceAppExecName)
+		},
+		"the wrong helpers folder": func(bundle string) string {
+			return filepath.Join(bundle, "Contents", "Library", "Helpers", serviceControllerAppName, "Contents", "MacOS", serviceAppExecName)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newServiceFixture(t)
+			bundle, _ := f.addApp(t)
+			f.executable = place(bundle)
+			if err := os.MkdirAll(filepath.Dir(f.executable), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.executable, fakeMachO(7, "stale"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			err := f.env.install(context.Background(), f.stateDir, &out)
+			if err == nil || !strings.Contains(err.Error(), "Rebuild the bundle") || !strings.Contains(err.Error(), "nothing was registered") ||
+				!strings.Contains(err.Error(), "Local Network") {
+				t.Fatalf("install error = %v; want a refusal that says to rebuild the bundle", err)
+			}
+			if _, statErr := os.Lstat(filepath.Join(f.home, "Library", "LaunchAgents", serviceLabel+".plist")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("install wrote a definition after refusing: %v", statErr)
+			}
+			if len(f.job.calls) != 0 || len(f.registered) != 0 {
+				t.Fatalf("install acted after refusing: launchd %q, LaunchServices %q", f.job.calls, f.registered)
+			}
+		})
+	}
+}
+
+func TestServiceAppFinderOnlyRefusesAppBundles(t *testing.T) {
+	for path, want := range map[string]string{
+		"/Users/u/cozysoc/cozysoc":                          "",
+		"/Users/u/apps/cozysoc":                             "",
+		"/Users/u/.app/cozysoc":                             "",
+		"/Users/u/x.application/cozysoc":                    "",
+		"/Users/u/Cozy SOC.app/Contents/MacOS/cozysoc":      "/Users/u/Cozy SOC.app",
+		"/Applications/Tool.App/Contents/Resources/cozysoc": "/Applications/Tool.App",
+	} {
+		got, ok := insideAppBundle(path)
+		if got != want || ok != (want != "") {
+			t.Fatalf("insideAppBundle(%q) = %q, %v; want %q", path, got, ok, want)
+		}
 	}
 }
 
@@ -199,6 +311,10 @@ func TestServiceInstallKeepsGoingWhenLaunchServicesFails(t *testing.T) {
 	}
 	if !strings.Contains(out, "LaunchServices did not register the app (lsregister exited 1)") || strings.Contains(out, "Choose Allow") {
 		t.Fatalf("install output does not report the registration failure:\n%s", out)
+	}
+	// A failure on the outer app still registers the controller app.
+	if len(f.registered) != 2 {
+		t.Fatalf("LaunchServices registrations = %q; want both apps tried", f.registered)
 	}
 }
 
@@ -229,17 +345,59 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "every directory above the executable must be owned by you or root"},
-		"edited Info.plist": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+		"edited controller Info.plist": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
 			edited := bytes.Replace(ownInfoPlist(t), []byte(serviceBundleID), []byte("com.example.other"), 1)
+			if err := os.WriteFile(filepath.Join(bundle, serviceControllerAppPath, "Contents", "Info.plist"), edited, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "its controller's Info.plist is not the one this build of cozysoc ships"},
+		"edited menu app Info.plist": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			edited := bytes.Replace(ownMenuAppInfoPlist(t), []byte(serviceAppBundleID), []byte(serviceBundleID), 1)
 			if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), edited, 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, "not the one this build of cozysoc ships"},
+		}, "its Info.plist is not the one this build of cozysoc ships"},
 		"missing executable": {func(t *testing.T, _ *serviceFixture, _, inner string) {
 			if err := os.Remove(inner); err != nil {
 				t.Fatal(err)
 			}
-		}, "has no executable"},
+		}, "it has no controller"},
+		"missing controller app": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.RemoveAll(filepath.Join(bundle, serviceControllerAppPath)); err != nil {
+				t.Fatal(err)
+			}
+		}, "it is incomplete"},
+		"controller app Info.plist from the menu app": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.WriteFile(filepath.Join(bundle, serviceControllerAppPath, "Contents", "Info.plist"), ownMenuAppInfoPlist(t), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "its controller's Info.plist is not the one this build of cozysoc ships"},
+		"menu app Info.plist from the controller app": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), ownInfoPlist(t), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "its Info.plist is not the one this build of cozysoc ships"},
+		"group-writable controller app": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.Chmod(filepath.Join(bundle, serviceControllerAppPath), 0o775); err != nil {
+				t.Fatal(err)
+			}
+		}, "real directories owned by you"},
+		"symlinked Helpers": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			helpers := filepath.Join(bundle, "Contents", "Helpers")
+			moved := filepath.Join(filepath.Dir(bundle), "helpers-elsewhere")
+			if err := os.Rename(helpers, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(moved, helpers); err != nil {
+				t.Fatal(err)
+			}
+		}, "real directories owned by you"},
+		"ACL on the controller app": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			f.aclOpen = map[string]bool{filepath.Join(bundle, serviceControllerAppPath): true}
+		}, "lets another account change it"},
+		"ACL on the controller Info.plist": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			f.aclOpen = map[string]bool{filepath.Join(bundle, serviceControllerAppPath, "Contents", "Info.plist"): true}
+		}, "lets another account change it"},
 		"missing main executable": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
 			if err := os.Remove(filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName)); err != nil {
 				t.Fatal(err)
@@ -266,7 +424,15 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 			if err := os.Chmod(inner, 0o775); err != nil {
 				t.Fatal(err)
 			}
-		}, "not group- or world-writable"},
+		}, "its controller executable must be a regular executable file"},
+		"symlinked controller executable": {func(t *testing.T, f *serviceFixture, _, inner string) {
+			if err := os.Remove(inner); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(f.executable, inner); err != nil {
+				t.Fatal(err)
+			}
+		}, "its controller executable must be a regular executable file"},
 		"group-writable bundle": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
 			if err := os.Chmod(bundle, 0o775); err != nil {
 				t.Fatal(err)
@@ -324,7 +490,7 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 }
 
 func TestServicePlistAcceptsOnlyKnownShapes(t *testing.T) {
-	base := serviceDefinition{Executable: "/Users/u/Applications/cozysoc/Cozy SOC.app/Contents/MacOS/cozysoc", StateDir: "/Users/u/state", LogPath: "/Users/u/Library/Logs/cozysoc/controller.log"}
+	base := serviceDefinition{Executable: "/Users/u/Applications/cozysoc/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc", StateDir: "/Users/u/state", LogPath: "/Users/u/Library/Logs/cozysoc/controller.log"}
 	for _, def := range []serviceDefinition{
 		base, // written before install enabled the checks
 		{Executable: base.Executable, StateDir: base.StateDir, LogPath: base.LogPath, ActiveChecks: true},
@@ -342,8 +508,16 @@ func TestServicePlistAcceptsOnlyKnownShapes(t *testing.T) {
 	if strings.Count(string(legacy), "<string>") != 9 || strings.Contains(string(legacy), "experimental") || strings.Contains(string(legacy), "Associated") {
 		t.Fatalf("a definition without checks must keep the original shape:\n%s", legacy)
 	}
-	if _, err := renderServicePlist(serviceDefinition{Executable: "/opt/cozysoc/cozysoc", StateDir: base.StateDir, LogPath: base.LogPath, AppBundle: true}); err == nil {
-		t.Fatal("rendered a definition that names the app but runs another executable")
+	for _, other := range []string{
+		"/opt/cozysoc/cozysoc",
+		// The earlier layout, whose outer app's main executable was not the
+		// controller.
+		"/Users/u/Applications/cozysoc/Cozy SOC.app/Contents/MacOS/cozysoc",
+		"/Users/u/Applications/cozysoc/Cozy SOC Controller.app/Contents/MacOS/cozysoc",
+	} {
+		if _, err := renderServicePlist(serviceDefinition{Executable: other, StateDir: base.StateDir, LogPath: base.LogPath, AppBundle: true}); err == nil {
+			t.Fatalf("rendered a definition that names the app but runs %s", other)
+		}
 	}
 	full, _ := renderServicePlist(serviceDefinition{Executable: base.Executable, StateDir: base.StateDir, LogPath: base.LogPath, ActiveChecks: true, AppBundle: true})
 	for name, edited := range map[string]string{

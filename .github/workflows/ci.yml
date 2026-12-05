@@ -81,19 +81,31 @@ jobs:
           python3 scripts/dev-bundle-checksums.py verify "$bundle"
           python3 -m json.tool "${bundle}/SBOM.json" > /dev/null
           grep -q '"name": "Cozy SOC menu-bar app"' "${bundle}/SBOM.json"
-          for path in "Contents/MacOS/Cozy SOC" Contents/MacOS/cozysoc Contents/Library/LaunchAgents/com.cozysoc.controller.plist Contents/Resources/ui/dist/index.html; do
-            test -f "${app}/${path}"
+          controller="${app}/Contents/Helpers/Cozy SOC Controller.app"
+          for path in "${app}/Contents/MacOS/Cozy SOC" "${controller}/Contents/MacOS/cozysoc" "${app}/Contents/Library/LaunchAgents/com.cozysoc.controller.plist" "${app}/Contents/Resources/ui/dist/index.html"; do
+            test -f "$path"
           done
-          /usr/bin/plutil -lint "${app}/Contents/Info.plist" "${app}/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
+          # The controller runs only as its own app's main executable.
+          test ! -e "${app}/Contents/MacOS/cozysoc"
+          /usr/bin/plutil -lint "${app}/Contents/Info.plist" "${controller}/Contents/Info.plist" "${app}/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
+          test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "${app}/Contents/Info.plist")" = 'com.cozysoc.app'
           test "$(/usr/bin/plutil -extract CFBundleExecutable raw "${app}/Contents/Info.plist")" = 'Cozy SOC'
-          test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")" = '0.1.0'
-          test "$(/usr/bin/plutil -extract CFBundleVersion raw "${app}/Contents/Info.plist")" = '1'
+          test "$(/usr/bin/plutil -extract CFBundleIdentifier raw "${controller}/Contents/Info.plist")" = 'com.cozysoc.controller'
+          test "$(/usr/bin/plutil -extract CFBundleExecutable raw "${controller}/Contents/Info.plist")" = 'cozysoc'
+          test "$(/usr/bin/plutil -extract BundleProgram raw "${app}/Contents/Library/LaunchAgents/com.cozysoc.controller.plist")" = 'Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc'
+          for plist in "${app}/Contents/Info.plist" "${controller}/Contents/Info.plist"; do
+            test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$plist")" = '0.1.0'
+            test "$(/usr/bin/plutil -extract CFBundleVersion raw "$plist")" = '1'
+          done
           /usr/bin/codesign --verify --strict --deep --verbose=2 "$app"
-          controller_signature=$(/usr/bin/codesign --display --verbose=2 "${app}/Contents/MacOS/cozysoc" 2>&1)
-          grep -qx 'Identifier=com.cozysoc.controller.cozysoc' <<<"$controller_signature"
+          for item in "${app}=com.cozysoc.app" "${app}/Contents/MacOS/Cozy SOC=com.cozysoc.app" "${controller}=com.cozysoc.controller" "${controller}/Contents/MacOS/cozysoc=com.cozysoc.controller"; do
+            details=$(/usr/bin/codesign --display --verbose=2 "${item%=*}" 2>&1)
+            grep -qx "Identifier=${item##*=}" <<<"$details"
+          done
           grep -qx 'macOS hardened runtime: no' "${bundle}/BUILD-INFO.txt"
+          grep -qx 'macOS signature: Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc: identifier com.cozysoc.controller, ad-hoc, hardened runtime no, secure timestamp no' "${bundle}/BUILD-INFO.txt"
           test "$("${bundle}/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
-          test "$("${app}/Contents/MacOS/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
+          test "$("${controller}/Contents/MacOS/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
 
       - name: Dry-run the macOS release script (ad hoc, no secrets, nothing sent to Apple)
         run: bash scripts/test-release-macos.sh
@@ -102,9 +114,9 @@ jobs:
         env:
           COZYSOC_E2E_LAUNCHD: '1'
         run: |
-          # Install from the developer bundle built above, which runs the
-          # controller inside its Cozy SOC.app.
-          COZYSOC_E2E_BINARY="${RUNNER_TEMP}/cozysoc-dev-bundle/cozysoc" \
+          # Install from the controller app nested in the developer bundle
+          # built above, the executable the service runs.
+          COZYSOC_E2E_BINARY="${RUNNER_TEMP}/cozysoc-dev-bundle/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" \
             go test -v -count=1 -run '^TestServiceLaunchdLifecycle$' ./tests/e2e
 
       - name: Run real isolated networking in normal-user Terminal context

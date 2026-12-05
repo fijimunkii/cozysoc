@@ -14,11 +14,17 @@ REQUIRED_FILES = {
 }
 # A macOS bundle's Cozy SOC.app must be complete if it is present at all.
 APP_PREFIX = "Cozy SOC.app/"
+CONTROLLER_APP = "Contents/Helpers/Cozy SOC Controller.app/"
 REQUIRED_APP_FILES = {APP_PREFIX + path for path in (
-    "Contents/Info.plist", "Contents/MacOS/Cozy SOC", "Contents/MacOS/cozysoc",
+    "Contents/Info.plist", "Contents/MacOS/Cozy SOC",
     "Contents/Library/LaunchAgents/com.cozysoc.controller.plist",
     "Contents/_CodeSignature/CodeResources",
+    CONTROLLER_APP + "Contents/Info.plist", CONTROLLER_APP + "Contents/MacOS/cozysoc",
+    CONTROLLER_APP + "Contents/_CodeSignature/CodeResources",
 )}
+# The controller runs only as the main executable of its own app; a copy in the
+# outer app's Contents/MacOS, as an earlier layout had, is refused.
+FORBIDDEN_APP_FILES = {APP_PREFIX + "Contents/MacOS/cozysoc"}
 
 
 def inventory(root: pathlib.Path) -> list[dict[str, object]]:
@@ -54,6 +60,8 @@ def inventory(root: pathlib.Path) -> list[dict[str, object]]:
         raise ValueError("bundle is missing required files")
     if any(path.startswith(APP_PREFIX) for path in paths) and not REQUIRED_APP_FILES.issubset(paths):
         raise ValueError("bundle has an incomplete Cozy SOC.app")
+    if paths & FORBIDDEN_APP_FILES:
+        raise ValueError("bundle has a controller outside Cozy SOC Controller.app")
     return files
 
 

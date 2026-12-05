@@ -58,11 +58,12 @@ if [[ -n ${COZYSOC_BUILD_NUMBER:-} ]]; then
 fi
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/cozysoc" ./cmd/cozysoc
 if [[ $(uname -s) == Darwin ]]; then
-  # Cozy SOC.app holds the menu-bar app as its main executable and a copy of
-  # cozysoc, which both the app's service and `cozysoc service install` run
-  # (see scripts/make-macos-app.sh). Signing the bundle rewrites only that
-  # copy's code signature; install matches it to the top-level executable by
-  # their shared Mach-O build UUID.
+  # Cozy SOC.app holds the menu-bar app as its main executable and nests Cozy
+  # SOC Controller.app, whose main executable is a copy of cozysoc that both
+  # the app's service and `cozysoc service install` run (see
+  # scripts/make-macos-app.sh). Signing the bundle rewrites only that copy's
+  # code signature; install matches it to the top-level executable by their
+  # shared Mach-O build UUID.
   bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" ui/dist
 fi
 mkdir -p "$stage/ui/dist"
@@ -79,28 +80,51 @@ fi
 title="Cozy SOC unsigned developer bundle"
 signature_lines=""
 if [[ -d "$stage/Cozy SOC.app" ]]; then
-  # Record what the signatures actually carry, for the app and for the
-  # controller inside it.
-  signature_details() { /usr/bin/codesign --display --verbose=2 "$1" 2>&1; }
-  app_signature=$(signature_details "$stage/Cozy SOC.app")
-  controller_signature=$(signature_details "$stage/Cozy SOC.app/Contents/MacOS/cozysoc")
-  if grep -q '^Signature=adhoc$' <<<"$app_signature"; then
+  # Record what the signatures actually carry, read back from each signed
+  # item: the outer app and its menu executable, and the nested controller app
+  # and its cozysoc. The summary lines hold only when every signature agrees.
+  signed_names=("Cozy SOC.app" "Cozy SOC.app/Contents/MacOS/Cozy SOC"
+    "Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app"
+    "Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc")
+  all_adhoc=yes all_runtime=yes all_timestamp=yes
+  per_item_lines=""
+  for name in "${signed_names[@]}"; do
+    if ! details=$(/usr/bin/codesign --display --verbose=2 "$stage/$name" 2>&1); then
+      printf '%s\n' "$details" >&2
+      echo "codesign cannot read the signature of $name" >&2
+      exit 1
+    fi
+    identifier=$(sed -n 's/^Identifier=//p' <<<"$details")
+    kind="local identity"
+    if grep -q '^Signature=adhoc$' <<<"$details"; then
+      kind="ad-hoc"
+    else
+      all_adhoc=no
+    fi
+    runtime=no
+    if grep -q '(runtime)' <<<"$details"; then
+      runtime=yes
+    else
+      all_runtime=no
+    fi
+    timestamp=no
+    if grep -q '^Timestamp=' <<<"$details"; then
+      timestamp=yes
+    else
+      all_timestamp=no
+    fi
+    per_item_lines+="macOS signature: $name: identifier ${identifier:-none}, $kind, hardened runtime $runtime, secure timestamp $timestamp"$'\n'
+  done
+  if [[ $all_adhoc == yes ]]; then
     title="Cozy SOC ad-hoc signed developer bundle"
     signature_lines+="macOS app signature: ad-hoc"$'\n'
   else
     title="Cozy SOC developer bundle signed with a local identity, not a release signature"
     signature_lines+="macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY, not a release signature"$'\n'
   fi
-  if grep -q '(runtime)' <<<"$app_signature" && grep -q '(runtime)' <<<"$controller_signature"; then
-    signature_lines+="macOS hardened runtime: yes"$'\n'
-  else
-    signature_lines+="macOS hardened runtime: no"$'\n'
-  fi
-  if grep -q '^Timestamp=' <<<"$app_signature" && grep -q '^Timestamp=' <<<"$controller_signature"; then
-    signature_lines+="macOS secure timestamp: yes"$'\n'
-  else
-    signature_lines+="macOS secure timestamp: no"$'\n'
-  fi
+  signature_lines+="macOS hardened runtime: $all_runtime"$'\n'
+  signature_lines+="macOS secure timestamp: $all_timestamp"$'\n'
+  signature_lines+=$per_item_lines
 fi
 cat > "$stage/BUILD-INFO.txt" <<EOF
 $title

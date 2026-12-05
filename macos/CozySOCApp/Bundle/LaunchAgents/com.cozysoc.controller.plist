@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>Label</key><string>com.cozysoc.controller</string>
-  <key>BundleProgram</key><string>Contents/MacOS/cozysoc</string>
+  <key>BundleProgram</key><string>Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc</string>
   <key>ProgramArguments</key>
   <array>
     <string>cozysoc</string>

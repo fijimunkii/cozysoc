@@ -300,14 +300,22 @@ final class ServiceActionBox: NSObject {
 }
 
 /// The controller and paths inside Cozy SOC.app. Nil when the app is not
-/// running from a bundle that contains `cozysoc`, for example `swift run`.
+/// running from a bundle that nests the controller app, for example
+/// `swift run`.
 struct BundledController {
     let executable: String
     let uiDirectory: String?
     let coordinator: ServiceCoordinator
 
     init?(bundle: Bundle) {
-        guard let executable = bundle.url(forAuxiliaryExecutable: "cozysoc")?.path,
+        // The controller is the main executable of its own nested app, which
+        // must carry the controller's bundle identifier: that app holds the
+        // Local Network grant the service needs.
+        let controllerApp = bundle.bundleURL.appendingPathComponent(ServiceIdentity.controllerAppPath)
+        let executable = bundle.bundleURL.appendingPathComponent(ServiceIdentity.controllerExecutablePath).path
+        guard let nested = Bundle(url: controllerApp),
+              nested.bundleIdentifier == ServiceIdentity.bundleIdentifier,
+              nested.infoDictionary?["CFBundleExecutable"] as? String == "cozysoc",
               FileManager.default.isExecutableFile(atPath: executable)
         else {
             return nil

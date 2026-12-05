@@ -15,30 +15,57 @@ import (
 )
 
 // macOS gives a per-user launchd agent Local Network access only through an
-// app that LaunchServices knows (Apple TN3179). Without one, sends to the
-// gateway or a local resolver fail with EHOSTUNREACH and no prompt appears. The
-// developer bundle therefore carries Cozy SOC.app, whose main executable is the
-// menu-bar app and which holds a copy of the top-level cozysoc beside it in
-// Contents/MacOS; the service runs that copy. Signing the bundle rewrites the
-// copy's code signature, so install matches the two by their Mach-O LC_UUID,
-// the build identity Local Network privacy itself keys on.
+// app that LaunchServices knows (Apple TN3179), and it keys that access on the
+// app's code signature and main executable. Without one, sends to the gateway
+// or a local resolver fail with EHOSTUNREACH and no prompt appears. The
+// controller must therefore be the main executable of its own app,
+// com.cozysoc.controller, the identity that holds the Local Network grant. A
+// controller that is only an extra executable in an app whose main executable
+// is something else is denied.
+//
+// The developer bundle's Cozy SOC.app (com.cozysoc.app) runs the menu-bar app
+// as its main executable and nests that controller app as a helper:
+//
+//	Cozy SOC.app/Contents/MacOS/Cozy SOC
+//	Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc
+//
+// The service runs the nested cozysoc. Signing the bundle rewrites that copy's
+// code signature, so install matches it to the top-level cozysoc by their
+// Mach-O LC_UUID, the build identity Local Network privacy itself keys on.
 const (
-	serviceAppName     = "Cozy SOC.app"
-	serviceBundleID    = "com.cozysoc.controller"
-	serviceAppExecName = "cozysoc"
-	// serviceAppMainExecName is the bundle's CFBundleExecutable, the menu-bar
-	// app from macos/CozySOCApp.
+	serviceAppName = "Cozy SOC.app"
+	// serviceAppBundleID is the outer app's, whose main executable is the
+	// menu-bar app from macos/CozySOCApp.
+	serviceAppBundleID     = "com.cozysoc.app"
 	serviceAppMainExecName = "Cozy SOC"
+	// serviceControllerAppName is the helper app whose main executable is the
+	// controller. Its bundle identifier, serviceBundleID, is the one launchd's
+	// AssociatedBundleIdentifiers names and macOS records the Local Network
+	// grant for.
+	serviceControllerAppName = "Cozy SOC Controller.app"
+	serviceBundleID          = "com.cozysoc.controller"
+	serviceAppExecName       = "cozysoc"
 )
 
-// serviceAppInfoPlistTemplate is the Info.plist scripts/make-macos-app.sh
-// renders into the bundle, shared by the menu-bar app and the controller. The script and renderServiceAppInfoPlist replace
-// each placeholder, which occurs exactly once, with the same validated value:
-// digits and dots only, so neither needs escaping and both produce the same
-// bytes.
-//
-//go:embed macos/Info.plist.template
-var serviceAppInfoPlistTemplate []byte
+// serviceControllerAppPath is the helper app's path inside Cozy SOC.app.
+// Contents/Helpers is where Apple's "Placing content in a bundle" puts a
+// helper app.
+var serviceControllerAppPath = filepath.Join("Contents", "Helpers", serviceControllerAppName)
+
+// serviceControllerExecPath is the controller's path inside Cozy SOC.app.
+var serviceControllerExecPath = filepath.Join(serviceControllerAppPath, "Contents", "MacOS", serviceAppExecName)
+
+// The Info.plists scripts/make-macos-app.sh renders into the bundle: one for
+// the controller app, one for the outer menu-bar app. The script and
+// renderInfoPlist replace each placeholder, which occurs exactly once, with the
+// same validated value: digits and dots only, so neither needs escaping and
+// both produce the same bytes.
+var (
+	//go:embed macos/Controller-Info.plist.template
+	controllerInfoPlistTemplate []byte
+	//go:embed macos/App-Info.plist.template
+	menuAppInfoPlistTemplate []byte
+)
 
 const (
 	infoPlistVersionPlaceholder = "@COZYSOC_VERSION@"
@@ -48,9 +75,9 @@ const (
 	unstampedInfoPlistBuild   = "0"
 )
 
-// renderServiceAppInfoPlist fills the template with a version and build number.
-// Empty values mean an unstamped build.
-func renderServiceAppInfoPlist(releaseVersion, build string) ([]byte, error) {
+// renderInfoPlist fills a template with a version and build number. Empty
+// values mean an unstamped build.
+func renderInfoPlist(template []byte, releaseVersion, build string) ([]byte, error) {
 	if releaseVersion == "" {
 		releaseVersion = unstampedInfoPlistVersion
 	} else if !releaseVersionPattern.MatchString(releaseVersion) {
@@ -61,7 +88,6 @@ func renderServiceAppInfoPlist(releaseVersion, build string) ([]byte, error) {
 	} else if !buildNumberPattern.MatchString(build) {
 		return nil, errors.New("the app build number must be a positive integer")
 	}
-	template := serviceAppInfoPlistTemplate
 	if bytes.Count(template, []byte(infoPlistVersionPlaceholder)) != 1 || bytes.Count(template, []byte(infoPlistBuildPlaceholder)) != 1 {
 		return nil, errors.New("the embedded Info.plist template is malformed")
 	}
@@ -69,39 +95,79 @@ func renderServiceAppInfoPlist(releaseVersion, build string) ([]byte, error) {
 	return bytes.Replace(out, []byte(infoPlistBuildPlaceholder), []byte(build), 1), nil
 }
 
-// serviceAppInfoPlist is the exact Info.plist an app holding this build
-// carries: the template filled with this executable's own stamped version and
-// build number. Install accepts only these bytes, so the bundle identifier
-// launchd names is the one the app declares, and the app's version is this
-// build's.
-func serviceAppInfoPlist() ([]byte, error) {
-	return renderServiceAppInfoPlist(stampedVersion(), stampedBuildNumber())
+// controllerInfoPlist and menuAppInfoPlist are the exact Info.plists a bundle
+// holding this build carries: each template filled with this executable's own
+// stamped version and build number. Install accepts only these bytes, so the
+// bundle identifiers are the ones this build declares, and both apps' version
+// is this build's.
+func controllerInfoPlist() ([]byte, error) {
+	return renderInfoPlist(controllerInfoPlistTemplate, stampedVersion(), stampedBuildNumber())
 }
 
-// serviceApp is an app bundle install has checked. The zero value means there
-// is none.
+func menuAppInfoPlist() ([]byte, error) {
+	return renderInfoPlist(menuAppInfoPlistTemplate, stampedVersion(), stampedBuildNumber())
+}
+
+// serviceApp is a bundle install has checked. The zero value means there is
+// none.
 type serviceApp struct {
-	Bundle     string
+	// Bundle is Cozy SOC.app.
+	Bundle string
+	// Controller is the Cozy SOC Controller.app inside it, which install
+	// registers with LaunchServices.
+	Controller string
+	// Executable is the controller app's main executable, which the service
+	// runs.
 	Executable string
 }
 
+// enclosingServiceApp returns the Cozy SOC.app whose nested controller is
+// executable, if it is one.
+func enclosingServiceApp(executable string) (string, bool) {
+	bundle := executable
+	for range 6 { // cozysoc, MacOS, Contents, Cozy SOC Controller.app, Helpers, Contents
+		bundle = filepath.Dir(bundle)
+	}
+	if filepath.Base(bundle) != serviceAppName || filepath.Join(bundle, serviceControllerExecPath) != executable {
+		return "", false
+	}
+	return bundle, true
+}
+
+// insideAppBundle returns the innermost directory above executable whose name
+// ends in ".app", compared without regard to case as macOS volumes usually do.
+func insideAppBundle(executable string) (string, bool) {
+	for dir := filepath.Dir(executable); ; dir = filepath.Dir(dir) {
+		name := filepath.Base(dir)
+		if len(name) > len(".app") && strings.EqualFold(name[len(name)-len(".app"):], ".app") {
+			return dir, true
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return "", false
+		}
+	}
+}
+
 // findServiceApp returns the app the service should run for the resolved
-// executable: the bundle containing it, or the Cozy SOC.app beside it. It
-// returns the zero value when there is no such bundle, and an error when a
-// bundle is present but is not one install can trust to be this build.
+// executable: the bundle whose nested controller it is, or the Cozy SOC.app
+// beside it. It returns the zero value when there is no such bundle, and an
+// error when a bundle is present but is not one install can trust to be this
+// build.
 func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
-	dir := filepath.Dir(executable)
-	if filepath.Base(executable) == serviceAppExecName && filepath.Base(dir) == "MacOS" &&
-		filepath.Base(filepath.Dir(dir)) == "Contents" && filepath.Base(filepath.Dir(filepath.Dir(dir))) == serviceAppName {
-		bundle := filepath.Dir(filepath.Dir(dir))
+	if bundle, ok := enclosingServiceApp(executable); ok {
 		if err := e.checkAncestors(filepath.Dir(bundle)); err != nil {
 			return serviceApp{}, err
 		}
-		if err := e.checkAppBundle(bundle); err != nil {
-			return serviceApp{}, err
-		}
-		return serviceApp{Bundle: bundle, Executable: executable}, nil
+		return e.checkAppBundle(bundle)
 	}
+	// Any other executable inside an app bundle, such as the cozysoc an
+	// earlier layout put in Cozy SOC.app/Contents/MacOS beside the menu-bar
+	// app, would run as a service macOS denies Local Network access, so
+	// install refuses it instead of registering a service without an app.
+	if app, ok := insideAppBundle(executable); ok {
+		return serviceApp{}, fmt.Errorf("refusing to register %s: it is inside %s but is not the controller at %s in a Cozy SOC.app, so macOS would deny the service Local Network access. Rebuild the bundle with scripts/build-dev-bundle.sh and run install from the new bundle's cozysoc; nothing was registered", executable, app, serviceControllerExecPath)
+	}
+	dir := filepath.Dir(executable)
 	if err := e.checkAncestors(dir); err != nil {
 		return serviceApp{}, err
 	}
@@ -111,37 +177,31 @@ func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
 	} else if err != nil {
 		return serviceApp{}, fmt.Errorf("inspect %s: %w", bundle, err)
 	}
-	if err := e.checkAppBundle(bundle); err != nil {
-		return serviceApp{}, err
-	}
-	inner := filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
-	info, err := os.Lstat(inner)
+	app, err := e.checkAppBundle(bundle)
 	if err != nil {
-		return serviceApp{}, fmt.Errorf("%s has no executable: %w. Rebuild the bundle; nothing was registered", bundle, err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
-		return serviceApp{}, fmt.Errorf("refusing to register %s: its executable must be a regular executable file owned by you and not group- or world-writable. Rebuild the bundle; nothing was registered", bundle)
-	}
-	if err := e.refuseOthersWrite(inner); err != nil {
 		return serviceApp{}, err
 	}
 	outer, outerErr := machoUUID(executable)
-	innerUUID, innerErr := machoUUID(inner)
-	if outerErr != nil || innerErr != nil || outer != innerUUID {
-		return serviceApp{}, fmt.Errorf("%s holds a different build from %s. Rebuild the bundle, or run install from the app's own executable; nothing was registered", bundle, executable)
+	inner, innerErr := machoUUID(app.Executable)
+	if outerErr != nil || innerErr != nil || outer != inner {
+		return serviceApp{}, fmt.Errorf("%s holds a different build from %s. Rebuild the bundle, or run install from the controller inside the app; nothing was registered", bundle, executable)
 	}
-	return serviceApp{Bundle: bundle, Executable: inner}, nil
+	return app, nil
 }
 
-// checkAppBundle requires the bundle and its directories to be real
-// directories that only the user can change, its main executable to be a
-// regular executable file only the user can change, and the Info.plist to be
-// the one this build ships.
-func (e serviceEnv) checkAppBundle(bundle string) error {
-	refuse := func(what string) error {
-		return fmt.Errorf("refusing to register %s: %s. Rebuild the bundle; nothing was registered", bundle, what)
+// checkAppBundle requires Cozy SOC.app and its nested controller app to be
+// real directories that only the user can change, each app's main executable
+// to be a regular executable file only the user can change, and each
+// Info.plist to be the one this build ships.
+func (e serviceEnv) checkAppBundle(bundle string) (serviceApp, error) {
+	refuse := func(what string) (serviceApp, error) {
+		return serviceApp{}, fmt.Errorf("refusing to register %s: %s. Rebuild the bundle; nothing was registered", bundle, what)
 	}
-	for _, dir := range []string{bundle, filepath.Join(bundle, "Contents"), filepath.Join(bundle, "Contents", "MacOS")} {
+	controller := filepath.Join(bundle, serviceControllerAppPath)
+	for _, dir := range []string{
+		bundle, filepath.Join(bundle, "Contents"), filepath.Join(bundle, "Contents", "MacOS"), filepath.Join(bundle, "Contents", "Helpers"),
+		controller, filepath.Join(controller, "Contents"), filepath.Join(controller, "Contents", "MacOS"),
+	} {
 		info, err := os.Lstat(dir)
 		if err != nil {
 			return refuse("it is incomplete")
@@ -150,37 +210,50 @@ func (e serviceEnv) checkAppBundle(bundle string) error {
 			return refuse("its directories must be real directories owned by you and not group- or world-writable")
 		}
 		if err := e.refuseOthersWrite(dir); err != nil {
-			return err
+			return serviceApp{}, err
 		}
 	}
-	mainExec := filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName)
-	info, err := os.Lstat(mainExec)
-	if err != nil {
-		return refuse("it has no main executable (Contents/MacOS/" + serviceAppMainExecName + ")")
+	executables := []struct{ path, missing, what string }{
+		{filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName), "it has no main executable (Contents/MacOS/" + serviceAppMainExecName + ")", "its main executable"},
+		{filepath.Join(bundle, serviceControllerExecPath), "it has no controller (" + serviceControllerExecPath + ")", "its controller executable"},
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
-		return refuse("its main executable must be a regular executable file owned by you and not group- or world-writable")
+	for _, item := range executables {
+		info, err := os.Lstat(item.path)
+		if err != nil {
+			return refuse(item.missing)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
+			return refuse(item.what + " must be a regular executable file owned by you and not group- or world-writable")
+		}
+		if err := e.refuseOthersWrite(item.path); err != nil {
+			return serviceApp{}, err
+		}
 	}
-	if err := e.refuseOthersWrite(mainExec); err != nil {
-		return err
+	plists := []struct {
+		path, what string
+		render     func() ([]byte, error)
+	}{
+		{filepath.Join(bundle, "Contents", "Info.plist"), "its Info.plist", menuAppInfoPlist},
+		{filepath.Join(controller, "Contents", "Info.plist"), "its controller's Info.plist", controllerInfoPlist},
 	}
-	plist := filepath.Join(bundle, "Contents", "Info.plist")
-	info, err = os.Lstat(plist)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
-		return refuse("its Info.plist must be a regular file owned by you and not group- or world-writable")
+	for _, plist := range plists {
+		info, err := os.Lstat(plist.path)
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o022 != 0 || !e.ownedByUser(info) {
+			return refuse(plist.what + " must be a regular file owned by you and not group- or world-writable")
+		}
+		if err := e.refuseOthersWrite(plist.path); err != nil {
+			return serviceApp{}, err
+		}
+		expected, err := plist.render()
+		if err != nil {
+			return refuse(err.Error())
+		}
+		data, err := os.ReadFile(plist.path)
+		if err != nil || !bytes.Equal(data, expected) {
+			return refuse(plist.what + " is not the one this build of cozysoc ships")
+		}
 	}
-	if err := e.refuseOthersWrite(plist); err != nil {
-		return err
-	}
-	expected, err := serviceAppInfoPlist()
-	if err != nil {
-		return refuse(err.Error())
-	}
-	data, err := os.ReadFile(plist)
-	if err != nil || !bytes.Equal(data, expected) {
-		return refuse("its Info.plist is not the one this build of cozysoc ships")
-	}
-	return nil
+	return serviceApp{Bundle: bundle, Controller: controller, Executable: executables[1].path}, nil
 }
 
 // checkAncestors refuses a bundle location that someone else could rename or

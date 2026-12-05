@@ -213,7 +213,7 @@ final class UninstallTests: XCTestCase {
         XCTAssertEqual(h.log.all, ["unregister"])
         XCTAssertEqual(
             report.eraseCommand,
-            "'/Applications/Cozy SOC.app/Contents/MacOS/cozysoc' service erase-data --state-dir '/Users/person/Library/Application Support/cozysoc'"
+            "'/Applications/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc' service erase-data --state-dir '/Users/person/Library/Application Support/cozysoc'"
         )
         let text = report.paragraphs.joined(separator: "\n")
         for kept in ["/Users/person/Library/Application Support/cozysoc", "/Users/person/Library/Logs/cozysoc", "login keychain", "Backups you saved", "Trash", "--logs", "Login Items"] {

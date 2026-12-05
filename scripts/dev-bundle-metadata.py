@@ -11,6 +11,9 @@ from urllib.parse import quote
 
 MENU_APP = pathlib.PurePosixPath("Cozy SOC.app")
 MENU_APP_EXECUTABLE = MENU_APP / "Contents" / "MacOS" / "Cozy SOC"
+# The nested controller app's main executable, a copy of the top-level cozysoc
+# that the Go entries describe.
+CONTROLLER_EXECUTABLE = MENU_APP / "Contents" / "Helpers" / "Cozy SOC Controller.app" / "Contents" / "MacOS" / "cozysoc"
 # The menu-bar app may link only libraries the operating system provides,
 # including the Swift runtime in /usr/lib/swift.
 SYSTEM_LIBRARY_PREFIXES = ("/System/Library/Frameworks/", "/usr/lib/")
@@ -136,6 +139,9 @@ def menu_app_component(bundle: pathlib.Path) -> tuple[dict[str, object], str] | 
     if app.is_symlink() or not app.is_dir() or executable.is_symlink() or not executable.is_file() \
             or info_path.is_symlink() or not info_path.is_file():
         raise ValueError("the macOS app has no regular menu-bar executable and Info.plist")
+    controller = bundle / CONTROLLER_EXECUTABLE
+    if controller.is_symlink() or not controller.is_file():
+        raise ValueError("the macOS app has no regular controller in Cozy SOC Controller.app")
     info = plistlib.loads(info_path.read_bytes())
     version, build = info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")
     if not isinstance(version, str) or not isinstance(build, str):
@@ -148,13 +154,16 @@ def menu_app_component(bundle: pathlib.Path) -> tuple[dict[str, object], str] | 
         "type": "application", "name": "Cozy SOC menu-bar app",
         "version": "unstamped" if (version, build) == ("0.0.0", "0") else f"{version} ({build})",
         "description": "First-party Swift app from macos/CozySOCApp; links only macOS system libraries",
-        "properties": [{"name": "cozysoc:path", "value": MENU_APP_EXECUTABLE.as_posix()}]
+        "properties": [{"name": "cozysoc:path", "value": MENU_APP_EXECUTABLE.as_posix()},
+                       {"name": "cozysoc:controller-copy", "value": CONTROLLER_EXECUTABLE.as_posix()}]
                       + [{"name": "cozysoc:linked-library", "value": name} for name in libraries],
     }
     notice = (f"\n{'=' * 72}\nFirst-party: Cozy SOC menu-bar app ({MENU_APP_EXECUTABLE.as_posix()})\n{'=' * 72}\n"
               "Built from macos/CozySOCApp under the project license in LICENSE.txt. The executable\n"
               "contains no third-party code and links only these libraries provided by macOS:\n"
-              + "".join(f"  {name}\n" for name in libraries))
+              + "".join(f"  {name}\n" for name in libraries)
+              + f"The app also holds {CONTROLLER_EXECUTABLE.as_posix()}, a copy of the top-level\n"
+              "cozysoc executable whose components are listed above.\n")
     return component, notice
 
 
@@ -177,7 +186,7 @@ def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.P
     dependencies = [{"type": "library", "name": "Go standard library", "version": go_version}]
     notices = ["Third-party notices for the unsigned Cozy SOC developer bundle.\n",
                "This lists the Go standard library and modules embedded in the executable, plus production npm packages for the browser UI. "
-               "On macOS it also describes the first-party menu-bar app in Cozy SOC.app.\n"]
+               "On macOS it also describes the first-party menu-bar app in Cozy SOC.app, which nests a copy of the same executable as its controller.\n"]
     for filename, content in license_texts(go_root):
         notices.append(f"\n{'=' * 72}\nGo standard library: {go_version}\nSource file: {filename}\n{'=' * 72}\n{content.rstrip()}\n")
     for name, version in go_binary_modules(binary):

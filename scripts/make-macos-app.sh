@@ -3,21 +3,27 @@
 # Cozy SOC.app around a built cozysoc executable:
 #
 #   Contents/MacOS/Cozy SOC                                     menu-bar app, the main executable
-#   Contents/MacOS/cozysoc                                      copy of EXECUTABLE
+#   Contents/Info.plist                                         rendered from cmd/cozysoc/macos/App-Info.plist.template (com.cozysoc.app)
+#   Contents/Helpers/Cozy SOC Controller.app                    the controller app (com.cozysoc.controller):
+#     Contents/MacOS/cozysoc                                      copy of EXECUTABLE, its main executable
+#     Contents/Info.plist                                         rendered from cmd/cozysoc/macos/Controller-Info.plist.template
 #   Contents/Library/LaunchAgents/com.cozysoc.controller.plist  agent the app registers with SMAppService
 #   Contents/Resources/ui/dist                                  built UI, when UI_DIST is given
-#   Contents/Info.plist                                         rendered from cmd/cozysoc/macos/Info.plist.template
 #
 # macOS grants a launchd agent Local Network access only through an app that
-# LaunchServices knows, so both the app's own service and the developer
-# `cozysoc service install` run the cozysoc inside this bundle.
+# LaunchServices knows, and keys the grant on that app's signature and main
+# executable (Apple TN3179). The controller is therefore the main executable of
+# its own app, com.cozysoc.controller, nested where Apple places helper apps;
+# both the app's own service and the developer `cozysoc service install` run
+# it. A cozysoc that is only an extra executable of an app whose main
+# executable is the menu app is denied Local Network access.
 #
-# The Info.plist is cmd/cozysoc/macos/Info.plist.template with
-# COZYSOC_VERSION (MAJOR.MINOR.PATCH) and COZYSOC_BUILD_NUMBER (a positive
-# integer) filled in, or 0.0.0 and 0 when they are unset. They must be the
-# values stamped into EXECUTABLE with -ldflags: `cozysoc service install`
-# accepts only the Info.plist its own version and build number render, and the
-# menu app registers only a controller that reports its own version.
+# Each Info.plist is its template with COZYSOC_VERSION (MAJOR.MINOR.PATCH) and
+# COZYSOC_BUILD_NUMBER (a positive integer) filled in, or 0.0.0 and 0 when they
+# are unset. They must be the values stamped into EXECUTABLE with -ldflags:
+# `cozysoc service install` accepts only the Info.plists its own version and
+# build number render, and the menu app registers only a controller that
+# reports its own version.
 #
 # The bundle is ad-hoc signed unless COZYSOC_CODESIGN_IDENTITY names a
 # code-signing identity in your keychain (see `security find-identity -v -p
@@ -97,14 +103,17 @@ fi
 identity=${COZYSOC_CODESIGN_IDENTITY:--}
 
 repo_root=$(git -C "$(dirname -- "$0")" rev-parse --show-toplevel)
-template="$repo_root/cmd/cozysoc/macos/Info.plist.template"
+app_template="$repo_root/cmd/cozysoc/macos/App-Info.plist.template"
+controller_template="$repo_root/cmd/cozysoc/macos/Controller-Info.plist.template"
 package="$repo_root/macos/CozySOCApp"
 agent_plist="$package/Bundle/LaunchAgents/com.cozysoc.controller.plist"
-for placeholder in @COZYSOC_VERSION@ @COZYSOC_BUILD_NUMBER@; do
-  if [[ $(grep -o "$placeholder" "$template" | wc -l | tr -d ' ') != 1 ]]; then
-    echo "the Info.plist template must hold $placeholder exactly once" >&2
-    exit 2
-  fi
+for template in "$app_template" "$controller_template"; do
+  for placeholder in @COZYSOC_VERSION@ @COZYSOC_BUILD_NUMBER@; do
+    if [[ $(grep -o "$placeholder" "$template" | wc -l | tr -d ' ') != 1 ]]; then
+      echo "the Info.plist template $template must hold $placeholder exactly once" >&2
+      exit 2
+    fi
+  done
 done
 
 # xcrun selects Xcode's Swift, whose compiler matches the macOS SDK; another
@@ -128,11 +137,16 @@ umask 022
 stage=$(mktemp -d "$app_parent/.cozysoc-app.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/Cozy SOC.app"
-mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Library/LaunchAgents" "$bundle/Contents/Resources"
-sed -e "s/@COZYSOC_VERSION@/$app_version/" -e "s/@COZYSOC_BUILD_NUMBER@/$app_build/" "$template" > "$bundle/Contents/Info.plist"
+controller="$bundle/Contents/Helpers/Cozy SOC Controller.app"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Library/LaunchAgents" "$bundle/Contents/Resources" "$controller/Contents/MacOS"
+render() {
+  sed -e "s/@COZYSOC_VERSION@/$app_version/" -e "s/@COZYSOC_BUILD_NUMBER@/$app_build/" "$1" > "$2"
+}
+render "$app_template" "$bundle/Contents/Info.plist"
+render "$controller_template" "$controller/Contents/Info.plist"
 cp -- "$agent_plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
 cp -- "$menu_executable" "$bundle/Contents/MacOS/Cozy SOC"
-cp -- "$executable" "$bundle/Contents/MacOS/cozysoc"
+cp -- "$executable" "$controller/Contents/MacOS/cozysoc"
 if [[ -n $ui_dist ]]; then
   mkdir -p "$bundle/Contents/Resources/ui/dist"
   cp -R -- "$ui_dist/." "$bundle/Contents/Resources/ui/dist/"
@@ -141,29 +155,43 @@ chmod -R u=rwX,go=rX "$bundle"
 # Stray extended attributes (quarantine, Finder info, provenance) are outside
 # the signature and can make codesign or notarization fail.
 /usr/bin/xattr -cr "$bundle"
-/usr/bin/plutil -lint "$bundle/Contents/Info.plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist" >/dev/null
+/usr/bin/plutil -lint "$bundle/Contents/Info.plist" "$controller/Contents/Info.plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist" >/dev/null
 
-# sign PATH [IDENTIFIER] signs one item ad hoc, or with the named identity, the
-# hardened runtime and a secure timestamp.
+# sign BUNDLE IDENTIFIER signs one app ad hoc, or with the named identity, the
+# hardened runtime and a secure timestamp. Signing an app signs its main
+# executable with the app's identifier and seals the rest of the app.
 sign() {
-  local options=(--force)
+  local options=(--force --identifier "$2")
   if [[ $identity == - ]]; then
     options+=(--sign - --timestamp=none)
   else
     options+=(--sign "$identity" --options runtime --timestamp)
   fi
-  if [[ $# -eq 2 ]]; then
-    options+=(--identifier "$2")
-  fi
   /usr/bin/codesign "${options[@]}" "$1"
 }
-# Inside-out: the controller first, under a fixed identifier rather than the
-# file name codesign would otherwise use, then the app, which signs the main
-# executable and seals the rest. Keychain access across releases depends on
-# the controller's identifier, so it must not change.
-sign "$bundle/Contents/MacOS/cozysoc" com.cozysoc.controller.cozysoc
-sign "$bundle"
+# Inside-out: the controller app first, so its main executable cozysoc carries
+# the identifier com.cozysoc.controller that the Local Network grant and
+# Keychain access depend on, then the outer app, which signs the menu
+# executable as com.cozysoc.app and seals the signed controller app inside it.
+sign "$controller" com.cozysoc.controller
+sign "$bundle" com.cozysoc.app
 /usr/bin/codesign --verify --strict --deep "$bundle"
+# Read the identifiers back: a signature is only what codesign reports.
+signed_paths=("$controller/Contents/MacOS/cozysoc" "$controller" "$bundle/Contents/MacOS/Cozy SOC" "$bundle")
+signed_identifiers=(com.cozysoc.controller com.cozysoc.controller com.cozysoc.app com.cozysoc.app)
+for i in "${!signed_paths[@]}"; do
+  # Captured first: grep -q stops reading at the first match, and with
+  # pipefail the writer's SIGPIPE would fail the check.
+  if ! details=$(/usr/bin/codesign --display --verbose=2 "${signed_paths[i]}" 2>&1); then
+    printf '%s\n' "$details" >&2
+    echo "codesign cannot read the signature of ${signed_paths[i]}" >&2
+    exit 1
+  fi
+  if ! grep -qx "Identifier=${signed_identifiers[i]}" <<<"$details"; then
+    echo "codesign did not record the identifier ${signed_identifiers[i]} for ${signed_paths[i]}" >&2
+    exit 1
+  fi
+done
 
 if [[ -e $app || -L $app ]]; then
   echo "destination appeared during build: $app" >&2

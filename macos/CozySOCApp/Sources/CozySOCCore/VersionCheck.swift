@@ -7,7 +7,7 @@ public struct AppVersion: Sendable, Equatable {
     /// `CFBundleVersion`, unset in developer builds.
     public var build: String?
 
-    /// What cmd/cozysoc/macos/Info.plist.template renders for an unstamped
+    /// What the cmd/cozysoc/macos Info.plist templates render for an unstamped
     /// build, whose controller prints `cozysoc dev`.
     public static let unstampedShortVersion = "0.0.0"
     public static let unstampedBuild = "0"

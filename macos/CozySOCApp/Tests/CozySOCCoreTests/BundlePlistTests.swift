@@ -13,10 +13,10 @@ final class BundlePlistTests: XCTestCase {
         try parse(Data(contentsOf: packageRoot.appendingPathComponent(relative)))
     }
 
-    /// The app's one Info.plist source, shared with the controller's install
-    /// check, rendered as the script renders it.
-    private func renderedInfoPlist(version: String, build: String) throws -> [String: Any] {
-        let template = try String(contentsOf: packageRoot.appendingPathComponent("../../cmd/cozysoc/macos/Info.plist.template").standardizedFileURL, encoding: .utf8)
+    /// One of the Info.plist templates the controller's install check also
+    /// embeds, rendered as the script renders it.
+    private func renderedInfoPlist(_ name: String, version: String, build: String) throws -> [String: Any] {
+        let template = try String(contentsOf: packageRoot.appendingPathComponent("../../cmd/cozysoc/macos/\(name)").standardizedFileURL, encoding: .utf8)
         for placeholder in ["@COZYSOC_VERSION@", "@COZYSOC_BUILD_NUMBER@"] {
             XCTAssertEqual(template.components(separatedBy: placeholder).count, 2, placeholder)
         }
@@ -26,13 +26,27 @@ final class BundlePlistTests: XCTestCase {
         return try parse(Data(rendered.utf8))
     }
 
+    private func appInfoPlist(version: String = "0.0.0", build: String = "0") throws -> [String: Any] {
+        try renderedInfoPlist("App-Info.plist.template", version: version, build: build)
+    }
+
+    private func controllerInfoPlist(version: String = "0.0.0", build: String = "0") throws -> [String: Any] {
+        try renderedInfoPlist("Controller-Info.plist.template", version: version, build: build)
+    }
+
     func testLaunchAgentPlist() throws {
         let agent = try plist("Bundle/LaunchAgents/\(ServiceIdentity.plistName)")
         XCTAssertEqual(agent["Label"] as? String, ServiceIdentity.label)
-        XCTAssertEqual(agent["BundleProgram"] as? String, "Contents/MacOS/cozysoc")
+        // The controller app's main executable, not an extra executable of
+        // the menu app: macOS attributes Local Network access to the app whose
+        // main executable runs.
+        XCTAssertEqual(agent["BundleProgram"] as? String, "Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc")
+        XCTAssertEqual(agent["BundleProgram"] as? String, ServiceIdentity.controllerExecutablePath)
         // `serve --launchd` uses the default state and log paths and the
         // stored check opt-ins, so the plist names no per-user arguments.
         XCTAssertEqual(agent["ProgramArguments"] as? [String], ["cozysoc", "serve", "--launchd"])
+        // The controller app's identity, the one that holds the Local Network
+        // grant, as the developer install writes it.
         XCTAssertEqual(agent["AssociatedBundleIdentifiers"] as? [String], [ServiceIdentity.bundleIdentifier])
         XCTAssertEqual(agent["RunAtLoad"] as? Bool, true)
         XCTAssertEqual(agent["KeepAlive"] as? Bool, true)
@@ -43,17 +57,42 @@ final class BundlePlistTests: XCTestCase {
         XCTAssertEqual(Set(agent.keys), ["Label", "BundleProgram", "ProgramArguments", "AssociatedBundleIdentifiers", "RunAtLoad", "KeepAlive", "ThrottleInterval", "Umask", "StandardOutPath", "StandardErrorPath"])
     }
 
-    func testAppInfoPlist() throws {
-        let info = try renderedInfoPlist(version: "0.0.0", build: "0")
+    func testControllerAppInfoPlist() throws {
+        let info = try controllerInfoPlist()
         XCTAssertEqual(info["CFBundleIdentifier"] as? String, ServiceIdentity.bundleIdentifier)
-        XCTAssertEqual(info["CFBundleExecutable"] as? String, "Cozy SOC")
+        XCTAssertEqual(info["CFBundleExecutable"] as? String, "cozysoc")
+        XCTAssertEqual(info["CFBundlePackageType"] as? String, "APPL")
+        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Cozy SOC")
         XCTAssertEqual(info["LSUIElement"] as? Bool, true)
         XCTAssertEqual(info["LSMinimumSystemVersion"] as? String, "13.0")
         XCTAssertNotNil(info["NSLocalNetworkUsageDescription"])
+        XCTAssertTrue(AppVersion(infoDictionary: info).isDeveloperBuild)
+        XCTAssertEqual(AppVersion(infoDictionary: try controllerInfoPlist(version: "0.1.0", build: "1")), AppVersion(shortVersion: "0.1.0", build: "1"))
+    }
+
+    func testMenuAppInfoPlist() throws {
+        let info = try appInfoPlist()
+        XCTAssertEqual(info["CFBundleIdentifier"] as? String, ServiceIdentity.appBundleIdentifier)
+        XCTAssertNotEqual(ServiceIdentity.appBundleIdentifier, ServiceIdentity.bundleIdentifier)
+        XCTAssertEqual(info["CFBundleExecutable"] as? String, "Cozy SOC")
+        XCTAssertEqual(info["CFBundlePackageType"] as? String, "APPL")
+        XCTAssertEqual(info["LSUIElement"] as? Bool, true)
+        XCTAssertEqual(info["LSMinimumSystemVersion"] as? String, "13.0")
         // An unstamped bundle is a developer build; see checkVersions.
         XCTAssertTrue(AppVersion(infoDictionary: info).isDeveloperBuild)
-        let stamped = try renderedInfoPlist(version: "0.1.0", build: "1")
+        let stamped = try appInfoPlist(version: "0.1.0", build: "1")
         XCTAssertEqual(AppVersion(infoDictionary: stamped), AppVersion(shortVersion: "0.1.0", build: "1"))
         XCTAssertTrue(checkVersions(app: AppVersion(infoDictionary: stamped), controllerOutput: "cozysoc 0.1.0 (build 1)\n").allowsRegistration)
+    }
+
+    func testTheTwoAppsDifferOnlyInIdentityAndExecutable() throws {
+        var app = try appInfoPlist(version: "0.1.0", build: "1")
+        var controller = try controllerInfoPlist(version: "0.1.0", build: "1")
+        for key in ["CFBundleIdentifier", "CFBundleExecutable"] {
+            XCTAssertNotEqual(app[key] as? String, controller[key] as? String, key)
+            app[key] = nil
+            controller[key] = nil
+        }
+        XCTAssertEqual(NSDictionary(dictionary: app), NSDictionary(dictionary: controller))
     }
 }

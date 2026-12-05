@@ -14,10 +14,16 @@
 #
 #   1. build the stamped developer bundle with the identity (hardened runtime,
 #      secure timestamp) through scripts/build-dev-bundle.sh;
-#   2. check that the app verifies with codesign --strict --deep, that every
-#      bundle in it carries the version, and that every Mach-O in it, wherever
-#      it sits, is arm64 only and carries the hardened runtime, a secure
-#      timestamp, no entitlements and the identity's Team ID;
+#   2. check the app's layout: Cozy SOC.app (com.cozysoc.app, main executable
+#      the menu-bar app) nesting Contents/Helpers/Cozy SOC Controller.app
+#      (com.cozysoc.controller, main executable cozysoc). Both apps must verify
+#      with codesign --strict, the outer one --deep; their Info.plists must be
+#      App-Info.plist.template and Controller-Info.plist.template rendered with
+#      the version; there must be no other bundle and no other Mach-O; each
+#      Mach-O and each app must be arm64 only where it applies and carry its
+#      app's identifier, the hardened runtime, a secure timestamp, no
+#      entitlements and the identity's Team ID; and the nested cozysoc must
+#      report the version;
 #   3. notarize the app, staple it and validate the ticket;
 #   4. build the .dmg (the app and an /Applications link), sign it, notarize
 #      it, staple it and validate the ticket;
@@ -121,6 +127,19 @@ fi
 adhoc=0
 if [[ $identity == - ]]; then
   adhoc=1
+fi
+# Test hook for scripts/test-release-macos.sh: COZYSOC_RELEASE_TEST_VERIFY_APP
+# names an ad-hoc signed app that step 2's checks run on instead of building
+# anything, so the tests can show they refuse a tampered app. It is accepted
+# only in an ad-hoc dry run, and the script stops after the checks.
+verify_only=${COZYSOC_RELEASE_TEST_VERIFY_APP:-}
+if [[ -n $verify_only ]]; then
+  if [[ $dry_run -ne 1 || $adhoc -ne 1 ]]; then
+    refuse "COZYSOC_RELEASE_TEST_VERIFY_APP is a test hook, allowed only in an ad-hoc --dry-run"
+  fi
+  if [[ $verify_only != /* || ! -d $verify_only || -L $verify_only ]]; then
+    refuse "COZYSOC_RELEASE_TEST_VERIFY_APP must be the absolute path of an app directory"
+  fi
 fi
 
 # Host and tools.
@@ -320,6 +339,19 @@ for issue in issues:
                           plain(issue.get("message", ""))))
 PY
 
+# The two Info.plists the app must carry: each template with the release
+# version, rendered as scripts/make-macos-app.sh renders it.
+for name in App-Info.plist Controller-Info.plist; do
+  template="$repo_root/cmd/cozysoc/macos/$name.template"
+  for placeholder in @COZYSOC_VERSION@ @COZYSOC_BUILD_NUMBER@; do
+    if [[ $(grep -o "$placeholder" "$template" | wc -l | tr -d ' ') != 1 ]]; then
+      fail "the Info.plist template $template must hold $placeholder exactly once"
+    fi
+  done
+  sed -e "s/@COZYSOC_VERSION@/$version/" -e "s/@COZYSOC_BUILD_NUMBER@/$build_number/" "$template" >"$helpers/$name" ||
+    fail "cannot render $template"
+done
+
 # The checking functions below report through globals rather than standard
 # output, because a command substitution does not inherit set -e.
 
@@ -339,16 +371,25 @@ apple() {
 signature_details() {
   /usr/bin/codesign --display --verbose=4 -- "$1" 2>&1
 }
+# The layout scripts/make-macos-app.sh builds (docs/development/macos-app.md):
+# the outer app runs the menu-bar app as its main executable under
+# com.cozysoc.app, and nests the controller app, whose main executable is
+# cozysoc, under com.cozysoc.controller, the identity Local Network privacy
+# and Keychain access are tied to. Nothing else in the app is a bundle or a
+# Mach-O.
+app_identifier=com.cozysoc.app
+controller_identifier=com.cozysoc.controller
+controller_app_path="Contents/Helpers/Cozy SOC Controller.app"
 
-# check_signature PATH checks the identifier, flags, timestamp, authority and
-# entitlements of PATH's signature and sets signature_team to its Team ID
-# ("not set" for an ad-hoc signature).
+# check_signature PATH IDENTIFIER checks the identifier, flags, timestamp,
+# authority and entitlements of PATH's signature and sets signature_team to its
+# Team ID ("not set" for an ad-hoc signature).
 signature_team=""
 check_signature() {
-  local path=$1 details entitlements team
+  local path=$1 identifier=$2 details entitlements team
   details=$(signature_details "$path") || fail "cannot read the signature of $path"
-  if ! grep -qE '^Identifier=com\.cozysoc\.[A-Za-z0-9.-]+$' <<<"$details"; then
-    fail "$path is not signed with a com.cozysoc. identifier"
+  if ! grep -qxF -- "Identifier=$identifier" <<<"$details"; then
+    fail "$path is not signed with the identifier $identifier"
   fi
   entitlements=$(/usr/bin/codesign --display --entitlements - --xml -- "$path" 2>/dev/null) ||
     fail "cannot read the entitlements of $path"
@@ -378,70 +419,79 @@ check_signature() {
   signature_team=$team
 }
 
-# verify_app APP checks the app's Mach-O files, versions and signatures and
-# sets app_team to its Team ID. It does not assume where nested executables or
-# helper apps sit: it checks every Mach-O and every bundle Info.plist it finds.
+# check_team PATH records the first Team ID seen in app_team and requires every
+# later one to match it.
+check_team() {
+  if [[ -z $app_team ]]; then
+    app_team=$signature_team
+  elif [[ $signature_team != "$app_team" ]]; then
+    fail "$1 is signed by Team ID $signature_team, but another item in the app by $app_team"
+  fi
+}
+
+# verify_app APP checks the app's layout, Mach-O files, versions and signatures
+# and sets app_team to its Team ID. It finds every bundle Info.plist and every
+# Mach-O wherever it sits, and refuses any that the layout does not name.
 app_team=""
 verify_app() {
-  local app=$1 macho binary archs main_executable main_found=0 plist bundle_id controller controller_version first_line
+  local app=$1 controller_app macho binary archs plist expected found_plists=0 identifier
+  local controller controller_version first_line
+  controller_app="$app/$controller_app_path"
+  controller="$controller_app/Contents/MacOS/cozysoc"
   if [[ -n $(find "$app" -type l -print -quit) ]]; then
     fail "$app contains a symlink"
   fi
   /usr/bin/codesign --verify --strict --deep --verbose=2 -- "$app" || fail "codesign --verify --strict --deep: $app"
-  # Every bundle, the app and any helper inside it, carries the release
-  # version and a com.cozysoc. identifier.
+  /usr/bin/codesign --verify --strict --verbose=2 -- "$controller_app" ||
+    fail "codesign --verify --strict: $controller_app"
+  # Each app's Info.plist is exactly its template with the release version, as
+  # scripts/make-macos-app.sh renders it and `cozysoc service install` checks
+  # it, and there are no other bundles.
   while IFS= read -r plist; do
-    bundle_id=$(/usr/bin/plutil -extract CFBundleIdentifier raw -- "$plist" 2>/dev/null) || bundle_id=""
-    if [[ ! $bundle_id =~ ^com\.cozysoc\.[A-Za-z0-9.-]+$ ||
-      $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$plist" 2>/dev/null) != "$version" ||
-      $(/usr/bin/plutil -extract CFBundleVersion raw -- "$plist" 2>/dev/null) != "$build_number" ]]; then
-      fail "$plist does not name a com.cozysoc. bundle at $version ($build_number)"
+    case $plist in
+      "$app/Contents/Info.plist") expected="$helpers/App-Info.plist" ;;
+      "$controller_app/Contents/Info.plist") expected="$helpers/Controller-Info.plist" ;;
+      *) fail "$app holds a bundle the release layout does not name: $plist" ;;
+    esac
+    if ! cmp -s -- "$expected" "$plist"; then
+      fail "$plist is not $(basename -- "$expected").template rendered for $version ($build_number)"
     fi
+    found_plists=$((found_plists + 1))
   done < <(find "$app" -type f -path '*/Contents/Info.plist')
-  main_executable=$(/usr/bin/plutil -extract CFBundleExecutable raw -- "$app/Contents/Info.plist") ||
-    fail "$app/Contents/Info.plist names no CFBundleExecutable"
+  if [[ $found_plists -ne 2 ]]; then
+    fail "$app must hold exactly the app's and the controller app's Info.plist, found $found_plists"
+  fi
   # Every Mach-O, found by its magic number rather than its name or place:
-  # arm64 only, and signed by the same team with the release options.
+  # it must be one of the two main executables, arm64 only, and signed by the
+  # same team with the release options and its app's identifier.
   macho=$(python3 -I "$helpers/macho-files.py" "$app") || fail "cannot list the Mach-O files in $app"
-  if [[ -z $macho ]]; then
-    fail "$app holds no Mach-O files"
+  # macho-files.py sorts its list, and Contents/Helpers sorts first.
+  if [[ $macho != "$controller"$'\n'"$app/Contents/MacOS/Cozy SOC" ]]; then
+    printf '%s\n' "$macho" >&2
+    fail "$app must hold exactly two Mach-O files, Contents/MacOS/Cozy SOC and $controller_app_path/Contents/MacOS/cozysoc"
   fi
   app_team=""
-  controller=""
   while IFS= read -r binary; do
     archs=$(/usr/bin/lipo -archs "$binary") || fail "lipo cannot read $binary"
     if [[ $archs != arm64 ]]; then
       fail "expected arm64 only, got '$archs': $binary"
     fi
-    check_signature "$binary"
-    if [[ -z $app_team ]]; then
-      app_team=$signature_team
-    elif [[ $signature_team != "$app_team" ]]; then
-      fail "$binary is signed by Team ID $signature_team, but another Mach-O in $app by $app_team"
+    identifier=$app_identifier
+    if [[ $binary == "$controller" ]]; then
+      identifier=$controller_identifier
     fi
-    if [[ $binary == "$app/Contents/MacOS/$main_executable" ]]; then
-      main_found=1
-    fi
-    if [[ $(basename -- "$binary") == cozysoc ]]; then
-      if [[ -n $controller ]]; then
-        fail "$app holds more than one cozysoc executable"
-      fi
-      controller=$binary
-    fi
-    echo "  arm64, signed, Team ID $signature_team: ${binary#"$app/"}"
+    check_signature "$binary" "$identifier"
+    check_team "$binary"
+    echo "  arm64, signed $identifier, Team ID $signature_team: ${binary#"$app/"}"
   done <<<"$macho"
-  if [[ $main_found -ne 1 ]]; then
-    fail "the main executable Contents/MacOS/$main_executable is not a Mach-O in $app"
-  fi
-  check_signature "$app"
-  if [[ $signature_team != "$app_team" ]]; then
-    fail "$app is signed by Team ID $signature_team, but its Mach-O files by $app_team"
-  fi
+  # Inside-out: the controller app is signed and sealed on its own, then the
+  # outer app around it.
+  check_signature "$controller_app" "$controller_identifier"
+  check_team "$controller_app"
+  check_signature "$app" "$app_identifier"
+  check_team "$app"
   if [[ -n $expected_team && $app_team != "$expected_team" ]]; then
     fail "$app is signed by Team ID $app_team, not $expected_team from the identity"
-  fi
-  if [[ -z $controller ]]; then
-    fail "$app holds no cozysoc executable"
   fi
   # Only the version command: it starts no controller and registers nothing.
   controller_version=$("$controller" version) || fail "cozysoc version failed: $controller"
@@ -511,6 +561,13 @@ gatekeeper() {
     fail "Gatekeeper did not accept $path as notarized Developer ID software from $identity"
   fi
 }
+
+if [[ -n $verify_only ]]; then
+  step "Test hook: checking $verify_only only"
+  verify_app "$verify_only"
+  echo "test hook: the app passes the release checks; nothing was built or written"
+  exit 0
+fi
 
 step "1. Building Cozy SOC $version ($build_number) from $commit"
 # In the build environment set up before the refusals above.

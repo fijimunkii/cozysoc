@@ -63,8 +63,8 @@ type serviceEnv struct {
 	ignoresOwnership func(path string) (bool, error)
 	job              launchdJob
 	probe            func(ctx context.Context, stateDir string) (api.Status, error)
-	// registerApp tells LaunchServices about the app bundle, which macOS needs
-	// before it can attribute the agent's local network traffic to it.
+	// registerApp tells LaunchServices about the controller app, which macOS
+	// needs before it can attribute the agent's local network traffic to it.
 	registerApp  func(ctx context.Context, bundle string) error
 	readyTimeout time.Duration
 	stopTimeout  time.Duration
@@ -219,8 +219,10 @@ func renderServicePlist(def serviceDefinition) ([]byte, error) {
 			return nil, errors.New("service paths must be clean absolute paths without control characters")
 		}
 	}
-	if def.AppBundle && !strings.HasSuffix(def.Executable, string(filepath.Separator)+filepath.Join(serviceAppName, "Contents", "MacOS", serviceAppExecName)) {
-		return nil, errors.New("a service that names Cozy SOC.app must run the executable inside it")
+	if def.AppBundle {
+		if _, ok := enclosingServiceApp(def.Executable); !ok {
+			return nil, errors.New("a service that names the Cozy SOC controller app must run the controller inside Cozy SOC.app")
+		}
 	}
 	text := func(value string) string {
 		var out bytes.Buffer
@@ -431,10 +433,17 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 		return err
 	}
 	// Before launchd starts the controller, so its first local network
-	// operation can already be attributed to the app.
+	// operation can already be attributed to the controller app. The outer
+	// app goes first: an earlier build gave it the controller's bundle
+	// identifier, and registering it again replaces that stale record, so
+	// only the controller app claims com.cozysoc.controller.
 	var registerErr error
 	if app.Bundle != "" {
-		registerErr = e.registerApp(ctx, app.Bundle)
+		for _, bundle := range []string{app.Bundle, app.Controller} {
+			if err := e.registerApp(ctx, bundle); err != nil && registerErr == nil {
+				registerErr = err
+			}
+		}
 	}
 	if err := e.job.Bootstrap(ctx, e.plistPath()); err != nil {
 		_ = os.Remove(e.plistPath())
@@ -466,7 +475,7 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 	fmt.Fprintf(out, "  Definition: %s\n  Runs:       %s serve --state-dir %s\n  Log:        %s (at most %d MiB, plus one previous file)\n  Crash log:  %s\n", e.plistPath(), def.Executable, def.StateDir, def.LogPath, serviceLogMaxBytes>>20, serviceCrashPath(def.LogPath))
 	fmt.Fprint(out, "  Checks:     gateway, resolver and HTTPS checks are enabled; each run still needs your approval\n")
 	if app.Bundle != "" {
-		fmt.Fprintf(out, "  macOS app:  %s (%s)\n", app.Bundle, serviceBundleID)
+		fmt.Fprintf(out, "  macOS app:  %s (%s), inside %s\n", app.Controller, serviceBundleID, app.Bundle)
 	}
 	if launchPID == status.PID {
 		fmt.Fprintf(out, "Controller is answering as pid %d, the process launchd reports for this agent.\n", status.PID)

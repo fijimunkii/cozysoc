@@ -76,23 +76,35 @@ Each step then stops the release with exit status 1 if it fails:
 
 1. **Build.** It runs `scripts/build-dev-bundle.sh` with the version, build
    number and identity hash, so `scripts/make-macos-app.sh` signs inside-out
-   with the hardened runtime and a secure timestamp. It then checks that the
+   across both bundles, first the nested controller app as
+   `com.cozysoc.controller` and then the outer app as `com.cozysoc.app`, with
+   the hardened runtime and a secure timestamp. It then checks that the
    build left the tree clean and that `BUILD-INFO.txt` names the clean commit.
    See [Build environment](#build-environment).
-2. **Checks.** These do not assume where nested executables or helper apps
-   sit inside `Cozy SOC.app`; they check whatever the bundle holds.
-   - The app passes `codesign --verify --strict --deep`.
-   - Every `Contents/Info.plist` in it, the app's and any helper's, names a
-     `com.cozysoc.` bundle identifier and the version and build number.
-   - Every Mach-O file in it, found by its magic number, is exactly `arm64`
-     according to `lipo -archs`. The app's `CFBundleExecutable` must be one
-     of them.
-   - For every Mach-O and for the app, `codesign -dv` shows a `com.cozysoc.`
-     identifier, `flags=0x10000(runtime)`, a `Timestamp=` and the identity as
+2. **Checks.** They require the [bundle layout](macos-app.md#bundle-layout):
+   `Cozy SOC.app` (`com.cozysoc.app`), whose main executable is the menu-bar
+   app, nesting `Contents/Helpers/Cozy SOC Controller.app`
+   (`com.cozysoc.controller`), whose main executable is `cozysoc`. They find
+   every bundle and every Mach-O wherever it sits, and refuse any the layout
+   does not name.
+   - The outer app passes `codesign --verify --strict --deep`, and the
+     controller app passes `codesign --verify --strict` on its own.
+   - Every `Contents/Info.plist` in the app is one of the two, and each is
+     byte for byte its template, `cmd/cozysoc/macos/App-Info.plist.template`
+     or `Controller-Info.plist.template`, rendered with the version and build
+     number as the bundle build renders it.
+   - The Mach-O files, found by their magic number, are exactly
+     `Contents/MacOS/Cozy SOC` and the controller app's
+     `Contents/MacOS/cozysoc`, each exactly `arm64` according to
+     `lipo -archs`.
+   - For each Mach-O and each app, `codesign -dv` shows its app's identifier
+     (`com.cozysoc.app` for the outer app and the menu-bar app,
+     `com.cozysoc.controller` for the controller app and `cozysoc`),
+     `flags=0x10000(runtime)`, a `Timestamp=` and the identity as
      `Authority`, with no entitlements.
    - All of them carry the same Team ID, which matches the identity's.
-   - The one executable named `cozysoc` reports the version and build number
-     through `cozysoc version`.
+   - The nested `cozysoc` reports the version and build number through
+     `cozysoc version`.
 3. **App notarization.** The app is zipped with `ditto -c -k --keepParent` and
    submitted with
    `xcrun notarytool submit --keychain-profile PROFILE --wait --output-format json`.
@@ -173,6 +185,7 @@ xcrun stapler validate Cozy-SOC-VERSION.dmg
 hdiutil attach -nobrowse -readonly -mountpoint /tmp/cozysoc-check Cozy-SOC-VERSION.dmg
 spctl -a -vvv -t exec '/tmp/cozysoc-check/Cozy SOC.app'
 codesign -dv --verbose=4 '/tmp/cozysoc-check/Cozy SOC.app'
+codesign -dv --verbose=4 '/tmp/cozysoc-check/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app'
 hdiutil detach /tmp/cozysoc-check
 ```
 
@@ -211,7 +224,8 @@ with warm caches. It tests:
 - **Refusals.** Unknown options; a missing version, build number or identity; a
   malformed version or build number; an ad-hoc, non-Developer ID or malformed
   identity outside a dry run; a control character in the identity; and a bad
-  profile name.
+  profile name; and the verify test hook outside an ad-hoc dry run or with a
+  relative path.
 - **Tree and tag refusals**, in a temporary clone. These cover untracked,
   modified and staged changes (also in a dry run), an untagged commit, a tag on
   another commit, and an existing output directory. A dry run in that clone
@@ -222,11 +236,24 @@ with warm caches. It tests:
     `RELEASE-INFO.txt` line, including the dry-run marking.
   - It requires a valid SBOM and an ad-hoc `.dmg` signature that verifies.
   - The `.dmg` must mount read-only with `hdiutil attach -nobrowse -readonly`
-    and hold only `Cozy SOC.app` and the `Applications` link. The app must
-    verify and carry the version, and every Mach-O in it, found with `find`
-    and `file`, must be arm64 only.
+    and hold only `Cozy SOC.app` and the `Applications` link. The app and the
+    nested controller app must verify; each must carry its bundle identifier,
+    main executable and the version, and be signed, with its main executable,
+    under its identifier; the outer app's `Contents/MacOS` must hold no
+    `cozysoc`; and the Mach-O files in it, found with `find` and `file`, must
+    be exactly the two main executables, arm64 only.
   - Afterwards the image is detached, `dist/0.0.1-dry-run` is removed, and the
     tree must still be clean.
+
+- **Tampered apps.** Copies of the dry run's app are changed and re-signed
+  ad hoc: an extra bundle, an extra Mach-O in `Contents/Resources`, a
+  `cozysoc` beside the menu-bar app as in an earlier layout, the controller
+  app signed as `com.cozysoc.controller.cozysoc`, an edited controller
+  `Info.plist` and the outer app at another build number. Step 2's checks run
+  on each through the test hook `COZYSOC_RELEASE_TEST_VERIFY_APP`, which the
+  script accepts only in an ad-hoc `--dry-run` and which builds nothing; each
+  must fail with its own message, and the untampered copy must pass. The hook
+  also refuses outside an ad-hoc dry run and refuses a relative path.
 
 Nothing in CI or the tests signs with a Developer ID or calls `notarytool`,
 `stapler` or `spctl`. So the runtime, timestamp, Team ID and Gatekeeper checks
@@ -241,9 +268,9 @@ are not tested.
   extended for:
   - the framework's internal symlinks (`Versions/Current` and the top-level
     links), which the script now refuses anywhere in the app;
-  - `org.sparkle-project.*` signing and bundle identifiers, and Sparkle's own
-    versions, where the script now requires `com.cozysoc.` identifiers and
-    the release version in every bundle;
+  - `org.sparkle-project.*` signing and bundle identifiers, Sparkle's own
+    versions and its extra Mach-O files and bundles, where the script now
+    allows only the two apps and their main executables;
   - framework `Info.plist` files, which live at `Resources/Info.plist`, not
     `Contents/Info.plist`.
 - **Publishing.** Nothing creates a GitHub Release, uploads the `.dmg` or its
