@@ -9,7 +9,17 @@ import (
 
 func checkOptInAudits(t *testing.T, s *Store) []map[string]any {
 	t.Helper()
-	rows, err := s.conn.QueryContext(context.Background(), `SELECT actor, payload FROM audit_events WHERE kind = ? ORDER BY rowid`, CheckOptInAuditKind)
+	return auditsOfKind(t, s, CheckOptInAuditKind)
+}
+
+func overrideAudits(t *testing.T, s *Store) []map[string]any {
+	t.Helper()
+	return auditsOfKind(t, s, CheckOptInOverrideAuditKind)
+}
+
+func auditsOfKind(t *testing.T, s *Store, kind string) []map[string]any {
+	t.Helper()
+	rows, err := s.conn.QueryContext(context.Background(), `SELECT actor, payload FROM audit_events WHERE kind = ? ORDER BY rowid`, kind)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,22 +63,25 @@ func TestCheckOptInsStartUnchosenAndFlagsStoreOnlyNewChecks(t *testing.T) {
 			t.Fatalf("%s starts %+v", name, row)
 		}
 	}
-	recorded, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway, CheckHTTPS})
-	if err != nil || len(recorded) != 2 {
-		t.Fatal(recorded, err)
+	recorded, overridden, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway, CheckHTTPS})
+	if err != nil || len(recorded) != 2 || len(overridden) != 0 {
+		t.Fatal(recorded, overridden, err)
 	}
 	states := optInStates(t, s)
 	if !states[CheckGateway].Enabled || states[CheckGateway].Source != CheckOptInSourceFlag || states[CheckResolver].Chosen || !states[CheckHTTPS].Enabled {
 		t.Fatalf("after flags: %+v", states)
 	}
 	// A later run with the same flags stores nothing new and audits nothing.
-	if recorded, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway, CheckHTTPS}); err != nil || len(recorded) != 0 {
-		t.Fatal(recorded, err)
+	if recorded, overridden, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway, CheckHTTPS}); err != nil || len(recorded) != 0 || len(overridden) != 0 {
+		t.Fatal(recorded, overridden, err)
+	}
+	if n := overrideAudits(t, s); len(n) != 0 {
+		t.Fatalf("a flag matching a stored on wrote an override: %+v", n)
 	}
 	if audits := checkOptInAudits(t, s); len(audits) != 2 || audits[0]["check"] != CheckGateway || audits[0]["source"] != CheckOptInSourceFlag || audits[0]["enabled"] != true {
 		t.Fatalf("audits %+v", audits)
 	}
-	if _, err := s.RecordCheckOptInFlags(ctx, []string{"dns"}); !errors.Is(err, ErrUnknownCheck) {
+	if _, _, err := s.RecordCheckOptInFlags(ctx, []string{"dns"}); !errors.Is(err, ErrUnknownCheck) {
 		t.Fatal("unknown check accepted", err)
 	}
 	if _, _, err := s.SetCheckOptIn(ctx, "dns", true); !errors.Is(err, ErrUnknownCheck) {
@@ -79,15 +92,26 @@ func TestCheckOptInsStartUnchosenAndFlagsStoreOnlyNewChecks(t *testing.T) {
 func TestCheckOptInUserChoiceIsNeverReplacedByAFlag(t *testing.T) {
 	ctx := context.Background()
 	s := openTestStore(t)
-	if _, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway}); err != nil {
+	if _, _, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway}); err != nil {
 		t.Fatal(err)
 	}
 	previous, current, err := s.SetCheckOptIn(ctx, CheckGateway, false)
 	if err != nil || !previous.Enabled || previous.Source != CheckOptInSourceFlag || current.Enabled || current.Source != CheckOptInSourceUser {
 		t.Fatal(previous, current, err)
 	}
-	if recorded, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway}); err != nil || len(recorded) != 0 {
-		t.Fatal("a flag replaced the user's choice", recorded, err)
+	recorded, overridden, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway})
+	if err != nil || len(recorded) != 0 || len(overridden) != 1 || overridden[0] != CheckGateway {
+		t.Fatal("a flag replaced the user's choice or the override went unrecorded", recorded, overridden, err)
+	}
+	// Each run with the flag records its own override; the payload names the
+	// check and the stored choice, nothing else.
+	if _, _, err := s.RecordCheckOptInFlags(ctx, []string{CheckGateway}); err != nil {
+		t.Fatal(err)
+	}
+	overrides := overrideAudits(t, s)
+	if len(overrides) != 2 || overrides[0]["check"] != CheckGateway || overrides[0]["stored_enabled"] != false ||
+		overrides[0]["stored_source"] != CheckOptInSourceUser || overrides[0]["available_this_run"] != true || len(overrides[0]) != 5 {
+		t.Fatalf("override audits %+v", overrides)
 	}
 	if states := optInStates(t, s); states[CheckGateway].Enabled || states[CheckGateway].Source != CheckOptInSourceUser {
 		t.Fatalf("gateway %+v", states[CheckGateway])

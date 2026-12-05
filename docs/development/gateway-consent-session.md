@@ -17,10 +17,13 @@ cozysoc serve --state-dir PATH --experimental-gateway-checks
 
 This flag makes the dedicated native protocol available. The first run with it
 also stores the gateway check's opt-in, which `cozysoc controller checks set
-gateway off` turns off again (see [check opt-ins](service.md#check-opt-ins)). It
-is not passed by `dev`, and neither it nor the stored opt-in grants approval. Normal `serve`,
-`dev`, web startup, enrollment, Device Watch enablement and the existing
-`network-quality-plan` read remain non-probing. A non-Darwin opt-in fails before
+gateway off` turns off again (see [check opt-ins](service.md#check-opt-ins)).
+`dev` does not pass the flag, but every controller started on that state
+directory, plain `serve` and `dev` included, uses the stored opt-in. Neither the
+flag nor the stored opt-in grants approval: each run still needs its own
+approval or the standing approval of automatic checks. Web startup, enrollment,
+Device Watch enablement and the existing `network-quality-plan` read remain
+non-probing. A non-Darwin opt-in fails before
 creating a state directory. The ordinary preview still describes only its own
 read-only operation; it is not a status query for experimental execution.
 

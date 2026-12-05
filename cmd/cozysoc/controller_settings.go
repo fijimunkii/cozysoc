@@ -16,7 +16,7 @@ import (
 // checkOptInStore is the storage the check opt-ins use.
 type checkOptInStore interface {
 	CheckOptIns(context.Context) ([]storage.CheckOptIn, error)
-	RecordCheckOptInFlags(context.Context, []string) ([]string, error)
+	RecordCheckOptInFlags(context.Context, []string) ([]string, []string, error)
 	SetCheckOptIn(context.Context, string, bool) (storage.CheckOptIn, storage.CheckOptIn, error)
 }
 
@@ -52,13 +52,13 @@ func resolveCheckOptIns(ctx context.Context, store checkOptInStore, flags map[st
 			flagged = append(flagged, check)
 		}
 	}
-	recorded := 0
+	recorded, overridden := 0, 0
 	if supported && len(flagged) > 0 {
-		saved, err := store.RecordCheckOptInFlags(ctx, flagged)
+		saved, overrides, err := store.RecordCheckOptInFlags(ctx, flagged)
 		if err != nil {
 			return nil, err
 		}
-		recorded = len(saved)
+		recorded, overridden = len(saved), len(overrides)
 	}
 	stored, err := store.CheckOptIns(ctx)
 	if err != nil {
@@ -77,7 +77,8 @@ func resolveCheckOptIns(ctx context.Context, store checkOptInStore, flags map[st
 		}
 	}
 	if logger != nil {
-		logger.Info("check_opt_ins_loaded", "available", activeCount, "from_flags", len(flagged), "stored_from_flags", recorded, "ignored_unsupported", ignored)
+		logger.Info("check_opt_ins_loaded", "available", activeCount, "from_flags", len(flagged), "stored_from_flags", recorded,
+			"overrode_stored_off", overridden, "ignored_unsupported", ignored)
 	}
 	return control, nil
 }

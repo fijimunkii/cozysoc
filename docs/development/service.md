@@ -140,7 +140,8 @@ code-signing identity in your keychain (for example a Developer ID Application
 or Apple Development identity listed by `security find-identity -v -p
 codesigning`); `make-macos-app.sh` then signs the app with it instead of
 ad-hoc, with the hardened runtime (`--options runtime`) and a secure timestamp,
-which notarization needs. It adds no entitlements. `BUILD-INFO.txt` records
+which notarization needs. The timestamp comes from Apple's timestamp service, so
+signing with an identity needs network access; the ad-hoc path does not. It adds no entitlements. `BUILD-INFO.txt` records
 whether the hardened runtime was used; an ad-hoc build keeps the ad-hoc
 signature without it or a timestamp. A named identity is still a local developer
 signature, not the project's release signing, which
@@ -352,7 +353,17 @@ The opt-ins are stored in the controller's database (storage schema 11, table
 4. `cozysoc controller checks set CHECK on|off` stores the local user's choice.
    A flag never replaces it, but still makes the check available for the runs
    it is passed to, so a `service install` definition keeps all three checks
-   available.
+   available. Each run in which a flag makes available a check the user stored
+   as off writes a `check-opt-in-override` audit event naming the check, and
+   logs `check_opt_ins_loaded` with the number of such overrides.
+
+The stored opt-ins belong to the state directory, not to one launch path: every
+controller started on it uses them, including plain `serve` and `cozysoc dev`,
+which pass no flags. After the service has stored them, a `cozysoc dev`
+controller on the same state directory therefore has the checks available, and
+if [automatic checks](automatic-checks.md) are on it runs their cycles under the
+standing approval. Turn a check off with `cozysoc controller checks set CHECK
+off` to stop that.
 
 Availability is fixed when the controller starts. A stored change applies at
 the next start; under launchd, `cozysoc controller restart` starts it again

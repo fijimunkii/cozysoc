@@ -99,54 +99,70 @@ func readCheckOptIns(ctx context.Context, reader checkOptInReader) ([]CheckOptIn
 	return out, nil
 }
 
+// CheckOptInOverrideAuditKind records a run in which a serve flag made a check
+// available although the local user stored it as off.
+const CheckOptInOverrideAuditKind = "check-opt-in-override"
+
 // RecordCheckOptInFlags stores each named check as on, chosen by a serve flag,
-// when nothing is stored for it yet. It returns the checks it stored; a check
-// already stored by either source is left alone. Each stored check writes an
-// audit event in the same transaction.
-func (s *Store) RecordCheckOptInFlags(ctx context.Context, checks []string) ([]string, error) {
+// when nothing is stored for it yet, and returns the checks it stored. A check
+// already stored by either source is left alone. A check the local user stored
+// as off is returned in overridden: the flag makes it available for this run
+// anyway, and an override audit event records that. Every audit event commits
+// in the same transaction as the opt-ins.
+func (s *Store) RecordCheckOptInFlags(ctx context.Context, checks []string) (recorded, overridden []string, err error) {
 	if s == nil || s.conn == nil {
-		return nil, fmt.Errorf("storage is unavailable")
+		return nil, nil, fmt.Errorf("storage is unavailable")
 	}
 	for _, check := range checks {
 		if !knownCheck(check) {
-			return nil, ErrUnknownCheck
+			return nil, nil, ErrUnknownCheck
 		}
 	}
 	if len(checks) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	now := s.now().UTC()
 	expiresAt, err := s.expiry(domain.RetentionAudit)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("begin check opt-in transaction: %w", err)
+		return nil, nil, fmt.Errorf("begin check opt-in transaction: %w", err)
 	}
 	defer tx.Rollback()
-	var recorded []string
+	stored, err := readCheckOptIns(ctx, tx)
+	if err != nil {
+		return nil, nil, err
+	}
+	current := map[string]CheckOptIn{}
+	for _, row := range stored {
+		current[row.Check] = row
+	}
 	for _, check := range checks {
-		result, err := tx.ExecContext(ctx, `INSERT INTO check_opt_ins (check_name, enabled, source, changed_at_ns) VALUES (?, 1, ?, ?)
-			ON CONFLICT (check_name) DO NOTHING`, check, CheckOptInSourceFlag, now.UnixNano())
-		if err != nil {
-			return nil, wrapWrite("save check opt-in", err)
-		}
-		if n, err := result.RowsAffected(); err != nil || n != 1 {
-			if err != nil {
-				return nil, wrapWrite("save check opt-in", err)
+		row := current[check]
+		switch {
+		case !row.Chosen:
+			if _, err := tx.ExecContext(ctx, `INSERT INTO check_opt_ins (check_name, enabled, source, changed_at_ns) VALUES (?, 1, ?, ?)`,
+				check, CheckOptInSourceFlag, now.UnixNano()); err != nil {
+				return nil, nil, wrapWrite("save check opt-in", err)
 			}
-			continue
+			if err := appendCheckOptInAudit(ctx, tx, now, expiresAt, check, false, true, CheckOptInSourceFlag); err != nil {
+				return nil, nil, err
+			}
+			recorded = append(recorded, check)
+		case !row.Enabled:
+			if err := appendCheckOptInEvent(ctx, tx, now, expiresAt, CheckOptInOverrideAuditKind, "audit.check-opt-in-override",
+				map[string]any{"check": check, "stored_enabled": false, "stored_source": row.Source, "available_this_run": true, "by": CheckOptInSourceFlag}); err != nil {
+				return nil, nil, err
+			}
+			overridden = append(overridden, check)
 		}
-		if err := appendCheckOptInAudit(ctx, tx, now, expiresAt, check, false, true, CheckOptInSourceFlag); err != nil {
-			return nil, err
-		}
-		recorded = append(recorded, check)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, wrapWrite("commit check opt-in transaction", err)
+		return nil, nil, wrapWrite("commit check opt-in transaction", err)
 	}
-	return recorded, nil
+	return recorded, overridden, nil
 }
 
 // SetCheckOptIn stores the local user's choice for one check, with an audit
@@ -201,15 +217,20 @@ func (s *Store) SetCheckOptIn(ctx context.Context, check string, enabled bool) (
 }
 
 func appendCheckOptInAudit(ctx context.Context, tx *sql.Tx, now time.Time, expiresAt int64, check string, previous, enabled bool, source string) error {
-	payload, err := json.Marshal(map[string]any{"check": check, "previous_enabled": previous, "enabled": enabled, "source": source})
+	return appendCheckOptInEvent(ctx, tx, now, expiresAt, CheckOptInAuditKind, "audit.check-opt-in",
+		map[string]any{"check": check, "previous_enabled": previous, "enabled": enabled, "source": source})
+}
+
+func appendCheckOptInEvent(ctx context.Context, tx *sql.Tx, now time.Time, expiresAt int64, kind, idPrefix string, fields map[string]any) error {
+	payload, err := json.Marshal(fields)
 	if err != nil {
 		return fmt.Errorf("encode check opt-in audit payload: %w", err)
 	}
-	id, err := randomID("audit.check-opt-in")
+	id, err := randomID(idPrefix)
 	if err != nil {
 		return err
 	}
-	event := domain.AuditEvent{ID: id, Kind: CheckOptInAuditKind, Actor: "local-os-user", OccurredAt: now, SchemaVersion: 1, Payload: payload, Retention: domain.RetentionAudit}
+	event := domain.AuditEvent{ID: id, Kind: kind, Actor: "local-os-user", OccurredAt: now, SchemaVersion: 1, Payload: payload, Retention: domain.RetentionAudit}
 	if err := domain.ValidateAuditEvent(event); err != nil {
 		return err
 	}

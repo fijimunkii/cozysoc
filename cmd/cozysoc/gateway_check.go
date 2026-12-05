@@ -218,7 +218,7 @@ func gatewayCommandError(err error, approved bool) error {
 	if errors.As(err, &response) {
 		switch response.Code {
 		case "unavailable":
-			message = "gateway checks are unavailable; requires a separately started macOS controller with --experimental-gateway-checks"
+			message = "gateway checks are unavailable in this controller; turn them on with `cozysoc controller checks set gateway on` and restart it, or start a macOS controller with --experimental-gateway-checks"
 		case "cooldown":
 			message = "controller is in its one-minute startup or run cooldown; no approval was submitted"
 		case "busy":

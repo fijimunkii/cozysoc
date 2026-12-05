@@ -58,8 +58,13 @@ func TestCheckOptInsPersistFromFlagsAndFlagsOverrideForTheRun(t *testing.T) {
 	}
 	// ... while a developer definition that passes the flag still enables it
 	// for its runs, without replacing the stored choice.
-	if control, err = resolveCheckOptIns(ctx, store, all, true, discardLogger()); err != nil || !control.active[storage.CheckGateway] {
+	var logs strings.Builder
+	if control, err = resolveCheckOptIns(ctx, store, all, true, slog.New(slog.NewJSONHandler(&logs, nil))); err != nil || !control.active[storage.CheckGateway] {
 		t.Fatalf("flag override: %+v %v", control, err)
+	}
+	// The record shows the check ran despite the stored choice.
+	if !strings.Contains(logs.String(), `"overrode_stored_off":1`) {
+		t.Fatalf("override not logged:\n%s", logs.String())
 	}
 	h.checkOptIns = control
 	view, err := h.ControllerCheckOptIns(ctx)

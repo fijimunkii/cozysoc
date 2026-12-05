@@ -169,7 +169,7 @@ func resolverCommandError(err error, approved bool) error {
 	}
 	var response *localapi.ResponseError
 	if errors.As(err, &response) && response.Code == "unavailable" {
-		return errors.New("resolver checks require a separately started macOS controller with --experimental-resolver-checks and an active saved selection")
+		return errors.New("resolver checks are unavailable in this controller, or the selection is not active; turn them on with `cozysoc controller checks set resolver on` and restart it, or start a macOS controller with --experimental-resolver-checks, and use an active saved selection")
 	}
 	return errors.New("resolver review or terminal exchange failed; no approval was submitted; do not automatically retry")
 }

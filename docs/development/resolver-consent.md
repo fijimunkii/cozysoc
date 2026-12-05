@@ -1,16 +1,21 @@
 # Experimental resolver consent
 
-Related issues: #14 and #29. A separately started macOS controller may opt in to
-one-shot selected-resolver checks:
+Related issues: #14 and #29. A macOS controller may opt in to one-shot
+selected-resolver checks, with the opt-in stored for its state directory or
+with the serve flag:
 
 ```sh
-cozysoc serve --experimental-resolver-checks
+cozysoc controller checks set resolver on   # stored; applies at the next start
+cozysoc serve --experimental-resolver-checks # or for this run
 cozysoc resolver-check SELECTION_ID
 ```
 
 First enroll the network and [save explicit resolver settings](resolver-controller.md).
-Without this flag or the resolver check's stored [opt-in](service.md#check-opt-ins),
-serve/dev/web startup does not expose DNS execution. This flag is separate
+The stored [opt-in](service.md#check-opt-ins) applies to every controller
+started on that state directory, plain `serve` and `cozysoc dev` included.
+Without it or the flag, startup does not expose DNS execution, and with either
+each run still needs its own approval or the standing approval of automatic
+checks. This flag is separate
 from the gateway-check flag, does not start monitoring, and is rejected before
 state creation on unsupported platforms. The existing controller-owned singleton
 keeps a real one-minute startup quiet interval and one-minute admission interval;
