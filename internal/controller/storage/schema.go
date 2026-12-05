@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 10
+const schemaVersion = 11
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -486,4 +486,18 @@ CREATE TRIGGER automatic_check_cycle_update_guard BEFORE UPDATE ON automatic_che
  )
  THEN RAISE(ABORT, 'automatic check cycle is finished or immutable') END;
 END;
+`
+
+// Check opt-ins (ADR 0012). One row per active check whose availability has
+// been chosen: by a serve flag, which only ever turns a check on, or by the
+// local user, who can turn it on or off. A missing row means off and never
+// chosen. A flag never overwrites the local user's choice.
+const migrationV11 = `
+CREATE TABLE check_opt_ins (
+ check_name TEXT PRIMARY KEY CHECK (check_name IN ('gateway', 'resolver', 'https')),
+ enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+ source TEXT NOT NULL CHECK (source IN ('serve-flag', 'local-user')),
+ changed_at_ns INTEGER NOT NULL CHECK (changed_at_ns > 0),
+ CHECK (source = 'local-user' OR enabled = 1)
+) STRICT;
 `

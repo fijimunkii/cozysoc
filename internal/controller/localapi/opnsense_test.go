@@ -68,7 +68,7 @@ func TestOPNsenseNativeRoundTripAndSecretBoundary(t *testing.T) {
 
 func TestOPNsenseNativeRequiresVerifiedPeerAndRedactsErrors(t *testing.T) {
 	h := &opnsenseTestHandler{}
-	s, err := newServer(t.TempDir(), h, slog.New(slog.NewTextHandler(io.Discard, nil)), func(net.Conn) (PeerIdentity, error) { return PeerIdentity{}, nil })
+	s, err := newServer(socketTestDir(t), h, slog.New(slog.NewTextHandler(io.Discard, nil)), func(net.Conn) (PeerIdentity, error) { return PeerIdentity{}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

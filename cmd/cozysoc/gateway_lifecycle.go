@@ -124,7 +124,10 @@ func (h *controllerAPIHandler) preflightGatewayRun(ctx context.Context, target n
 }
 
 // GatewayCheckControl is the sole native protocol adapter to this owner's
-// coordinator. Ordinary serve/dev/web startup does not enable active checks.
+// coordinator. It is available only when this run has the gateway check opted
+// in: by the opt-in stored for the state directory, which every controller
+// started there uses (plain serve and dev included), or by the serve flag.
+// Each run still needs its own approval or a standing authorization.
 func (h *controllerAPIHandler) GatewayCheckControl() (*gatewayrun.Control, error) {
 	if h == nil || !h.gatewayChecksEnabled {
 		return nil, gatewayrun.ErrUnavailable

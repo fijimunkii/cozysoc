@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -142,6 +141,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return runDeviceCommand(ctx, args[1:], stdout, stderr)
 	case "storage":
 		return runStorageCommand(ctx, args[1:], stdout, stderr)
+	case "controller":
+		return runControllerCommand(ctx, args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		_, _ = fmt.Fprint(stdout, usageText())
 		return nil
@@ -159,7 +160,7 @@ func usageText() string {
 
 Usage:
   cozysoc version
-  cozysoc serve [--state-dir PATH] [--log-file PATH] [--experimental-gateway-checks] [--experimental-resolver-checks] [--experimental-https-checks]
+  cozysoc serve [--state-dir PATH] [--log-file PATH] [--launchd] [--experimental-gateway-checks] [--experimental-resolver-checks] [--experimental-https-checks]
   cozysoc dev [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc web [--state-dir PATH] [--listen 127.0.0.1:PORT] [--ui-dir PATH]
   cozysoc service install [--state-dir PATH] (per-user launchd agent, macOS only, unsigned developer path)
@@ -217,6 +218,9 @@ Usage:
   cozysoc backup restore [--state-dir PATH] [--apply] FILE (previews; --apply asks for a typed confirmation in a foreground terminal)
   cozysoc storage retention [--state-dir PATH]
   cozysoc storage retention set [--state-dir PATH] [--apply] standard DAYS (previews; --apply asks for the typed number of days in a foreground terminal)
+  cozysoc controller checks [--state-dir PATH]
+  cozysoc controller checks set [--state-dir PATH] gateway|resolver|https on|off (takes effect at the next start)
+  cozysoc controller restart [--state-dir PATH] (stops the controller cleanly; launchd starts the service again)
 
 The controller mode uses a permissioned Unix socket, requires a per-controller session secret, verifies OS peer identity on the current macOS and Linux reference paths, and keeps write operations explicitly allowlisted and controller-authorized.
 
@@ -232,11 +236,25 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 	experimentalHTTPS := fs.Bool("experimental-https-checks", false, "enable the experimental connection-bound native HTTPS-check protocol (macOS only)")
 	experimentalResolver := fs.Bool("experimental-resolver-checks", false, "enable the experimental connection-bound native resolver-check protocol (macOS only)")
 	experimentalGateway := fs.Bool("experimental-gateway-checks", false, "enable the experimental connection-bound native gateway-check protocol (macOS only)")
+	launchdMode := fs.Bool("launchd", false, "run as the per-user launchd agent: log to ~/Library/Logs/cozysoc/controller.log unless --log-file is given, and stop cleanly for launchd to restart when the executable is replaced (macOS only)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() != 0 {
 		return fmt.Errorf("serve takes flags only")
+	}
+	if *launchdMode && runtime.GOOS != "darwin" {
+		return fmt.Errorf("--launchd is for the macOS per-user launchd agent")
+	}
+	// A controller.restart request, or a replaced executable, stops the
+	// controller through this context, exactly as SIGTERM does.
+	ctx, stopRun := context.WithCancelCause(ctx)
+	defer stopRun(nil)
+	// Identify the executable as early as possible, so a replacement during
+	// startup is still noticed.
+	var replacedWatch *executableWatch
+	if *launchdMode {
+		replacedWatch = newLaunchdExecutableWatch()
 	}
 
 	if *experimentalHTTPS && runtime.GOOS != "darwin" {
@@ -249,6 +267,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return fmt.Errorf("experimental gateway checks require the validated macOS native path")
 	}
 
+	if *launchdMode && *logFile == "" {
+		// A fixed launchd definition cannot name a per-user path.
+		path, err := defaultLaunchdLogFile()
+		if err != nil {
+			return err
+		}
+		*logFile = path
+	}
 	var logOutput io.Writer = stderr
 	if *logFile != "" {
 		logs, openErr := openServiceLogs(*logFile)
@@ -381,9 +407,17 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return fmt.Errorf("initialize OPNsense observation: %w", err)
 	}
 	apiHandler.opnsenseCollector = opnsenseCollector
-	apiHandler.gatewayChecksEnabled = *experimentalGateway
-	apiHandler.httpsChecksEnabled = *experimentalHTTPS
-	apiHandler.resolverChecksEnabled = *experimentalResolver
+	checkOptIns, err := resolveCheckOptIns(ctx, store, map[string]bool{
+		storage.CheckGateway: *experimentalGateway, storage.CheckResolver: *experimentalResolver, storage.CheckHTTPS: *experimentalHTTPS,
+	}, nativeChecksSupported(), logger)
+	if err != nil {
+		return fmt.Errorf("load check opt-ins: %w", err)
+	}
+	apiHandler.checkOptIns = checkOptIns
+	apiHandler.gatewayChecksEnabled = checkOptIns.active[storage.CheckGateway]
+	apiHandler.httpsChecksEnabled = checkOptIns.active[storage.CheckHTTPS]
+	apiHandler.resolverChecksEnabled = checkOptIns.active[storage.CheckResolver]
+	apiHandler.restarter = newControllerRestarter(stopRun, logger)
 	server, err := localapi.NewServer(dir, apiHandler, logger)
 	if err != nil {
 		return err
@@ -468,11 +502,65 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 	)
 	_, _ = fmt.Fprintf(stdout, "cozysoc controller ready: %s\n", server.SocketPath())
 
+	if *launchdMode {
+		startExecutableWatch(ctx, replacedWatch, apiHandler.restarter, logger)
+	}
+
 	if err := server.Serve(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
-	logger.Info("controller_stopping")
+	logger.Info("controller_stopping", "reason", stopReason(context.Cause(ctx)))
 	return nil
+}
+
+func stopReason(cause error) string {
+	if errors.Is(cause, errRestartRequested) || errors.Is(cause, errExecutableChanged) {
+		return restartReason(cause)
+	}
+	return "signal"
+}
+
+// newLaunchdExecutableWatch records the build at this executable's path, or
+// returns nil when it cannot be identified.
+func newLaunchdExecutableWatch() *executableWatch {
+	path, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	watch, err := newExecutableWatch(path, readExecutableFingerprint, executableWatchInterval, executableWatchSettle)
+	if err != nil {
+		return nil
+	}
+	return watch
+}
+
+// startExecutableWatch watches this executable's path for a replaced build.
+// Without an identified build, the controller runs without the watch.
+func startExecutableWatch(ctx context.Context, watch *executableWatch, restarter *controllerRestarter, logger *slog.Logger) {
+	if watch == nil {
+		logger.Warn("executable_watch_unavailable")
+		return
+	}
+	go watch.run(ctx, func() {
+		logger.Info("controller_executable_replaced")
+		if first, start := restarter.begin(errExecutableChanged); first {
+			start()
+		}
+	})
+}
+
+// defaultLaunchdLogFile is the service log in the user's home, with its
+// directory created private if it is missing.
+func defaultLaunchdLogFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return "", errors.New("resolve the home directory for the controller log; pass --log-file")
+	}
+	path := serviceLogPath(home)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("create the log directory: %w", err)
+	}
+	return path, nil
 }
 
 func deviceWatchStartupReason(err error) string {
@@ -549,22 +637,4 @@ func newLogger(w io.Writer, level string) *slog.Logger {
 		slogLevel = slog.LevelInfo
 	}
 	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slogLevel}))
-}
-
-// runVersionCommand prints this executable's version and build channel. It
-// does not contact a controller, which may be a different build.
-func runVersionCommand(args []string, stdout io.Writer) error {
-	if len(args) != 0 {
-		return fmt.Errorf("version takes no arguments")
-	}
-	_, err := fmt.Fprintf(stdout, "cozysoc %s\nBuild channel: %s. This is an unsigned developer build, not a signed or supported release.\n", buildVersion(), api.BuildChannelDeveloper)
-	return err
-}
-
-func buildVersion() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
-		return "dev"
-	}
-	return info.Main.Version
 }

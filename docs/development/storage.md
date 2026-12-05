@@ -337,6 +337,13 @@ cycle update guard with one that also allows an expiry-only decrease (see
 [Retention settings](#retention-settings)). Upgrades from schema 9 keep the
 30-day default and every stored expiry.
 
+Schema 11 adds the `check_opt_ins` table: one row per active check (`gateway`,
+`resolver`, `https`) whose availability has been chosen, by a serve flag (always
+on) or by the local user (on or off), with the time of the choice. A missing
+row means off. Upgrades from schema 10 store nothing, so every check stays as
+its flags make it. The [service guide](service.md#check-opt-ins) describes the
+precedence.
+
 ## Mixed-format maintenance and reserved deletion boundary
 
 The mixed-format adapter has an owned, quota-configured retention pass that

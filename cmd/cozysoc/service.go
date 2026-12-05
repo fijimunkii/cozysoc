@@ -147,7 +147,13 @@ func (e serviceEnv) plistPath() string {
 }
 
 func (e serviceEnv) logPath() string {
-	return filepath.Join(e.home, "Library", "Logs", "cozysoc", "controller.log")
+	return serviceLogPath(e.home)
+}
+
+// serviceLogPath is the service's log file in a home directory. `service
+// install` names it, and `serve --launchd` uses it when given no --log-file.
+func serviceLogPath(home string) string {
+	return filepath.Join(home, "Library", "Logs", "cozysoc", "controller.log")
 }
 
 func (e serviceEnv) checkUser() error {

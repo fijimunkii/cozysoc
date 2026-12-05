@@ -753,6 +753,23 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = value
+	case api.MethodControllerCheckOptIns, api.MethodControllerCheckOptInSet:
+		if !identity.Verified {
+			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")
+			return
+		}
+		value, ok := s.controllerSettings(ctx, conn, request)
+		if !ok {
+			return
+		}
+		result = value
+	case api.MethodControllerRestart:
+		if !identity.Verified {
+			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")
+			return
+		}
+		s.controllerRestart(ctx, conn, request)
+		return
 	case api.MethodBackupRestorePreview, api.MethodBackupRestoreApply:
 		if !identity.Verified {
 			s.writeError(conn, request.ID, "unauthorized", "verified OS identity is required")

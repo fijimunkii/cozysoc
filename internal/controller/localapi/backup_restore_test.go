@@ -162,7 +162,7 @@ func TestBackupRestoreRequiresAuthenticationAndVerifiedPeer(t *testing.T) {
 			t.Fatal("restore before authentication", method, e)
 		}
 	}
-	unverified, err := newServer(t.TempDir(), h, nil, func(net.Conn) (PeerIdentity, error) { return PeerIdentity{UID: os.Geteuid(), Verified: false}, nil })
+	unverified, err := newServer(socketTestDir(t), h, nil, func(net.Conn) (PeerIdentity, error) { return PeerIdentity{UID: os.Geteuid(), Verified: false}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

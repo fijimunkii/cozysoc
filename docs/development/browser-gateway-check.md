@@ -3,9 +3,13 @@
 Related to #14 and #29. The authenticated local browser can request one bounded
 ICMP check of a user-selected numeric private IPv4 address on the enrolled
 network. It uses the existing controller-owned native gateway consent protocol
-and sender. The controller still requires macOS startup with
-`--experimental-gateway-checks`; ordinary `serve`, `dev`, enrollment and Device
-Watch enablement do not turn checks on. HTTPS and resolver checks remain on
+and sender. The controller still needs the gateway check opted in on macOS:
+by `--experimental-gateway-checks`, or by the [opt-in](service.md#check-opt-ins)
+stored for its state directory, which every controller started there uses,
+including plain `serve` and `cozysoc dev`. `cozysoc controller checks set
+gateway on|off` changes the stored opt-in. Enrollment and Device Watch
+enablement do not turn checks on, and each run still needs its own approval or
+the standing approval of automatic checks. HTTPS and resolver checks remain on
 their separate native paths.
 
 The live Overview presents a target field and **Review one-shot check**. A
