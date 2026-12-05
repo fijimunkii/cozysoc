@@ -82,120 +82,202 @@ later shell has to keep the service, signing and update behaviour decided here.
 ### 2. Service registration
 
 The menu app registers the controller with `SMAppService.agent(plistName:)` in
-the person's `gui/<uid>` domain:
+the person's `gui/<uid>` domain. The LaunchAgent keeps the label
+`com.cozysoc.controller` and the same state directory.
 
-- The LaunchAgent's label stays `com.cozysoc.controller`.
-- The state directory stays `~/Library/Application Support/cozysoc`.
-- Keychain items are kept, because releases are signed with the same Developer
-  ID and Team ID.
+The registration happens only when the person turns the service on, never
+silently on launch. When macOS needs approval in Login Items, the app says so
+and opens that settings pane.
 
-Registration and its outcome:
+Once registered, the agent runs at login with `KeepAlive`, whether or not the
+menu app is open. Nothing runs as root, and no helper or system daemon is
+added.
 
-- Registration happens only when the person turns the service on. It never
-  happens silently on launch.
-- When macOS needs approval in Login Items, the app says so and opens that
-  settings pane.
-- Local Network permission is attributed to the app.
-- Nothing runs as root, and no helper or system daemon is added.
+**What the embedded plist can and cannot carry.** The plist is fixed when the
+app is signed and launchd does not expand `~`, so the plist names only
+`BundleProgram` and `serve`. Everything per-user moves out of it:
+
+- The controller works out its state directory and log file from the user's
+  home, as `serve` already does for its state directory by default.
+- The experimental check opt-ins that `cozysoc service install` passes as flags
+  move into controller settings stored in its database.
+
+**Local Network permission.** The permission is attributed to the app, which
+is the agent's responsible code. Tests must show that the permission survives
+an update and is not split between copies of the app.
 
 `cozysoc service install` remains for developer bundles.
 
-**Moving from a developer install.** When the app finds an existing developer
+**Moving from a developer install.** When the app finds a developer
 LaunchAgent plist with the same label, it asks before replacing it. It unloads
-it with `bootout` and removes it, then registers through `SMAppService`. If any
-step fails, it says what state remains.
+it with `bootout`, removes it and registers through `SMAppService`, and says
+what state remains if a step fails.
+
+The state directory carries over, but credentials may not. Keychain items are
+created with access for the code identity that made them. Items made by an
+ad hoc or locally signed developer build cannot be read silently by the
+Developer ID build, so the app tells the person that integration credentials
+may need entering again.
+
+Across signed releases, access holds only while the Team ID and the
+controller's signing identifier stay the same.
 
 ### 3. Build, signing and notarization
 
 A release script runs on the maintainer's Mac. Signing material never reaches
-CI:
+CI.
 
-- **Versions.**
-  - Releases are tagged `vMAJOR.MINOR.PATCH`.
-  - `CFBundleShortVersionString` carries that version.
-  - `CFBundleVersion` is a build number that only ever increases.
-  - The Go binary gets the same version through `-ldflags -X`.
-  - The menu app refuses to register a controller whose version differs from
-    its own.
-- **Signing.**
-  - Every Mach-O is signed inside-out with the Developer ID Application
-    identity: Sparkle's helpers, the framework, `cozysoc`, then the app.
-  - Every signature uses the hardened runtime and a secure timestamp.
-  - No entitlement exceptions are used unless a tested need is documented here
-    first.
-- **Notarization.**
-  - The app goes in a `.dmg`, also signed.
-  - The `.dmg` is submitted with `notarytool` using the `cozysoc-notary`
-    keychain profile.
-  - Both the app and the `.dmg` are stapled.
-  - The script stops if any step fails or Gatekeeper (`spctl`) rejects the
-    result.
-- **Provenance.** The release keeps the existing `BUILD-INFO.txt`, SBOM,
-  notices and checksums, now beside a signed artifact. The checksums file is
-  still not a signature.
-- **CI.** CI builds and tests the app ad hoc on its macOS runners. Pull-request
-  workflows hold no secrets, and CI has no release job in this version.
+**Versions.**
+
+- Releases are tagged `vMAJOR.MINOR.PATCH`, which goes into
+  `CFBundleShortVersionString`.
+- `CFBundleVersion` is a build number that only ever increases.
+- The Go binary gets the same version through `-ldflags -X`, replacing today's
+  `debug.ReadBuildInfo` "dev".
+- The menu app refuses to register a controller whose version differs from its
+  own.
+
+**Signing.**
+
+- Every Mach-O is signed inside-out with the Developer ID Application identity,
+  with the hardened runtime and a secure timestamp. The order is: Sparkle's
+  `Autoupdate` and `Updater.app`, the framework, `cozysoc`, then the app.
+- Sparkle's XPC services exist for sandboxed apps. They are removed from this
+  non-sandboxed app, so no entitlement exceptions remain.
+- Any entitlement added later must first be justified here with a tested need.
+- Re-signing `Autoupdate` with our identity also lets Sparkle swap the app
+  atomically.
+
+**Notarization.**
+
+1. The app is notarized and stapled.
+2. It is placed in a `.dmg`, which is signed with the Developer ID.
+3. The `.dmg` is notarized and stapled.
+
+Both submissions use `notarytool` with the `cozysoc-notary` keychain profile.
+
+**Checks.** The script stops if any of these fails:
+
+- a signing or notarization step;
+- the Gatekeeper check (`spctl`);
+- `lipo` showing anything other than arm64.
+
+**Provenance.** The release keeps the existing `BUILD-INFO.txt`, SBOM, notices
+and checksums beside the signed artifact. The checksums file is still not a
+signature.
+
+**CI.** CI builds and tests the app ad hoc on its macOS runners. Pull-request
+workflows hold no secrets, and there is no release job in this version.
 
 ### 4. Updates
 
-The menu app uses Sparkle 2. Its trust and download rules:
+The menu app uses Sparkle 2 (2.9 or later). Its appcast lives at a fixed
+GitHub Releases URL, and its updates are the notarized `.dmg`s attached to
+releases.
 
-- **Feed.** The appcast lives at a fixed GitHub Releases URL, and updates are
-  the notarized `.dmg`s attached to GitHub Releases.
-- **Signatures.** Each update carries an EdDSA signature. The public key is in
-  `SUPublicEDKey` in Info.plist, and the private key stays in the maintainer's
-  keychain.
-- **Code signature.** Sparkle also requires the update's Apple code signature
-  to match the running app's Team ID.
-- **Refusals.**
-  - Sparkle never installs a lower `CFBundleVersion`.
-  - The feed refuses anything that is not for arm64.
-  - The feed refuses updates that need a newer macOS.
-  - The feed refuses updates whose `minimumAutoupdateVersion` the running
-    version does not meet.
+**Trust model.** Sparkle accepts an update when either of two checks passes:
 
-**Privacy.** An update check sends the app's version and an IP address to
-GitHub, and nothing else:
+- the update's EdDSA signature verifies against the running app's
+  `SUPublicEDKey`, and the new app's code signature is valid; or
+- the new app's code signature satisfies the running app's designated
+  requirement, which means our Developer ID and Team ID.
 
-- System profiling stays off.
-- Automatic checks are off until the person turns them on. Sparkle asks the
-  first time, and checking by hand always works.
-- The documentation lists this traffic separately from household data,
-  alongside other network traffic the product sends.
+This either-one rule is what makes key rotation possible. It also means a
+stolen EdDSA private key or a stolen Developer ID is enough, on its own, to
+publish an update that installs. Both are protected as release keys (section
+5).
 
-**Installing an update.** Before Sparkle replaces the app, the menu app
-unregisters the controller and waits for launchd to stop it. After relaunch,
-the new app checks that its controller matches its version and registers it
-again.
+**Required settings.** The app sets these:
+
+- `SURequireSignedFeed`, so the appcast itself is EdDSA-signed and its
+  version, OS and hardware metadata is authenticated;
+- `SUVerifyUpdateBeforeExtraction`, so the archive is verified before it is
+  opened;
+- `SURequireFeedBundleIdentifier`, so a feed for another app is refused.
+
+**What is refused, and how.**
+
+- **Downgrades.** Sparkle never installs a lower `CFBundleVersion`. Build
+  numbers only increase, so a release with the same number is never published.
+- **Hardware and OS.** `sparkle:hardwareRequirements` (arm64) and
+  `sparkle:minimumSystemVersion` hide updates this Mac cannot run. These
+  filters look at the host, not the artifact, so the release script's `lipo`
+  check is what guarantees the artifact's architecture.
+- **Incompatible versions.** `minimumAutoupdateVersion` only stops silent
+  installation; Sparkle still offers the update. A version that cannot be
+  updated from directly is published as an informational update for older
+  versions, so it links to instructions instead of installing.
+
+**Privacy.**
+
+- **What a check sends.** A check requests the appcast from GitHub. The
+  request carries the app's name and version, Sparkle's version, the standard
+  headers macOS adds and the Mac's IP address. GitHub may redirect it to its
+  asset host.
+- **What is not sent.** System profiling (`SUEnableSystemProfiling`) stays
+  off.
+- **When checks run.** Automatic checks are off until the person agrees; the
+  app asks on first launch. Checking by hand always works.
+- **Documentation.** The docs list this traffic separately from household
+  data.
+
+**Installing without losing the service.** The controller stays registered
+throughout an update; it is never unregistered first. Sparkle may install
+without relaunching, for example on quit, so nothing may depend on a relaunch:
+
+- macOS keeps a running binary alive when the file behind it is replaced. The
+  old controller keeps running from its old file.
+- The controller checks, at intervals, whether its executable on disk has
+  changed version. When it has, it shuts down cleanly and launchd's
+  `KeepAlive` starts the new one from the same `BundleProgram` path.
+- When the new menu app launches, it checks that the running controller
+  matches its version and asks launchd to restart it if not.
 
 **Recovery.**
 
-- *An interrupted install.* Sparkle replaces the app atomically. If an install
-  is interrupted, the app left in place, old or new, registers its own
-  controller at next launch.
+- *An interrupted install.* Sparkle swaps the app atomically, so either the
+  old or the new app is in place, and the registration points at whichever it
+  is.
 - *A newer database schema.* A controller that finds a newer storage schema
-  already refuses to start, and the app reports it.
+  refuses to start, and the app reports it.
 - *Going back to an older release.* The supported way back is to restore a
   backup ([ADR 0009](0009-settings-and-label-backup.md)) into a fresh state.
-  The database is never downgraded in place.
 
 ### 5. Keys
 
-**EdDSA keys.**
+There are two release keys, and either one can authorize an update.
 
-- The maintainer generates the key with Sparkle's `generate_keys`, which keeps
-  it in the login keychain.
-- The maintainer exports one offline backup. Losing the key means existing
-  installs cannot verify further updates and must reinstall by hand.
-- To rotate the key, ship one release that carries the new public key and is
-  signed with the old key. Every later release is signed with the new key.
-- If the key is compromised, stop publishing to the feed and announce a manual
-  reinstall. The Developer ID signature check stops a forged update signed by
-  another team, but not one signed by ours.
+**The EdDSA private key.**
 
-**The Developer ID certificate.** Its rotation and revocation follow Apple's
-process. The Team ID must stay the same, or Keychain items and Sparkle's
-code-signature check break.
+- Generated with Sparkle's `generate_keys`, which keeps it in the
+  maintainer's login keychain.
+- Backed up once, offline.
+
+**The Developer ID certificate.**
+
+- Kept in the same keychain.
+- Its expiry and revocation follow Apple's process.
+
+**Rotation and loss.** Sparkle allows changing one of the two in a release,
+never both at once.
+
+- *To rotate the EdDSA key:* ship a release that carries the new public key,
+  signed with the same Developer ID. Signing it with the old EdDSA key as well
+  is better.
+- *If the EdDSA key is lost:* rotate the same way. Updates continue through the
+  Developer ID check, which relies on `SUVerifyUpdateBeforeExtraction` and the
+  Developer ID-signed `.dmg`.
+- *If the Developer ID changes:* keep the EdDSA key the same for that release.
+  Keychain items made under the old Team ID are still lost, so the release
+  notes say credentials must be entered again.
+
+**Compromise.** Either key alone can authorize an update, so a compromise of
+either one is treated as a compromise of updates:
+
+1. Stop publishing.
+2. Revoke the certificate through Apple, or rotate away from the stolen key
+   with a release signed by the other.
+3. Announce what installed versions must do.
 
 ### 6. Uninstall
 
@@ -222,6 +304,12 @@ Login Items.
   checksum recorded in the SBOM and notices.
 - `cozysoc service install`'s location checks are bypassed for the bundled path:
   `SMAppService` owns the program path inside a signed, notarized app.
+- The controller learns to run from a fixed plist:
+  - It works out its own state and log paths.
+  - It reads its check opt-ins from stored settings instead of flags.
+  - It restarts itself when its executable is replaced.
+- The gate rows also need a test that Local Network permission and Keychain
+  access survive an update.
 - The gate rows move only with tested evidence. Each of these runs on the
   reference Mac:
   - install;
