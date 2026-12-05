@@ -39,6 +39,22 @@ class BundleChecksumTests(unittest.TestCase):
         self.assertNotEqual(self.run_checker("create").returncode, 0)
         self.assertFalse((self.root / "CHECKSUMS.json").exists())
 
+    def test_macos_app_must_be_complete(self):
+        app = self.root / "Cozy SOC.app" / "Contents"
+        files = ["Info.plist", "MacOS/Cozy SOC", "MacOS/cozysoc",
+                 "Library/LaunchAgents/com.cozysoc.controller.plist", "_CodeSignature/CodeResources"]
+        for relative in files:
+            (app / relative).parent.mkdir(parents=True, exist_ok=True)
+            (app / relative).write_bytes(relative.encode())
+        (app / "MacOS" / "Cozy SOC").unlink()
+        self.assertNotEqual(self.run_checker("create").returncode, 0)
+        self.assertFalse((self.root / "CHECKSUMS.json").exists())
+        (app / "MacOS" / "Cozy SOC").write_bytes(b"menu app")
+        self.assertEqual(self.run_checker("create").returncode, 0)
+        self.assertEqual(self.run_checker("verify").returncode, 0)
+        (app / "MacOS" / "Cozy SOC").write_bytes(b"tampered")
+        self.assertNotEqual(self.run_checker("verify").returncode, 0)
+
     def test_changed_missing_and_extra_files_fail(self):
         self.assertEqual(self.run_checker("create").returncode, 0)
         executable = self.root / "cozysoc"

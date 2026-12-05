@@ -38,6 +38,13 @@ jobs:
           go-version: '1.27.1'
           cache: false
 
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.20.0'
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
       - name: Install test-only TCP peer dependency
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -60,22 +67,41 @@ jobs:
           python3 scripts/test-macos-lab-trust.py
           python3 scripts/test-sample-controller-resources.py
 
-      - name: Test and assemble the menu-bar app (ad hoc, registers nothing)
+      - name: Test the menu-bar app and build the developer bundle (ad hoc, registers nothing)
+        env:
+          COZYSOC_VERSION: '0.1.0'
+          COZYSOC_BUILD_NUMBER: '1'
+          COZYSOC_CODESIGN_IDENTITY: ''
         run: |
           xcrun swift --version
           xcrun swift test --package-path macos/CozySOCApp
-          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "${RUNNER_TEMP}/menu-app/cozysoc" ./cmd/cozysoc
-          bash scripts/make-macos-menu-app.sh "${RUNNER_TEMP}/menu-app/Cozy SOC.app" "${RUNNER_TEMP}/menu-app/cozysoc"
-          test "$("${RUNNER_TEMP}/menu-app/Cozy SOC.app/Contents/MacOS/cozysoc" version | head -n 1)" = 'cozysoc dev'
+          bundle="${RUNNER_TEMP}/cozysoc-dev-bundle"
+          app="${bundle}/Cozy SOC.app"
+          bash scripts/build-dev-bundle.sh "$bundle"
+          python3 scripts/dev-bundle-checksums.py verify "$bundle"
+          python3 -m json.tool "${bundle}/SBOM.json" > /dev/null
+          grep -q '"name": "Cozy SOC menu-bar app"' "${bundle}/SBOM.json"
+          for path in "Contents/MacOS/Cozy SOC" Contents/MacOS/cozysoc Contents/Library/LaunchAgents/com.cozysoc.controller.plist Contents/Resources/ui/dist/index.html; do
+            test -f "${app}/${path}"
+          done
+          /usr/bin/plutil -lint "${app}/Contents/Info.plist" "${app}/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
+          test "$(/usr/bin/plutil -extract CFBundleExecutable raw "${app}/Contents/Info.plist")" = 'Cozy SOC'
+          test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")" = '0.1.0'
+          test "$(/usr/bin/plutil -extract CFBundleVersion raw "${app}/Contents/Info.plist")" = '1'
+          /usr/bin/codesign --verify --strict --deep --verbose=2 "$app"
+          controller_signature=$(/usr/bin/codesign --display --verbose=2 "${app}/Contents/MacOS/cozysoc" 2>&1)
+          grep -qx 'Identifier=com.cozysoc.controller.cozysoc' <<<"$controller_signature"
+          grep -qx 'macOS hardened runtime: no' "${bundle}/BUILD-INFO.txt"
+          test "$("${bundle}/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
+          test "$("${app}/Contents/MacOS/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
 
       - name: Run real launchd service lifecycle
         env:
           COZYSOC_E2E_LAUNCHD: '1'
         run: |
-          go build -o "${RUNNER_TEMP}/cozysoc-service/cozysoc" ./cmd/cozysoc
-          # Lay the service out as the developer bundle does on macOS.
-          bash scripts/make-macos-app.sh "${RUNNER_TEMP}/cozysoc-service/cozysoc" "${RUNNER_TEMP}/cozysoc-service/Cozy SOC.app"
-          COZYSOC_E2E_BINARY="${RUNNER_TEMP}/cozysoc-service/cozysoc" \
+          # Install from the developer bundle built above, which runs the
+          # controller inside its Cozy SOC.app.
+          COZYSOC_E2E_BINARY="${RUNNER_TEMP}/cozysoc-dev-bundle/cozysoc" \
             go test -v -count=1 -run '^TestServiceLaunchdLifecycle$' ./tests/e2e
 
       - name: Run real isolated networking in normal-user Terminal context

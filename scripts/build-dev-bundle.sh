@@ -23,6 +23,11 @@ if [[ -n ${COZYSOC_BUILD_NUMBER:-} && ! $COZYSOC_BUILD_NUMBER =~ ^[1-9][0-9]{0,8
   echo "COZYSOC_BUILD_NUMBER must be a positive integer" >&2
   exit 2
 fi
+# On macOS the bundle includes the Swift menu-bar app, which needs Xcode.
+if [[ $(uname -s) == Darwin ]] && ! xcrun --find swift >/dev/null 2>&1; then
+  echo "building the macOS bundle needs Xcode (xcrun swift) for Cozy SOC.app" >&2
+  exit 2
+fi
 destination_parent=$(cd "$(dirname "$1")" && pwd -P)
 destination="$destination_parent/$destination_name"
 if [[ -e $destination || -L $destination ]]; then
@@ -47,11 +52,12 @@ if [[ -n ${COZYSOC_BUILD_NUMBER:-} ]]; then
 fi
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/cozysoc" ./cmd/cozysoc
 if [[ $(uname -s) == Darwin ]]; then
-  # The installed service runs the copy inside Cozy SOC.app (see
-  # scripts/make-macos-app.sh). Signing the bundle rewrites only that copy's
-  # code signature; `cozysoc service install` matches it to the top-level
-  # executable by their shared Mach-O build UUID.
-  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app"
+  # Cozy SOC.app holds the menu-bar app as its main executable and a copy of
+  # cozysoc, which both the app's service and `cozysoc service install` run
+  # (see scripts/make-macos-app.sh). Signing the bundle rewrites only that
+  # copy's code signature; install matches it to the top-level executable by
+  # their shared Mach-O build UUID.
+  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" ui/dist
 fi
 mkdir -p "$stage/ui/dist"
 cp -R ui/dist/. "$stage/ui/dist/"
@@ -72,12 +78,25 @@ Build number: ${COZYSOC_BUILD_NUMBER:-unstamped}
 Release support: none
 EOF
 if [[ -d "$stage/Cozy SOC.app" ]]; then
-  if [[ -n ${COZYSOC_CODESIGN_IDENTITY:-} && ${COZYSOC_CODESIGN_IDENTITY} != - ]]; then
-    echo "macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY, not a release signature" >> "$stage/BUILD-INFO.txt"
-    echo "macOS hardened runtime: yes, with a secure timestamp" >> "$stage/BUILD-INFO.txt"
-  else
+  # Record what the signatures actually carry, for the app and for the
+  # controller inside it.
+  signature_details() { /usr/bin/codesign --display --verbose=2 "$1" 2>&1; }
+  app_signature=$(signature_details "$stage/Cozy SOC.app")
+  controller_signature=$(signature_details "$stage/Cozy SOC.app/Contents/MacOS/cozysoc")
+  if grep -q '^Signature=adhoc$' <<<"$app_signature"; then
     echo "macOS app signature: ad-hoc" >> "$stage/BUILD-INFO.txt"
+  else
+    echo "macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY, not a release signature" >> "$stage/BUILD-INFO.txt"
+  fi
+  if grep -q '(runtime)' <<<"$app_signature" && grep -q '(runtime)' <<<"$controller_signature"; then
+    echo "macOS hardened runtime: yes" >> "$stage/BUILD-INFO.txt"
+  else
     echo "macOS hardened runtime: no" >> "$stage/BUILD-INFO.txt"
+  fi
+  if grep -q '^Timestamp=' <<<"$app_signature" && grep -q '^Timestamp=' <<<"$controller_signature"; then
+    echo "macOS secure timestamp: yes" >> "$stage/BUILD-INFO.txt"
+  else
+    echo "macOS secure timestamp: no" >> "$stage/BUILD-INFO.txt"
   fi
 fi
 python3 scripts/dev-bundle-metadata.py "$stage/cozysoc" ui/package-lock.json ui/node_modules "$stage"

@@ -44,6 +44,10 @@ func (f *serviceFixture) addApp(t *testing.T) (bundle, inner string) {
 	if err := os.WriteFile(inner, fakeMachO(7, "bundle signature"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The menu-bar app, the bundle's main executable: another build entirely.
+	if err := os.WriteFile(filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName), fakeMachO(9, "menu app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return bundle, inner
 }
 
@@ -64,8 +68,9 @@ func TestServiceAppInfoPlistDeclaresTheAgentIdentity(t *testing.T) {
 	text := string(ownInfoPlist(t))
 	for _, want := range []string{
 		"<key>CFBundleIdentifier</key><string>" + serviceBundleID + "</string>",
-		"<key>CFBundleExecutable</key><string>" + serviceAppExecName + "</string>",
+		"<key>CFBundleExecutable</key><string>" + serviceAppMainExecName + "</string>",
 		"<key>CFBundlePackageType</key><string>APPL</string>",
+		"<key>LSUIElement</key><true/>",
 		"<key>NSLocalNetworkUsageDescription</key><string>",
 	} {
 		if !strings.Contains(text, want) {
@@ -235,6 +240,28 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "has no executable"},
+		"missing main executable": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.Remove(filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName)); err != nil {
+				t.Fatal(err)
+			}
+		}, "has no main executable"},
+		"group-writable main executable": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
+			if err := os.Chmod(filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName), 0o775); err != nil {
+				t.Fatal(err)
+			}
+		}, "its main executable must be a regular executable file"},
+		"symlinked main executable": {func(t *testing.T, _ *serviceFixture, bundle, inner string) {
+			main := filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName)
+			if err := os.Remove(main); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(inner, main); err != nil {
+				t.Fatal(err)
+			}
+		}, "its main executable must be a regular executable file"},
+		"ACL on the main executable": {func(t *testing.T, f *serviceFixture, bundle, _ string) {
+			f.aclOpen = map[string]bool{filepath.Join(bundle, "Contents", "MacOS", serviceAppMainExecName): true}
+		}, "lets another account change it"},
 		"group-writable executable": {func(t *testing.T, _ *serviceFixture, _, inner string) {
 			if err := os.Chmod(inner, 0o775); err != nil {
 				t.Fatal(err)

@@ -3,9 +3,16 @@
 
 import json
 import pathlib
+import plistlib
 import subprocess
 import sys
 from urllib.parse import quote
+
+MENU_APP = pathlib.PurePosixPath("Cozy SOC.app")
+MENU_APP_EXECUTABLE = MENU_APP / "Contents" / "MacOS" / "Cozy SOC"
+# The menu-bar app may link only libraries the operating system provides,
+# including the Swift runtime in /usr/lib/swift.
+SYSTEM_LIBRARY_PREFIXES = ("/System/Library/Frameworks/", "/usr/lib/")
 
 
 def go_binary_modules(binary: pathlib.Path) -> list[tuple[str, str]]:
@@ -92,6 +99,57 @@ def npm_runtime_packages(lockfile: pathlib.Path, node_modules: pathlib.Path) -> 
     return sorted(found.values(), key=lambda item: (item[0], item[1]))
 
 
+def linked_libraries(executable: pathlib.Path) -> list[str]:
+    output = subprocess.run(
+        ["/usr/bin/otool", "-L", str(executable)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    lines = output.splitlines()
+    if not lines or lines[0] != f"{executable}:":
+        raise ValueError("unexpected otool output for the menu-bar app")
+    libraries = []
+    for line in lines[1:]:
+        name, separator, _ = line.strip().partition(" (compatibility version ")
+        if not separator or not name:
+            raise ValueError("unexpected otool output for the menu-bar app")
+        libraries.append(name)
+    if not libraries:
+        raise ValueError("the menu-bar app links no libraries")
+    return sorted(set(libraries))
+
+
+def menu_app_component(bundle: pathlib.Path) -> tuple[dict[str, object], str] | None:
+    """Describe the first-party Swift menu-bar app in a macOS bundle."""
+    app = bundle / MENU_APP
+    if not app.exists() and not app.is_symlink():
+        return None
+    executable = bundle / MENU_APP_EXECUTABLE
+    info_path = app / "Contents" / "Info.plist"
+    if app.is_symlink() or not app.is_dir() or executable.is_symlink() or not executable.is_file() \
+            or info_path.is_symlink() or not info_path.is_file():
+        raise ValueError("the macOS app has no regular menu-bar executable and Info.plist")
+    info = plistlib.loads(info_path.read_bytes())
+    version, build = info.get("CFBundleShortVersionString"), info.get("CFBundleVersion")
+    if not isinstance(version, str) or not isinstance(build, str):
+        raise ValueError("the macOS app's Info.plist has no version")
+    libraries = linked_libraries(executable)
+    foreign = [name for name in libraries if not name.startswith(SYSTEM_LIBRARY_PREFIXES)]
+    if foreign:
+        raise ValueError(f"the menu-bar app links libraries outside the operating system: {', '.join(foreign)}")
+    component = {
+        "type": "application", "name": "Cozy SOC menu-bar app",
+        "version": "unstamped" if (version, build) == ("0.0.0", "0") else f"{version} ({build})",
+        "description": "First-party Swift app from macos/CozySOCApp; links only macOS system libraries",
+        "properties": [{"name": "cozysoc:path", "value": MENU_APP_EXECUTABLE.as_posix()}]
+                      + [{"name": "cozysoc:linked-library", "value": name} for name in libraries],
+    }
+    notice = (f"\n{'=' * 72}\nFirst-party: Cozy SOC menu-bar app ({MENU_APP_EXECUTABLE.as_posix()})\n{'=' * 72}\n"
+              "Built from macos/CozySOCApp under the project license in LICENSE.txt. The executable\n"
+              "contains no third-party code and links only these libraries provided by macOS:\n"
+              + "".join(f"  {name}\n" for name in libraries))
+    return component, notice
+
+
 def license_texts(directory: pathlib.Path) -> list[tuple[str, str]]:
     files = sorted(
         path for path in directory.iterdir()
@@ -110,7 +168,8 @@ def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.P
     go_version, go_root = go_toolchain(binary)
     dependencies = [{"type": "library", "name": "Go standard library", "version": go_version}]
     notices = ["Third-party notices for the unsigned Cozy SOC developer bundle.\n",
-               "This lists the Go standard library and modules embedded in the executable, plus production npm packages for the browser UI.\n"]
+               "This lists the Go standard library and modules embedded in the executable, plus production npm packages for the browser UI. "
+               "On macOS it also describes the first-party menu-bar app in Cozy SOC.app.\n"]
     for filename, content in license_texts(go_root):
         notices.append(f"\n{'=' * 72}\nGo standard library: {go_version}\nSource file: {filename}\n{'=' * 72}\n{content.rstrip()}\n")
     for name, version in go_binary_modules(binary):
@@ -126,6 +185,10 @@ def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.P
                              "purl": f"pkg:npm/{quote(name, safe='/')}@{quote(version)}"})
         for filename, content in license_texts(directory):
             notices.append(f"\n{'=' * 72}\nnpm package: {name}@{version}\nSource file: {filename}\n{'=' * 72}\n{content.rstrip()}\n")
+    menu_app = menu_app_component(bundle)
+    if menu_app is not None:
+        dependencies.append(menu_app[0])
+        notices.append(menu_app[1])
     sbom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
             "metadata": {"component": {"type": "application", "name": "Cozy SOC unsigned developer bundle"}},
             "components": dependencies}
