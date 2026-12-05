@@ -66,6 +66,8 @@ The script refuses with exit status 2, before building anything, when:
   Application identity;
 - the tree has modified, staged or untracked files (ignored files do not
   count);
+- the installed Go is older than `go.mod` requires (with `GOTOOLCHAIN=local`
+  Go does not download a newer one);
 - `HEAD` is not the commit tagged `vVERSION`;
 - the output directory already exists; or
 - the keychain does not hold exactly one valid identity with that name.
@@ -203,7 +205,7 @@ Apple:
 `scripts/test-release-macos.sh` needs no credentials and contacts no Apple
 service. It runs in both native macOS CI jobs, with `contents: read` and no
 secrets. Every part runs under the `bash` on `PATH` and again under macOS's
-`/bin/bash` 3.2. Each dry run takes about 30 seconds on an Apple Silicon Mac
+`/bin/bash` 3.2. Each dry run took 15 to 20 seconds on an Apple Silicon Mac
 with warm caches. It tests:
 
 - **Refusals.** Unknown options; a missing version, build number or identity; a
