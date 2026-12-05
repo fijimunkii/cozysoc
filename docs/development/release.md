@@ -224,7 +224,8 @@ with warm caches. It tests:
 - **Refusals.** Unknown options; a missing version, build number or identity; a
   malformed version or build number; an ad-hoc, non-Developer ID or malformed
   identity outside a dry run; a control character in the identity; and a bad
-  profile name.
+  profile name; and the verify test hook outside an ad-hoc dry run or with a
+  relative path.
 - **Tree and tag refusals**, in a temporary clone. These cover untracked,
   modified and staged changes (also in a dry run), an untagged commit, a tag on
   another commit, and an existing output directory. A dry run in that clone
@@ -243,6 +244,16 @@ with warm caches. It tests:
     be exactly the two main executables, arm64 only.
   - Afterwards the image is detached, `dist/0.0.1-dry-run` is removed, and the
     tree must still be clean.
+
+- **Tampered apps.** Copies of the dry run's app are changed and re-signed
+  ad hoc: an extra bundle, an extra Mach-O in `Contents/Resources`, a
+  `cozysoc` beside the menu-bar app as in an earlier layout, the controller
+  app signed as `com.cozysoc.controller.cozysoc`, an edited controller
+  `Info.plist` and the outer app at another build number. Step 2's checks run
+  on each through the test hook `COZYSOC_RELEASE_TEST_VERIFY_APP`, which the
+  script accepts only in an ad-hoc `--dry-run` and which builds nothing; each
+  must fail with its own message, and the untampered copy must pass. The hook
+  also refuses outside an ad-hoc dry run and refuses a relative path.
 
 Nothing in CI or the tests signs with a Developer ID or calls `notarytool`,
 `stapler` or `spctl`. So the runtime, timestamp, Team ID and Gatekeeper checks

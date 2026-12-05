@@ -128,6 +128,19 @@ adhoc=0
 if [[ $identity == - ]]; then
   adhoc=1
 fi
+# Test hook for scripts/test-release-macos.sh: COZYSOC_RELEASE_TEST_VERIFY_APP
+# names an ad-hoc signed app that step 2's checks run on instead of building
+# anything, so the tests can show they refuse a tampered app. It is accepted
+# only in an ad-hoc dry run, and the script stops after the checks.
+verify_only=${COZYSOC_RELEASE_TEST_VERIFY_APP:-}
+if [[ -n $verify_only ]]; then
+  if [[ $dry_run -ne 1 || $adhoc -ne 1 ]]; then
+    refuse "COZYSOC_RELEASE_TEST_VERIFY_APP is a test hook, allowed only in an ad-hoc --dry-run"
+  fi
+  if [[ $verify_only != /* || ! -d $verify_only || -L $verify_only ]]; then
+    refuse "COZYSOC_RELEASE_TEST_VERIFY_APP must be the absolute path of an app directory"
+  fi
+fi
 
 # Host and tools.
 if [[ $(uname -s) != Darwin || $(uname -m) != arm64 ]]; then
@@ -548,6 +561,13 @@ gatekeeper() {
     fail "Gatekeeper did not accept $path as notarized Developer ID software from $identity"
   fi
 }
+
+if [[ -n $verify_only ]]; then
+  step "Test hook: checking $verify_only only"
+  verify_app "$verify_only"
+  echo "test hook: the app passes the release checks; nothing was built or written"
+  exit 0
+fi
 
 step "1. Building Cozy SOC $version ($build_number) from $commit"
 # In the build environment set up before the refusals above.

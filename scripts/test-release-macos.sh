@@ -7,7 +7,10 @@
 # - an end-to-end --dry-run, signed ad hoc, whose .dmg must mount read-only
 #   and hold the app and the Applications link, whose app must have the nested
 #   controller-app layout with both identifiers, and whose SHA256SUMS and
-#   RELEASE-INFO.txt must match.
+#   RELEASE-INFO.txt must match; and
+# - the release checks on copies of that app tampered with an extra bundle, an
+#   extra Mach-O, a wrong signing identifier and a mismatched Info.plist, run
+#   through the script's ad-hoc dry-run test hook, each of which must fail.
 #
 # Both run under the bash on PATH and again under /bin/bash (3.2) when that is
 # a different shell. The dry run builds from this repository, whose tree must be clean and
@@ -73,6 +76,7 @@ release() {
   fi
   status=0
   env -u COZYSOC_VERSION -u COZYSOC_BUILD_NUMBER -u COZYSOC_CODESIGN_IDENTITY -u COZYSOC_NOTARY_PROFILE \
+    -u COZYSOC_RELEASE_TEST_VERIFY_APP \
     ${assignments[@]+"${assignments[@]}"} "$shell" "$target" ${1+"$@"} >"$work/output" 2>&1 || status=$?
 }
 
@@ -132,6 +136,12 @@ refusal_tests() {
     "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id"$'\n'"x"
   expect_refusal "bad notary profile" "COZYSOC_NOTARY_PROFILE" "$script" \
     "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id" "COZYSOC_NOTARY_PROFILE=a profile;x"
+  expect_refusal "verify hook outside a dry run" "allowed only in an ad-hoc --dry-run" "$script" \
+    "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id" "COZYSOC_RELEASE_TEST_VERIFY_APP=$work"
+  expect_refusal "verify hook with a named identity" "allowed only in an ad-hoc --dry-run" "$script" \
+    "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id" "COZYSOC_RELEASE_TEST_VERIFY_APP=$work" -- --dry-run
+  expect_refusal "verify hook with a relative path" "absolute path of an app directory" "$script" \
+    "${valid[@]}" "COZYSOC_RELEASE_TEST_VERIFY_APP=Cozy SOC.app" -- --dry-run
 
   echo "--- tree and tag refusals in a temporary clone ($shell)"
   # The clone holds this checkout's commit plus the working copy of the release
@@ -370,6 +380,10 @@ dry_run_test() {
   else
     problem "unexpected Mach-O files in the disk image's app: $(tr '\n' ' ' <<<"$machos")"
   fi
+  # A copy for the tampering tests below.
+  rm -rf -- "$work/verify"
+  mkdir -p -- "$work/verify"
+  /usr/bin/ditto "$mounted_app" "$work/verify/good/Cozy SOC.app"
   /usr/bin/hdiutil detach -quiet "$mount_point"
   mount_point=""
 
@@ -379,7 +393,86 @@ dry_run_test() {
     problem "the dry run changed the working tree"
   fi
   rm -rf -- "$output"
+  tamper_tests
   echo "dry run under $shell took $((SECONDS - started)) s"
+}
+
+# resign APP re-signs a tampered copy ad hoc, inside-out with the release
+# identifiers, so that only the release checks, not a broken seal, can refuse
+# it.
+resign() {
+  local controller_app="$1/Contents/Helpers/Cozy SOC Controller.app"
+  /usr/bin/codesign --force --sign - --timestamp=none --identifier "${2:-com.cozysoc.controller}" -- "$controller_app" 2>/dev/null || return 1
+  /usr/bin/codesign --force --sign - --timestamp=none --identifier com.cozysoc.app -- "$1" 2>/dev/null || return 1
+}
+
+# expect_verify NAME MESSAGE APP runs the release checks on APP through the
+# test hook and requires them to fail with MESSAGE, or to pass when MESSAGE
+# is empty.
+expect_verify() {
+  local name=$1 message=$2 app=$3
+  release "$script" "${valid[@]}" "COZYSOC_RELEASE_TEST_VERIFY_APP=$app" -- --dry-run
+  if grep -q '^==> 1\.' "$work/output"; then
+    problem "$name: the test hook started a build"
+  elif [[ -z $message ]]; then
+    if [[ $status -eq 0 ]] && grep -qF "the app passes the release checks" "$work/output"; then
+      pass "$name"
+    else
+      problem "$name: expected the checks to pass, got exit status $status"
+      sed 's/^/  | /' "$work/output" >&2
+    fi
+  elif [[ $status -ne 1 ]]; then
+    problem "$name: expected exit status 1, got $status"
+    sed 's/^/  | /' "$work/output" >&2
+  elif ! grep -qF -- "$message" "$work/output"; then
+    problem "$name: output lacks '$message'"
+    sed 's/^/  | /' "$work/output" >&2
+  else
+    pass "$name"
+  fi
+}
+
+tamper_tests() {
+  echo "--- release checks refuse a tampered app ($shell)"
+  local good="$work/verify/good/Cozy SOC.app" copy controller_app
+  expect_verify "the untampered copy passes the release checks" "" "$good"
+
+  copy="$work/verify/extra-bundle/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  /usr/bin/ditto "$copy/Contents/Helpers/Cozy SOC Controller.app" "$copy/Contents/Helpers/Other.app"
+  resign "$copy" || problem "cannot re-sign the copy with an extra bundle"
+  expect_verify "an extra bundle is refused" "holds a bundle the release layout does not name" "$copy"
+
+  copy="$work/verify/extra-macho/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  cp -- "$copy/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" "$copy/Contents/Resources/extra-tool"
+  resign "$copy" || problem "cannot re-sign the copy with an extra Mach-O"
+  expect_verify "an extra Mach-O is refused" "must hold exactly two Mach-O files" "$copy"
+
+  copy="$work/verify/old-layout/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  cp -- "$copy/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" "$copy/Contents/MacOS/cozysoc"
+  resign "$copy" || problem "cannot re-sign the copy with the earlier layout"
+  expect_verify "a controller beside the menu app is refused" "must hold exactly two Mach-O files" "$copy"
+
+  copy="$work/verify/wrong-identifier/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  resign "$copy" com.cozysoc.controller.cozysoc || problem "cannot re-sign the copy with another identifier"
+  expect_verify "a wrong signing identifier is refused" "is not signed with the identifier com.cozysoc.controller" "$copy"
+
+  copy="$work/verify/wrong-plist/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  controller_app="$copy/Contents/Helpers/Cozy SOC Controller.app"
+  /usr/bin/plutil -replace CFBundleIdentifier -string com.cozysoc.other -- "$controller_app/Contents/Info.plist"
+  resign "$copy" || problem "cannot re-sign the copy with an edited Info.plist"
+  expect_verify "a mismatched Info.plist is refused" "is not Controller-Info.plist.template rendered" "$copy"
+
+  copy="$work/verify/wrong-version/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  /usr/bin/plutil -replace CFBundleVersion -string 999 -- "$copy/Contents/Info.plist"
+  resign "$copy" || problem "cannot re-sign the copy with another build number"
+  expect_verify "the outer app at another build number is refused" "is not App-Info.plist.template rendered" "$copy"
+  rm -rf -- "$work/verify"
 }
 
 for shell in "${shells[@]}"; do
