@@ -5,8 +5,10 @@
 of `Cozy SOC.app`. On macOS, `scripts/build-dev-bundle.sh` builds it into the
 developer bundle's `Cozy SOC.app`, which the developer `cozysoc service install`
 of [macOS service registration](service.md) also uses. The bundle is signed ad
-hoc, or with a local identity; nothing here is signed for release, notarized or
-updated. Sparkle, the `.dmg` and notarization are later steps.
+hoc, or with a local identity. On the maintainer's Mac,
+[`scripts/release-macos.sh`](release.md) signs the same build with the
+Developer ID, notarizes it and packages it in a `.dmg`. It has not yet been run
+against Apple. Sparkle and updates are later steps.
 
 ## Bundle layout
 
