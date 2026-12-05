@@ -82,6 +82,13 @@ Install refuses, and registers nothing, when:
   lets another account write, delete, rename or take it over (an inherited
   entry naming the user counts as another account, because `ls` output cannot
   tell the two apart); or one of them is on a volume set to ignore ownership;
+- the executable is inside an app bundle (a directory whose name ends in
+  `.app`) but is not the controller nested at
+  `Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc`,
+  for example the `Cozy SOC.app/Contents/MacOS/cozysoc` of an earlier
+  developer bundle. macOS would deny such a service Local Network access, so
+  install says to rebuild the bundle instead of registering a service without
+  an app;
 - the executable is inside the temporary directory, as with `go run`;
 - a controller already answers for that state directory and launchd does not
   manage it; or
@@ -149,19 +156,24 @@ install finds that app, it:
    attributes the agent's traffic to the controller app (TN3179 asks for this
    key on a launchd agent not installed with `SMAppService`); and
 3. after writing the definition and before bootstrapping it, registers the
-   controller app with LaunchServices (`lsregister -f`). A refusal before that
-   point leaves LaunchServices untouched.
+   outer app and then the controller app with LaunchServices
+   (`lsregister -f`). Registering the outer app again replaces a record an
+   earlier build left that gave it the controller's bundle identifier (see
+   [Upgrading from an earlier developer bundle](#upgrading-from-an-earlier-developer-bundle)).
+   A refusal before that point leaves LaunchServices untouched.
 
 This is the relationship every developer build had before the menu-bar app
 existed, when `com.cozysoc.controller` was the whole app and `cozysoc` its main
 executable, and those builds kept their Local Network access across rebuilds
-and reinstalls. The first check that reaches the local network is expected to
-make macOS ask whether Cozy SOC may find and connect to devices on your local
-network; it must still be confirmed with this nested layout on the reference
-Mac ([ADR 0012
+and reinstalls. With this nested layout the developer `service install` path
+was confirmed on the reference Mac on 2026-12-05: the installed service's first
+automatic gateway check got three of three replies. Registration through
+`SMAppService` from the menu-bar app is not yet confirmed ([ADR 0012
 §2](../adr/0012-macos-installer-and-updates.md#2-service-registration) and the
-[gate status](../architecture/v0.1-gate-status.md)). The attempt that raised
-the prompt fails; choose **Allow** and run the check again. After **Don't
+[gate status](../architecture/v0.1-gate-status.md)). The first check that
+reaches the local network is expected to make macOS ask whether Cozy SOC may
+find and connect to devices on your local network, unless it already has a
+choice for the controller app. The attempt that raised the prompt fails; choose **Allow** and run the check again. After **Don't
 Allow**, macOS does not ask again; turn Cozy SOC on in System Settings > Privacy
 & Security > Local Network, where the choice can also be changed later. macOS identifies the
 app by its code signature, and an ad-hoc signature changes with every build,
@@ -181,14 +193,32 @@ signature, not the project's release signing, which
 LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
 
-The controller is signed under the identifier `com.cozysoc.controller`, as
-the main executable of that app, which is also what developer builds used
-before the menu-bar app existed. Builds that ran the controller beside the
-menu-bar app signed it as `com.cozysoc.controller.cozysoc`. Keychain items that
-an identity-signed build of that layout created may become unreadable to a
-newer build, or macOS may prompt for access to them; re-enter those
-integration credentials if that happens. Ad-hoc installs, the default, are
-unaffected: their signature already changed with every build.
+#### Upgrading from an earlier developer bundle
+
+Developer bundles built while the menu-bar app was the main executable of
+`com.cozysoc.controller` (#310 and #311) differ from the current layout in
+three ways:
+
+- **The outer app's bundle identifier** changed from `com.cozysoc.controller`
+  to `com.cozysoc.app`; `com.cozysoc.controller` is now only the nested
+  controller app's. Install registers both apps with LaunchServices again, so
+  a stale record for the old outer app is replaced. If you turned the service
+  on from such a build's menu-bar app, System Settings > General > Login Items
+  & Extensions (Login Items on macOS 13 and 14) may still list a Cozy SOC item
+  under **Allow in the Background** for the old app. Turn it off there and
+  move the old app to the Trash.
+- **The controller's signing identifier** returns to `com.cozysoc.controller`,
+  as the main executable of the controller app, which is what developer builds
+  used before the menu-bar app existed. #311's builds signed the controller as
+  `com.cozysoc.controller.cozysoc`. Keychain items that an identity-signed
+  build with that identifier created may become unreadable to a newer build,
+  or macOS may prompt for access to them; re-enter those integration
+  credentials if that happens. Ad-hoc installs, the default, are unaffected:
+  their signature already changed with every build.
+- **The controller's path** moved from `Cozy SOC.app/Contents/MacOS/cozysoc`
+  to the nested controller app. Install refuses the old path; a definition
+  installed from it is reported as unrecognized, and running install from the
+  new bundle replaces it.
 
 Without the app (for example, a `go build` executable, or a bundle built on
 another platform), install still enables the checks but warns that macOS 15

@@ -134,6 +134,20 @@ func enclosingServiceApp(executable string) (string, bool) {
 	return bundle, true
 }
 
+// insideAppBundle returns the innermost directory above executable whose name
+// ends in ".app", compared without regard to case as macOS volumes usually do.
+func insideAppBundle(executable string) (string, bool) {
+	for dir := filepath.Dir(executable); ; dir = filepath.Dir(dir) {
+		name := filepath.Base(dir)
+		if len(name) > len(".app") && strings.EqualFold(name[len(name)-len(".app"):], ".app") {
+			return dir, true
+		}
+		if parent := filepath.Dir(dir); parent == dir {
+			return "", false
+		}
+	}
+}
+
 // findServiceApp returns the app the service should run for the resolved
 // executable: the bundle whose nested controller it is, or the Cozy SOC.app
 // beside it. It returns the zero value when there is no such bundle, and an
@@ -145,6 +159,13 @@ func (e serviceEnv) findServiceApp(executable string) (serviceApp, error) {
 			return serviceApp{}, err
 		}
 		return e.checkAppBundle(bundle)
+	}
+	// Any other executable inside an app bundle, such as the cozysoc an
+	// earlier layout put in Cozy SOC.app/Contents/MacOS beside the menu-bar
+	// app, would run as a service macOS denies Local Network access, so
+	// install refuses it instead of registering a service without an app.
+	if app, ok := insideAppBundle(executable); ok {
+		return serviceApp{}, fmt.Errorf("refusing to register %s: it is inside %s but is not the controller at %s in a Cozy SOC.app, so macOS would deny the service Local Network access. Rebuild the bundle with scripts/build-dev-bundle.sh and run install from the new bundle's cozysoc; nothing was registered", executable, app, serviceControllerExecPath)
 	}
 	dir := filepath.Dir(executable)
 	if err := e.checkAncestors(dir); err != nil {

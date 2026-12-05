@@ -119,8 +119,10 @@ func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {
 		t.Fatalf("definition does not name the app bundle:\n%s", data)
 	}
 	controller := filepath.Join(bundle, serviceControllerAppPath)
-	if len(f.registered) != 1 || f.registered[0] != controller {
-		t.Fatalf("LaunchServices registrations = %q; want %q", f.registered, controller)
+	// The outer app first, so a stale record from a build that gave it the
+	// controller's identifier is replaced, then the controller app.
+	if len(f.registered) != 2 || f.registered[0] != bundle || f.registered[1] != controller {
+		t.Fatalf("LaunchServices registrations = %q; want %q then %q", f.registered, bundle, controller)
 	}
 	for _, want := range []string{"macOS app:  " + controller + " (com.cozysoc.controller), inside " + bundle, "Choose Allow, then run the check again", "Privacy & Security > Local Network", "an ad-hoc signed build may need to be allowed again"} {
 		if !strings.Contains(out, want) {
@@ -212,7 +214,7 @@ func TestServiceInstallFromInsideTheAppRunsItInPlace(t *testing.T) {
 	if def.Executable != inner || !def.AppBundle || !def.ActiveChecks {
 		t.Fatalf("definition = %+v; want the app executable with its bundle", def)
 	}
-	if len(f.registered) != 1 || f.registered[0] != filepath.Join(bundle, serviceControllerAppPath) {
+	if len(f.registered) != 2 || f.registered[0] != bundle || f.registered[1] != filepath.Join(bundle, serviceControllerAppPath) {
 		t.Fatalf("LaunchServices registrations = %q", f.registered)
 	}
 }
@@ -237,17 +239,65 @@ func TestServiceAppOnlyCountsTheNestedController(t *testing.T) {
 	}
 }
 
-func TestServiceInstallFromAnOlderLayoutFindsNoApp(t *testing.T) {
-	f := newServiceFixture(t)
-	bundle, _ := f.addApp(t)
-	// The earlier layout ran cozysoc from the outer app's Contents/MacOS.
-	old := filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
-	if err := os.WriteFile(old, fakeMachO(7, "old layout"), 0o755); err != nil {
-		t.Fatal(err)
+func TestServiceInstallRefusesAnExecutableInsideAnotherApp(t *testing.T) {
+	for name, place := range map[string]func(bundle string) string{
+		// The earlier layout ran cozysoc from the outer app's Contents/MacOS,
+		// beside the menu-bar app.
+		"the earlier layout": func(bundle string) string {
+			return filepath.Join(bundle, "Contents", "MacOS", serviceAppExecName)
+		},
+		"a controller app that is not nested": func(bundle string) string {
+			return filepath.Join(filepath.Dir(bundle), serviceControllerAppName, "Contents", "MacOS", serviceAppExecName)
+		},
+		"another app": func(bundle string) string {
+			return filepath.Join(filepath.Dir(bundle), "Other.app", "Contents", "Resources", serviceAppExecName)
+		},
+		"an app name in another case": func(bundle string) string {
+			return filepath.Join(filepath.Dir(bundle), "Tools.APP", "bin", serviceAppExecName)
+		},
+		"the wrong helpers folder": func(bundle string) string {
+			return filepath.Join(bundle, "Contents", "Library", "Helpers", serviceControllerAppName, "Contents", "MacOS", serviceAppExecName)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newServiceFixture(t)
+			bundle, _ := f.addApp(t)
+			f.executable = place(bundle)
+			if err := os.MkdirAll(filepath.Dir(f.executable), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.executable, fakeMachO(7, "stale"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			err := f.env.install(context.Background(), f.stateDir, &out)
+			if err == nil || !strings.Contains(err.Error(), "Rebuild the bundle") || !strings.Contains(err.Error(), "nothing was registered") ||
+				!strings.Contains(err.Error(), "Local Network") {
+				t.Fatalf("install error = %v; want a refusal that says to rebuild the bundle", err)
+			}
+			if _, statErr := os.Lstat(filepath.Join(f.home, "Library", "LaunchAgents", serviceLabel+".plist")); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("install wrote a definition after refusing: %v", statErr)
+			}
+			if len(f.job.calls) != 0 || len(f.registered) != 0 {
+				t.Fatalf("install acted after refusing: launchd %q, LaunchServices %q", f.job.calls, f.registered)
+			}
+		})
 	}
-	app, err := f.env.findServiceApp(old)
-	if err != nil || app != (serviceApp{}) {
-		t.Fatalf("findServiceApp(%s) = %+v, %v; want no app", old, app, err)
+}
+
+func TestServiceAppFinderOnlyRefusesAppBundles(t *testing.T) {
+	for path, want := range map[string]string{
+		"/Users/u/cozysoc/cozysoc":                          "",
+		"/Users/u/apps/cozysoc":                             "",
+		"/Users/u/.app/cozysoc":                             "",
+		"/Users/u/x.application/cozysoc":                    "",
+		"/Users/u/Cozy SOC.app/Contents/MacOS/cozysoc":      "/Users/u/Cozy SOC.app",
+		"/Applications/Tool.App/Contents/Resources/cozysoc": "/Applications/Tool.App",
+	} {
+		got, ok := insideAppBundle(path)
+		if got != want || ok != (want != "") {
+			t.Fatalf("insideAppBundle(%q) = %q, %v; want %q", path, got, ok, want)
+		}
 	}
 }
 
@@ -261,6 +311,10 @@ func TestServiceInstallKeepsGoingWhenLaunchServicesFails(t *testing.T) {
 	}
 	if !strings.Contains(out, "LaunchServices did not register the app (lsregister exited 1)") || strings.Contains(out, "Choose Allow") {
 		t.Fatalf("install output does not report the registration failure:\n%s", out)
+	}
+	// A failure on the outer app still registers the controller app.
+	if len(f.registered) != 2 {
+		t.Fatalf("LaunchServices registrations = %q; want both apps tried", f.registered)
 	}
 }
 

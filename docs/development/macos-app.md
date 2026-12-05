@@ -92,8 +92,12 @@ line, records whether every signature carries the hardened runtime and a secure
 timestamp, and lists each of the four signatures (both apps and both main
 executables) with its identifier, kind, hardened runtime and timestamp, as read
 back from it. `COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER` must be set together
-or not at all. The controller's identifier is part of what Local Network
-privacy and Keychain access depend on across releases, so it must not change.
+or not at all. The controller's signing identifier, `com.cozysoc.controller`,
+is part of what Local Network privacy and Keychain access depend on across
+releases, so it must not change. It is the identifier developer builds used
+before the menu-bar app existed; #311's builds, which ran the controller beside
+the menu-bar app, used `com.cozysoc.controller.cozysoc` instead (see
+[Upgrading from an earlier developer bundle](service.md#upgrading-from-an-earlier-developer-bundle)).
 
 The app targets macOS 13 on Apple Silicon. `LSUIElement` keeps it out of the
 Dock. Launching it registers nothing.
@@ -118,6 +122,14 @@ executable beside it was denied Local Network access: the first gateway check
 after install failed with `EHOSTUNREACH` and no prompt, while every build in
 which the controller was that app's main executable kept its access. Each
 identity therefore has exactly one main executable.
+
+The outer app's identifier was `com.cozysoc.controller` in the developer
+bundles of #310 and #311 and is now `com.cozysoc.app`. `cozysoc service
+install` registers both apps with LaunchServices again so that stale record is
+replaced. A Login Items entry registered from such a build may remain under
+the old identifier in System Settings > General > Login Items & Extensions,
+under **Allow in the Background**; turn it off there and trash the old app.
+See [Upgrading from an earlier developer bundle](service.md#upgrading-from-an-earlier-developer-bundle).
 
 ## Menu
 

@@ -433,10 +433,17 @@ func (e serviceEnv) install(ctx context.Context, stateDirFlag string, out io.Wri
 		return err
 	}
 	// Before launchd starts the controller, so its first local network
-	// operation can already be attributed to the controller app.
+	// operation can already be attributed to the controller app. The outer
+	// app goes first: an earlier build gave it the controller's bundle
+	// identifier, and registering it again replaces that stale record, so
+	// only the controller app claims com.cozysoc.controller.
 	var registerErr error
 	if app.Bundle != "" {
-		registerErr = e.registerApp(ctx, app.Controller)
+		for _, bundle := range []string{app.Bundle, app.Controller} {
+			if err := e.registerApp(ctx, bundle); err != nil && registerErr == nil {
+				registerErr = err
+			}
+		}
 	}
 	if err := e.job.Bootstrap(ctx, e.plistPath()); err != nil {
 		_ = os.Remove(e.plistPath())
