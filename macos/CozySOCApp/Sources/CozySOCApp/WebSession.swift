@@ -1,32 +1,49 @@
 import CozySOCCore
 import Foundation
 
-/// The `cozysoc web` child process behind "Open Cozy SOC". The app starts at
-/// most one, reuses it while it runs and stops it when the app quits. The
-/// controller itself runs under launchd and is not affected.
+/// The `cozysoc web --parent-pipe` child process behind "Open Cozy SOC". The
+/// app starts at most one and keeps the write end of its standard input:
+///
+/// - Every Open asks the running child for a fresh one-time sign-in URL by
+///   writing `new-bootstrap`, so a browser that restarted, or a different
+///   browser or profile, can always sign in. Tabs that already have a session
+///   keep it.
+/// - When the app goes away for any reason, including a crash or Force Quit,
+///   the kernel closes that pipe and the child exits on end of input.
+///
+/// The controller itself runs under launchd and is not affected.
 @MainActor
 final class WebSession {
     nonisolated static let startTimeout = 20.0
+    nonisolated static let requestTimeout = 10.0
 
     private let executable: String
     private let uiDirectory: String?
-    private var process: Process?
-    private var readyURL: URL?
+    private var child: Child?
+
+    private struct Child {
+        let process: ProcessBox
+        let input: FileHandle
+        let monitor: WebOutputMonitor
+    }
 
     init(executable: String, uiDirectory: String?) {
         self.executable = executable
         self.uiDirectory = uiDirectory
     }
 
-    /// Returns the URL to open. A new process gives its one-time URL. A
-    /// running one gives its origin: the browser already used the one-time
-    /// value and holds the session cookie.
-    func urlToOpen(newSession: Bool) async throws -> URL {
-        if newSession {
-            stop()
-        }
-        if let process, process.isRunning, let readyURL, let origin = WebReadyURLParser.origin(of: readyURL) {
-            return origin
+    /// Returns a URL that signs the browser in.
+    func urlToOpen() async throws -> URL {
+        if let child, child.process.process.isRunning, !child.monitor.hasExited {
+            let input = InputBox(child.input)
+            do {
+                return try await child.monitor.waitForURL(timeout: Self.requestTimeout) {
+                    try input.handle.write(contentsOf: Data(WebOutputMonitor.request.utf8))
+                }
+            } catch {
+                // A child that cannot answer is replaced below.
+                stop()
+            }
         }
         stop()
         return try await start()
@@ -35,66 +52,63 @@ final class WebSession {
     private func start() async throws -> URL {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
-        var arguments = ["web"]
+        var arguments = ["web", "--parent-pipe"]
         if let uiDirectory {
             arguments += ["--ui-dir", uiDirectory]
         }
         process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
+        let inputPipe = Pipe()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
+        process.standardInput = inputPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        let state = WebStartState()
-
-        let url: URL = try await withCheckedThrowingContinuation { continuation in
-            state.install(continuation)
-            stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                // Keep draining after the URL so the child never blocks on a
-                // full pipe.
-                state.consumeStdout(chunk)
-            }
-            stderrPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                if chunk.isEmpty {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                state.consumeStderr(chunk)
-            }
-            process.terminationHandler = { finished in
-                state.fail("cozysoc web exited with status \(finished.terminationStatus) before it was ready")
-            }
-            do {
-                try process.run()
-            } catch {
-                state.fail("cozysoc web could not start: \(describe(error))")
+        let monitor = WebOutputMonitor()
+        stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
                 return
             }
-            let box = ProcessBox(process)
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.startTimeout) {
-                if state.fail("cozysoc web did not print its address within \(Int(Self.startTimeout)) seconds") {
-                    box.process.terminate()
-                }
-            }
+            // Keep draining so the child never blocks on a full pipe.
+            monitor.consumeStdout(chunk)
         }
-        self.process = process
-        self.readyURL = url
-        return url
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            monitor.consumeStderr(chunk)
+        }
+        process.terminationHandler = { finished in
+            monitor.processExited(status: finished.terminationStatus)
+        }
+        let box = ProcessBox(process)
+        // Recorded before the child runs, so Quit, a timeout or a failed start
+        // always stops it.
+        child = Child(process: box, input: inputPipe.fileHandleForWriting, monitor: monitor)
+        do {
+            return try await monitor.waitForURL(timeout: Self.startTimeout, onTimeout: { box.process.terminate() }) {
+                try box.process.run()
+                // The child holds its own copy of the read end.
+                try? inputPipe.fileHandleForReading.close()
+            }
+        } catch {
+            stop()
+            throw error
+        }
     }
 
-    /// Stops the web process, if any: SIGTERM, then SIGKILL after two seconds.
+    /// Stops the child, if any: closes its input, sends SIGTERM, then SIGKILL
+    /// after two seconds.
     func stop() {
-        guard let process else {
+        guard let child else {
             return
         }
-        self.process = nil
-        self.readyURL = nil
+        self.child = nil
+        try? child.input.close()
+        let process = child.process.process
         guard process.isRunning else {
             return
         }
@@ -109,64 +123,9 @@ final class WebSession {
     }
 }
 
-/// Shared between the pipe handlers, the termination handler and the
-/// deadline. The continuation is resumed exactly once.
-final class WebStartState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var parser = WebReadyURLParser()
-    private var continuation: CheckedContinuation<URL, Error>?
-    private var resumed = false
-    private var stderrTail = Data()
-
-    func install(_ continuation: CheckedContinuation<URL, Error>) {
-        lock.lock()
-        self.continuation = continuation
-        lock.unlock()
-    }
-
-    func consumeStdout(_ chunk: Data) {
-        lock.lock()
-        guard !resumed, let url = parser.consume(chunk) else {
-            lock.unlock()
-            return
-        }
-        resumed = true
-        let continuation = self.continuation
-        self.continuation = nil
-        lock.unlock()
-        continuation?.resume(returning: url)
-    }
-
-    func consumeStderr(_ chunk: Data) {
-        lock.lock()
-        stderrTail.append(chunk)
-        if stderrTail.count > 4096 {
-            stderrTail = stderrTail.suffix(4096)
-        }
-        lock.unlock()
-    }
-
-    /// Fails the start unless it already finished. Returns true when this call
-    /// failed it.
-    @discardableResult
-    func fail(_ reason: String) -> Bool {
-        lock.lock()
-        guard !resumed else {
-            lock.unlock()
-            return false
-        }
-        resumed = true
-        let continuation = self.continuation
-        self.continuation = nil
-        let detail = lastLine(of: stderrTail)
-        lock.unlock()
-        let message = detail.map { "\(reason): \($0)" } ?? reason
-        continuation?.resume(throwing: SimpleError(message))
-        return true
-    }
-
-    private func lastLine(of data: Data) -> String? {
-        let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
-        return lines.last.map { displayLine(String($0)) }
-    }
+/// FileHandle is not Sendable; the request is written from the monitor's
+/// trigger, once per Open, while the app holds the session.
+final class InputBox: @unchecked Sendable {
+    let handle: FileHandle
+    init(_ handle: FileHandle) { self.handle = handle }
 }

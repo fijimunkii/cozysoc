@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private let bundled: BundledController?
     private let webSession: WebSession?
-    private var busy: String?
+    private var busy: ServiceOperation?
     private var opening = false
 
     override init() {
@@ -36,6 +36,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
     }
 
+    /// Quit waits for a service change to finish, so the person always hears
+    /// what state it left.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        switch terminationDecision(during: busy) {
+        case .allow:
+            return .terminateNow
+        case .refuse(let title, let message):
+            show(title, message)
+            return .terminateCancel
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         // Quitting stops only the web process; the controller keeps running
         // under launchd.
@@ -50,22 +62,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let open = item("Open Cozy SOC", #selector(openWeb(_:)))
         open.isEnabled = bundled != nil && !opening
         menu.addItem(open)
-        let fresh = item("Open Cozy SOC in a New Session", #selector(openWebNewSession(_:)))
-        fresh.isAlternate = true
-        fresh.keyEquivalentModifierMask = .option
-        fresh.isEnabled = open.isEnabled
-        menu.addItem(fresh)
         menu.addItem(.separator())
 
         if let bundled {
             let installPresent = (try? bundled.coordinator.developerPlist.inspect()) != nil
-            let model = serviceMenuModel(status: bundled.coordinator.agent.status(), developerInstallPresent: installPresent)
+            let model = serviceMenuModel(
+                status: bundled.coordinator.agent.status(),
+                developerInstallPresent: installPresent,
+                translocated: bundled.coordinator.translocated
+            )
             menu.addItem(disabled(model.title))
             for note in model.notes {
                 menu.addItem(disabled(note, indent: 1))
             }
             if let busy {
-                menu.addItem(disabled(busy, indent: 1))
+                menu.addItem(disabled(busy.menuLabel, indent: 1))
             } else {
                 for action in model.actions {
                     let entry = item(action.menuTitle, #selector(serviceAction(_:)))
@@ -107,14 +118,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Open Cozy SOC
 
     @objc private func openWeb(_ sender: Any?) {
-        open(newSession: false)
-    }
-
-    @objc private func openWebNewSession(_ sender: Any?) {
-        open(newSession: true)
-    }
-
-    private func open(newSession: Bool) {
         guard let webSession, !opening else {
             return
         }
@@ -122,7 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task { @MainActor in
             defer { opening = false }
             do {
-                let url = try await webSession.urlToOpen(newSession: newSession)
+                let url = try await webSession.urlToOpen()
                 if !NSWorkspace.shared.open(url) {
                     show("Could not open your browser", "macOS did not open the local Cozy SOC page.")
                 }
@@ -142,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .openLoginItemsSettings:
             SMAppServiceRegistration.openLoginItemsSettings()
         case .turnOn:
-            run("Turning on…") {
+            run(.turningOn) {
                 let outcome = await bundled.coordinator.turnOn { install in
                     await self.confirmReplacement(install, prompt: bundled.coordinator.replacementPrompt(for: install))
                 }
@@ -159,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard ask("Turn off the background service?", "launchd stops the controller and does not start it at login. Your data is kept.", confirm: "Turn Off") else {
                 return
             }
-            run("Turning off…") {
+            run(.turningOff) {
                 let dialog = await bundled.coordinator.turnOff().dialog
                 self.show(dialog.title, dialog.message)
             }
@@ -183,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) else {
             return
         }
-        run("Uninstalling…") {
+        run(.uninstalling) {
             let report = await bundled.coordinator.uninstall()
             self.showUninstallReport(report, bundleURL: Bundle.main.bundleURL)
         }
@@ -220,11 +223,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Helpers
 
-    private func run(_ label: String, _ work: @escaping @MainActor () async -> Void) {
+    private func run(_ operation: ServiceOperation, _ work: @escaping @MainActor () async -> Void) {
         guard busy == nil else {
             return
         }
-        busy = label
+        busy = operation
         Task { @MainActor in
             await work()
             busy = nil
@@ -296,7 +299,8 @@ struct BundledController {
             versionReader: BundledVersionReader(executable: executable),
             appVersion: AppVersion(infoDictionary: bundle.infoDictionary),
             paths: paths,
-            controllerExecutable: executable
+            controllerExecutable: executable,
+            translocated: AppLocation.isTranslocated(bundlePath: bundle.bundleURL.path)
         )
     }
 }

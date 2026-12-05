@@ -12,6 +12,8 @@ public enum TurnOnOutcome: Sendable, Equatable {
     /// Registered; `status` is `.enabled` or `.requiresApproval`.
     case registered(status: BackgroundServiceStatus, replacedDeveloperInstall: Bool)
     case refusedVersion(String)
+    /// The app runs from a translocated copy; see `AppLocation`.
+    case refusedTranslocated
     /// The person chose not to replace the developer install.
     case declined
     /// Something other than a regular file is at the developer plist path.
@@ -54,6 +56,8 @@ public struct ServiceCoordinator: Sendable {
     public var paths: ServicePaths
     /// The absolute path of the bundled `cozysoc`, for the erase command.
     public var controllerExecutable: String
+    /// True when the app runs translocated (`AppLocation.isTranslocated`).
+    public var translocated: Bool
     public var sleeper: Sleeper
     public var stopTimeout: Double
     public var pollInterval: Double
@@ -66,6 +70,7 @@ public struct ServiceCoordinator: Sendable {
         appVersion: AppVersion,
         paths: ServicePaths,
         controllerExecutable: String,
+        translocated: Bool = false,
         sleeper: Sleeper = TaskSleeper(),
         stopTimeout: Double = 30,
         pollInterval: Double = 0.2
@@ -77,6 +82,7 @@ public struct ServiceCoordinator: Sendable {
         self.appVersion = appVersion
         self.paths = paths
         self.controllerExecutable = controllerExecutable
+        self.translocated = translocated
         self.sleeper = sleeper
         self.stopTimeout = stopTimeout
         self.pollInterval = pollInterval
@@ -99,6 +105,9 @@ public struct ServiceCoordinator: Sendable {
     /// Registers the agent only on the person's request (ADR 0012 §2), after
     /// the version check and, when a developer install exists, after asking.
     public func turnOn(confirmReplacement: @Sendable (DeveloperInstall) async -> Bool) async -> TurnOnOutcome {
+        if translocated {
+            return .refusedTranslocated
+        }
         let versionOutput: String
         do {
             versionOutput = try await versionReader.versionOutput()
@@ -149,15 +158,15 @@ public struct ServiceCoordinator: Sendable {
         do {
             try await launchd.bootout()
         } catch {
-            return .failed(step: .bootout, detail: describe(error), remaining: "Nothing was changed. The developer service is still registered from \(install.path).")
+            return .failed(step: .bootout, detail: describe(error), remaining: "The developer service may be stopping, or may still be registered from \(install.path). Its definition is still there, and nothing was registered by this app.")
         }
         switch await waitUntilUnloaded() {
         case .unloaded:
             break
         case .stillLoaded:
-            return .failed(step: .confirmStopped, detail: "launchd did not confirm within \(Int(stopTimeout)) seconds that the developer service stopped.", remaining: "Its definition is still at \(install.path) and it may still be running. Nothing was registered by this app.")
+            return .failed(step: .confirmStopped, detail: "launchd did not confirm within \(Int(stopTimeout)) seconds that the developer service stopped.", remaining: "The developer service may be stopping or may still be registered. Its definition is still at \(install.path), and nothing was registered by this app.")
         case .queryFailed(let detail):
-            return .failed(step: .confirmStopped, detail: detail, remaining: "The developer service may still be running. Its definition is still at \(install.path). Nothing was registered by this app.")
+            return .failed(step: .confirmStopped, detail: detail, remaining: "The developer service may be stopping or may still be registered. Its definition is still at \(install.path), and nothing was registered by this app.")
         }
         do {
             try developerPlist.remove()
@@ -175,15 +184,21 @@ public struct ServiceCoordinator: Sendable {
         } catch {
             return .failed(detail: describe(error), remaining: "The service is still registered. Try again, or turn Cozy SOC off in System Settings > General > Login Items.")
         }
-        return await confirmStopped()
+        return await confirmStopped(unregistered: true)
     }
 
-    private func confirmStopped() async -> TurnOffOutcome {
+    /// Confirms that nothing runs under the label. `unregistered` says whether
+    /// this call follows an unregister, which the messages must not claim when
+    /// the app's agent was not registered to begin with.
+    private func confirmStopped(unregistered: Bool) async -> TurnOffOutcome {
+        let before = unregistered
+            ? "The app's registration was removed"
+            : "This app's background service was not registered"
         let install: DeveloperInstall?
         do {
             install = try developerPlist.inspect()
         } catch {
-            return .failed(detail: "\(paths.developerPlist) could not be checked: \(describe(error))", remaining: "The app's registration was removed, but whether a developer service with the same label is installed is unknown.")
+            return .failed(detail: "\(paths.developerPlist) could not be checked: \(describe(error))", remaining: "\(before), but whether a developer service with the same label is installed is unknown.")
         }
         if let install {
             return .unregisteredDeveloperInstallRemains(path: install.path)
@@ -192,9 +207,12 @@ public struct ServiceCoordinator: Sendable {
         case .unloaded:
             return .stopped
         case .stillLoaded:
-            return .failed(detail: "launchd did not confirm within \(Int(stopTimeout)) seconds that the controller stopped.", remaining: "The app's registration was removed, but the controller may still be running.")
+            let what = unregistered ? "that the controller stopped" : "that no job named \(ServiceIdentity.label) is running"
+            return .failed(detail: "launchd did not confirm within \(Int(stopTimeout)) seconds \(what).", remaining: unregistered
+                ? "\(before), but the controller may still be running."
+                : "\(before), but launchd still reports a job with its label, which something else registered. Check it with `cozysoc service status` from a developer bundle.")
         case .queryFailed(let detail):
-            return .failed(detail: detail, remaining: "The app's registration was removed, but whether the controller stopped is unknown.")
+            return .failed(detail: detail, remaining: "\(before), but whether a controller is running is unknown.")
         }
     }
 
@@ -209,7 +227,7 @@ public struct ServiceCoordinator: Sendable {
         case .enabled, .requiresApproval, .unknown:
             outcome = await turnOff()
         case .notRegistered, .notFound:
-            outcome = await confirmStopped()
+            outcome = await confirmStopped(unregistered: false)
         }
 
         let kept = [
@@ -222,6 +240,19 @@ public struct ServiceCoordinator: Sendable {
         let trash = "Then quit Cozy SOC and drag it from Applications to the Trash. Moving it to the Trash without uninstalling first leaves a background item whose program is gone; remove it in System Settings > General > Login Items."
 
         switch outcome {
+        case .stopped where translocated:
+            // The bundled cozysoc path is a temporary copy that disappears, so
+            // no erase command can name it.
+            return UninstallReport(
+                stopped: true,
+                headline: "The Cozy SOC background service is off and launchd has stopped the controller.",
+                paragraphs: [
+                    keptText,
+                    "To delete the controller's data as well, \(AppLocation.translocatedExplanation) Then choose Uninstall… again for the erase command.",
+                    trash,
+                ],
+                eraseCommand: nil
+            )
         case .stopped:
             let command = "\(shellQuote(controllerExecutable)) service erase-data --state-dir \(shellQuote(paths.stateDirectory))"
             return UninstallReport(
@@ -295,6 +326,8 @@ public extension TurnOnOutcome {
             return ("Background service is on", "launchd starts the controller when you log in and restarts it if it exits, whether or not this menu is open. A running service is not network coverage." + (replaced ? Self.credentialsNote : ""))
         case .refusedVersion(let reason):
             return ("Versions do not match", reason)
+        case .refusedTranslocated:
+            return ("Move Cozy SOC to Applications", AppLocation.translocatedExplanation + " Nothing was registered.")
         case .declined:
             return ("Nothing was changed", "The developer service is still installed and running as before.")
         case .refusedDeveloperPlist(let reason):

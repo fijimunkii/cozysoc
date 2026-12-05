@@ -45,6 +45,25 @@ final class VersionCheckTests: XCTestCase {
         XCTAssertFalse(checkVersions(app: releaseApp, controllerOutput: "garbage").allowsRegistration)
     }
 
+    func testOneKeySetToDevIsReportedAsSuch() {
+        for app in [AppVersion(shortVersion: "dev", build: "14"), AppVersion(shortVersion: "0.2.0", build: "dev")] {
+            for output in [developerVersionOutput, "cozysoc 0.2.0 (14)"] {
+                guard case .mismatch(let reason) = checkVersions(app: app, controllerOutput: output) else {
+                    return XCTFail("\(app) matched \(output)")
+                }
+                XCTAssertTrue(reason.contains("only one of"), reason)
+                XCTAssertTrue(reason.contains("\"dev\""), reason)
+                XCTAssertFalse(reason.contains("?"), reason)
+            }
+        }
+    }
+
+    func testTheControllerBranchFormatMatches() {
+        // `cozysoc version` with -ldflags stamping prints "(build N)".
+        let output = "cozysoc 0.2.0 (build 14)\nBuild channel: developer. This is an unsigned developer build, not a signed or supported release.\n"
+        XCTAssertTrue(checkVersions(app: releaseApp, controllerOutput: output).allowsRegistration)
+    }
+
     func testAppVersionFromInfoDictionary() {
         XCTAssertEqual(AppVersion(infoDictionary: ["CFBundleShortVersionString": "0.2.0", "CFBundleVersion": "14"]), releaseApp)
         XCTAssertTrue(AppVersion(infoDictionary: ["CFBundleIdentifier": "com.cozysoc.controller"]).isDeveloperBuild)

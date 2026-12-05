@@ -105,7 +105,9 @@ final class TurnOnTests: XCTestCase {
         guard case .failed(.bootout, _, let remaining) = outcome else {
             return XCTFail("\(outcome)")
         }
-        XCTAssertTrue(remaining.contains("Nothing was changed"))
+        // A failed bootout may still have taken effect.
+        XCTAssertFalse(remaining.contains("Nothing was changed"))
+        XCTAssertTrue(remaining.contains("may be stopping"))
         XCTAssertEqual(h.log.all, ["bootout"])
         XCTAssertNotNil(h.plist.install)
     }
@@ -118,6 +120,8 @@ final class TurnOnTests: XCTestCase {
             return XCTFail("\(outcome)")
         }
         XCTAssertTrue(remaining.contains("still at"))
+        XCTAssertTrue(remaining.contains("may be stopping"))
+        XCTAssertFalse(remaining.contains("Nothing was changed"))
         XCTAssertEqual(h.log.all, ["bootout"], "kept the plist and registered nothing")
         XCTAssertNotNil(h.plist.install)
     }
@@ -280,5 +284,78 @@ final class HelperTests: XCTestCase {
         XCTAssertEqual(paths.developerPlist, "/Users/person/Library/LaunchAgents/com.cozysoc.controller.plist")
         XCTAssertEqual(paths.stateDirectory, "/Users/person/Library/Application Support/cozysoc")
         XCTAssertEqual(paths.logDirectory, "/Users/person/Library/Logs/cozysoc")
+    }
+}
+
+final class TranslocationTests: XCTestCase {
+    func testDetectsTranslocatedPaths() {
+        XCTAssertTrue(AppLocation.isTranslocated(bundlePath: "/private/var/folders/ab/xyz/T/AppTranslocation/0A1B2C3D-0000-1111-2222-333344445555/d/Cozy SOC.app"))
+        XCTAssertFalse(AppLocation.isTranslocated(bundlePath: "/Applications/Cozy SOC.app"))
+        XCTAssertFalse(AppLocation.isTranslocated(bundlePath: "/Users/person/Downloads/Cozy SOC.app"))
+        XCTAssertFalse(AppLocation.isTranslocated(bundlePath: "/Users/person/AppTranslocationNotes/Cozy SOC.app"))
+    }
+
+    func testTranslocatedAppRefusesTurnOnBeforeAnything() async {
+        var h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.translocated = true
+        let asked = CallLog()
+        let outcome = await h.coordinator.turnOn { _ in asked.add("asked"); return true }
+        XCTAssertEqual(outcome, .refusedTranslocated)
+        XCTAssertEqual(h.log.all, [])
+        XCTAssertEqual(asked.all, [])
+        XCTAssertTrue(outcome.dialog.message.contains("Applications folder"))
+    }
+
+    func testTranslocatedMenuOffersNoTurnOn() {
+        let model = serviceMenuModel(status: .notRegistered, developerInstallPresent: false, translocated: true)
+        XCTAssertEqual(model.actions, [])
+        XCTAssertTrue(model.notes.contains(AppLocation.moveToApplicationsAdvice))
+        // Turning off stays possible.
+        XCTAssertEqual(serviceMenuModel(status: .enabled, developerInstallPresent: false, translocated: true).actions, [.turnOff])
+    }
+
+    func testTranslocatedUninstallStopsButWithholdsTheEraseCommand() async {
+        var h = Harness(status: .enabled, loaded: true, install: nil)
+        h.translocated = true
+        let report = await h.coordinator.uninstall()
+        XCTAssertTrue(report.stopped)
+        XCTAssertEqual(h.log.all, ["unregister"])
+        XCTAssertNil(report.eraseCommand)
+        XCTAssertTrue(report.paragraphs.joined().contains("Applications folder"))
+    }
+}
+
+final class UninstallWordingTests: XCTestCase {
+    func testNotRegisteredPathDoesNotClaimARemoval() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: nil)
+        h.launchd.stuck = true
+        let report = await h.coordinator.uninstall()
+        XCTAssertFalse(report.stopped)
+        let text = report.paragraphs.joined(separator: " ")
+        XCTAssertFalse(text.contains("registration was removed"))
+        XCTAssertTrue(text.contains("was not registered"))
+        XCTAssertEqual(h.log.all, [])
+    }
+
+    func testRegisteredPathSaysTheRegistrationWasRemoved() async {
+        let h = Harness(status: .enabled, loaded: true, install: nil)
+        h.launchd.stuck = true
+        let report = await h.coordinator.uninstall()
+        XCTAssertTrue(report.paragraphs.joined(separator: " ").contains("registration was removed"))
+    }
+}
+
+final class TerminationTests: XCTestCase {
+    func testQuitIsAllowedWhenIdle() {
+        XCTAssertEqual(terminationDecision(during: nil), .allow)
+    }
+
+    func testQuitIsRefusedDuringEveryServiceChange() {
+        for operation in [ServiceOperation.turningOn, .turningOff, .uninstalling] {
+            guard case .refuse(_, let message) = terminationDecision(during: operation) else {
+                return XCTFail("\(operation) allowed Quit")
+            }
+            XCTAssertTrue(message.contains("background service"))
+        }
     }
 }

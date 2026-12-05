@@ -21,7 +21,8 @@ with `xcrun swift build -c release --arch arm64` and assembles:
 | `Contents/Info.plist` | from `macos/CozySOCApp/Bundle/Info.plist` |
 
 `DEST` must be named `Cozy SOC.app` and must not exist. The script refuses an
-executable that is not arm64-only, assembles in a temporary directory beside
+executable that is not arm64-only and a `UI_DIST` that contains a symlink
+anywhere, assembles in a temporary directory beside
 `DEST`, and moves the bundle into place only after signing succeeds.
 
 The script always signs ad hoc: first `cozysoc` with the fixed identifier
@@ -48,23 +49,27 @@ identifier would need both plists to change together and would gain nothing.
 
 ## Menu
 
-- **Open Cozy SOC.** Starts `Contents/MacOS/cozysoc web` as a child process,
-  adding `--ui-dir Contents/Resources/ui/dist` when the bundle has a UI. It reads
-  the child's standard output until the line
+- **Open Cozy SOC.** Starts `Contents/MacOS/cozysoc web --parent-pipe` as a
+  child process, adding `--ui-dir Contents/Resources/ui/dist` when the bundle
+  has a UI, and keeps the write end of the child's standard input. It reads the
+  child's standard output until the line
   `cozysoc web ready: http://127.0.0.1:PORT/#bootstrap=TOKEN` and opens that URL
   in the default browser. The line is accepted only as a loopback `http` URL
   with a port, path `/`, no query or user and a 43-character bootstrap value;
-  partial lines are buffered, a line over 4 KiB is discarded, and nothing else
-  is opened. The URL is never logged. If the child exits or prints nothing
-  within 20 seconds, the app shows the last line of its standard error.
-  - While that child runs, choosing the item again opens its origin without the
-    one-time value, which the browser has already used; the browser's session
-    cookie still applies. Holding Option shows **Open Cozy SOC in a New
-    Session**, which stops the child and starts a new one, for a browser that
-    has lost its session.
-  - Quitting the app stops the child (SIGTERM, then SIGKILL after 2 seconds).
-    The controller is not affected. If the app is killed instead of quitting,
-    the child keeps running until it is stopped by hand.
+  partial lines are buffered, a line over 4 KiB is discarded, a ready line the
+  app did not ask for is ignored, and nothing else is opened. The URL is never
+  logged. If the child exits, or prints nothing within 20 seconds of starting,
+  the app stops it and shows the last line of its standard error.
+  - While that child runs, choosing the item again writes `new-bootstrap` to
+    its standard input. The child replaces its one-time value with a new one
+    and prints a new ready line, which the app opens. So the item always signs
+    the browser in, including after the browser restarts or in another browser
+    or profile. Tabs that already have a session keep it. A child that does not
+    answer within 10 seconds is replaced by a new one.
+  - Quitting the app closes the child's standard input and stops it (SIGTERM,
+    then SIGKILL after 2 seconds), including a child that is still starting.
+    If the app crashes or is force quit, the system closes the pipe and the
+    child exits at end of input. The controller is not affected either way.
 - **Background service.** Shows the registration status from
   `SMAppService.status`, with the actions available for it:
 
@@ -82,7 +87,21 @@ identifier would need both plists to change together and would gain nothing.
 - **Check for Updates…** A marked placeholder in the source; there is no menu
   item and no updater.
 - **Uninstall…** See [Uninstall](#uninstall).
-- **Quit Cozy SOC.**
+- **Quit Cozy SOC.** While Turn On, Turn Off or Uninstall… is running, Quit
+  is refused with an explanation, so a step such as a migration is never cut
+  off before the app reports what state it left. That includes a logout or
+  shutdown, which the app cancels for at most about a minute.
+
+### Running from a temporary copy
+
+When macOS runs a quarantined app from where it was downloaded or unpacked, it
+runs a randomized read-only copy instead (App Translocation), whose path
+contains `AppTranslocation`. A service registered from that copy would name a
+path that disappears. The app detects that path and then offers no **Turn On**
+(choosing it would be refused anyway), tells the person to move Cozy SOC to the
+Applications folder and open it again, and leaves the erase command out of the
+Uninstall… report, since it would name the temporary copy. Turn Off and the rest
+of Uninstall… still work.
 
 ## Turning the service on
 
@@ -185,15 +204,20 @@ whose program is gone; remove it in System Settings > General > Login Items.
 decision logic lives in the `CozySOCCore` target behind protocols for
 `SMAppService`, `launchctl`, the developer plist and `cozysoc version`; the tests
 use fakes and never touch launchd or the Login Items database. They cover the
-URL parser, the status-to-menu mapping, the version check, each migration step
+URL parser, how ready lines are matched to requests (start, new bootstrap,
+timeout, child exit), the status-to-menu mapping including translocation, the
+Quit policy, the version check, each migration step
 (refusal, success and failure at every step), Turn Off, the uninstall report and
 the checked-in plists.
 
 CI runs those tests and the assembly script on both native macOS runners. It
 registers nothing.
 
-Not covered by automated tests: the AppKit menu, the `WebSession` child
-process, the real `SMAppService` and `launchctl` adapters, approval in Login
+`cozysoc web --parent-pipe` has Go tests for the new one-time value and for
+stopping at end of input or on an overlong line.
+
+Not covered by automated tests: the AppKit menu, the `WebSession` process
+handling around the tested monitor, the real `SMAppService` and `launchctl` adapters, approval in Login
 Items, and Local Network attribution through the app. None of the reference-Mac
 evidence ADR 0012 requires exists yet, and no
 [gate status](../architecture/v0.1-gate-status.md) changes.

@@ -121,18 +121,21 @@ public func checkVersions(app: AppVersion, controllerOutput: String) -> VersionC
     guard let controller = ControllerVersion.parse(controllerOutput) else {
         return .mismatch("The bundled controller did not report a version this app can read (\(displayLine(controllerOutput))).")
     }
+    if (app.shortVersion == nil) != (app.build == nil) {
+        return .mismatch("The app's Info.plist gives a release value for only one of CFBundleShortVersionString and CFBundleVersion; the other is missing or \"dev\". Reinstall the app.")
+    }
     switch (app.isDeveloperBuild, controller.isDeveloperBuild) {
     case (true, true):
         return .match("Developer build: neither the app nor the controller carries a version, so they are treated as the same build.")
     case (true, false):
         return .mismatch("This is a developer build of the app, but the bundled controller reports version \(controller.version). Rebuild them together.")
     case (false, true):
-        return .mismatch("The app is version \(app.shortVersion ?? "?") (\(app.build ?? "?")), but the bundled controller is a developer build. Reinstall the app.")
+        return .mismatch("The app is version \(app.shortVersion ?? "") (\(app.build ?? "")), but the bundled controller is a developer build. Reinstall the app.")
     case (false, false):
         break
     }
     guard let shortVersion = app.shortVersion, let appBuild = app.build else {
-        return .mismatch("The app's Info.plist has only one of CFBundleShortVersionString and CFBundleVersion. Reinstall the app.")
+        return .mismatch("The app's Info.plist has no version. Reinstall the app.")
     }
     let strip = { (value: String) in value.hasPrefix("v") ? String(value.dropFirst()) : value }
     guard strip(shortVersion) == strip(controller.version) else {
