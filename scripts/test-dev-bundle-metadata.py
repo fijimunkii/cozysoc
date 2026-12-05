@@ -108,6 +108,72 @@ class BundleMetadataTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected otool output"):
                     metadata.menu_app_component(bundle)
 
+            # With Sparkle.framework embedded, exactly its library is allowed.
+            (bundle / metadata.SPARKLE_FRAMEWORK).mkdir(parents=True)
+            with mock.patch.object(metadata.subprocess, "run",
+                                   return_value=otool(*system, metadata.SPARKLE_LIBRARY)):
+                component, notice = metadata.menu_app_component(bundle)
+            self.assertIn("Sparkle.framework", component["description"])
+            self.assertIn("Sparkle.framework, whose notice follows", notice)
+            for foreign in ("@rpath/Other.framework/Versions/A/Other", "@rpath/Sparkle.framework/Versions/A/Sparkle",
+                            "@executable_path/../Frameworks/Sparkle.framework/Versions/B/Sparkle"):
+                with mock.patch.object(metadata.subprocess, "run", return_value=otool(*system, foreign)):
+                    with self.assertRaisesRegex(ValueError, "outside the operating system"):
+                        metadata.menu_app_component(bundle)
+
+    def sparkle_fixture(self, root: pathlib.Path, version="2.10.1"):
+        bundle, package = root / "bundle", root / "package"
+        info = bundle / metadata.SPARKLE_INFO_PLIST
+        info.parent.mkdir(parents=True)
+        info.write_bytes(metadata.plistlib.dumps({"CFBundleIdentifier": "org.sparkle-project.Sparkle",
+                                                  "CFBundleShortVersionString": version, "CFBundleVersion": "2065"}))
+        package.mkdir()
+        (package / "Package.resolved").write_text(json.dumps({"pins": [{
+            "identity": "sparkle", "kind": "remoteSourceControl", "location": metadata.SPARKLE_LOCATION,
+            "state": {"revision": "ab" * 20, "version": "2.10.1"}}], "version": 3}))
+        checkout = package / ".build" / "checkouts" / "Sparkle"
+        checkout.mkdir(parents=True)
+        (checkout / "Package.swift").write_text('let version = "2.10.1"\nlet checksum = "' + "4c" * 32 + '"\n')
+        artifact = package / ".build" / "artifacts" / "sparkle" / "Sparkle"
+        artifact.mkdir(parents=True)
+        (artifact / "LICENSE").write_text("Copyright (c) Sparkle authors.\n\nPermission is hereby granted, free of charge, ...\n")
+        return bundle, package
+
+    def test_sparkle_is_listed_with_its_pinned_version_checksum_and_license(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            self.assertIsNone(metadata.sparkle_component(root, root))
+            bundle, package = self.sparkle_fixture(root)
+            component, notice = metadata.sparkle_component(bundle, package)
+            self.assertEqual(component["name"], "Sparkle")
+            self.assertEqual(component["version"], "2.10.1")
+            self.assertEqual(component["purl"], "pkg:swift/github.com/sparkle-project/Sparkle@2.10.1")
+            self.assertEqual(component["licenses"], [{"expression": "MIT AND BSD-2-Clause AND Zlib"}])
+            self.assertEqual(component["hashes"], [{"alg": "SHA-256", "content": "4c" * 32}])
+            self.assertIn({"name": "cozysoc:source-revision", "value": "ab" * 20}, component["properties"])
+            self.assertIn({"name": "cozysoc:framework-build", "value": "2065"}, component["properties"])
+            self.assertIn("Swift package: Sparkle 2.10.1", notice)
+            self.assertIn("Permission is hereby granted", notice)
+
+    def test_sparkle_mismatches_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle, package = self.sparkle_fixture(pathlib.Path(temporary), version="2.9.6")
+            with self.assertRaisesRegex(ValueError, "not Sparkle 2.10.1"):
+                metadata.sparkle_component(bundle, package)
+        for name, change, message in (
+            ("beta pin", lambda p: (p / "Package.resolved").write_text(
+                (p / "Package.resolved").read_text().replace('"2.10.1"', '"2.11.0-beta.1"')), "stable Sparkle 2"),
+            ("second pin", lambda p: (p / "Package.resolved").write_text(json.dumps({"pins": [{}, {}]})), "exactly one"),
+            ("no checksum", lambda p: (p / ".build/checkouts/Sparkle/Package.swift").write_text("let x = 1\n"), "checksum"),
+            ("no license", lambda p: (p / ".build/artifacts/sparkle/Sparkle/LICENSE").unlink(), "no LICENSE"),
+            ("other license", lambda p: (p / ".build/artifacts/sparkle/Sparkle/LICENSE").write_text("GPL\n"), "MIT"),
+        ):
+            with tempfile.TemporaryDirectory() as temporary:
+                bundle, package = self.sparkle_fixture(pathlib.Path(temporary))
+                change(package)
+                with self.assertRaisesRegex(ValueError, message, msg=name):
+                    metadata.sparkle_component(bundle, package)
+
 
 if __name__ == "__main__":
     unittest.main()

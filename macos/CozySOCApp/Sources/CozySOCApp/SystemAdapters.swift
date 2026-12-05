@@ -31,7 +31,8 @@ struct SMAppServiceRegistration: AgentRegistration {
 }
 
 /// The fixed job `gui/<uid>/com.cozysoc.controller`, through the system
-/// `/bin/launchctl` with the fixed subcommands `print` and `bootout`.
+/// `/bin/launchctl` with the fixed subcommands `print` and `bootout`
+/// (`LaunchctlKickstarter` adds `kickstart -k`).
 struct LaunchctlJob: LaunchdJob {
     static let launchctl = "/bin/launchctl"
     static let timeout = 30.0
@@ -91,6 +92,44 @@ struct FileDeveloperPlistStore: DeveloperPlistStore {
             return attributes[.type] as? FileAttributeType
         } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
             return nil
+        }
+    }
+}
+
+/// The controller launchd runs now, reached through the bundled `cozysoc`'s
+/// local API client with fixed arguments: `status` and `controller restart`,
+/// both on the app's state directory.
+struct BundledControllerClient: RunningController {
+    var executable: String
+    var stateDirectory: String
+
+    func runningVersion() async throws -> String {
+        let result = try await ProcessRunner.run(executable, ["status", "--state-dir", stateDirectory], timeout: 10)
+        guard result.status == 0 else {
+            throw SimpleError("cozysoc status exited \(result.status) (\(displayLine(String(decoding: result.stderr, as: UTF8.self))))")
+        }
+        guard let version = runningControllerVersion(fromStatusOutput: result.stdout) else {
+            throw SimpleError("cozysoc status printed no readable controller version")
+        }
+        return version
+    }
+
+    func requestRestart() async throws {
+        let result = try await ProcessRunner.run(executable, ["controller", "restart", "--state-dir", stateDirectory], timeout: 15)
+        guard result.status == 0 else {
+            throw SimpleError("cozysoc controller restart exited \(result.status) (\(displayLine(String(decoding: result.stderr, as: UTF8.self))))")
+        }
+    }
+}
+
+/// `/bin/launchctl kickstart -k gui/<uid>/com.cozysoc.controller`: restarts
+/// the person's own job, which needs no root and changes no registration.
+struct LaunchctlKickstarter: ControllerKickstarter {
+    func kickstart() async throws {
+        let target = "gui/\(getuid())/\(ServiceIdentity.label)"
+        let result = try await ProcessRunner.run(LaunchctlJob.launchctl, ["kickstart", "-k", target], timeout: LaunchctlJob.timeout)
+        guard result.status == 0 else {
+            throw SimpleError("launchctl kickstart exited \(result.status) (\(displayLine(String(decoding: result.stderr, as: UTF8.self))))")
         }
     }
 }

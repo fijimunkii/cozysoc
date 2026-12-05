@@ -495,8 +495,9 @@ empty object. The controller answers first, then shuts down cleanly and exits
 0, so launchd starts it again; a controller started by hand stays stopped. The
 first request returns `stopping`; a request while it stops returns
 `already-stopping` and changes nothing. The log records the number of requests
-and a fixed reason. The menu app of ADR 0012 is meant to use it after an
-update.
+and a fixed reason. The menu-bar app runs it at launch when the running
+controller's version differs from its bundled one, as after an update (see
+[After an update](macos-app.md#after-an-update)).
 
 ## What the agent does not provide
 

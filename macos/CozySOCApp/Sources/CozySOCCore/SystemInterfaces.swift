@@ -1,11 +1,36 @@
 import Foundation
 
+/// Reads the registration status only. The launch-time version check gets
+/// this and nothing that could change the registration: an update never
+/// unregisters the controller (ADR 0012 §4).
+public protocol AgentStatusReader: Sendable {
+    func status() -> BackgroundServiceStatus
+}
+
 /// The app's `SMAppService.agent(plistName:)` registration for the fixed
 /// controller plist. The real implementation lives in the app target.
-public protocol AgentRegistration: Sendable {
-    func status() -> BackgroundServiceStatus
+public protocol AgentRegistration: AgentStatusReader {
     func register() throws
     func unregister() async throws
+}
+
+/// The controller that launchd is running now, reached through its local API
+/// by the bundled `cozysoc` (`cozysoc status`, `cozysoc controller restart`).
+/// That controller may be an older build than the bundled one.
+public protocol RunningController: Sendable {
+    /// The `controller_version` the running controller reports. Throws when
+    /// it does not answer.
+    func runningVersion() async throws -> String
+    /// Asks the running controller to stop cleanly so launchd's `KeepAlive`
+    /// starts the bundled one. Throws when it does not answer.
+    func requestRestart() async throws
+}
+
+/// `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, the fallback
+/// when the running controller does not answer a restart request. It needs no
+/// root for the person's own job and changes no registration.
+public protocol ControllerKickstarter: Sendable {
+    func kickstart() async throws
 }
 
 /// The launchd job `com.cozysoc.controller` in the person's `gui/<uid>`

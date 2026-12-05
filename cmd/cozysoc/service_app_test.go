@@ -104,6 +104,28 @@ func TestServiceAppInfoPlistsDeclareTheirIdentities(t *testing.T) {
 	if serviceAppBundleID == serviceBundleID || strings.Contains(menu, ">"+serviceBundleID+"<") {
 		t.Fatalf("the menu app must not claim the controller's identity:\n%s", menu)
 	}
+	// Only the outer app updates (ADR 0012 §4). Install compares both
+	// Info.plists byte for byte with these renderings, so the Sparkle keys are
+	// part of what install accepts; macos/CozySOCApp's BundlePlistTests pin the
+	// same template.
+	for _, want := range []string{
+		"<key>SUFeedURL</key><string>https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml</string>",
+		"<key>SUPublicEDKey</key><string>",
+		"<key>SURequireSignedFeed</key><true/>",
+		"<key>SUVerifyUpdateBeforeExtraction</key><true/>",
+		"<key>SUEnableSystemProfiling</key><false/>",
+		"<key>SUPromptUserOnFirstLaunch</key><true/>",
+	} {
+		if !strings.Contains(menu, want) {
+			t.Fatalf("menu app Info.plist missing %q:\n%s", want, menu)
+		}
+	}
+	if strings.Contains(menu, "<key>SUEnableAutomaticChecks</key>") {
+		t.Fatalf("automatic update checks must stay unset until the person agrees:\n%s", menu)
+	}
+	if strings.Contains(controller, "<key>SU") {
+		t.Fatalf("the controller app must not carry Sparkle settings:\n%s", controller)
+	}
 }
 
 func TestServiceInstallRunsTheAppBesideTheExecutable(t *testing.T) {

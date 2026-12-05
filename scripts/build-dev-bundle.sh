@@ -81,11 +81,14 @@ title="Cozy SOC unsigned developer bundle"
 signature_lines=""
 if [[ -d "$stage/Cozy SOC.app" ]]; then
   # Record what the signatures actually carry, read back from each signed
-  # item: the outer app and its menu executable, and the nested controller app
-  # and its cozysoc. The summary lines hold only when every signature agrees.
+  # item: the outer app and its menu executable, the nested controller app and
+  # its cozysoc, and Sparkle's framework, Updater.app and Autoupdate. The
+  # summary lines hold only when every signature agrees.
+  sparkle_dir="Cozy SOC.app/Contents/Frameworks/Sparkle.framework"
   signed_names=("Cozy SOC.app" "Cozy SOC.app/Contents/MacOS/Cozy SOC"
     "Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app"
-    "Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc")
+    "Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc"
+    "$sparkle_dir" "$sparkle_dir/Versions/B/Updater.app" "$sparkle_dir/Versions/B/Autoupdate")
   all_adhoc=yes all_runtime=yes all_timestamp=yes
   per_item_lines=""
   for name in "${signed_names[@]}"; do

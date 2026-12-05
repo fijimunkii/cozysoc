@@ -6,17 +6,23 @@
 #   existing output directory), which stop before anything is built; and
 # - an end-to-end --dry-run, signed ad hoc, whose .dmg must mount read-only
 #   and hold the app and the Applications link, whose app must have the nested
-#   controller-app layout with both identifiers, and whose SHA256SUMS and
-#   RELEASE-INFO.txt must match; and
+#   controller-app layout with both identifiers and Sparkle.framework without
+#   its XPC services, whose appcast must be signed with the run's throwaway key
+#   and name the release's version, macOS 13.0 and arm64, and whose SHA256SUMS
+#   and RELEASE-INFO.txt must match; and
 # - the release checks on copies of that app tampered with an extra bundle, an
-#   extra Mach-O, a wrong signing identifier and a mismatched Info.plist, run
-#   through the script's ad-hoc dry-run test hook, each of which must fail.
+#   extra Mach-O, a wrong signing identifier, a mismatched Info.plist, an extra
+#   or retargeted symlink, Sparkle's XPC services, a universal or wrongly
+#   identified Sparkle executable and another Sparkle version, run through the
+#   script's ad-hoc dry-run test hook, each of which must fail.
 #
 # Both run under the bash on PATH and again under /bin/bash (3.2) when that is
 # a different shell. The dry run builds from this repository, whose tree must be clean and
 # committed, writes dist/0.0.1-dry-run and removes it afterwards. The tree and
 # tag tests use a temporary clone. Nothing is signed with a real identity,
-# submitted to Apple, registered or launched. Needs an Apple Silicon Mac with
+# submitted to Apple, registered or launched, and the keychain is never read
+# for an update key: the dry run signs its appcast with a throwaway key file.
+# Needs an Apple Silicon Mac with
 # Xcode, Go, Node and Python, like scripts/build-dev-bundle.sh.
 set -euo pipefail
 
@@ -32,6 +38,18 @@ build_number=1
 output="$repo_root/dist/$version-dry-run"
 dmg_name="Cozy-SOC-$version-DRY-RUN-NOT-NOTARIZED.dmg"
 developer_id='Developer ID Application: Cozy SOC Test (ABCDE12345)'
+key_placeholder=COZYSOC_SPARKLE_PUBLIC_ED_KEY_PLACEHOLDER
+sparkle_account=cozysoc-sparkle-k1
+appcast_name=appcast-k1-DRY-RUN-THROWAWAY-KEY.xml
+sparkle_version=$(/usr/bin/plutil -extract pins.0.state.version raw -o - "$repo_root/macos/CozySOCApp/Package.resolved")
+sparkle_artifact="$repo_root/macos/CozySOCApp/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+# generate_appcast caches what it unpacks here unless told otherwise; the dry
+# run must keep it in its temporary directory.
+sparkle_cache="$HOME/Library/Caches/Sparkle_generate_appcast"
+sparkle_cache_existed=0
+if [[ -e $sparkle_cache ]]; then
+  sparkle_cache_existed=1
+fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/cozysoc-release-test.XXXXXX")
 work=$(cd -- "$work" && pwd -P)
@@ -182,6 +200,32 @@ refusal_tests() {
     "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id"
   git -C "$clone" tag -d "v$version" >/dev/null
 
+  # The update key and feed in App-Info.plist.template, on a tagged commit so
+  # that nothing earlier refuses first: the placeholder key is refused outside
+  # a dry run, and so are a malformed key and a weakened setting.
+  template="$clone/cmd/cozysoc/macos/App-Info.plist.template"
+  if grep -qF "<string>$key_placeholder</string>" "$template"; then
+    git -C "$clone" tag "v$version"
+    expect_refusal "placeholder update key" "is still the placeholder" "$clone_script" \
+      "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id"
+  fi
+  for edit in \
+    "is not a base64 Ed25519 public key|s|<key>SUPublicEDKey</key><string>[^<]*</string>|<key>SUPublicEDKey</key><string>bm90LWEta2V5</string>|" \
+    "SUFeedURL in|s|appcast-k1.xml|appcast.xml|" \
+    "must set SURequireSignedFeed to true|s|<key>SURequireSignedFeed</key><true/>|<key>SURequireSignedFeed</key><false/>|" \
+    "must set SUEnableSystemProfiling to false|s|<key>SUEnableSystemProfiling</key><false/>|<key>SUEnableSystemProfiling</key><true/>|" \
+    "must leave SUEnableAutomaticChecks unset|s|<key>SUPromptUserOnFirstLaunch</key>|<key>SUEnableAutomaticChecks</key><true/><key>SUPromptUserOnFirstLaunch</key>|"; do
+    message=${edit%%|*}
+    git -C "$clone" checkout -q -- "$template"
+    /usr/bin/sed -i '' -e "${edit#*|}" "$template"
+    git -C "$clone" -c user.name=test -c user.email=test@example.invalid commit -q -am "test: $message"
+    git -C "$clone" tag -f "v$version" >/dev/null
+    expect_refusal "update settings: $message" "$message" "$clone_script" \
+      "${valid[@]}" "COZYSOC_CODESIGN_IDENTITY=$developer_id"
+    git -C "$clone" reset -q --hard HEAD~1
+  done
+  git -C "$clone" tag -d "v$version" >/dev/null 2>&1 || true
+
   # dist/ is ignored, so the tree stays clean. A dry run only warns about the
   # missing tag and then refuses the existing output directory.
   mkdir -p -- "$clone/dist/$version-dry-run"
@@ -226,8 +270,29 @@ dry_run_test() {
   if [[ $(grep -c '^dry run, skipped: xcrun notarytool submit .* --keychain-profile cozysoc-notary --wait --output-format json$' "$work/output") -ne 2 ]]; then
     problem "the dry run did not print two notarytool submissions with the default profile"
   fi
+  # The commands a release runs with the keychain's key are printed, not run.
+  for command in "generate_keys --account $sparkle_account -p" \
+    "generate_appcast --account $sparkle_account --download-url-prefix https://github.com/fijimunkii/cozysoc/releases/download/v$version/"; do
+    if grep -q "^dry run, would run with the keychain key: .*/bin/$command" "$work/output"; then
+      pass "printed, not run: $command"
+    else
+      problem "the dry run did not print '$command'"
+    fi
+  done
+  if grep -qF "<string>$key_placeholder</string>" "$repo_root/cmd/cozysoc/macos/App-Info.plist.template"; then
+    if grep -qF "is still the placeholder" "$work/output" && grep -qF "continuing because this is a dry run" "$work/output"; then
+      pass "the dry run warns about the placeholder update key"
+    else
+      problem "the dry run did not warn about the placeholder update key"
+    fi
+  fi
+  if [[ $sparkle_cache_existed -eq 0 && -e $sparkle_cache ]]; then
+    problem "the dry run wrote generate_appcast's cache to $sparkle_cache"
+  else
+    pass "the dry run kept generate_appcast's cache out of the home directory"
+  fi
 
-  expected_files=$(printf '%s\n' "$dmg_name" LICENSE.txt RELEASE-INFO.txt SBOM.json SHA256SUMS THIRD-PARTY-NOTICES.txt | LC_ALL=C sort)
+  expected_files=$(printf '%s\n' "$dmg_name" "$appcast_name" LICENSE.txt RELEASE-INFO.txt SBOM.json SHA256SUMS THIRD-PARTY-NOTICES.txt | LC_ALL=C sort)
   if [[ $(ls -A -- "$output" | LC_ALL=C sort) == "$expected_files" ]]; then
     pass "output files"
   else
@@ -264,10 +329,13 @@ dry_run_test() {
     "Disk image notarization submission: none (dry run, not submitted)" \
     "Notarization logs: none (dry run, not submitted)" \
     "Disk image: $dmg_name" "Disk image volume: Cozy SOC DRY RUN" \
+    "Sparkle: $sparkle_version" \
+    "Update feed: $appcast_name: DRY RUN, signed with a throwaway key that no app trusts, enclosure unsigned, download URL names no release. Never publish it." \
+    "Feed URL in the app: https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml" \
     "SBOM: SBOM.json (CycloneDX)" "Third-party notices: THIRD-PARTY-NOTICES.txt" \
     "Built with the maintainer's toolchains:" "  Go: $(GOTOOLCHAIN=local go env GOVERSION) (GOWORK=off GOTOOLCHAIN=local GOFLAGS empty)" \
     "  Node: $(node --version)" "  npm: $(npm --version)" \
-    "Published: no. This script uploads nothing; publishing to GitHub Releases and"; do
+    "Published: no. This script uploads nothing. Publishing attaches the disk image"; do
     if grep -qxF -- "$line" "$info"; then
       pass "RELEASE-INFO.txt: $line"
     else
@@ -295,6 +363,38 @@ dry_run_test() {
     pass "THIRD-PARTY-NOTICES.txt is present"
   else
     problem "THIRD-PARTY-NOTICES.txt is empty"
+  fi
+  if python3 -I -c 'import json, sys
+sbom = json.load(open(sys.argv[1]))
+sparkle = [c for c in sbom["components"] if c.get("name") == "Sparkle"]
+assert len(sparkle) == 1 and sparkle[0]["version"] == sys.argv[2], sparkle
+assert sparkle[0]["licenses"] == [{"expression": "MIT AND BSD-2-Clause AND Zlib"}], sparkle
+assert len(sparkle[0]["hashes"]) == 1 and sparkle[0]["hashes"][0]["alg"] == "SHA-256", sparkle' "$output/SBOM.json" "$sparkle_version" &&
+    grep -qF "Swift package: Sparkle $sparkle_version" "$output/THIRD-PARTY-NOTICES.txt"; then
+    pass "the SBOM and notices list Sparkle $sparkle_version under the MIT license"
+  else
+    problem "the SBOM or notices do not list Sparkle $sparkle_version"
+  fi
+  # The dry run's appcast: signed with the throwaway key, for this release on
+  # macOS 13.0 and arm64, downloading from a URL that names no release.
+  if python3 -I -c 'import re, sys
+import xml.etree.ElementTree as ET
+data = open(sys.argv[1], "rb").read()
+at = data.rfind(b"<!-- sparkle-signatures:\n")
+assert at > 0 and re.fullmatch(rb"<!-- sparkle-signatures:\nedSignature: [A-Za-z0-9+/=]{88}\nlength: %d\n-->\n" % at, data[at:]), "unsigned"
+S = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+items = ET.fromstring(data[:at]).findall("./channel/item")
+assert len(items) == 1, items
+item = items[0]
+enclosure = item.find("enclosure")
+assert item.findtext(S + "version") == sys.argv[3] and item.findtext(S + "shortVersionString") == sys.argv[2]
+assert item.findtext(S + "minimumSystemVersion") == "13.0" and item.findtext(S + "hardwareRequirements") == "arm64"
+assert enclosure.get("url") == "https://github.com/fijimunkii/cozysoc/releases/download/DRY-RUN-NOT-A-RELEASE/" + sys.argv[4]
+assert enclosure.get(S + "edSignature") is None' "$output/$appcast_name" "$version" "$build_number" "$dmg_name"; then
+    pass "the dry run's appcast is signed and names $version ($build_number), macOS 13.0 and arm64"
+  else
+    problem "the dry run's appcast is not what a release would write"
+    cat -- "$output/$appcast_name" >&2 || true
   fi
 
   dmg="$output/$dmg_name"
@@ -375,10 +475,41 @@ dry_run_test() {
       fi
     fi
   done < <(find "$mounted_app" -type f -print0)
-  if [[ $(LC_ALL=C sort <<<"${machos%$'\n'}") == $'Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc\nContents/MacOS/Cozy SOC' ]]; then
-    pass "the disk image's app holds exactly the menu app and the nested controller as Mach-O files, arm64 only"
+  expected_machos="Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate
+Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
+Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater
+Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc
+Contents/MacOS/Cozy SOC"
+  if [[ $(LC_ALL=C sort <<<"${machos%$'\n'}") == "$expected_machos" ]]; then
+    pass "the disk image's app holds exactly the menu app, the nested controller and Sparkle's three executables as Mach-O files, arm64 only"
   else
     problem "unexpected Mach-O files in the disk image's app: $(tr '\n' ' ' <<<"$machos")"
+  fi
+  # Sparkle: its own identifiers, its standard symlinks only, no XPC services.
+  sparkle="$mounted_app/Contents/Frameworks/Sparkle.framework"
+  for item in "$sparkle=org.sparkle-project.Sparkle" "$sparkle/Versions/B/Autoupdate=org.sparkle-project.Sparkle.Autoupdate" \
+    "$sparkle/Versions/B/Updater.app=org.sparkle-project.Sparkle.Updater"; do
+    details=$(/usr/bin/codesign --display --verbose=2 -- "${item%=*}" 2>&1)
+    if grep -qxF -- "Identifier=${item##*=}" <<<"$details" && grep -qx 'Signature=adhoc' <<<"$details"; then
+      pass "${item%=*} is re-signed ad hoc as ${item##*=}"
+    else
+      problem "${item%=*} is not re-signed as ${item##*=}"
+    fi
+  done
+  links=$(cd -- "$mounted_app" && find . -type l | LC_ALL=C sort | while IFS= read -r link; do printf '%s -> %s\n' "$link" "$(readlink -- "$link")"; done)
+  if [[ $links == "./Contents/Frameworks/Sparkle.framework/Autoupdate -> Versions/Current/Autoupdate
+./Contents/Frameworks/Sparkle.framework/Resources -> Versions/Current/Resources
+./Contents/Frameworks/Sparkle.framework/Sparkle -> Versions/Current/Sparkle
+./Contents/Frameworks/Sparkle.framework/Updater.app -> Versions/Current/Updater.app
+./Contents/Frameworks/Sparkle.framework/Versions/Current -> B" ]]; then
+    pass "the only symlinks are Sparkle.framework's standard layout"
+  else
+    problem "unexpected symlinks in the disk image's app: $links"
+  fi
+  if [[ ! -e $sparkle/Versions/B/XPCServices && ! -L $sparkle/XPCServices && ! -e $sparkle/Versions/B/Headers ]]; then
+    pass "Sparkle's XPC services and headers are not shipped"
+  else
+    problem "the app ships Sparkle's XPC services or headers"
   fi
   # A copy for the tampering tests below.
   rm -rf -- "$work/verify"
@@ -400,10 +531,16 @@ dry_run_test() {
 # resign APP re-signs a tampered copy ad hoc, inside-out with the release
 # identifiers, so that only the release checks, not a broken seal, can refuse
 # it.
+# A second argument replaces the controller app's identifier, a third
+# Autoupdate's.
 resign() {
-  local controller_app="$1/Contents/Helpers/Cozy SOC Controller.app"
-  /usr/bin/codesign --force --sign - --timestamp=none --identifier "${2:-com.cozysoc.controller}" -- "$controller_app" 2>/dev/null || return 1
-  /usr/bin/codesign --force --sign - --timestamp=none --identifier com.cozysoc.app -- "$1" 2>/dev/null || return 1
+  local controller_app="$1/Contents/Helpers/Cozy SOC Controller.app" sparkle="$1/Contents/Frameworks/Sparkle.framework"
+  local adhoc=(--force --sign - --timestamp=none)
+  /usr/bin/codesign "${adhoc[@]}" --identifier "${3:-org.sparkle-project.Sparkle.Autoupdate}" -- "$sparkle/Versions/B/Autoupdate" 2>/dev/null || return 1
+  /usr/bin/codesign "${adhoc[@]}" --identifier org.sparkle-project.Sparkle.Updater -- "$sparkle/Versions/B/Updater.app" 2>/dev/null || return 1
+  /usr/bin/codesign "${adhoc[@]}" --identifier org.sparkle-project.Sparkle -- "$sparkle" 2>/dev/null || return 1
+  /usr/bin/codesign "${adhoc[@]}" --identifier "${2:-com.cozysoc.controller}" -- "$controller_app" 2>/dev/null || return 1
+  /usr/bin/codesign "${adhoc[@]}" --identifier com.cozysoc.app -- "$1" 2>/dev/null || return 1
 }
 
 # expect_verify NAME MESSAGE APP runs the release checks on APP through the
@@ -447,7 +584,7 @@ tamper_tests() {
   /usr/bin/ditto "$good" "$copy"
   cp -- "$copy/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" "$copy/Contents/Resources/extra-tool"
   resign "$copy" || problem "cannot re-sign the copy with an extra Mach-O"
-  expect_verify "an extra Mach-O is refused" "must hold exactly two Mach-O files" "$copy"
+  expect_verify "an extra Mach-O is refused" "must hold exactly these Mach-O files" "$copy"
 
   copy="$work/verify/old-layout/Cozy SOC.app"
   /usr/bin/ditto "$good" "$copy"
@@ -457,7 +594,7 @@ tamper_tests() {
   /usr/bin/codesign --force --sign - --timestamp=none --identifier com.cozysoc.controller.cozysoc -- "$copy/Contents/MacOS/cozysoc" 2>/dev/null ||
     problem "cannot sign the earlier layout's controller"
   resign "$copy" || problem "cannot re-sign the copy with the earlier layout"
-  expect_verify "a controller beside the menu app is refused" "must hold exactly two Mach-O files" "$copy"
+  expect_verify "a controller beside the menu app is refused" "must hold exactly these Mach-O files" "$copy"
 
   copy="$work/verify/wrong-identifier/Cozy SOC.app"
   /usr/bin/ditto "$good" "$copy"
@@ -476,6 +613,53 @@ tamper_tests() {
   /usr/bin/plutil -replace CFBundleVersion -string 999 -- "$copy/Contents/Info.plist"
   resign "$copy" || problem "cannot re-sign the copy with another build number"
   expect_verify "the outer app at another build number is refused" "is not App-Info.plist.template rendered" "$copy"
+
+  # Sparkle.framework: exactly its standard layout, under its own identifiers
+  # and the pinned version, arm64 only and without the XPC services.
+  local sparkle
+  copy="$work/verify/extra-symlink/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  ln -s ../Info.plist "$copy/Contents/Resources/link"
+  resign "$copy" || problem "cannot re-sign the copy with an extra symlink"
+  expect_verify "a symlink outside Sparkle's layout is refused" "holds a symlink other than Sparkle.framework's" "$copy"
+
+  copy="$work/verify/retargeted-symlink/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  sparkle="$copy/Contents/Frameworks/Sparkle.framework"
+  rm -- "$sparkle/Resources"
+  ln -s Versions/B/Resources "$sparkle/Resources"
+  resign "$copy" || problem "cannot re-sign the copy with a retargeted symlink"
+  expect_verify "a retargeted framework symlink is refused" "holds a symlink other than Sparkle.framework's" "$copy"
+
+  if [[ -d $sparkle_artifact/Versions/B/XPCServices ]]; then
+    copy="$work/verify/xpc-services/Cozy SOC.app"
+    /usr/bin/ditto "$good" "$copy"
+    sparkle="$copy/Contents/Frameworks/Sparkle.framework"
+    /usr/bin/ditto --arch arm64 "$sparkle_artifact/Versions/B/XPCServices" "$sparkle/Versions/B/XPCServices"
+    resign "$copy" || problem "cannot re-sign the copy with Sparkle's XPC services"
+    expect_verify "Sparkle's XPC services are refused" "holds a bundle the release layout does not name" "$copy"
+
+    copy="$work/verify/universal-sparkle/Cozy SOC.app"
+    /usr/bin/ditto "$good" "$copy"
+    sparkle="$copy/Contents/Frameworks/Sparkle.framework"
+    cp -- "$sparkle_artifact/Versions/B/Sparkle" "$sparkle/Versions/B/Sparkle"
+    resign "$copy" || problem "cannot re-sign the copy with a universal Sparkle"
+    expect_verify "a universal Sparkle executable is refused" "expected arm64 only, got 'x86_64 arm64'" "$copy"
+  else
+    problem "Sparkle's release archive is not unpacked at $sparkle_artifact"
+  fi
+
+  copy="$work/verify/autoupdate-identifier/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  resign "$copy" "" Autoupdate || problem "cannot re-sign Autoupdate with another identifier"
+  expect_verify "Autoupdate under another identifier is refused" "is not signed with the identifier org.sparkle-project.Sparkle.Autoupdate" "$copy"
+
+  copy="$work/verify/sparkle-version/Cozy SOC.app"
+  /usr/bin/ditto "$good" "$copy"
+  sparkle="$copy/Contents/Frameworks/Sparkle.framework"
+  /usr/bin/plutil -replace CFBundleShortVersionString -string 2.9.6 -- "$sparkle/Versions/B/Resources/Info.plist"
+  resign "$copy" || problem "cannot re-sign the copy with another Sparkle version"
+  expect_verify "a Sparkle version other than the pinned one is refused" "is not Sparkle $sparkle_version, the release Package.resolved pins" "$copy"
   rm -rf -- "$work/verify"
 }
 
