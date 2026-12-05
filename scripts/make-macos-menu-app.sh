@@ -25,6 +25,10 @@ fi
 app=$1
 executable=$2
 ui_dist=${3:-}
+# A relative path starting with "-" would be read as an option by find and cp.
+if [[ $ui_dist == -* ]]; then
+  ui_dist=./$ui_dist
+fi
 if [[ $(basename "$app") != "Cozy SOC.app" ]]; then
   echo "DEST must be named 'Cozy SOC.app'" >&2
   exit 2
@@ -43,8 +47,8 @@ if [[ -n $ui_dist && ( ! -f $ui_dist/index.html || -L $ui_dist ) ]]; then
 fi
 # cp -R copies a symlink as a symlink, which could point the bundled UI outside
 # the app, so refuse one anywhere in the tree.
-if [[ -n $ui_dist && -n $(find "$ui_dist" -type l -print -quit) ]]; then
-  echo "UI_DIST must not contain symlinks: $(find "$ui_dist" -type l -print -quit)" >&2
+if [[ -n $ui_dist && -n $(find -- "$ui_dist" -type l -print -quit) ]]; then
+  echo "UI_DIST must not contain symlinks: $(find -- "$ui_dist" -type l -print -quit)" >&2
   exit 2
 fi
 
