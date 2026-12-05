@@ -1,7 +1,8 @@
 # Experimental HTTPS consent protocol
 
 Related issues: #14 and #29. A macOS controller started explicitly with
-`cozysoc serve --experimental-https-checks` exposes the typed HTTPS session.
+`cozysoc serve --experimental-https-checks`, or with the HTTPS check's stored
+[opt-in](service.md#check-opt-ins), exposes the typed HTTPS session.
 Ordinary controllers return unavailable before preparing a review. Unsupported
 platforms reject this opt-in before creating state. There is no generic browser execution
 route or scheduler. Starting the controller does not itself authorize traffic.

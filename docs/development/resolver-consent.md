@@ -9,7 +9,8 @@ cozysoc resolver-check SELECTION_ID
 ```
 
 First enroll the network and [save explicit resolver settings](resolver-controller.md).
-Ordinary serve/dev/web startup does not expose DNS execution. This flag is separate
+Without this flag or the resolver check's stored [opt-in](service.md#check-opt-ins),
+serve/dev/web startup does not expose DNS execution. This flag is separate
 from the gateway-check flag, does not start monitoring, and is rejected before
 state creation on unsupported platforms. The existing controller-owned singleton
 keeps a real one-minute startup quiet interval and one-minute admission interval;

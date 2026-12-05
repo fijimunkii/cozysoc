@@ -4,15 +4,16 @@ Issue #84 tracks consolidation of Cozy SOC's user-facing command surface under o
 
 Current modes:
 
-- `cozysoc serve` — independently managed controller process;
-- `cozysoc version` — this executable's version and build channel, without contacting a controller; every current build reports itself as an unsigned developer build;
+- `cozysoc serve` — independently managed controller process; `serve --launchd` runs it from a fixed macOS launchd definition with the default log file, stored check opt-ins and a restart when its executable is replaced, described in the [service guide](service.md#running-from-a-fixed-launchd-definition);
+- `cozysoc version` — this executable's version and build channel, without contacting a controller: the version stamped at link time, with its build number, or the module version or `dev` when unstamped; every current build reports itself as an unsigned developer build;
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
 - `cozysoc service install`, `status`, `uninstall` and `erase-data` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md);
 - `cozysoc automatic-checks status`, `on` and `off` — macOS-only standing approval for the gateway check, and optionally one saved resolver check, every 15 minutes, described in [automatic checks](automatic-checks.md); `on` asks for a typed approval in a foreground terminal;
 - `cozysoc backup export FILE` — writes device labels and saved checks to a new private file, and `cozysoc backup restore [--apply] FILE` — previews restoring them, and with `--apply` asks for the typed word `restore` in a foreground terminal (macOS only; there is no `--yes`) before writing them in one transaction; both are described in [backup](backup.md);
 - `cozysoc device delete [--apply] DEVICE_ID` — previews deleting a device with the evidence that identifies it, and with `--apply` asks for the typed word `delete` in a foreground terminal (macOS only; there is no `--yes`) before accepting it; `cozysoc device deletions` shows pending, stuck and completed deletions; both are described in [device deletion](device-deletion.md);
-- `cozysoc storage retention` — shows the standard retention duration, any change being applied and why the other classes are fixed, and `cozysoc storage retention set [--apply] standard DAYS` — previews changing it to a preset, and with `--apply` asks for the number of days, typed in a foreground terminal (macOS only; there is no `--yes`), before applying it; both are described in [retention settings](retention-settings.md); and
+- `cozysoc storage retention` — shows the standard retention duration, any change being applied and why the other classes are fixed, and `cozysoc storage retention set [--apply] standard DAYS` — previews changing it to a preset, and with `--apply` asks for the number of days, typed in a foreground terminal (macOS only; there is no `--yes`), before applying it; both are described in [retention settings](retention-settings.md);
+- `cozysoc controller checks` — shows the stored opt-ins for the gateway, resolver and HTTPS checks and which are available in the running controller, `cozysoc controller checks set gateway|resolver|https on|off` — stores the user's choice for the next start, and `cozysoc controller restart` — stops the controller cleanly so launchd starts it again; all three are described in the [service guide](service.md#check-opt-ins); and
 - `cozysoc dev` — **development-only** orchestration for the controller + web experience.
 
 The native external-router candidate uses `cozysoc opnsense-connect --endpoint

@@ -102,8 +102,9 @@ through bounded read-only history, while local interface evidence remains a
 separate passive read. The app continues to work offline with these active
 paths disabled.
 
-`cozysoc serve` enables these paths only with its `--experimental-*` flags. The
-installed service passes all three, so in the installed alpha the checks are
+`cozysoc serve` enables these paths only with its `--experimental-*` flags or
+the [check opt-ins](service.md#check-opt-ins) stored from them or by
+`cozysoc controller checks set`. The installed service passes all three, so in the installed alpha the checks are
 available and each run needs its own approval, unless the user turns on
 [automatic checks](automatic-checks.md) under one standing approval. To reach the gateway or a
 local resolver, the service also needs the user's macOS Local Network

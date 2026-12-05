@@ -33,7 +33,7 @@ func (f *serviceFixture) addApp(t *testing.T) (bundle, inner string) {
 	if err := os.MkdirAll(filepath.Join(bundle, "Contents", "MacOS"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), serviceAppInfoPlist, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), ownInfoPlist(t), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Same build, different signature bytes, as after signing the bundle.
@@ -61,7 +61,7 @@ func (f *serviceFixture) definition(t *testing.T) (serviceDefinition, string) {
 }
 
 func TestServiceAppInfoPlistDeclaresTheAgentIdentity(t *testing.T) {
-	text := string(serviceAppInfoPlist)
+	text := string(ownInfoPlist(t))
 	for _, want := range []string{
 		"<key>CFBundleIdentifier</key><string>" + serviceBundleID + "</string>",
 		"<key>CFBundleExecutable</key><string>" + serviceAppExecName + "</string>",
@@ -225,7 +225,7 @@ func TestServiceInstallRefusesAnAppItCannotTrust(t *testing.T) {
 			}
 		}, "every directory above the executable must be owned by you or root"},
 		"edited Info.plist": {func(t *testing.T, _ *serviceFixture, bundle, _ string) {
-			edited := bytes.Replace(serviceAppInfoPlist, []byte(serviceBundleID), []byte("com.example.other"), 1)
+			edited := bytes.Replace(ownInfoPlist(t), []byte(serviceBundleID), []byte("com.example.other"), 1)
 			if err := os.WriteFile(filepath.Join(bundle, "Contents", "Info.plist"), edited, 0o644); err != nil {
 				t.Fatal(err)
 			}

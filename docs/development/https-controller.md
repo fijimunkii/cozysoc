@@ -108,7 +108,8 @@ Internal run preflight uses the same bounded settings/enrollment reload around
 route collection as preview. Retirement or changed scope between review and run
 blocks admission. The TCP candidate and SQLite auditor are compiled dependencies,
 not caller-supplied transports. The foreground `https-check` client reaches this
-owner only when a macOS controller was started with `--experimental-https-checks`.
+owner only when a macOS controller was started with `--experimental-https-checks`
+or the HTTPS check's stored [opt-in](service.md#check-opt-ins).
 Ordinary controllers leave the typed session unavailable before preparing a review.
 No browser route exposes execution.
 

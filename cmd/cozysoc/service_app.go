@@ -25,12 +25,52 @@ const (
 	serviceAppExecName = "cozysoc"
 )
 
-// serviceAppInfoPlist is the exact Info.plist scripts/make-macos-app.sh copies
-// into the bundle. Install accepts only these bytes, so the bundle identifier
-// launchd names is the one the app declares.
+// serviceAppInfoPlistTemplate is the Info.plist scripts/make-macos-app.sh
+// renders into the bundle. The script and renderServiceAppInfoPlist replace
+// each placeholder, which occurs exactly once, with the same validated value:
+// digits and dots only, so neither needs escaping and both produce the same
+// bytes.
 //
-//go:embed macos/Info.plist
-var serviceAppInfoPlist []byte
+//go:embed macos/Info.plist.template
+var serviceAppInfoPlistTemplate []byte
+
+const (
+	infoPlistVersionPlaceholder = "@COZYSOC_VERSION@"
+	infoPlistBuildPlaceholder   = "@COZYSOC_BUILD_NUMBER@"
+	// Unstamped builds carry these, so they never look like a release.
+	unstampedInfoPlistVersion = "0.0.0"
+	unstampedInfoPlistBuild   = "0"
+)
+
+// renderServiceAppInfoPlist fills the template with a version and build number.
+// Empty values mean an unstamped build.
+func renderServiceAppInfoPlist(releaseVersion, build string) ([]byte, error) {
+	if releaseVersion == "" {
+		releaseVersion = unstampedInfoPlistVersion
+	} else if !releaseVersionPattern.MatchString(releaseVersion) {
+		return nil, errors.New("the app version must be MAJOR.MINOR.PATCH")
+	}
+	if build == "" {
+		build = unstampedInfoPlistBuild
+	} else if !buildNumberPattern.MatchString(build) {
+		return nil, errors.New("the app build number must be a positive integer")
+	}
+	template := serviceAppInfoPlistTemplate
+	if bytes.Count(template, []byte(infoPlistVersionPlaceholder)) != 1 || bytes.Count(template, []byte(infoPlistBuildPlaceholder)) != 1 {
+		return nil, errors.New("the embedded Info.plist template is malformed")
+	}
+	out := bytes.Replace(template, []byte(infoPlistVersionPlaceholder), []byte(releaseVersion), 1)
+	return bytes.Replace(out, []byte(infoPlistBuildPlaceholder), []byte(build), 1), nil
+}
+
+// serviceAppInfoPlist is the exact Info.plist an app holding this build
+// carries: the template filled with this executable's own stamped version and
+// build number. Install accepts only these bytes, so the bundle identifier
+// launchd names is the one the app declares, and the app's version is this
+// build's.
+func serviceAppInfoPlist() ([]byte, error) {
+	return renderServiceAppInfoPlist(stampedVersion(), stampedBuildNumber())
+}
 
 // serviceApp is an app bundle install has checked. The zero value means there
 // is none.
@@ -114,8 +154,12 @@ func (e serviceEnv) checkAppBundle(bundle string) error {
 	if err := e.refuseOthersWrite(plist); err != nil {
 		return err
 	}
+	expected, err := serviceAppInfoPlist()
+	if err != nil {
+		return refuse(err.Error())
+	}
 	data, err := os.ReadFile(plist)
-	if err != nil || !bytes.Equal(data, serviceAppInfoPlist) {
+	if err != nil || !bytes.Equal(data, expected) {
 		return refuse("its Info.plist is not the one this build of cozysoc ships")
 	}
 	return nil

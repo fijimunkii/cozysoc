@@ -9,6 +9,9 @@
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Cozy SOC</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@COZYSOC_VERSION@</string>
+  <key>CFBundleVersion</key><string>@COZYSOC_BUILD_NUMBER@</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Cozy SOC sends the gateway, DNS resolver and HTTPS checks you approve to devices on your local network.</string>
 </dict>

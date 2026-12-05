@@ -4,8 +4,9 @@ Related to #14 and #29. The authenticated local browser can request one bounded
 ICMP check of a user-selected numeric private IPv4 address on the enrolled
 network. It uses the existing controller-owned native gateway consent protocol
 and sender. The controller still requires macOS startup with
-`--experimental-gateway-checks`; ordinary `serve`, `dev`, enrollment and Device
-Watch enablement do not turn checks on. HTTPS and resolver checks remain on
+`--experimental-gateway-checks` or the gateway check's stored
+[opt-in](service.md#check-opt-ins); `dev`, enrollment and Device Watch
+enablement do not turn checks on. HTTPS and resolver checks remain on
 their separate native paths.
 
 The live Overview presents a target field and **Review one-shot check**. A
