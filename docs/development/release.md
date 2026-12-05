@@ -15,9 +15,9 @@ SBOM and notices beside them.
 - **What it does not do.** It uploads nothing. Publishing to GitHub Releases is
   a later step (see [Publishing](#publishing)).
 - **Status.** The Apple-side steps (Developer ID signing, `notarytool`,
-  `stapler` and `spctl`) have not yet been run against Apple, and no update key
-  exists yet: `SUPublicEDKey` is still the placeholder, so the script refuses to
-  build a release. No release exists, and no
+  `stapler` and `spctl`) have not yet been run against Apple. The k1 update
+  key was generated on 2026-12-05 and its public key is in
+  `App-Info.plist.template`. No release exists, and no
   [gate status](../architecture/v0.1-gate-status.md) changes.
 
 ## Prerequisites
@@ -247,7 +247,8 @@ macos/CozySOCApp/.build/artifacts/sparkle/Sparkle/bin/generate_keys --account co
 ```
 
 Until the placeholder is replaced, the app does not start its updater and the
-release script refuses to build a release.
+release script refuses to build a release. Generation k1 was created on
+2026-12-05; its public key is `k/vx5M941upgeiPOtOOzlmC9d9Ek54gfDnoGL2J94Zc=`.
 
 ### Backing it up
 
