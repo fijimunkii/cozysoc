@@ -101,7 +101,7 @@ func TestArrivalAcknowledgeRoundTripAndStrictParams(t *testing.T) {
 
 func startMutationTestServer(t *testing.T, handler Handler) *Server {
 	t.Helper()
-	server, err := newServer(t.TempDir(), handler, slog.New(slog.NewTextHandler(io.Discard, nil)), verifyPeer)
+	server, err := newServer(socketTestDir(t), handler, slog.New(slog.NewTextHandler(io.Discard, nil)), verifyPeer)
 	if err != nil {
 		t.Fatal(err)
 	}

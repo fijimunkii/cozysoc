@@ -104,7 +104,7 @@ func TestResolverAuthentication(t *testing.T) {
 	}
 	// Platforms without kernel verification cannot expose settings based on the
 	// bearer secret alone, even if a verifier returns no error.
-	unverified, err := newServer(t.TempDir(), h, nil, func(net.Conn) (PeerIdentity, error) { return PeerIdentity{UID: os.Geteuid(), Verified: false}, nil })
+	unverified, err := newServer(socketTestDir(t), h, nil, func(net.Conn) (PeerIdentity, error) { return PeerIdentity{UID: os.Geteuid(), Verified: false}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

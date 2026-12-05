@@ -66,7 +66,7 @@ func startTestServer(t *testing.T, verifier peerVerifier) (*Server, context.Canc
 	if verifier == nil {
 		verifier = verifyPeer
 	}
-	server, err := newServer(t.TempDir(), testHandler{}, slog.New(slog.NewTextHandler(io.Discard, nil)), verifier)
+	server, err := newServer(socketTestDir(t), testHandler{}, slog.New(slog.NewTextHandler(io.Discard, nil)), verifier)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestSessionSecretRotatesBetweenServerInstances(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix socket test")
 	}
-	dir := t.TempDir()
+	dir := socketTestDir(t)
 	first, err := NewServer(dir, testHandler{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +294,7 @@ func TestNonSocketPathIsNeverRemoved(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix socket test")
 	}
-	dir := t.TempDir()
+	dir := socketTestDir(t)
 	path := filepath.Join(dir, SocketFilename)
 	if err := os.WriteFile(path, []byte("keep-me\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -338,4 +338,17 @@ func TestUnknownMethodReturnsTypedErrorAfterAuthentication(t *testing.T) {
 	if response.Error == nil || response.Error.Code != "method_not_found" {
 		t.Fatalf("unexpected response: %+v", response)
 	}
+}
+
+// socketTestDir returns a short temporary directory for a test's controller
+// socket. t.TempDir embeds the test name, and a long name pushes the socket
+// path past the platform's sun_path limit (104 bytes on darwin).
+func socketTestDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "cz-sock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
 }
