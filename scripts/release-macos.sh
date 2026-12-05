@@ -544,8 +544,8 @@ EOF
   /usr/bin/shasum -a 256 -- "$dmg_name" LICENSE.txt RELEASE-INFO.txt SBOM.json THIRD-PARTY-NOTICES.txt >SHA256SUMS
   /usr/bin/shasum -a 256 -c --quiet SHA256SUMS
 ) || fail "cannot write or verify SHA256SUMS"
-chmod 0755 -- "$output_stage"
-chmod 0644 -- "$output_stage"/*
+chmod 0755 "$output_stage"
+chmod 0644 "$output_stage"/*
 if [[ -e $output || -L $output ]]; then
   fail "the output directory appeared during the release: $output"
 fi
