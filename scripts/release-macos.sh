@@ -14,10 +14,10 @@
 #
 #   1. build the stamped developer bundle with the identity (hardened runtime,
 #      secure timestamp) through scripts/build-dev-bundle.sh;
-#   2. check that the app holds exactly two Mach-O files, both arm64 only,
-#      that its signature verifies strictly, that both carry the hardened
-#      runtime, a secure timestamp and no entitlements, and that both name the
-#      identity's Team ID;
+#   2. check that the app verifies with codesign --strict --deep, that every
+#      bundle in it carries the version, and that every Mach-O in it, wherever
+#      it sits, is arm64 only and carries the hardened runtime, a secure
+#      timestamp, no entitlements and the identity's Team ID;
 #   3. notarize the app, staple it and validate the ticket;
 #   4. build the .dmg (the app and an /Applications link), sign it, notarize
 #      it, staple it and validate the ticket;
@@ -227,7 +227,9 @@ for directory, _, names in os.walk(root):
         path = os.path.join(directory, name)
         with open(path, "rb") as source:
             if source.read(4) in MAGIC:
-                found.append(os.path.relpath(path, root))
+                if "\n" in path:
+                    sys.exit("a Mach-O path contains a newline: " + repr(path))
+                found.append(path)
 print("\n".join(sorted(found)))
 PY
 cat >"$helpers/notary-result.py" <<'PY'
@@ -273,15 +275,15 @@ signature_details() {
   /usr/bin/codesign --display --verbose=4 -- "$1" 2>&1
 }
 
-# check_signature PATH IDENTIFIER checks the identifier, flags, timestamp,
-# authority and entitlements of PATH's signature and sets signature_team to its
-# Team ID ("not set" for an ad-hoc signature).
+# check_signature PATH checks the identifier, flags, timestamp, authority and
+# entitlements of PATH's signature and sets signature_team to its Team ID
+# ("not set" for an ad-hoc signature).
 signature_team=""
 check_signature() {
-  local path=$1 identifier=$2 details entitlements team
+  local path=$1 details entitlements team
   details=$(signature_details "$path") || fail "cannot read the signature of $path"
-  if ! grep -qxF -- "Identifier=$identifier" <<<"$details"; then
-    fail "$path is not signed with the identifier $identifier"
+  if ! grep -qE '^Identifier=com\.cozysoc\.[A-Za-z0-9.-]+$' <<<"$details"; then
+    fail "$path is not signed with a com.cozysoc. identifier"
   fi
   entitlements=$(/usr/bin/codesign --display --entitlements - --xml -- "$path" 2>/dev/null) ||
     fail "cannot read the entitlements of $path"
@@ -312,46 +314,75 @@ check_signature() {
 }
 
 # verify_app APP checks the app's Mach-O files, versions and signatures and
-# sets app_team to its Team ID.
+# sets app_team to its Team ID. It does not assume where nested executables or
+# helper apps sit: it checks every Mach-O and every bundle Info.plist it finds.
 app_team=""
 verify_app() {
-  local app=$1 macho expected_macho binary archs controller_version first_line
+  local app=$1 macho binary archs main_executable main_found=0 plist bundle_id controller controller_version first_line
   if [[ -n $(find "$app" -type l -print -quit) ]]; then
     fail "$app contains a symlink"
   fi
-  # Every Mach-O, found by its magic number rather than its name.
+  /usr/bin/codesign --verify --strict --deep --verbose=2 -- "$app" || fail "codesign --verify --strict --deep: $app"
+  # Every bundle, the app and any helper inside it, carries the release
+  # version and a com.cozysoc. identifier.
+  while IFS= read -r plist; do
+    bundle_id=$(/usr/bin/plutil -extract CFBundleIdentifier raw -- "$plist" 2>/dev/null) || bundle_id=""
+    if [[ ! $bundle_id =~ ^com\.cozysoc\.[A-Za-z0-9.-]+$ ||
+      $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$plist" 2>/dev/null) != "$version" ||
+      $(/usr/bin/plutil -extract CFBundleVersion raw -- "$plist" 2>/dev/null) != "$build_number" ]]; then
+      fail "$plist does not name a com.cozysoc. bundle at $version ($build_number)"
+    fi
+  done < <(find "$app" -type f -path '*/Contents/Info.plist')
+  main_executable=$(/usr/bin/plutil -extract CFBundleExecutable raw -- "$app/Contents/Info.plist") ||
+    fail "$app/Contents/Info.plist names no CFBundleExecutable"
+  # Every Mach-O, found by its magic number rather than its name or place:
+  # arm64 only, and signed by the same team with the release options.
   macho=$(python3 -I "$helpers/macho-files.py" "$app") || fail "cannot list the Mach-O files in $app"
-  expected_macho=$'Contents/MacOS/Cozy SOC\nContents/MacOS/cozysoc'
-  if [[ $macho != "$expected_macho" ]]; then
-    printf '%s\n' "$macho" >&2
-    fail "$app must hold exactly two Mach-O files, Contents/MacOS/Cozy SOC and Contents/MacOS/cozysoc"
+  if [[ -z $macho ]]; then
+    fail "$app holds no Mach-O files"
   fi
-  for binary in "$app/Contents/MacOS/Cozy SOC" "$app/Contents/MacOS/cozysoc"; do
+  app_team=""
+  controller=""
+  while IFS= read -r binary; do
     archs=$(/usr/bin/lipo -archs "$binary") || fail "lipo cannot read $binary"
     if [[ $archs != arm64 ]]; then
       fail "expected arm64 only, got '$archs': $binary"
     fi
-  done
-  /usr/bin/codesign --verify --strict --deep --verbose=2 -- "$app" || fail "codesign --verify --strict --deep: $app"
-  if [[ $(/usr/bin/plutil -extract CFBundleIdentifier raw -- "$app/Contents/Info.plist") != com.cozysoc.controller ||
-    $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$app/Contents/Info.plist") != "$version" ||
-    $(/usr/bin/plutil -extract CFBundleVersion raw -- "$app/Contents/Info.plist") != "$build_number" ]]; then
-    fail "$app/Contents/Info.plist does not name com.cozysoc.controller $version ($build_number)"
+    check_signature "$binary"
+    if [[ -z $app_team ]]; then
+      app_team=$signature_team
+    elif [[ $signature_team != "$app_team" ]]; then
+      fail "$binary is signed by Team ID $signature_team, but another Mach-O in $app by $app_team"
+    fi
+    if [[ $binary == "$app/Contents/MacOS/$main_executable" ]]; then
+      main_found=1
+    fi
+    if [[ $(basename -- "$binary") == cozysoc ]]; then
+      if [[ -n $controller ]]; then
+        fail "$app holds more than one cozysoc executable"
+      fi
+      controller=$binary
+    fi
+    echo "  arm64, signed, Team ID $signature_team: ${binary#"$app/"}"
+  done <<<"$macho"
+  if [[ $main_found -ne 1 ]]; then
+    fail "the main executable Contents/MacOS/$main_executable is not a Mach-O in $app"
   fi
-  # Only the version command: it starts no controller and registers nothing.
-  controller_version=$("$app/Contents/MacOS/cozysoc" version) || fail "cozysoc version failed in $app"
-  first_line=${controller_version%%$'\n'*}
-  if [[ $first_line != "cozysoc $version (build $build_number)" ]]; then
-    fail "the controller in $app reports '$first_line', not 'cozysoc $version (build $build_number)'"
-  fi
-  check_signature "$app" com.cozysoc.controller
-  app_team=$signature_team
-  check_signature "$app/Contents/MacOS/cozysoc" com.cozysoc.controller.cozysoc
-  if [[ $app_team != "$signature_team" ]]; then
-    fail "the app (Team ID $app_team) and the controller (Team ID $signature_team) are signed by different teams"
+  check_signature "$app"
+  if [[ $signature_team != "$app_team" ]]; then
+    fail "$app is signed by Team ID $signature_team, but its Mach-O files by $app_team"
   fi
   if [[ -n $expected_team && $app_team != "$expected_team" ]]; then
-    fail "the app is signed by Team ID $app_team, not $expected_team from the identity"
+    fail "$app is signed by Team ID $app_team, not $expected_team from the identity"
+  fi
+  if [[ -z $controller ]]; then
+    fail "$app holds no cozysoc executable"
+  fi
+  # Only the version command: it starts no controller and registers nothing.
+  controller_version=$("$controller" version) || fail "cozysoc version failed: $controller"
+  first_line=${controller_version%%$'\n'*}
+  if [[ $first_line != "cozysoc $version (build $build_number)" ]]; then
+    fail "$controller reports '$first_line', not 'cozysoc $version (build $build_number)'"
   fi
 }
 

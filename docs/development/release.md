@@ -75,17 +75,20 @@ Each step then stops the release with exit status 1 if it fails:
    and then the app with the hardened runtime and a secure timestamp. It then
    checks that the build left the tree clean and that `BUILD-INFO.txt` names
    the clean commit.
-2. **Checks.**
-   - The app holds exactly two Mach-O files, `Contents/MacOS/Cozy SOC` and
-     `Contents/MacOS/cozysoc`, found by their magic numbers, and `lipo -archs`
-     reports exactly `arm64` for both.
+2. **Checks.** These do not assume where nested executables or helper apps
+   sit inside `Cozy SOC.app`; they check whatever the bundle holds.
    - The app passes `codesign --verify --strict --deep`.
-   - `codesign -dv` shows `flags=0x10000(runtime)`, a `Timestamp=` and the
-     identity as `Authority` for both, with no entitlements. It also shows the
-     identifiers `com.cozysoc.controller` and `com.cozysoc.controller.cozysoc`.
-   - Both carry the same Team ID, which matches the identity's.
-   - `Info.plist` and `cozysoc version` both report the version and build
-     number.
+   - Every `Contents/Info.plist` in it, the app's and any helper's, names a
+     `com.cozysoc.` bundle identifier and the version and build number.
+   - Every Mach-O file in it, found by its magic number, is exactly `arm64`
+     according to `lipo -archs`. The app's `CFBundleExecutable` must be one
+     of them.
+   - For every Mach-O and for the app, `codesign -dv` shows a `com.cozysoc.`
+     identifier, `flags=0x10000(runtime)`, a `Timestamp=` and the identity as
+     `Authority`, with no entitlements.
+   - All of them carry the same Team ID, which matches the identity's.
+   - The one executable named `cozysoc` reports the version and build number
+     through `cozysoc version`.
 3. **App notarization.** The app is zipped with `ditto -c -k --keepParent` and
    submitted with
    `xcrun notarytool submit --keychain-profile PROFILE --wait --output-format json`.
@@ -186,7 +189,8 @@ secrets. It tests:
   - It requires a valid SBOM and an ad-hoc `.dmg` signature that verifies.
   - The `.dmg` must mount read-only with `hdiutil attach -nobrowse -readonly`
     and hold only `Cozy SOC.app` and the `Applications` link. The app must
-    verify, be arm64 only and carry the version.
+    verify and carry the version, and every Mach-O in it, found with `find`
+    and `file`, must be arm64 only.
   - Afterwards the image is detached, `dist/0.0.1-dry-run` is removed, and the
     tree must still be clean.
 

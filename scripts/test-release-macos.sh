@@ -288,13 +288,27 @@ else
 fi
 mounted_app="$mount_point/Cozy SOC.app"
 if /usr/bin/codesign --verify --strict --deep -- "$mounted_app" &&
-  [[ $(/usr/bin/lipo -archs "$mounted_app/Contents/MacOS/Cozy SOC") == arm64 &&
-    $(/usr/bin/lipo -archs "$mounted_app/Contents/MacOS/cozysoc") == arm64 &&
-    $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$mounted_app/Contents/Info.plist") == "$version" &&
+  [[ $(/usr/bin/plutil -extract CFBundleShortVersionString raw -- "$mounted_app/Contents/Info.plist") == "$version" &&
     $(/usr/bin/plutil -extract CFBundleVersion raw -- "$mounted_app/Contents/Info.plist") == "$build_number" ]]; then
-  pass "the app in the disk image verifies, is arm64 only and carries $version ($build_number)"
+  pass "the app in the disk image verifies and carries $version ($build_number)"
 else
   problem "the app in the disk image does not verify or carries the wrong version"
+fi
+# Every Mach-O, wherever the layout puts it, independently of the release
+# script's own search.
+macho_count=0
+while IFS= read -r -d '' file; do
+  if [[ $(/usr/bin/file -b --mime-type -- "$file" | head -n 1) == application/x-mach-binary ]]; then
+    macho_count=$((macho_count + 1))
+    if [[ $(/usr/bin/lipo -archs "$file") != arm64 ]]; then
+      problem "not arm64 only: ${file#"$mounted_app/"}"
+    fi
+  fi
+done < <(find "$mounted_app" -type f -print0)
+if [[ $macho_count -ge 2 ]]; then
+  pass "$macho_count Mach-O files in the disk image's app, each checked for arm64 only"
+else
+  problem "expected at least the menu app and the controller as Mach-O files, found $macho_count"
 fi
 /usr/bin/hdiutil detach -quiet "$mount_point"
 mount_point=""
