@@ -452,6 +452,10 @@ tamper_tests() {
   copy="$work/verify/old-layout/Cozy SOC.app"
   /usr/bin/ditto "$good" "$copy"
   cp -- "$copy/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" "$copy/Contents/MacOS/cozysoc"
+  # Signed on its own, as the earlier layout signed it: the copy's signature
+  # is bound to the controller app's Info.plist.
+  /usr/bin/codesign --force --sign - --timestamp=none --identifier com.cozysoc.controller.cozysoc -- "$copy/Contents/MacOS/cozysoc" 2>/dev/null ||
+    problem "cannot sign the earlier layout's controller"
   resign "$copy" || problem "cannot re-sign the copy with the earlier layout"
   expect_verify "a controller beside the menu app is refused" "must hold exactly two Mach-O files" "$copy"
 
