@@ -107,6 +107,9 @@ jobs:
           test "$("${bundle}/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
           test "$("${controller}/Contents/MacOS/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'
 
+      - name: Dry-run the macOS release script (ad hoc, no secrets, nothing sent to Apple)
+        run: bash scripts/test-release-macos.sh
+
       - name: Run real launchd service lifecycle
         env:
           COZYSOC_E2E_LAUNCHD: '1'
