@@ -44,11 +44,18 @@ fi
 executable=$1
 app=$2
 ui_dist=${3:-}
-# A relative path starting with "-" would be read as an option by find and cp.
+# A relative path starting with "-" would be read as an option by cd, find, cp
+# or lipo.
+if [[ $executable == -* ]]; then
+  executable=./$executable
+fi
+if [[ $app == -* ]]; then
+  app=./$app
+fi
 if [[ $ui_dist == -* ]]; then
   ui_dist=./$ui_dist
 fi
-if [[ $(basename "$app") != "Cozy SOC.app" ]]; then
+if [[ $(basename -- "$app") != "Cozy SOC.app" ]]; then
   echo "APP_DIR must be named 'Cozy SOC.app'" >&2
   exit 2
 fi
@@ -81,9 +88,15 @@ if [[ -n ${COZYSOC_BUILD_NUMBER:-} && ! $COZYSOC_BUILD_NUMBER =~ ^[1-9][0-9]{0,8
   echo "COZYSOC_BUILD_NUMBER must be a positive integer" >&2
   exit 2
 fi
+# A stamp needs both values: the app's Info.plist carries both, and the menu
+# app and `cozysoc service install` refuse a version without a build number.
+if [[ -n ${COZYSOC_VERSION:-} && -z ${COZYSOC_BUILD_NUMBER:-} || -z ${COZYSOC_VERSION:-} && -n ${COZYSOC_BUILD_NUMBER:-} ]]; then
+  echo "set both COZYSOC_VERSION and COZYSOC_BUILD_NUMBER, or neither" >&2
+  exit 2
+fi
 identity=${COZYSOC_CODESIGN_IDENTITY:--}
 
-repo_root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+repo_root=$(git -C "$(dirname -- "$0")" rev-parse --show-toplevel)
 template="$repo_root/cmd/cozysoc/macos/Info.plist.template"
 package="$repo_root/macos/CozySOCApp"
 agent_plist="$package/Bundle/LaunchAgents/com.cozysoc.controller.plist"
@@ -108,7 +121,7 @@ for binary in "$menu_executable" "$executable"; do
   fi
 done
 
-app_parent=$(cd "$(dirname "$app")" && pwd -P)
+app_parent=$(cd -- "$(dirname -- "$app")" && pwd -P)
 app="$app_parent/Cozy SOC.app"
 # `cozysoc service install` refuses group- or world-writable bundle paths.
 umask 022
@@ -117,14 +130,17 @@ trap 'rm -rf "$stage"' EXIT
 bundle="$stage/Cozy SOC.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Library/LaunchAgents" "$bundle/Contents/Resources"
 sed -e "s/@COZYSOC_VERSION@/$app_version/" -e "s/@COZYSOC_BUILD_NUMBER@/$app_build/" "$template" > "$bundle/Contents/Info.plist"
-cp "$agent_plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
-cp "$menu_executable" "$bundle/Contents/MacOS/Cozy SOC"
-cp "$executable" "$bundle/Contents/MacOS/cozysoc"
+cp -- "$agent_plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
+cp -- "$menu_executable" "$bundle/Contents/MacOS/Cozy SOC"
+cp -- "$executable" "$bundle/Contents/MacOS/cozysoc"
 if [[ -n $ui_dist ]]; then
   mkdir -p "$bundle/Contents/Resources/ui/dist"
-  cp -R "$ui_dist/." "$bundle/Contents/Resources/ui/dist/"
+  cp -R -- "$ui_dist/." "$bundle/Contents/Resources/ui/dist/"
 fi
 chmod -R u=rwX,go=rX "$bundle"
+# Stray extended attributes (quarantine, Finder info, provenance) are outside
+# the signature and can make codesign or notarization fail.
+/usr/bin/xattr -cr "$bundle"
 /usr/bin/plutil -lint "$bundle/Contents/Info.plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist" >/dev/null
 
 # sign PATH [IDENTIFIER] signs one item ad hoc, or with the named identity, the

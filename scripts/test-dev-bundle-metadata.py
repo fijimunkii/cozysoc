@@ -85,7 +85,10 @@ class BundleMetadataTests(unittest.TestCase):
             self.assertIn({"name": "cozysoc:path", "value": "Cozy SOC.app/Contents/MacOS/Cozy SOC"}, component["properties"])
             self.assertIn("/usr/lib/swift/libswiftCore.dylib", notice)
             for foreign in ("@rpath/Sparkle.framework/Versions/B/Sparkle", "/opt/homebrew/lib/libfoo.dylib",
-                            "/System/Library/PrivateFrameworks/Foo.framework/Foo"):
+                            "/System/Library/PrivateFrameworks/Foo.framework/Foo",
+                            "/usr/lib/../../opt/homebrew/lib/libfoo.dylib",
+                            "/System/Library/Frameworks/../../../Users/me/Foo.framework/Foo",
+                            "/usr/lib/./swift/libswiftCore.dylib", "/usr/lib//libfoo.dylib"):
                 with mock.patch.object(metadata.subprocess, "run", return_value=otool(*system, foreign)):
                     with self.assertRaisesRegex(ValueError, "outside the operating system"):
                         metadata.menu_app_component(bundle)

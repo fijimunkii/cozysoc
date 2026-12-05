@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +133,31 @@ func TestServiceAppAcceptsOnlyThePlistItsOwnStampRenders(t *testing.T) {
 	}
 }
 
+// TestDevBundleRefusesAPartialStamp checks that scripts/build-dev-bundle.sh
+// refuses a version without a build number, or the reverse, before it builds
+// or creates anything.
+func TestDevBundleRefusesAPartialStamp(t *testing.T) {
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(repo, "scripts", "build-dev-bundle.sh")
+	for _, partial := range [][]string{{"COZYSOC_VERSION=1.2.3", "COZYSOC_BUILD_NUMBER="}, {"COZYSOC_VERSION=", "COZYSOC_BUILD_NUMBER=42"}} {
+		parent := t.TempDir()
+		destination := filepath.Join(parent, "bundle")
+		cmd := exec.Command("bash", script, destination)
+		cmd.Env = append(os.Environ(), partial...)
+		out, err := cmd.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 || !strings.Contains(string(out), "set both COZYSOC_VERSION and COZYSOC_BUILD_NUMBER, or neither") {
+			t.Fatalf("%q: err %v, output:\n%s", partial, err, out)
+		}
+		if entries, err := os.ReadDir(parent); err != nil || len(entries) != 0 {
+			t.Fatalf("%q: the refused build left %v (%v)", partial, entries, err)
+		}
+	}
+}
+
 // TestStampedBuildAndAdHocAppBundle builds cozysoc with the release stamp, wraps
 // it with scripts/make-macos-app.sh on the ad-hoc path, which also builds the
 // Swift menu-bar app as the main executable, and checks that the installed
@@ -170,7 +196,14 @@ func TestStampedBuildAndAdHocAppBundle(t *testing.T) {
 		cmd.Env = append(append(os.Environ(), "COZYSOC_CODESIGN_IDENTITY="), env...)
 		return cmd.CombinedOutput()
 	}
-	for _, bad := range [][]string{{"COZYSOC_VERSION=v1.2.3"}, {"COZYSOC_VERSION=1.02.3"}, {"COZYSOC_BUILD_NUMBER=0"}, {"COZYSOC_BUILD_NUMBER=4x"}} {
+	for _, bad := range [][]string{
+		{"COZYSOC_VERSION=v1.2.3", "COZYSOC_BUILD_NUMBER=42"},
+		{"COZYSOC_VERSION=1.02.3", "COZYSOC_BUILD_NUMBER=42"},
+		{"COZYSOC_VERSION=1.2.3", "COZYSOC_BUILD_NUMBER=0"},
+		{"COZYSOC_VERSION=1.2.3", "COZYSOC_BUILD_NUMBER=4x"},
+		{"COZYSOC_VERSION=1.2.3"},
+		{"COZYSOC_BUILD_NUMBER=42"},
+	} {
 		app := filepath.Join(t.TempDir(), serviceAppName)
 		if out, err := makeApp(app, bad...); err == nil {
 			t.Fatalf("make-macos-app.sh accepted %q:\n%s", bad, out)

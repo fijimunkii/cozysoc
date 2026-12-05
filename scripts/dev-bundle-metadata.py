@@ -4,6 +4,7 @@
 import json
 import pathlib
 import plistlib
+import posixpath
 import subprocess
 import sys
 from urllib.parse import quote
@@ -13,6 +14,13 @@ MENU_APP_EXECUTABLE = MENU_APP / "Contents" / "MacOS" / "Cozy SOC"
 # The menu-bar app may link only libraries the operating system provides,
 # including the Swift runtime in /usr/lib/swift.
 SYSTEM_LIBRARY_PREFIXES = ("/System/Library/Frameworks/", "/usr/lib/")
+
+
+def is_system_library(name: str) -> bool:
+    # A path is accepted only in canonical form, so "/usr/lib/../../opt/x",
+    # "/usr/lib//x" or "/usr/lib/./x" cannot pass the prefix check.
+    return (name.startswith(SYSTEM_LIBRARY_PREFIXES) and posixpath.normpath(name) == name
+            and ".." not in pathlib.PurePosixPath(name).parts)
 
 
 def go_binary_modules(binary: pathlib.Path) -> list[tuple[str, str]]:
@@ -133,7 +141,7 @@ def menu_app_component(bundle: pathlib.Path) -> tuple[dict[str, object], str] | 
     if not isinstance(version, str) or not isinstance(build, str):
         raise ValueError("the macOS app's Info.plist has no version")
     libraries = linked_libraries(executable)
-    foreign = [name for name in libraries if not name.startswith(SYSTEM_LIBRARY_PREFIXES)]
+    foreign = [name for name in libraries if not is_system_library(name)]
     if foreign:
         raise ValueError(f"the menu-bar app links libraries outside the operating system: {', '.join(foreign)}")
     component = {
