@@ -17,7 +17,7 @@ jobs:
   macos-network:
     name: Native macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 12
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
