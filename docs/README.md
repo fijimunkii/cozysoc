@@ -18,6 +18,8 @@ support through their open/closed status.
 
 - [Commands](development/unified-cli.md), [controller](development/controller.md) and
   [macOS service registration](development/service.md).
+- [macOS menu-bar app](development/macos-app.md): the native app of ADR 0012, built
+  and tested ad hoc; not yet part of the developer bundle.
 - [Frontend and local web](development/frontend.md).
 - [Onboarding](development/onboarding.md), [Device Watch](development/device-watch.md)
   and [coverage](development/coverage.md).
