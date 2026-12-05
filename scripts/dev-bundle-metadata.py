@@ -5,6 +5,7 @@ import json
 import pathlib
 import plistlib
 import posixpath
+import re
 import subprocess
 import sys
 from urllib.parse import quote
@@ -15,8 +16,16 @@ MENU_APP_EXECUTABLE = MENU_APP / "Contents" / "MacOS" / "Cozy SOC"
 # that the Go entries describe.
 CONTROLLER_EXECUTABLE = MENU_APP / "Contents" / "Helpers" / "Cozy SOC Controller.app" / "Contents" / "MacOS" / "cozysoc"
 # The menu-bar app may link only libraries the operating system provides,
-# including the Swift runtime in /usr/lib/swift.
+# including the Swift runtime in /usr/lib/swift, and the Sparkle.framework the
+# app embeds.
 SYSTEM_LIBRARY_PREFIXES = ("/System/Library/Frameworks/", "/usr/lib/")
+SPARKLE_LIBRARY = "@rpath/Sparkle.framework/Versions/B/Sparkle"
+SPARKLE_FRAMEWORK = MENU_APP / "Contents" / "Frameworks" / "Sparkle.framework"
+SPARKLE_INFO_PLIST = SPARKLE_FRAMEWORK / "Versions" / "B" / "Resources" / "Info.plist"
+SPARKLE_LOCATION = "https://github.com/sparkle-project/Sparkle"
+# The Swift package that pins Sparkle, and where SwiftPM keeps the pinned
+# source checkout and the release archive it unpacked.
+PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "macos" / "CozySOCApp"
 
 
 def is_system_library(name: str) -> bool:
@@ -147,23 +156,86 @@ def menu_app_component(bundle: pathlib.Path) -> tuple[dict[str, object], str] | 
     if not isinstance(version, str) or not isinstance(build, str):
         raise ValueError("the macOS app's Info.plist has no version")
     libraries = linked_libraries(executable)
-    foreign = [name for name in libraries if not is_system_library(name)]
+    embeds_sparkle = (bundle / SPARKLE_FRAMEWORK).is_dir() and not (bundle / SPARKLE_FRAMEWORK).is_symlink()
+    foreign = [name for name in libraries
+               if not is_system_library(name) and not (embeds_sparkle and name == SPARKLE_LIBRARY)]
     if foreign:
         raise ValueError(f"the menu-bar app links libraries outside the operating system: {', '.join(foreign)}")
+    system = [name for name in libraries if is_system_library(name)]
     component = {
         "type": "application", "name": "Cozy SOC menu-bar app",
         "version": "unstamped" if (version, build) == ("0.0.0", "0") else f"{version} ({build})",
-        "description": "First-party Swift app from macos/CozySOCApp; links only macOS system libraries",
+        "description": "First-party Swift app from macos/CozySOCApp; links macOS system libraries"
+                       + (" and the embedded Sparkle.framework" if SPARKLE_LIBRARY in libraries else ""),
         "properties": [{"name": "cozysoc:path", "value": MENU_APP_EXECUTABLE.as_posix()},
                        {"name": "cozysoc:controller-copy", "value": CONTROLLER_EXECUTABLE.as_posix()}]
                       + [{"name": "cozysoc:linked-library", "value": name} for name in libraries],
     }
     notice = (f"\n{'=' * 72}\nFirst-party: Cozy SOC menu-bar app ({MENU_APP_EXECUTABLE.as_posix()})\n{'=' * 72}\n"
               "Built from macos/CozySOCApp under the project license in LICENSE.txt. The executable\n"
-              "contains no third-party code and links only these libraries provided by macOS:\n"
-              + "".join(f"  {name}\n" for name in libraries)
+              "contains no third-party code. It links these libraries provided by macOS:\n"
+              + "".join(f"  {name}\n" for name in system)
+              + ("and the embedded Sparkle.framework, whose notice follows.\n" if SPARKLE_LIBRARY in libraries else "")
               + f"The app also holds {CONTROLLER_EXECUTABLE.as_posix()}, a copy of the top-level\n"
               "cozysoc executable whose components are listed above.\n")
+    return component, notice
+
+
+def sparkle_component(bundle: pathlib.Path, package: pathlib.Path = PACKAGE) -> tuple[dict[str, object], str] | None:
+    """Describe the Sparkle.framework the app embeds, as Package.resolved pins it."""
+    framework = bundle / SPARKLE_FRAMEWORK
+    if not framework.exists() and not framework.is_symlink():
+        return None
+    info_path = bundle / SPARKLE_INFO_PLIST
+    real = framework / "Versions" / "B"
+    if framework.is_symlink() or real.is_symlink() or not real.is_dir() or info_path.is_symlink() \
+            or not info_path.is_file():
+        raise ValueError("the macOS app's Sparkle.framework has no regular Versions/B/Resources/Info.plist")
+    resolved = json.loads((package / "Package.resolved").read_text(encoding="utf-8"))
+    pins = resolved.get("pins") if isinstance(resolved, dict) else None
+    if not isinstance(pins, list) or len(pins) != 1 or not isinstance(pins[0], dict) \
+            or pins[0].get("identity") != "sparkle" or pins[0].get("location") != SPARKLE_LOCATION:
+        raise ValueError("Package.resolved must pin exactly one package, Sparkle")
+    state = pins[0].get("state")
+    version = state.get("version") if isinstance(state, dict) else None
+    revision = state.get("revision") if isinstance(state, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"2\.[0-9]+\.[0-9]+", version) \
+            or not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Package.resolved does not pin a stable Sparkle 2 release by version and revision")
+    info = plistlib.loads(info_path.read_bytes())
+    build = info.get("CFBundleVersion")
+    if info.get("CFBundleIdentifier") != "org.sparkle-project.Sparkle" \
+            or info.get("CFBundleShortVersionString") != version or not isinstance(build, str):
+        raise ValueError(f"the embedded Sparkle.framework is not Sparkle {version}, the release Package.resolved pins")
+    # The checksum SwiftPM verified for the release archive, from Sparkle's own
+    # Package.swift at the pinned revision.
+    manifest = (package / ".build" / "checkouts" / "Sparkle" / "Package.swift").read_text(encoding="utf-8")
+    checksums = re.findall(r'^let checksum = "([0-9a-f]{64})"$', manifest, re.MULTILINE)
+    if len(checksums) != 1:
+        raise ValueError("Sparkle's Package.swift does not name exactly one release archive checksum")
+    license_path = package / ".build" / "artifacts" / "sparkle" / "Sparkle" / "LICENSE"
+    if license_path.is_symlink() or not license_path.is_file():
+        raise ValueError("the Sparkle release archive has no LICENSE")
+    license_text = license_path.read_text(encoding="utf-8")
+    if "Permission is hereby granted, free of charge" not in license_text:
+        raise ValueError("the Sparkle LICENSE is not the MIT license it is published under")
+    component = {
+        "type": "framework", "name": "Sparkle", "version": version,
+        "purl": f"pkg:swift/github.com/sparkle-project/Sparkle@{quote(version)}",
+        "licenses": [{"license": {"id": "MIT"}}],
+        "hashes": [{"alg": "SHA-256", "content": checksums[0]}],
+        "externalReferences": [{"type": "vcs", "url": SPARKLE_LOCATION}],
+        "description": "Software update framework embedded in Cozy SOC.app (ADR 0012 section 4); "
+                       "arm64 slice only, without its XPC services, headers or module maps, re-signed by the build",
+        "properties": [{"name": "cozysoc:path", "value": SPARKLE_FRAMEWORK.as_posix()},
+                       {"name": "cozysoc:source-revision", "value": revision},
+                       {"name": "cozysoc:framework-build", "value": build},
+                       {"name": "cozysoc:hash-subject",
+                        "value": "Sparkle-for-Swift-Package-Manager.zip, the release archive SwiftPM verified"}],
+    }
+    notice = (f"\n{'=' * 72}\nSwift package: Sparkle {version} ({SPARKLE_FRAMEWORK.as_posix()})\n"
+              f"Source: {SPARKLE_LOCATION} at {revision}\nSource file: LICENSE\n{'=' * 72}\n"
+              f"{license_text.rstrip()}\n")
     return component, notice
 
 
@@ -186,7 +258,8 @@ def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.P
     dependencies = [{"type": "library", "name": "Go standard library", "version": go_version}]
     notices = ["Third-party notices for the unsigned Cozy SOC developer bundle.\n",
                "This lists the Go standard library and modules embedded in the executable, plus production npm packages for the browser UI. "
-               "On macOS it also describes the first-party menu-bar app in Cozy SOC.app, which nests a copy of the same executable as its controller.\n"]
+               "On macOS it also describes the first-party menu-bar app in Cozy SOC.app, which nests a copy of the same executable as its controller, "
+               "and the Sparkle updater framework the app embeds.\n"]
     for filename, content in license_texts(go_root):
         notices.append(f"\n{'=' * 72}\nGo standard library: {go_version}\nSource file: {filename}\n{'=' * 72}\n{content.rstrip()}\n")
     for name, version in go_binary_modules(binary):
@@ -206,7 +279,12 @@ def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.P
     if menu_app is not None:
         dependencies.append(menu_app[0])
         notices.append(menu_app[1])
-    sbom = {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+        sparkle = sparkle_component(bundle)
+        if sparkle is None:
+            raise ValueError("the macOS app does not embed Sparkle.framework")
+        dependencies.append(sparkle[0])
+        notices.append(sparkle[1])
+    sbom ={"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
             "metadata": {"component": {"type": "application", "name": "Cozy SOC unsigned developer bundle"}},
             "components": dependencies}
     (bundle / "SBOM.json").write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")

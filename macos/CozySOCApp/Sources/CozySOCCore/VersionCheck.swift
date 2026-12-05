@@ -98,7 +98,7 @@ public struct ControllerVersion: Sendable, Equatable {
         return ControllerVersion(version: words[1], build: build)
     }
 
-    private static func isVersionToken(_ token: String) -> Bool {
+    static func isVersionToken(_ token: String) -> Bool {
         (1...64).contains(token.count) && token.unicodeScalars.allSatisfy { scalar in
             switch scalar {
             case "A"..."Z", "a"..."z", "0"..."9", ".", "-", "+", "_": true

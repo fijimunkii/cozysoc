@@ -148,7 +148,10 @@ The base app has no continuous product telemetry requirement.
 
 - LAN discovery/probes are rate/concurrency bounded and scoped to enrolled networks.
 - External quality probes are explicit, low-rate, and disable-able.
-- Update/feed checks identify their outbound destination and cadence.
+- Update/feed checks identify their outbound destination and cadence. The
+  macOS app's Sparkle check is the first: it requests one signed feed from
+  GitHub Releases, automatically only after the person agrees and otherwise by
+  hand, and sends no household data ([macOS updates](../development/macos-app.md#when-checks-run-and-what-they-send)).
 - Offline operation remains functional with visibly stale updates where applicable.
 - Bulk speed tests and diagnostic uploads are opt-in, not background defaults.
 

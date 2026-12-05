@@ -98,10 +98,21 @@ jobs:
             test "$(/usr/bin/plutil -extract CFBundleVersion raw "$plist")" = '1'
           done
           /usr/bin/codesign --verify --strict --deep --verbose=2 "$app"
-          for item in "${app}=com.cozysoc.app" "${app}/Contents/MacOS/Cozy SOC=com.cozysoc.app" "${controller}=com.cozysoc.controller" "${controller}/Contents/MacOS/cozysoc=com.cozysoc.controller"; do
+          # Sparkle (ADR 0012 §4): pinned in Package.resolved, embedded with its
+          # own identifiers, arm64 only, without the XPC services.
+          sparkle="${app}/Contents/Frameworks/Sparkle.framework"
+          test "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "${sparkle}/Versions/B/Resources/Info.plist")" = "$(/usr/bin/plutil -extract pins.0.state.version raw macos/CozySOCApp/Package.resolved)"
+          test ! -e "${sparkle}/Versions/B/XPCServices"
+          for binary in "${sparkle}/Versions/B/Sparkle" "${sparkle}/Versions/B/Autoupdate" "${sparkle}/Versions/B/Updater.app/Contents/MacOS/Updater"; do
+            test "$(/usr/bin/lipo -archs "$binary")" = arm64
+          done
+          test "$(/usr/bin/plutil -extract SUFeedURL raw "${app}/Contents/Info.plist")" = 'https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml'
+          for item in "${app}=com.cozysoc.app" "${app}/Contents/MacOS/Cozy SOC=com.cozysoc.app" "${controller}=com.cozysoc.controller" "${controller}/Contents/MacOS/cozysoc=com.cozysoc.controller" \
+            "${sparkle}=org.sparkle-project.Sparkle" "${sparkle}/Versions/B/Autoupdate=org.sparkle-project.Sparkle.Autoupdate" "${sparkle}/Versions/B/Updater.app=org.sparkle-project.Sparkle.Updater"; do
             details=$(/usr/bin/codesign --display --verbose=2 "${item%=*}" 2>&1)
             grep -qx "Identifier=${item##*=}" <<<"$details"
           done
+          python3 -c 'import json, sys; assert [c["version"] for c in json.load(open(sys.argv[1]))["components"] if c["name"] == "Sparkle"] == [sys.argv[2]]' "${bundle}/SBOM.json" "$(/usr/bin/plutil -extract pins.0.state.version raw macos/CozySOCApp/Package.resolved)"
           grep -qx 'macOS hardened runtime: no' "${bundle}/BUILD-INFO.txt"
           grep -qx 'macOS signature: Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc: identifier com.cozysoc.controller, ad-hoc, hardened runtime no, secure timestamp no' "${bundle}/BUILD-INFO.txt"
           test "$("${bundle}/cozysoc" version | head -n 1)" = 'cozysoc 0.1.0 (build 1)'

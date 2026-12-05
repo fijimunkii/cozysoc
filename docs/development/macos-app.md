@@ -8,8 +8,10 @@ developer bundle's `Cozy SOC.app`, which the developer `cozysoc service install`
 of [macOS service registration](service.md) also uses. The bundle is signed ad
 hoc, or with a local identity. On the maintainer's Mac,
 [`scripts/release-macos.sh`](release.md) signs the same build with the
-Developer ID, notarizes it and packages it in a `.dmg`. It has not yet been run
-against Apple. Sparkle and updates are later steps.
+Developer ID, notarizes it, packages it in a `.dmg` and writes the signed
+Sparkle appcast for it. It has not yet been run against Apple. The app embeds
+[Sparkle 2](#updates) for updates; no release or update key exists yet, so no
+build checks for updates.
 
 ## Bundle layout
 
@@ -24,9 +26,38 @@ against Apple. Sparkle and updates are later steps.
 | `…/Cozy SOC Controller.app/Contents/MacOS/cozysoc` | the controller binary given as `EXECUTABLE`, the controller app's main executable, unchanged until signed |
 | `…/Cozy SOC Controller.app/Contents/Info.plist` | `cmd/cozysoc/macos/Controller-Info.plist.template` with the version filled in |
 | `Contents/Library/LaunchAgents/com.cozysoc.controller.plist` | the agent the app registers, from `macos/CozySOCApp/Bundle/LaunchAgents` |
+| `Contents/Frameworks/Sparkle.framework` | the [updater](#updates), from the Swift package's pinned Sparkle release |
 | `Contents/Resources/ui/dist` | the built UI, only when `UI_DIST` is given |
 
 The outer app's `Contents/MacOS` holds only the menu-bar app.
+
+### Sparkle
+
+`Package.swift` pins Sparkle with `exact:`, and `Package.resolved` records the
+version and source revision. Sparkle's own `Package.swift` at that revision
+names the SHA-256 of the release archive, which SwiftPM checks when it
+downloads it. The menu executable links `@rpath/Sparkle.framework` and carries
+the rpath `@executable_path/../Frameworks`, which the script checks.
+
+The script copies the framework from the Swift build with `ditto --arch arm64`,
+so each Mach-O keeps only its arm64 slice, and removes:
+
+- `XPCServices` (`Downloader.xpc` and `Installer.xpc`), which Sparkle uses only
+  for sandboxed apps, as its sandboxing guide describes; this app is not
+  sandboxed;
+- `Headers`, `PrivateHeaders` and `Modules`, which only a compiler reads;
+
+each with its top-level link. `Autoupdate` and `Updater.app` stay. The script
+then requires exactly Sparkle's layout: `Versions/B`, `Versions/Current -> B`,
+and the top-level links `Sparkle`, `Resources`, `Autoupdate` and `Updater.app`
+into `Versions/Current`. These are the only symlinks anywhere in the app. The
+framework and `Updater.app` must report the version `Package.resolved` pins,
+and every Sparkle Mach-O must be arm64 only.
+
+To move to a later Sparkle release, change the `exact:` version in
+`Package.swift`, run `xcrun swift package update --package-path
+macos/CozySOCApp`, and commit both files. Use only a stable release, never a
+beta. The SBOM, notices and the release checks follow `Package.resolved`.
 `Contents/Helpers` is where Apple's
 [Placing content in a bundle](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle)
 puts a helper app.
@@ -55,9 +86,10 @@ Each app has one `Info.plist` source in `cmd/cozysoc/macos`:
 - `App-Info.plist.template`: bundle identifier `com.cozysoc.app`,
   `CFBundleExecutable` `Cozy SOC`.
 
-Otherwise the two are the same: both carry `LSUIElement`,
-`NSLocalNetworkUsageDescription`, `LSMinimumSystemVersion` 13.0 and the
-`@COZYSOC_VERSION@` and `@COZYSOC_BUILD_NUMBER@` placeholders. The script fills
+The app's template also carries the [update settings](#update-settings); the
+controller app has none. Otherwise the two are the same: both carry
+`LSUIElement`, `NSLocalNetworkUsageDescription`, `LSMinimumSystemVersion` 13.0
+and the `@COZYSOC_VERSION@` and `@COZYSOC_BUILD_NUMBER@` placeholders. The script fills
 them from `COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER`, or with `0.0.0` and `0`
 when they are unset. The controller embeds both templates and renders them with
 its own stamp for the install check (see [How install checks the
@@ -71,13 +103,23 @@ instead of failing silently.
 
 ### Signing
 
-The script signs inside-out: first the controller app with the identifier
-`com.cozysoc.controller`, then the outer app with `com.cozysoc.app`, which seals
-the signed controller app inside it. Signing an app signs its main executable
-with the app's identifier, so `cozysoc` carries `com.cozysoc.controller` and
-`Cozy SOC` carries `com.cozysoc.app`. The script then runs
-`codesign --verify --strict --deep` on the outer app and reads all four
-identifiers back, failing if one differs.
+The script signs inside-out, replacing every signature Sparkle shipped with:
+
+1. Sparkle's `Versions/B/Autoupdate` as `org.sparkle-project.Sparkle.Autoupdate`,
+   then `Updater.app` as `org.sparkle-project.Sparkle.Updater`, then the
+   framework as `org.sparkle-project.Sparkle`. These are Sparkle's own
+   identifiers. Re-signing drops the entitlement Sparkle's ad-hoc build gave
+   `Autoupdate`, so nothing in the app carries entitlements. `Autoupdate`
+   signed with the app's identity is also what lets Sparkle swap the app
+   atomically.
+2. The controller app as `com.cozysoc.controller`.
+3. The menu executable as `com.cozysoc.app`.
+4. The outer app as `com.cozysoc.app`, which seals everything inside it.
+
+Signing an app signs its main executable with the app's identifier, so
+`cozysoc` carries `com.cozysoc.controller` and `Cozy SOC` carries
+`com.cozysoc.app`. The script then runs `codesign --verify --strict --deep` on
+the outer app and reads all seven identifiers back, failing if one differs.
 
 - Without `COZYSOC_CODESIGN_IDENTITY`, or with `-`, everything is signed ad hoc
   with no timestamp and no hardened runtime.
@@ -89,9 +131,9 @@ Before signing, the script clears extended attributes from the staged app
 (`xattr -cr`), so a quarantine or Finder attribute cannot break the signature or
 a later notarization. `BUILD-INFO.txt` names the signature kind in its first
 line, records whether every signature carries the hardened runtime and a secure
-timestamp, and lists each of the four signatures (both apps and both main
-executables) with its identifier, kind, hardened runtime and timestamp, as read
-back from it. `COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER` must be set together
+timestamp, and lists each of the seven signatures (both apps, both main
+executables, and Sparkle's framework, `Updater.app` and `Autoupdate`) with its
+identifier, kind, hardened runtime and timestamp, as read back from it. `COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER` must be set together
 or not at all. The controller's signing identifier, `com.cozysoc.controller`,
 is part of what Local Network privacy and Keychain access depend on across
 releases, so it must not change. It is the identifier developer builds used
@@ -168,8 +210,11 @@ See [Upgrading from an earlier developer bundle](service.md#upgrading-from-an-ea
   When `~/Library/LaunchAgents/com.cozysoc.controller.plist` exists, the menu
   also says a developer service is installed. This is registration status only,
   not network coverage.
-- **Check for Updates…** A marked placeholder in the source; there is no menu
-  item and no updater.
+- **Check for Updates…** Sparkle's standard check, enabled while Sparkle can
+  check. In a build that does not start the updater it is disabled, with the
+  reason under it: a developer build, a build whose update key is still the
+  placeholder, or one whose update settings are not the release settings. See
+  [Updates](#updates).
 - **Uninstall…** See [Uninstall](#uninstall).
 - **Quit Cozy SOC.** Quit, logout, restart and shutdown are handled alike:
   - With no service step running, or with only a question on screen and
@@ -278,6 +323,105 @@ The controller is expected to use its default state directory,
 `~/Library/Logs/cozysoc`. The app assumes these paths when it describes what
 stays and prints the erase command.
 
+## Updates
+
+The app updates itself with Sparkle 2's `SPUStandardUpdaterController`
+([ADR 0012 §4](../adr/0012-macos-installer-and-updates.md#4-updates)). Only the
+outer app has an updater; it replaces the whole `Cozy SOC.app`, the controller
+app inside it included.
+
+### Update settings
+
+`cmd/cozysoc/macos/App-Info.plist.template` is the one place that names the
+update key and its feed:
+
+| Key | Value | Why |
+| --- | --- | --- |
+| `SUFeedURL` | `https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml` | A fixed GitHub Releases URL per EdDSA key. `k1` is the key generation; a [key rotation](release.md#rotating-the-eddsa-key) moves to `appcast-k2.xml`. |
+| `SUPublicEDKey` | the EdDSA public key of generation `k1`, now the placeholder `COZYSOC_SPARKLE_PUBLIC_ED_KEY_PLACEHOLDER` | Sparkle checks each update's EdDSA signature against it. |
+| `SURequireSignedFeed` | `YES` | The appcast itself must be EdDSA-signed, so its version, OS and hardware metadata are authenticated. |
+| `SUVerifyUpdateBeforeExtraction` | `YES` | The archive is verified before it is opened. |
+| `SUEnableSystemProfiling` | `NO` | No system profile is sent. |
+| `SUPromptUserOnFirstLaunch` | `YES` | Sparkle asks on first launch whether to check automatically. |
+| `SUEnableAutomaticChecks` | unset | Automatic checks stay off until the person agrees. |
+
+The app starts the updater only when all of these hold: the build is stamped
+(not a developer build), `SUPublicEDKey` is a 32-byte base64 key and not the
+placeholder, `SUFeedURL` has exactly the shape above, and every other row is as
+shown. Otherwise it does not create the updater at all and disables **Check for
+Updates…**. Until the maintainer [generates the key](release.md#update-keys) and
+replaces the placeholder, no build checks for updates, and the release script
+refuses to build a release.
+
+The controller's install check compares the app's `Info.plist` byte for byte
+with this template, and `BundlePlistTests` and the Go Info.plist tests pin each
+row, so the three cannot drift apart.
+
+### When checks run and what they send
+
+- **When.** Automatic checks are off until the person agrees. Sparkle asks on
+  the first launch of a release build. Starting the updater sends nothing.
+  **Check for Updates…** always works by hand.
+- **What a check sends.** One HTTPS request for the appcast to `github.com`,
+  which may redirect it to GitHub's release-asset host. The request carries the
+  app's name and version, Sparkle's version, the standard headers macOS adds,
+  and the Mac's IP address. System profiling is off, so nothing else is sent.
+  Downloading an update fetches the `.dmg` from the same hosts.
+- **What is not sent.** Nothing from the controller: no devices, networks,
+  findings, settings or other household data. The app adds nothing to
+  Sparkle's request.
+
+This update traffic is separate from the household-network traffic the
+controller's checks send, which each have their own consent.
+
+### What an update accepts
+
+Sparkle installs an update when either its EdDSA signature verifies against
+`SUPublicEDKey` and the new app's code signature is valid, or the new app's code
+signature satisfies the running app's designated requirement (the Developer
+ID and Team ID). A lower `CFBundleVersion` is never installed. The signed feed
+hides updates for other hardware or an older macOS:
+`sparkle:hardwareRequirements` is `arm64` and `sparkle:minimumSystemVersion` is
+`13.0`, both inferred by `generate_appcast` from the app and checked by the
+release script. See [release.md](release.md#appcast) for the feed itself.
+
+### After an update
+
+The background service stays registered throughout an update; the app never
+unregisters it around one. The updater has no delegate, and nothing hooks the
+install. Sparkle may install without relaunching, for example on quit, so
+nothing depends on a relaunch:
+
+- macOS keeps the old controller running from its replaced file. The controller
+  [restarts itself](service.md#restart-when-the-executable-is-replaced) when it
+  sees its executable change, within about a minute.
+- When the new menu-bar app launches, it runs a check in the background. If the
+  service is on, the app is not running from a temporary copy, and no developer
+  plist with the same label is installed, it compares the running controller's
+  `controller_version` from the bundled `cozysoc status` with the bundled
+  `cozysoc version`, waiting up to 15 seconds for a controller that is still
+  starting.
+- If they differ, it runs the bundled `cozysoc controller restart`. The
+  controller stops cleanly and launchd's `KeepAlive` starts the bundled build
+  from the same `BundleProgram` path. Only if the controller does not answer
+  that request does the app run `/bin/launchctl kickstart -k
+  gui/<uid>/com.cozysoc.controller`, which needs no root for the person's own
+  job and changes no registration.
+- It then waits up to 45 seconds, which covers launchd's 10-second throttle,
+  for the bundled version to answer, and logs the outcome under the subsystem
+  `com.cozysoc.app`, category `update`. It does not restart again if the old
+  version still answers, for example when the registration belongs to another
+  copy of the app.
+- A controller that does not answer `cozysoc status` at all is left alone: its
+  version is unknown, and it may be starting up or migrating its database.
+  Its own executable watch still restarts it.
+
+The comparison is by version, ignoring a leading `v`, as the registration check
+compares. `cozysoc status` reports no build number, so two builds with the same
+version count as the same; releases never share a version, and the
+controller's executable watch, which compares Mach-O build UUIDs, covers any
+other rebuild. Developer builds both report `dev` and match.
+
 ## Uninstall
 
 **Uninstall…** follows ADR 0012 §6 after the person confirms:
@@ -310,19 +454,27 @@ whose program is gone; remove it in System Settings > General > Login Items.
 
 `xcrun swift test --package-path macos/CozySOCApp` runs the unit tests. The
 decision logic lives in the `CozySOCCore` target behind protocols for
-`SMAppService`, `launchctl`, the developer plist and `cozysoc version`; the tests
-use fakes and never touch launchd or the Login Items database. They cover the
-URL parser, how ready lines are matched to requests (start, new bootstrap,
+`SMAppService`, `launchctl`, the developer plist, `cozysoc version` and the
+running controller's `cozysoc status` and `cozysoc controller restart`; the
+tests use fakes and never touch launchd or the Login Items database. They cover
+the URL parser, how ready lines are matched to requests (start, new bootstrap,
 timeout, child exit), the status-to-menu mapping, the app-location checks, the
 quit decisions (idle, question only, step running, step finishing, bound
 reached), the version check, each migration step
-(refusal, success and failure at every step), Turn Off, the uninstall report and
-the checked-in plists.
+(refusal, success and failure at every step), Turn Off, the uninstall report,
+the checked-in plists including the update settings, when the updater may start
+(developer build, placeholder or malformed key, other feed URLs, each weakened
+setting), and the [launch-time check](#after-an-update): a match, a restart that
+the bundled version answers, the kickstart fallback only when the restart
+request is not answered, both failing, a restart never confirmed, a controller
+that does not answer or reports an unreadable version, each skip, and that no
+path registers, unregisters or boots out the agent.
 
 CI runs those tests on both native macOS runners, builds the stamped developer
 bundle ad hoc and checks its layout, both `Info.plist`s, the agent's
-`BundleProgram`, all four signature identifiers, the version both controller
-copies report, the SBOM entry and the checksums. That step registers nothing.
+`BundleProgram`, all seven signature identifiers, Sparkle's version,
+architecture and missing XPC services, the version both controller copies
+report, the SBOM entries and the checksums. That step registers nothing.
 The real launchd lifecycle test then runs `cozysoc service install` from the
 controller app nested in that bundle (see [Testing](testing.md)). On macOS,
 `TestStampedBuildAndAdHocAppBundle` in `cmd/cozysoc` also runs the assembly
@@ -332,14 +484,12 @@ script and checks that install accepts the result.
 stopping at end of input or on an overlong line.
 
 Not covered by automated tests: the AppKit menu, the `WebSession` process
-handling around the tested monitor, the real `SMAppService` and `launchctl` adapters, approval in Login
-Items, and Local Network attribution through the controller app, for either
-install path. None of the reference-Mac
-evidence ADR 0012 requires exists yet, and no
-[gate status](../architecture/v0.1-gate-status.md) changes.
-
-## Not built yet
-
-ADR 0012 §4 has the app check, at launch, that the running controller matches
-its version and ask it to restart. That uses the controller's restart method
-and is not built.
+handling around the tested monitor, the real `SMAppService`, `launchctl`,
+`cozysoc status` and `cozysoc controller restart` adapters, approval in Login
+Items, Local Network attribution through the controller app, for either install
+path, and Sparkle itself: no update has been checked for, downloaded, verified
+or installed, because no update key or release exists. None of the reference-Mac evidence ADR 0012 requires exists yet, including an update
+from one signed release to the next, an interrupted update, refused tampered,
+downgraded and wrong-key updates, and Local Network and Keychain access
+surviving an update. No [gate status](../architecture/v0.1-gate-status.md)
+changes.

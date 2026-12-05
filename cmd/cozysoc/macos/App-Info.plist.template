@@ -14,5 +14,20 @@
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSUIElement</key><true/>
   <key>NSLocalNetworkUsageDescription</key><string>Cozy SOC sends the gateway, DNS resolver and HTTPS checks you approve to devices on your local network.</string>
+  <!-- Sparkle updates (ADR 0012 sections 4 and 5). This is the one place
+       that names the update key: SUFeedURL ends in appcast-kN.xml, where kN
+       is the generation of the EdDSA key in SUPublicEDKey, and the two change
+       together when the key is rotated. Until the maintainer generates the
+       key, SUPublicEDKey holds the placeholder: the app then does not start
+       the updater, and scripts/release-macos.sh refuses to build a release.
+       See docs/development/release.md#update-keys. -->
+  <key>SUFeedURL</key><string>https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml</string>
+  <key>SUPublicEDKey</key><string>COZYSOC_SPARKLE_PUBLIC_ED_KEY_PLACEHOLDER</string>
+  <key>SURequireSignedFeed</key><true/>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SUEnableSystemProfiling</key><false/>
+  <!-- Automatic checks stay off until the person agrees: SUEnableAutomaticChecks
+       is deliberately unset, and Sparkle asks on first launch. -->
+  <key>SUPromptUserOnFirstLaunch</key><true/>
 </dict>
 </plist>

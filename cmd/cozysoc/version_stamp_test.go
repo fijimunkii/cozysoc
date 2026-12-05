@@ -281,16 +281,26 @@ func TestStampedBuildAndAdHocAppBundle(t *testing.T) {
 	}
 	// Each app's signature is its main executable's: the controller's is
 	// com.cozysoc.controller, the identity that holds the Local Network grant.
+	// Sparkle keeps its own identifiers and is re-signed with the same
+	// signature kind as the rest of the app.
+	sparkle := filepath.Join(app, "Contents", "Frameworks", "Sparkle.framework")
 	for path, identifier := range map[string]string{
 		app: serviceAppBundleID,
 		filepath.Join(app, "Contents", "MacOS", serviceAppMainExecName): serviceAppBundleID,
 		controller: serviceBundleID,
 		filepath.Join(app, serviceControllerExecPath): serviceBundleID,
+		sparkle: "org.sparkle-project.Sparkle",
+		filepath.Join(sparkle, "Versions", "B", "Autoupdate"):  "org.sparkle-project.Sparkle.Autoupdate",
+		filepath.Join(sparkle, "Versions", "B", "Updater.app"): "org.sparkle-project.Sparkle.Updater",
 	} {
 		details, _ := exec.Command("/usr/bin/codesign", "-dv", "--verbose=2", path).CombinedOutput()
 		if !strings.Contains(string(details), "Signature=adhoc") || strings.Contains(string(details), "(runtime)") || !strings.Contains(string(details), "\nIdentifier="+identifier+"\n") {
 			t.Fatalf("the ad-hoc path changed for %s:\n%s", path, details)
 		}
+	}
+	// Sparkle's XPC services, which only a sandboxed app uses, are not shipped.
+	if _, err := os.Lstat(filepath.Join(sparkle, "Versions", "B", "XPCServices")); !os.IsNotExist(err) {
+		t.Fatalf("the app ships Sparkle's XPC services: %v", err)
 	}
 	out, err = exec.Command(filepath.Join(app, serviceControllerExecPath), "version").Output()
 	if err != nil || !strings.HasPrefix(string(out), "cozysoc 1.2.3 (build 42)\n") {

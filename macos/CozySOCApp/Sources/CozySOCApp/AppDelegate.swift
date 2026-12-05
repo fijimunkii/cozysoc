@@ -1,9 +1,11 @@
 import AppKit
 import CozySOCCore
+import os
 
 /// The menu-bar app of ADR 0012 §1. Launching it registers nothing: the
 /// background service changes only when the person chooses Turn On, Turn Off
-/// or Uninstall….
+/// or Uninstall…. At launch it only checks that a running controller is the
+/// bundled build (ADR 0012 §4).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
@@ -12,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let webSession: WebSession?
     private var gate = QuitGate()
     private var opening = false
+    private var updater: AppUpdater?
+    private let log = Logger(subsystem: ServiceIdentity.appBundleIdentifier, category: "update")
 
     override init() {
         bundled = BundledController(bundle: Bundle.main)
@@ -34,6 +38,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
+
+        updater = AppUpdater(bundle: Bundle.main)
+        if let reason = updater?.unavailableReason {
+            log.info("updater not started: \(reason, privacy: .public)")
+        }
+        if let sync = bundled?.versionSync {
+            // In the background: it waits for the controller to answer and,
+            // after a restart, for the bundled build to answer.
+            Task { @MainActor in
+                let outcome = await sync.run()
+                log.notice("\(outcome.logMessage, privacy: .public)")
+            }
+        }
     }
 
     /// Quit, logout, restart and shutdown wait for a running service step,
@@ -96,9 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
 
-        // PLACEHOLDER (ADR 0012 §4): "Check for Updates…" goes here once the
-        // Sparkle updater is added. Sparkle is deliberately not part of this
-        // build.
+        if let updater {
+            menu.addItem(updater.menuItem())
+            if let reason = updater.unavailableReason {
+                menu.addItem(disabled(reason, indent: 1))
+            }
+        }
 
         let uninstall = item("Uninstall…", #selector(uninstall(_:)))
         uninstall.isEnabled = bundled != nil && gate.operation == nil
@@ -306,6 +326,9 @@ struct BundledController {
     let executable: String
     let uiDirectory: String?
     let coordinator: ServiceCoordinator
+    /// The launch-time check that the running controller is this build. It
+    /// reads the registration status and never changes it.
+    let versionSync: ControllerVersionSync
 
     init?(bundle: Bundle) {
         // The controller is the main executable of its own nested app, which
@@ -325,6 +348,10 @@ struct BundledController {
         var isDirectory: ObjCBool = false
         uiDirectory = FileManager.default.fileExists(atPath: ui, isDirectory: &isDirectory) && isDirectory.boolValue ? ui : nil
         let paths = ServicePaths(home: FileManager.default.homeDirectoryForCurrentUser.path)
+        let mustMove = AppLocation.mustMoveToApplications(
+            bundlePath: bundle.bundleURL.path,
+            volumeIsReadOnly: (try? bundle.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
+        )
         coordinator = ServiceCoordinator(
             agent: SMAppServiceRegistration(),
             launchd: LaunchctlJob(),
@@ -333,10 +360,15 @@ struct BundledController {
             appVersion: AppVersion(infoDictionary: bundle.infoDictionary),
             paths: paths,
             controllerExecutable: executable,
-            mustMoveToApplications: AppLocation.mustMoveToApplications(
-                bundlePath: bundle.bundleURL.path,
-                volumeIsReadOnly: (try? bundle.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
-            )
+            mustMoveToApplications: mustMove
+        )
+        versionSync = ControllerVersionSync(
+            agent: SMAppServiceRegistration(),
+            developerPlist: FileDeveloperPlistStore(path: paths.developerPlist),
+            bundledVersion: BundledVersionReader(executable: executable),
+            running: BundledControllerClient(executable: executable, stateDirectory: paths.stateDirectory),
+            kickstarter: LaunchctlKickstarter(),
+            mustMoveToApplications: mustMove
         )
     }
 }

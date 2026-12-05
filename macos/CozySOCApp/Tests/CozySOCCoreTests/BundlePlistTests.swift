@@ -85,7 +85,7 @@ final class BundlePlistTests: XCTestCase {
         XCTAssertTrue(checkVersions(app: AppVersion(infoDictionary: stamped), controllerOutput: "cozysoc 0.1.0 (build 1)\n").allowsRegistration)
     }
 
-    func testTheTwoAppsDifferOnlyInIdentityAndExecutable() throws {
+    func testTheTwoAppsDifferOnlyInIdentityExecutableAndUpdates() throws {
         var app = try appInfoPlist(version: "0.1.0", build: "1")
         var controller = try controllerInfoPlist(version: "0.1.0", build: "1")
         for key in ["CFBundleIdentifier", "CFBundleExecutable"] {
@@ -93,6 +93,39 @@ final class BundlePlistTests: XCTestCase {
             app[key] = nil
             controller[key] = nil
         }
+        // Only the outer app updates; the controller app has no Sparkle keys.
+        XCTAssertEqual(controller.keys.filter { $0.hasPrefix("SU") }, [])
+        for key in app.keys where key.hasPrefix("SU") {
+            app[key] = nil
+        }
         XCTAssertEqual(NSDictionary(dictionary: app), NSDictionary(dictionary: controller))
+    }
+
+    /// ADR 0012 §4: a signed feed at the fixed per-key URL, verification before
+    /// extraction, no system profiling, and automatic checks off until the
+    /// person agrees on first launch. scripts/release-macos.sh and the
+    /// controller's byte-exact install check use the same template.
+    func testMenuAppUpdateSettings() throws {
+        let info = try appInfoPlist(version: "0.1.0", build: "1")
+        let feed = try XCTUnwrap(info["SUFeedURL"] as? String)
+        XCTAssertEqual(feed, "https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml")
+        XCTAssertEqual(UpdateSettings.keyGeneration(feedURL: feed), 1)
+        let key = try XCTUnwrap(info["SUPublicEDKey"] as? String)
+        XCTAssertTrue(key == UpdateSettings.publicKeyPlaceholder || UpdateSettings.isPublicKey(key), key)
+        XCTAssertEqual(info["SURequireSignedFeed"] as? Bool, true)
+        XCTAssertEqual(info["SUVerifyUpdateBeforeExtraction"] as? Bool, true)
+        XCTAssertEqual(info["SUEnableSystemProfiling"] as? Bool, false)
+        XCTAssertEqual(info["SUPromptUserOnFirstLaunch"] as? Bool, true)
+        XCTAssertNil(info["SUEnableAutomaticChecks"])
+        XCTAssertEqual(Set(info.keys.filter { $0.hasPrefix("SU") }), [
+            "SUFeedURL", "SUPublicEDKey", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction",
+            "SUEnableSystemProfiling", "SUPromptUserOnFirstLaunch",
+        ])
+        // The settings are what the app requires before it starts Sparkle; only
+        // the key decides, and a developer build never starts it.
+        let expected: UpdaterAvailability = key == UpdateSettings.publicKeyPlaceholder
+            ? .unavailable("This build has no update key.") : .available
+        XCTAssertEqual(updaterAvailability(infoDictionary: info), expected)
+        XCTAssertEqual(updaterAvailability(infoDictionary: try appInfoPlist()), .unavailable("Updates are off in developer builds."))
     }
 }
