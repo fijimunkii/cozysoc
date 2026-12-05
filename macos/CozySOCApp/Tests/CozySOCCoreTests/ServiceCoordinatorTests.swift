@@ -297,26 +297,26 @@ final class TranslocationTests: XCTestCase {
 
     func testTranslocatedAppRefusesTurnOnBeforeAnything() async {
         var h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
-        h.translocated = true
+        h.mustMoveToApplications = true
         let asked = CallLog()
         let outcome = await h.coordinator.turnOn { _ in asked.add("asked"); return true }
-        XCTAssertEqual(outcome, .refusedTranslocated)
+        XCTAssertEqual(outcome, .refusedLocation)
         XCTAssertEqual(h.log.all, [])
         XCTAssertEqual(asked.all, [])
         XCTAssertTrue(outcome.dialog.message.contains("Applications folder"))
     }
 
     func testTranslocatedMenuOffersNoTurnOn() {
-        let model = serviceMenuModel(status: .notRegistered, developerInstallPresent: false, translocated: true)
+        let model = serviceMenuModel(status: .notRegistered, developerInstallPresent: false, mustMoveToApplications: true)
         XCTAssertEqual(model.actions, [])
         XCTAssertTrue(model.notes.contains(AppLocation.moveToApplicationsAdvice))
         // Turning off stays possible.
-        XCTAssertEqual(serviceMenuModel(status: .enabled, developerInstallPresent: false, translocated: true).actions, [.turnOff])
+        XCTAssertEqual(serviceMenuModel(status: .enabled, developerInstallPresent: false, mustMoveToApplications: true).actions, [.turnOff])
     }
 
     func testTranslocatedUninstallStopsButWithholdsTheEraseCommand() async {
         var h = Harness(status: .enabled, loaded: true, install: nil)
-        h.translocated = true
+        h.mustMoveToApplications = true
         let report = await h.coordinator.uninstall()
         XCTAssertTrue(report.stopped)
         XCTAssertEqual(h.log.all, ["unregister"])
@@ -342,20 +342,5 @@ final class UninstallWordingTests: XCTestCase {
         h.launchd.stuck = true
         let report = await h.coordinator.uninstall()
         XCTAssertTrue(report.paragraphs.joined(separator: " ").contains("registration was removed"))
-    }
-}
-
-final class TerminationTests: XCTestCase {
-    func testQuitIsAllowedWhenIdle() {
-        XCTAssertEqual(terminationDecision(during: nil), .allow)
-    }
-
-    func testQuitIsRefusedDuringEveryServiceChange() {
-        for operation in [ServiceOperation.turningOn, .turningOff, .uninstalling] {
-            guard case .refuse(_, let message) = terminationDecision(during: operation) else {
-                return XCTFail("\(operation) allowed Quit")
-            }
-            XCTAssertTrue(message.contains("background service"))
-        }
     }
 }

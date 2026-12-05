@@ -10,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private let bundled: BundledController?
     private let webSession: WebSession?
-    private var busy: ServiceOperation?
+    private var gate = QuitGate()
     private var opening = false
 
     override init() {
@@ -36,15 +36,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
     }
 
-    /// Quit waits for a service change to finish, so the person always hears
-    /// what state it left.
+    /// Quit, logout, restart and shutdown wait for a running service step,
+    /// for at most `QuitGate.stepBound` seconds, and never for a dialog.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        switch terminationDecision(during: busy) {
-        case .allow:
+        switch gate.requestTermination() {
+        case .now:
             return .terminateNow
-        case .refuse(let title, let message):
-            show(title, message)
-            return .terminateCancel
+        case .later(let id):
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(QuitGate.stepBound * 1_000_000_000))
+                if gate.boundElapsed(id: id) {
+                    NSApp.reply(toApplicationShouldTerminate: true)
+                }
+            }
+            return .terminateLater
         }
     }
 
@@ -69,13 +74,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let model = serviceMenuModel(
                 status: bundled.coordinator.agent.status(),
                 developerInstallPresent: installPresent,
-                translocated: bundled.coordinator.translocated
+                mustMoveToApplications: bundled.coordinator.mustMoveToApplications
             )
             menu.addItem(disabled(model.title))
             for note in model.notes {
                 menu.addItem(disabled(note, indent: 1))
             }
-            if let busy {
+            if let busy = gate.operation {
                 menu.addItem(disabled(busy.menuLabel, indent: 1))
             } else {
                 for action in model.actions {
@@ -96,7 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // build.
 
         let uninstall = item("Uninstall…", #selector(uninstall(_:)))
-        uninstall.isEnabled = bundled != nil && busy == nil
+        uninstall.isEnabled = bundled != nil && gate.operation == nil
         menu.addItem(uninstall)
         menu.addItem(.separator())
         menu.addItem(item("Quit Cozy SOC", #selector(quit(_:)), key: "q"))
@@ -145,10 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .openLoginItemsSettings:
             SMAppServiceRegistration.openLoginItemsSettings()
         case .turnOn:
-            run(.turningOn) {
-                let outcome = await bundled.coordinator.turnOn { install in
+            run(.turningOn, step: {
+                await bundled.coordinator.turnOn { install in
                     await self.confirmReplacement(install, prompt: bundled.coordinator.replacementPrompt(for: install))
                 }
+            }, report: { outcome in
                 let dialog = outcome.dialog
                 if case .registered(.requiresApproval, _) = outcome {
                     if self.ask(dialog.title, dialog.message, confirm: "Open Login Items Settings") {
@@ -157,26 +163,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 } else {
                     self.show(dialog.title, dialog.message)
                 }
-            }
+            })
         case .turnOff:
             guard ask("Turn off the background service?", "launchd stops the controller and does not start it at login. Your data is kept.", confirm: "Turn Off") else {
                 return
             }
-            run(.turningOff) {
-                let dialog = await bundled.coordinator.turnOff().dialog
-                self.show(dialog.title, dialog.message)
-            }
+            run(.turningOff, step: {
+                await bundled.coordinator.turnOff()
+            }, report: { outcome in
+                self.show(outcome.dialog.title, outcome.dialog.message)
+            })
         }
     }
 
+    /// Asked in the middle of Turn On, before anything has changed. A quit
+    /// that arrives while the question is open ends the app at once.
     private func confirmReplacement(_ install: DeveloperInstall, prompt: String) -> Bool {
-        ask("Replace the developer service?", prompt, confirm: "Replace Developer Service", destructive: true)
+        guard gate.askPerson() else {
+            return false
+        }
+        defer { gate.personAnswered() }
+        return ask("Replace the developer service?", prompt, confirm: "Replace Developer Service", destructive: true)
     }
 
     // MARK: Uninstall
 
     @objc private func uninstall(_ sender: Any?) {
-        guard let bundled, busy == nil else {
+        guard let bundled, gate.operation == nil else {
             return
         }
         guard ask(
@@ -186,10 +199,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) else {
             return
         }
-        run(.uninstalling) {
-            let report = await bundled.coordinator.uninstall()
+        run(.uninstalling, step: {
+            await bundled.coordinator.uninstall()
+        }, report: { report in
             self.showUninstallReport(report, bundleURL: Bundle.main.bundleURL)
-        }
+        })
     }
 
     private func showUninstallReport(_ report: UninstallReport, bundleURL: URL) {
@@ -223,14 +237,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Helpers
 
-    private func run(_ operation: ServiceOperation, _ work: @escaping @MainActor () async -> Void) {
-        guard busy == nil else {
+    /// Runs a service step, then shows its result. The step counts as running
+    /// for `QuitGate`; the result dialog does not, so it never holds up a quit.
+    /// If a quit arrived during the step, the app quits without the dialog.
+    private func run<Outcome: Sendable>(
+        _ operation: ServiceOperation,
+        step: @escaping @MainActor () async -> Outcome,
+        report: @escaping @MainActor (Outcome) -> Void
+    ) {
+        guard gate.operation == nil else {
             return
         }
-        busy = operation
+        gate.begin(operation)
         Task { @MainActor in
-            await work()
-            busy = nil
+            let outcome = await step()
+            if gate.finish() {
+                NSApp.reply(toApplicationShouldTerminate: true)
+                return
+            }
+            report(outcome)
         }
     }
 
@@ -300,7 +325,10 @@ struct BundledController {
             appVersion: AppVersion(infoDictionary: bundle.infoDictionary),
             paths: paths,
             controllerExecutable: executable,
-            translocated: AppLocation.isTranslocated(bundlePath: bundle.bundleURL.path)
+            mustMoveToApplications: AppLocation.mustMoveToApplications(
+                bundlePath: bundle.bundleURL.path,
+                volumeIsReadOnly: (try? bundle.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
+            )
         )
     }
 }

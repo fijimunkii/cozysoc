@@ -154,7 +154,7 @@ struct Harness {
     var versionOutput = developerVersionOutput
     var versionError: Error?
     var appVersion = AppVersion(shortVersion: nil, build: nil)
-    var translocated = false
+    var mustMoveToApplications = false
     let paths = ServicePaths(home: "/Users/person")
 
     init(status: BackgroundServiceStatus, loaded: Bool, install: DeveloperInstall?) {
@@ -174,7 +174,7 @@ struct Harness {
             appVersion: appVersion,
             paths: paths,
             controllerExecutable: "/Applications/Cozy SOC.app/Contents/MacOS/cozysoc",
-            translocated: translocated,
+            mustMoveToApplications: mustMoveToApplications,
             sleeper: InstantSleeper(),
             stopTimeout: 1,
             pollInterval: 0.1

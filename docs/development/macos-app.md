@@ -87,21 +87,41 @@ identifier would need both plists to change together and would gain nothing.
 - **Check for Updates…** A marked placeholder in the source; there is no menu
   item and no updater.
 - **Uninstall…** See [Uninstall](#uninstall).
-- **Quit Cozy SOC.** While Turn On, Turn Off or Uninstall… is running, Quit
-  is refused with an explanation, so a step such as a migration is never cut
-  off before the app reports what state it left. That includes a logout or
-  shutdown, which the app cancels for at most about a minute.
+- **Quit Cozy SOC.** Quit, logout, restart and shutdown are handled alike:
+  - With no service step running, or with only a question on screen and
+    nothing changed yet (such as whether to replace a developer service), the
+    app quits at once and abandons the operation.
+  - While Turn On, Turn Off or Uninstall… is changing the service, the app
+    defers the quit until that step finishes, then quits without showing the
+    step's result. No question is asked once a quit is waiting; a pending
+    replacement counts as declined.
+  - If the step has not finished 35 seconds after the quit, which covers its
+    30-second wait for launchd, the app quits anyway. Every point a step can
+    be cut off at is recoverable:
+    - while stopping a developer service: launchd may have stopped it, but its
+      plist is still in `~/Library/LaunchAgents`, so launchd loads it again at
+      the next login, or at once with `cozysoc service install`;
+    - after the plist is removed and before registration: nothing is
+      registered and the data is kept; open the app and choose **Turn On**;
+    - while turning off or uninstalling: the menu shows the registration state
+      at the next launch; choose **Turn Off** or **Uninstall…** again.
 
-### Running from a temporary copy
+### Running from a temporary copy or a disk image
 
-When macOS runs a quarantined app from where it was downloaded or unpacked, it
-runs a randomized read-only copy instead (App Translocation), whose path
-contains `AppTranslocation`. A service registered from that copy would name a
-path that disappears. The app detects that path and then offers no **Turn On**
-(choosing it would be refused anyway), tells the person to move Cozy SOC to the
-Applications folder and open it again, and leaves the erase command out of the
-Uninstall… report, since it would name the temporary copy. Turn Off and the rest
-of Uninstall… still work.
+A service registered by `SMAppService` names the app's path, so the app must
+not register from a place that goes away:
+
+- a randomized read-only copy that macOS runs instead of a quarantined app
+  opened where it was downloaded or unpacked (App Translocation), whose path
+  contains `AppTranslocation`;
+- a path under `/Volumes/`, such as the mounted disk image; or
+- any read-only volume.
+
+In those cases the app offers no **Turn On** (choosing it would be refused
+anyway), tells the person to move Cozy SOC to the Applications folder and open
+it again, and leaves the erase command out of the Uninstall… report, since it
+would name that path. Turn Off and the rest of Uninstall… still work. An app
+installed on another disk, under `/Volumes/NAME/Applications`, is refused too.
 
 ## Turning the service on
 
@@ -205,8 +225,9 @@ decision logic lives in the `CozySOCCore` target behind protocols for
 `SMAppService`, `launchctl`, the developer plist and `cozysoc version`; the tests
 use fakes and never touch launchd or the Login Items database. They cover the
 URL parser, how ready lines are matched to requests (start, new bootstrap,
-timeout, child exit), the status-to-menu mapping including translocation, the
-Quit policy, the version check, each migration step
+timeout, child exit), the status-to-menu mapping, the app-location checks, the
+quit decisions (idle, question only, step running, step finishing, bound
+reached), the version check, each migration step
 (refusal, success and failure at every step), Turn Off, the uninstall report and
 the checked-in plists.
 
