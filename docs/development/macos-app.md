@@ -60,9 +60,13 @@ then runs `codesign --verify --strict --deep`.
   `--options runtime` and `--timestamp`. No entitlements are added. This is
   still a local developer signature, not the release signing of ADR 0012.
 
-`BUILD-INFO.txt` records the signature kind, and whether the app and the
-controller inside it both carry the hardened runtime and a secure timestamp, as
-read back from their signatures. The controller's identifier is part of what
+Before signing, the script clears extended attributes from the staged app
+(`xattr -cr`), so a quarantine or Finder attribute cannot break the signature or
+a later notarization. `BUILD-INFO.txt` names the signature kind in its first
+line and records whether the app and the controller inside it both carry the
+hardened runtime and a secure timestamp, as read back from their signatures.
+`COZYSOC_VERSION` and `COZYSOC_BUILD_NUMBER` must be set together or not at
+all. The controller's identifier is part of what
 Keychain access depends on across releases, so it must not change.
 
 The app targets macOS 13 on Apple Silicon. `LSUIElement` keeps it out of the

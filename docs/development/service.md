@@ -137,8 +137,13 @@ the main executable it does not run. When install finds that app, it:
    with LaunchServices (`lsregister -f`). A refusal before that point leaves
    LaunchServices untouched.
 
-The first check that reaches the local network makes macOS ask whether Cozy SOC
-may find and connect to devices on your local network. The attempt that raised
+The first check that reaches the local network is expected to make macOS ask
+whether Cozy SOC may find and connect to devices on your local network. The
+controller is now a second executable inside the app, not its main executable,
+so this attribution with the current layout is expected under TN3179 but has not
+been confirmed; it must be checked on the reference Mac ([ADR 0012
+§2](../adr/0012-macos-installer-and-updates.md#2-service-registration) and the
+[gate status](../architecture/v0.1-gate-status.md)). The attempt that raised
 the prompt fails; choose **Allow** and run the check again. After **Don't
 Allow**, macOS does not ask again; turn Cozy SOC on in System Settings > Privacy
 & Security > Local Network, where the choice can also be changed later. macOS identifies the
@@ -157,6 +162,14 @@ signature, not the project's release signing, which
 [ADR 0012](../adr/0012-macos-installer-and-updates.md) describes. If
 LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
+
+The controller inside the app is signed under the fixed identifier
+`com.cozysoc.controller.cozysoc`; earlier developer builds used the file name,
+`cozysoc`. Keychain items that an earlier identity-signed developer build
+created may become unreadable to the new build, or macOS may prompt for access
+to them; re-enter those integration credentials if that happens. Ad-hoc
+installs, the default, are unaffected: their signature already changed with
+every build.
 
 Without the app (for example, a `go build` executable, or a bundle built on
 another platform), install still enables the checks but warns that macOS 15
@@ -310,9 +323,9 @@ reports the same version in its status. Every build still reports the developer
 build channel.
 
 `scripts/build-dev-bundle.sh` stamps the build when `COZYSOC_VERSION`
-(`MAJOR.MINOR.PATCH` without leading zeros) or `COZYSOC_BUILD_NUMBER` (a positive
-integer) is set, refuses other values, and records both in `BUILD-INFO.txt`
-(`unstamped` when unset). `scripts/make-macos-app.sh` reads the same variables
+(`MAJOR.MINOR.PATCH` without leading zeros) and `COZYSOC_BUILD_NUMBER` (a positive
+integer) are both set, refuses other values and a partial stamp (one set without
+the other), and records both in `BUILD-INFO.txt` (`unstamped` when unset). `scripts/make-macos-app.sh` reads the same variables
 and fills them into the app's `Info.plist` as `CFBundleShortVersionString` and
 `CFBundleVersion`, or `0.0.0` and `0` when they are unset. The menu-bar app
 compares the same keys with `cozysoc version` before it registers the service,
