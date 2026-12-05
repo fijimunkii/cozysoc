@@ -182,7 +182,11 @@ signed_identifiers=(com.cozysoc.controller com.cozysoc.controller com.cozysoc.ap
 for i in "${!signed_paths[@]}"; do
   # Captured first: grep -q stops reading at the first match, and with
   # pipefail the writer's SIGPIPE would fail the check.
-  details=$(/usr/bin/codesign --display --verbose=2 "${signed_paths[i]}" 2>&1)
+  if ! details=$(/usr/bin/codesign --display --verbose=2 "${signed_paths[i]}" 2>&1); then
+    printf '%s\n' "$details" >&2
+    echo "codesign cannot read the signature of ${signed_paths[i]}" >&2
+    exit 1
+  fi
   if ! grep -qx "Identifier=${signed_identifiers[i]}" <<<"$details"; then
     echo "codesign did not record the identifier ${signed_identifiers[i]} for ${signed_paths[i]}" >&2
     exit 1

@@ -89,7 +89,11 @@ if [[ -d "$stage/Cozy SOC.app" ]]; then
   all_adhoc=yes all_runtime=yes all_timestamp=yes
   per_item_lines=""
   for name in "${signed_names[@]}"; do
-    details=$(/usr/bin/codesign --display --verbose=2 "$stage/$name" 2>&1)
+    if ! details=$(/usr/bin/codesign --display --verbose=2 "$stage/$name" 2>&1); then
+      printf '%s\n' "$details" >&2
+      echo "codesign cannot read the signature of $name" >&2
+      exit 1
+    fi
     identifier=$(sed -n 's/^Identifier=//p' <<<"$details")
     kind="local identity"
     if grep -q '^Signature=adhoc$' <<<"$details"; then
