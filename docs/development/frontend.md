@@ -35,6 +35,14 @@ Loopback and Host/origin checks are not treated as authentication. Each `cozysoc
 2. a separate **web-session value** that never appears in the URL or React state; and
 3. a separate **CSRF value** that is returned only by authenticated same-origin session metadata and is not an authentication credential.
 
+With `--parent-pipe`, `cozysoc web` runs attached to the process that started
+it, such as the [menu-bar app](macos-app.md): a `new-bootstrap` line on its
+standard input replaces the one-time bootstrap value with a new one and prints a
+new ready line, and end of input stops the web process. Only the holder of that
+pipe can ask; other input is ignored, and a line over 64 bytes stops the process.
+Established browser sessions keep working. Without the flag, standard input is
+not read.
+
 On first load, React reads the bootstrap value from the fragment, sends it once to the same-origin `POST /api/session`, and removes the fragment from browser history in a `finally` path. A valid, unused bootstrap is atomically consumed and replaced by an HttpOnly, Path `/`, SameSite=Strict session cookie. Reusing the bootstrap fails. The typed read endpoints require that cookie and otherwise return `401 web_session_required` without contacting the controller.
 
 This browser session is deliberately separate from the controller credential. The controller session secret is loaded only inside the native Go process by the existing local API client. It is never returned by the web API, stored in React/browser storage, placed in a URL, reused as the web cookie, or made available to frontend code. The real-process E2E checks that the controller secret, one-time bootstrap, and web-session cookie are all absent from the coverage response.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -166,6 +167,7 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	stateDir := fs.String("state-dir", "", "controller state directory")
 	listenAddr := fs.String("listen", defaultWebListen, "loopback listen address")
 	uiDir := fs.String("ui-dir", "", "built UI directory (defaults to bundled UI, then ui/dist)")
+	parentPipe := fs.Bool("parent-pipe", false, "run attached to the parent process that holds standard input: the line \""+webNewBootstrapRequest+"\" prints a new one-time sign-in URL, and end of input stops this process")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -298,6 +300,8 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		MaxHeaderBytes:    maxWebHeaderBytes,
 	}
 
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -305,11 +309,59 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		_ = server.Shutdown(shutdownCtx)
 	}()
 
-	_, _ = fmt.Fprintf(stdout, "cozysoc web ready: http://%s/#bootstrap=%s\n", expectedHost, bootstrapToken)
+	writeWebReady(stdout, expectedHost, bootstrapToken)
+	if *parentPipe {
+		// Started after the first ready line, so the parent reads the lines in
+		// order. Only the holder of standard input can ask for a new URL.
+		go serveWebParent(os.Stdin, stdout, handler, stop)
+	}
 	if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve local web UI: %w", err)
 	}
 	return nil
+}
+
+// webNewBootstrapRequest is the one request a parent-attached web process
+// accepts on standard input.
+const (
+	webNewBootstrapRequest = "new-bootstrap"
+	maxWebParentLineBytes  = 64
+)
+
+func writeWebReady(w io.Writer, host, bootstrap string) {
+	_, _ = fmt.Fprintf(w, "cozysoc web ready: http://%s/#bootstrap=%s\n", host, bootstrap)
+}
+
+// serveWebParent reads requests from the parent that started this process
+// with --parent-pipe. Each "new-bootstrap" line replaces the bootstrap value
+// with a fresh one-time value and prints its URL, so the parent can sign in a
+// browser that lost its session; sessions already established keep working.
+// Any other line is ignored. End of input, or a read error, means the parent
+// is gone or closed the pipe, and stops the web process.
+func serveWebParent(input io.Reader, stdout io.Writer, h *webHandler, stop func()) {
+	defer stop()
+	scanner := bufio.NewScanner(input)
+	scanner.Buffer(make([]byte, 0, maxWebParentLineBytes), maxWebParentLineBytes)
+	for scanner.Scan() {
+		if strings.TrimSuffix(scanner.Text(), "\r") != webNewBootstrapRequest {
+			continue
+		}
+		token, err := newWebToken()
+		if err != nil {
+			return
+		}
+		h.replaceBootstrap(token)
+		writeWebReady(stdout, h.expectedHost, token)
+	}
+}
+
+// replaceBootstrap installs a new unused bootstrap value. The previous value,
+// used or not, stops working.
+func (h *webHandler) replaceBootstrap(token string) {
+	h.bootstrapMu.Lock()
+	defer h.bootstrapMu.Unlock()
+	h.bootstrapToken = token
+	h.bootstrapUsed = false
 }
 
 // defaultWebAssets prefers the UI shipped beside the real executable. A
