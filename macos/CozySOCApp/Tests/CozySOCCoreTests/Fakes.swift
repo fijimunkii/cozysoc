@@ -1,0 +1,186 @@
+import CozySOCCore
+import Foundation
+
+/// Records every system call in order, so tests can assert both what happened
+/// and what did not.
+final class CallLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+
+    func add(_ entry: String) {
+        lock.lock()
+        entries.append(entry)
+        lock.unlock()
+    }
+
+    var all: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries
+    }
+}
+
+final class FakeAgent: AgentRegistration, @unchecked Sendable {
+    let log: CallLog
+    var currentStatus: BackgroundServiceStatus
+    var statusAfterRegister: BackgroundServiceStatus = .enabled
+    var registerError: Error?
+    var unregisterError: Error?
+    /// What launchd reports once the app's agent is unregistered.
+    var onUnregister: (() -> Void)?
+
+    init(log: CallLog, status: BackgroundServiceStatus) {
+        self.log = log
+        self.currentStatus = status
+    }
+
+    func status() -> BackgroundServiceStatus {
+        currentStatus
+    }
+
+    func register() throws {
+        log.add("register")
+        if let registerError {
+            throw registerError
+        }
+        currentStatus = statusAfterRegister
+    }
+
+    func unregister() async throws {
+        log.add("unregister")
+        if let unregisterError {
+            throw unregisterError
+        }
+        currentStatus = .notRegistered
+        onUnregister?()
+    }
+}
+
+final class FakeLaunchd: LaunchdJob, @unchecked Sendable {
+    let log: CallLog
+    var loaded: Bool
+    /// Number of isLoaded answers that still report loaded after a bootout.
+    var pollsBeforeUnload = 0
+    var stuck = false
+    var bootoutError: Error?
+    var queryError: Error?
+    private(set) var queries = 0
+
+    init(log: CallLog, loaded: Bool) {
+        self.log = log
+        self.loaded = loaded
+    }
+
+    func isLoaded() async throws -> Bool {
+        queries += 1
+        if let queryError {
+            throw queryError
+        }
+        if loaded && unloadRequested && !stuck {
+            if pollsBeforeUnload > 0 {
+                pollsBeforeUnload -= 1
+            } else {
+                loaded = false
+            }
+        }
+        return loaded
+    }
+
+    private var unloadRequested = false
+
+    func requestUnload() {
+        unloadRequested = true
+    }
+
+    func bootout() async throws {
+        log.add("bootout")
+        if let bootoutError {
+            throw bootoutError
+        }
+        unloadRequested = true
+    }
+}
+
+final class FakePlistStore: DeveloperPlistStore, @unchecked Sendable {
+    let log: CallLog
+    var install: DeveloperInstall?
+    var inspectError: Error?
+    var removeError: Error?
+
+    init(log: CallLog, install: DeveloperInstall?) {
+        self.log = log
+        self.install = install
+    }
+
+    func inspect() throws -> DeveloperInstall? {
+        if let inspectError {
+            throw inspectError
+        }
+        return install
+    }
+
+    func remove() throws {
+        log.add("remove-plist")
+        if let removeError {
+            throw removeError
+        }
+        install = nil
+    }
+}
+
+struct FakeVersionReader: ControllerVersionReader {
+    var output: String
+    var error: Error?
+
+    func versionOutput() async throws -> String {
+        if let error {
+            throw error
+        }
+        return output
+    }
+}
+
+struct InstantSleeper: Sleeper {
+    func sleep(seconds: Double) async {}
+}
+
+let developerVersionOutput = "cozysoc dev\nBuild channel: developer. This is an unsigned developer build, not a signed or supported release.\n"
+
+struct Harness {
+    let log = CallLog()
+    let agent: FakeAgent
+    let launchd: FakeLaunchd
+    let plist: FakePlistStore
+    var versionOutput = developerVersionOutput
+    var versionError: Error?
+    var appVersion = AppVersion(shortVersion: nil, build: nil)
+    let paths = ServicePaths(home: "/Users/person")
+
+    init(status: BackgroundServiceStatus, loaded: Bool, install: DeveloperInstall?) {
+        agent = FakeAgent(log: log, status: status)
+        launchd = FakeLaunchd(log: log, loaded: loaded)
+        plist = FakePlistStore(log: log, install: install)
+        let job = launchd
+        agent.onUnregister = { job.requestUnload() }
+    }
+
+    var coordinator: ServiceCoordinator {
+        ServiceCoordinator(
+            agent: agent,
+            launchd: launchd,
+            developerPlist: plist,
+            versionReader: FakeVersionReader(output: versionOutput, error: versionError),
+            appVersion: appVersion,
+            paths: paths,
+            controllerExecutable: "/Applications/Cozy SOC.app/Contents/MacOS/cozysoc",
+            sleeper: InstantSleeper(),
+            stopTimeout: 1,
+            pollInterval: 0.1
+        )
+    }
+
+    static let developerInstall = DeveloperInstall(
+        path: "/Users/person/Library/LaunchAgents/com.cozysoc.controller.plist",
+        stateDirectory: "/Users/person/Library/Application Support/cozysoc"
+    )
+}

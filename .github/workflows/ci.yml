@@ -17,7 +17,7 @@ jobs:
   macos-network:
     name: Native macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 8
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +59,14 @@ jobs:
           python3 scripts/test-macos-lab-runner.py
           python3 scripts/test-macos-lab-trust.py
           python3 scripts/test-sample-controller-resources.py
+
+      - name: Test and assemble the menu-bar app (ad hoc, registers nothing)
+        run: |
+          xcrun swift --version
+          xcrun swift test --package-path macos/CozySOCApp
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "${RUNNER_TEMP}/menu-app/cozysoc" ./cmd/cozysoc
+          bash scripts/make-macos-menu-app.sh "${RUNNER_TEMP}/menu-app/Cozy SOC.app" "${RUNNER_TEMP}/menu-app/cozysoc"
+          test "$("${RUNNER_TEMP}/menu-app/Cozy SOC.app/Contents/MacOS/cozysoc" version | head -n 1)" = 'cozysoc dev'
 
       - name: Run real launchd service lifecycle
         env:

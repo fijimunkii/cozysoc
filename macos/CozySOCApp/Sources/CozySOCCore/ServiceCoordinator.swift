@@ -1,0 +1,330 @@
+import Foundation
+
+/// A step of moving from a developer install to the app's registration.
+public enum MigrationStep: Sendable, Equatable {
+    case bootout
+    case confirmStopped
+    case removePlist
+    case register
+}
+
+public enum TurnOnOutcome: Sendable, Equatable {
+    /// Registered; `status` is `.enabled` or `.requiresApproval`.
+    case registered(status: BackgroundServiceStatus, replacedDeveloperInstall: Bool)
+    case refusedVersion(String)
+    /// The person chose not to replace the developer install.
+    case declined
+    /// Something other than a regular file is at the developer plist path.
+    case refusedDeveloperPlist(String)
+    /// launchd already runs a job with the label that neither this app nor a
+    /// developer plist accounts for.
+    case refusedUnknownJob
+    /// A step failed. `remaining` says what state is left.
+    case failed(step: MigrationStep, detail: String, remaining: String)
+}
+
+public enum TurnOffOutcome: Sendable, Equatable {
+    case stopped
+    /// The app's registration is gone, but a developer service with the same
+    /// label is still installed, so launchd's view of the label cannot confirm
+    /// anything about the app's controller.
+    case unregisteredDeveloperInstallRemains(path: String)
+    case failed(detail: String, remaining: String)
+}
+
+/// The result of Uninstall…, as text for the dialog.
+public struct UninstallReport: Sendable, Equatable {
+    /// True when no Cozy SOC service is registered or running for this user.
+    public var stopped: Bool
+    public var headline: String
+    public var paragraphs: [String]
+    /// The exact erase command the person may run themselves. Offered only
+    /// once nothing is registered, since `erase-data` refuses otherwise.
+    public var eraseCommand: String?
+}
+
+/// Turns the app's background service on or off and uninstalls it. Every
+/// system interaction goes through the protocols in SystemInterfaces.swift.
+public struct ServiceCoordinator: Sendable {
+    public var agent: AgentRegistration
+    public var launchd: LaunchdJob
+    public var developerPlist: DeveloperPlistStore
+    public var versionReader: ControllerVersionReader
+    public var appVersion: AppVersion
+    public var paths: ServicePaths
+    /// The absolute path of the bundled `cozysoc`, for the erase command.
+    public var controllerExecutable: String
+    public var sleeper: Sleeper
+    public var stopTimeout: Double
+    public var pollInterval: Double
+
+    public init(
+        agent: AgentRegistration,
+        launchd: LaunchdJob,
+        developerPlist: DeveloperPlistStore,
+        versionReader: ControllerVersionReader,
+        appVersion: AppVersion,
+        paths: ServicePaths,
+        controllerExecutable: String,
+        sleeper: Sleeper = TaskSleeper(),
+        stopTimeout: Double = 30,
+        pollInterval: Double = 0.2
+    ) {
+        self.agent = agent
+        self.launchd = launchd
+        self.developerPlist = developerPlist
+        self.versionReader = versionReader
+        self.appVersion = appVersion
+        self.paths = paths
+        self.controllerExecutable = controllerExecutable
+        self.sleeper = sleeper
+        self.stopTimeout = stopTimeout
+        self.pollInterval = pollInterval
+    }
+
+    // MARK: Turn On
+
+    /// The question asked before a developer install is replaced.
+    public func replacementPrompt(for install: DeveloperInstall) -> String {
+        var text = "A developer Cozy SOC service is installed at \(install.path). Turning on the app's service stops it, removes that definition and registers the controller inside this app instead."
+        if let dir = install.stateDirectory, dir != paths.stateDirectory {
+            text += " The developer service uses the state directory \(displayLine(dir)); the app's service uses \(paths.stateDirectory), so it starts without that directory's devices and settings."
+        } else {
+            text += " The app's service keeps using \(paths.stateDirectory)."
+        }
+        text += " Integration credentials saved by the developer build may not be readable by this app, so you may need to enter them again."
+        return text
+    }
+
+    /// Registers the agent only on the person's request (ADR 0012 §2), after
+    /// the version check and, when a developer install exists, after asking.
+    public func turnOn(confirmReplacement: @Sendable (DeveloperInstall) async -> Bool) async -> TurnOnOutcome {
+        let versionOutput: String
+        do {
+            versionOutput = try await versionReader.versionOutput()
+        } catch {
+            return .refusedVersion("The bundled controller's version could not be read: \(describe(error)). Nothing was registered.")
+        }
+        if case .mismatch(let reason) = checkVersions(app: appVersion, controllerOutput: versionOutput) {
+            return .refusedVersion(reason + " Nothing was registered.")
+        }
+
+        let install: DeveloperInstall?
+        do {
+            install = try developerPlist.inspect()
+        } catch {
+            return .refusedDeveloperPlist("\(paths.developerPlist) could not be checked: \(describe(error)). Nothing was changed.")
+        }
+
+        if let install {
+            guard await confirmReplacement(install) else {
+                return .declined
+            }
+            if let failure = await replaceDeveloperInstall(install) {
+                return failure
+            }
+        } else {
+            do {
+                if try await launchd.isLoaded() && agent.status() != .enabled {
+                    return .refusedUnknownJob
+                }
+            } catch {
+                return .failed(step: .register, detail: "launchd could not be asked about \(ServiceIdentity.label): \(describe(error))", remaining: "Nothing was changed.")
+            }
+        }
+
+        do {
+            try agent.register()
+        } catch {
+            let remaining = install == nil
+                ? "No Cozy SOC service is registered."
+                : "The developer service was stopped and its definition removed, so no Cozy SOC service is registered now. Your data in \(paths.stateDirectory) is unchanged. Turn the service on again, or reinstall the developer service with `cozysoc service install`."
+            return .failed(step: .register, detail: describe(error), remaining: remaining)
+        }
+        let status = agent.status()
+        return .registered(status: status == .requiresApproval ? .requiresApproval : .enabled, replacedDeveloperInstall: install != nil)
+    }
+
+    private func replaceDeveloperInstall(_ install: DeveloperInstall) async -> TurnOnOutcome? {
+        do {
+            try await launchd.bootout()
+        } catch {
+            return .failed(step: .bootout, detail: describe(error), remaining: "Nothing was changed. The developer service is still registered from \(install.path).")
+        }
+        switch await waitUntilUnloaded() {
+        case .unloaded:
+            break
+        case .stillLoaded:
+            return .failed(step: .confirmStopped, detail: "launchd did not confirm within \(Int(stopTimeout)) seconds that the developer service stopped.", remaining: "Its definition is still at \(install.path) and it may still be running. Nothing was registered by this app.")
+        case .queryFailed(let detail):
+            return .failed(step: .confirmStopped, detail: detail, remaining: "The developer service may still be running. Its definition is still at \(install.path). Nothing was registered by this app.")
+        }
+        do {
+            try developerPlist.remove()
+        } catch {
+            return .failed(step: .removePlist, detail: describe(error), remaining: "The developer service is stopped, but its definition is still at \(install.path), so launchd starts it again at your next login. Nothing was registered by this app. Run `cozysoc service uninstall` or remove that file, then turn the service on again.")
+        }
+        return nil
+    }
+
+    // MARK: Turn Off
+
+    public func turnOff() async -> TurnOffOutcome {
+        do {
+            try await agent.unregister()
+        } catch {
+            return .failed(detail: describe(error), remaining: "The service is still registered. Try again, or turn Cozy SOC off in System Settings > General > Login Items.")
+        }
+        return await confirmStopped()
+    }
+
+    private func confirmStopped() async -> TurnOffOutcome {
+        let install: DeveloperInstall?
+        do {
+            install = try developerPlist.inspect()
+        } catch {
+            return .failed(detail: "\(paths.developerPlist) could not be checked: \(describe(error))", remaining: "The app's registration was removed, but whether a developer service with the same label is installed is unknown.")
+        }
+        if let install {
+            return .unregisteredDeveloperInstallRemains(path: install.path)
+        }
+        switch await waitUntilUnloaded() {
+        case .unloaded:
+            return .stopped
+        case .stillLoaded:
+            return .failed(detail: "launchd did not confirm within \(Int(stopTimeout)) seconds that the controller stopped.", remaining: "The app's registration was removed, but the controller may still be running.")
+        case .queryFailed(let detail):
+            return .failed(detail: detail, remaining: "The app's registration was removed, but whether the controller stopped is unknown.")
+        }
+    }
+
+    // MARK: Uninstall
+
+    /// ADR 0012 §6: unregister, confirm the controller stopped, say what stays,
+    /// offer the explicit erase, then the Trash.
+    public func uninstall() async -> UninstallReport {
+        let status = agent.status()
+        let outcome: TurnOffOutcome
+        switch status {
+        case .enabled, .requiresApproval, .unknown:
+            outcome = await turnOff()
+        case .notRegistered, .notFound:
+            outcome = await confirmStopped()
+        }
+
+        let kept = [
+            "Controller data and settings: \(paths.stateDirectory)",
+            "Logs: \(paths.logDirectory)",
+            "Integration credentials saved in your login keychain",
+            "Backups you saved, wherever you saved them",
+        ]
+        let keptText = "Uninstall removes only the background service. These stay on this Mac:\n" + kept.map { "• " + $0 }.joined(separator: "\n")
+        let trash = "Then quit Cozy SOC and drag it from Applications to the Trash. Moving it to the Trash without uninstalling first leaves a background item whose program is gone; remove it in System Settings > General > Login Items."
+
+        switch outcome {
+        case .stopped:
+            let command = "\(shellQuote(controllerExecutable)) service erase-data --state-dir \(shellQuote(paths.stateDirectory))"
+            return UninstallReport(
+                stopped: true,
+                headline: "The Cozy SOC background service is off and launchd has stopped the controller.",
+                paragraphs: [
+                    keptText,
+                    "To delete the controller's data as well, run the command below in Terminal before you move the app to the Trash. It lists what it deletes and refuses if integration credentials are still saved; its output says how to remove them. Adding --logs also deletes the service logs.",
+                    trash,
+                ],
+                eraseCommand: command
+            )
+        case .unregisteredDeveloperInstallRemains(let path):
+            return UninstallReport(
+                stopped: false,
+                headline: "This app's background service is off, but a developer Cozy SOC service is still installed.",
+                paragraphs: [
+                    "Its definition is at \(path). Remove it with `cozysoc service uninstall` from the developer bundle. Data can be erased only once no service is registered.",
+                    keptText,
+                    trash,
+                ],
+                eraseCommand: nil
+            )
+        case .failed(let detail, let remaining):
+            return UninstallReport(
+                stopped: false,
+                headline: "Cozy SOC could not confirm that the background service stopped.",
+                paragraphs: [
+                    "\(detail) \(remaining)",
+                    "Do not move the app to the Trash yet. Try Uninstall… again.",
+                    keptText,
+                ],
+                eraseCommand: nil
+            )
+        }
+    }
+
+    // MARK: Polling
+
+    private enum UnloadWait {
+        case unloaded
+        case stillLoaded
+        case queryFailed(String)
+    }
+
+    private func waitUntilUnloaded() async -> UnloadWait {
+        let attempts = max(1, Int((stopTimeout / pollInterval).rounded(.up)))
+        for attempt in 0...attempts {
+            do {
+                if try await !launchd.isLoaded() {
+                    return .unloaded
+                }
+            } catch {
+                return .queryFailed("launchd could not be asked about \(ServiceIdentity.label): \(describe(error))")
+            }
+            if attempt < attempts {
+                await sleeper.sleep(seconds: pollInterval)
+            }
+        }
+        return .stillLoaded
+    }
+}
+
+public extension TurnOnOutcome {
+    /// Title and body for the dialog that reports the outcome.
+    var dialog: (title: String, message: String) {
+        switch self {
+        case .registered(.requiresApproval, let replaced):
+            return ("Approve Cozy SOC in Login Items", "The background service is registered, but macOS needs your approval before it runs. Open Login Items Settings and allow Cozy SOC." + (replaced ? Self.credentialsNote : ""))
+        case .registered(_, let replaced):
+            return ("Background service is on", "launchd starts the controller when you log in and restarts it if it exits, whether or not this menu is open. A running service is not network coverage." + (replaced ? Self.credentialsNote : ""))
+        case .refusedVersion(let reason):
+            return ("Versions do not match", reason)
+        case .declined:
+            return ("Nothing was changed", "The developer service is still installed and running as before.")
+        case .refusedDeveloperPlist(let reason):
+            return ("Developer service could not be checked", reason)
+        case .refusedUnknownJob:
+            return ("Another service is running", "launchd already runs a job named \(ServiceIdentity.label) that neither this app nor ~/Library/LaunchAgents accounts for. Nothing was changed. Run `cozysoc service status` from a developer bundle to find it.")
+        case .failed(let step, let detail, let remaining):
+            let what: String
+            switch step {
+            case .bootout: what = "The developer service could not be stopped"
+            case .confirmStopped: what = "The developer service did not confirm that it stopped"
+            case .removePlist: what = "The developer service's definition could not be removed"
+            case .register: what = "The background service could not be registered"
+            }
+            return ("Background service is not on", "\(what): \(detail) \(remaining)")
+        }
+    }
+
+    private static let credentialsNote = " The developer service was replaced. Integration credentials it saved may not be readable by this app; if an integration reports a missing credential, enter it again."
+}
+
+public extension TurnOffOutcome {
+    var dialog: (title: String, message: String) {
+        switch self {
+        case .stopped:
+            return ("Background service is off", "launchd has stopped the controller and will not start it at login. Your data is kept.")
+        case .unregisteredDeveloperInstallRemains(let path):
+            return ("Developer service still installed", "This app's service is off, but a developer service with the same label is installed at \(path). Remove it with `cozysoc service uninstall`.")
+        case .failed(let detail, let remaining):
+            return ("Background service may still be running", "\(detail) \(remaining)")
+        }
+    }
+}
