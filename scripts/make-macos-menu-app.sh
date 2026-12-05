@@ -41,6 +41,12 @@ if [[ -n $ui_dist && ( ! -f $ui_dist/index.html || -L $ui_dist ) ]]; then
   echo "UI_DIST must be a built UI directory with index.html: $ui_dist" >&2
   exit 2
 fi
+# cp -R copies a symlink as a symlink, which could point the bundled UI outside
+# the app, so refuse one anywhere in the tree.
+if [[ -n $ui_dist && -n $(find "$ui_dist" -type l -print -quit) ]]; then
+  echo "UI_DIST must not contain symlinks: $(find "$ui_dist" -type l -print -quit)" >&2
+  exit 2
+fi
 
 repo_root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 package="$repo_root/macos/CozySOCApp"
