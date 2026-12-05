@@ -111,7 +111,9 @@ type controllerAPIHandler struct {
 	deletionWake           func() // wakes the deletion worker; nil until it starts
 	retentionSettings      retentionSettingsStore
 	retentionReviews       retentionReviews
-	retentionMu            sync.Mutex // serializes retention changes
+	retentionMu            sync.Mutex           // serializes retention changes
+	checkOptIns            *checkOptInControl   // nil unless serve resolved the opt-ins
+	restarter              *controllerRestarter // nil unless serve can stop itself
 	now                    func() time.Time
 }
 

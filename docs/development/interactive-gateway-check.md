@@ -9,8 +9,11 @@ or remove the explicit experimental macOS startup gate.
 
 The controller must have gateway checks enabled. The installed service does
 this (see the [service guide](service.md)); use its state directory, and do not
-start a second controller there. Otherwise, start one separately as the normal
-user in Terminal with `cozysoc serve --state-dir PATH --experimental-gateway-checks`.
+start a second controller there. Otherwise, turn the gateway check on for the
+state directory with `cozysoc controller checks set gateway on` (it applies at
+the controller's next start, and to every controller started there), or start
+one as the normal user in Terminal with
+`cozysoc serve --state-dir PATH --experimental-gateway-checks`.
 Explicitly enroll the network with the existing `network-enroll` flow. Enrollment
 still does not enable Device Watch or authorize probes. The controller enforces
 its full one-minute startup quiet interval and subsequent admission cooldown.

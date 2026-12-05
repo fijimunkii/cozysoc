@@ -7,7 +7,8 @@ retention and quota controls. The product controller now owns one instance after
 acquiring its protected socket
 and drains it before closing storage. The native [consent protocol](https-consent.md)
 is available only with the macOS controller’s explicit `--experimental-https-checks`
-flag. No browser execution or scheduler is added.
+flag or the stored opt-in it leaves (see [check opt-ins](service.md#check-opt-ins)).
+No browser execution or scheduler is added.
 
 ## Admission and lifetime
 

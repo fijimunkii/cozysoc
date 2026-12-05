@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"debug/macho"
 	_ "embed"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,12 +27,52 @@ const (
 	serviceAppExecName = "cozysoc"
 )
 
-// serviceAppInfoPlist is the exact Info.plist scripts/make-macos-app.sh copies
-// into the bundle. Install accepts only these bytes, so the bundle identifier
-// launchd names is the one the app declares.
+// serviceAppInfoPlistTemplate is the Info.plist scripts/make-macos-app.sh
+// renders into the bundle. The script and renderServiceAppInfoPlist replace
+// each placeholder, which occurs exactly once, with the same validated value:
+// digits and dots only, so neither needs escaping and both produce the same
+// bytes.
 //
-//go:embed macos/Info.plist
-var serviceAppInfoPlist []byte
+//go:embed macos/Info.plist.template
+var serviceAppInfoPlistTemplate []byte
+
+const (
+	infoPlistVersionPlaceholder = "@COZYSOC_VERSION@"
+	infoPlistBuildPlaceholder   = "@COZYSOC_BUILD_NUMBER@"
+	// Unstamped builds carry these, so they never look like a release.
+	unstampedInfoPlistVersion = "0.0.0"
+	unstampedInfoPlistBuild   = "0"
+)
+
+// renderServiceAppInfoPlist fills the template with a version and build number.
+// Empty values mean an unstamped build.
+func renderServiceAppInfoPlist(releaseVersion, build string) ([]byte, error) {
+	if releaseVersion == "" {
+		releaseVersion = unstampedInfoPlistVersion
+	} else if !releaseVersionPattern.MatchString(releaseVersion) {
+		return nil, errors.New("the app version must be MAJOR.MINOR.PATCH")
+	}
+	if build == "" {
+		build = unstampedInfoPlistBuild
+	} else if !buildNumberPattern.MatchString(build) {
+		return nil, errors.New("the app build number must be a positive integer")
+	}
+	template := serviceAppInfoPlistTemplate
+	if bytes.Count(template, []byte(infoPlistVersionPlaceholder)) != 1 || bytes.Count(template, []byte(infoPlistBuildPlaceholder)) != 1 {
+		return nil, errors.New("the embedded Info.plist template is malformed")
+	}
+	out := bytes.Replace(template, []byte(infoPlistVersionPlaceholder), []byte(releaseVersion), 1)
+	return bytes.Replace(out, []byte(infoPlistBuildPlaceholder), []byte(build), 1), nil
+}
+
+// serviceAppInfoPlist is the exact Info.plist an app holding this build
+// carries: the template filled with this executable's own stamped version and
+// build number. Install accepts only these bytes, so the bundle identifier
+// launchd names is the one the app declares, and the app's version is this
+// build's.
+func serviceAppInfoPlist() ([]byte, error) {
+	return renderServiceAppInfoPlist(stampedVersion(), stampedBuildNumber())
+}
 
 // serviceApp is an app bundle install has checked. The zero value means there
 // is none.
@@ -114,8 +156,12 @@ func (e serviceEnv) checkAppBundle(bundle string) error {
 	if err := e.refuseOthersWrite(plist); err != nil {
 		return err
 	}
+	expected, err := serviceAppInfoPlist()
+	if err != nil {
+		return refuse(err.Error())
+	}
 	data, err := os.ReadFile(plist)
-	if err != nil || !bytes.Equal(data, serviceAppInfoPlist) {
+	if err != nil || !bytes.Equal(data, expected) {
 		return refuse("its Info.plist is not the one this build of cozysoc ships")
 	}
 	return nil
@@ -230,25 +276,78 @@ func aclGrantsOthersWrite(output []byte, user string) bool {
 	return false
 }
 
-const machoLoadUUID = 0x1b // LC_UUID
+const (
+	machoLoadUUID = 0x1b // LC_UUID
+	// machoMaxLoadCommands bounds the load-command area machoUUID reads.
+	machoMaxLoadCommands = 1 << 20
+)
 
-// machoUUID returns the LC_UUID of a Mach-O executable.
+// machoUUID returns the LC_UUID of a thin Mach-O executable. It reads only
+// the header and the load commands, never the symbol table or the rest of the
+// file, and refuses any load command that does not fit.
 func machoUUID(path string) ([16]byte, error) {
-	var uuid [16]byte
-	f, err := macho.Open(path)
+	f, err := os.Open(path)
 	if err != nil {
-		return uuid, fmt.Errorf("read %s as a Mach-O executable: %w", path, err)
+		return [16]byte{}, fmt.Errorf("read %s as a Mach-O executable: %w", path, err)
 	}
 	defer f.Close()
-	for _, load := range f.Loads {
-		raw := load.Raw()
-		if len(raw) >= 24 && f.ByteOrder.Uint32(raw[0:4]) == machoLoadUUID {
-			copy(uuid[:], raw[8:24])
+	uuid, err := readMachOUUID(f)
+	if err != nil {
+		return [16]byte{}, fmt.Errorf("%s: %w", path, err)
+	}
+	return uuid, nil
+}
+
+func readMachOUUID(r io.ReaderAt) ([16]byte, error) {
+	var header [32]byte
+	if _, err := r.ReadAt(header[:28], 0); err != nil {
+		return [16]byte{}, errors.New("not a Mach-O executable")
+	}
+	var order binary.ByteOrder
+	headerSize := int64(0)
+	switch magic := binary.LittleEndian.Uint32(header[0:4]); magic {
+	case macho.Magic64:
+		order, headerSize = binary.LittleEndian, 32
+	case macho.Magic32:
+		order, headerSize = binary.LittleEndian, 28
+	default:
+		switch binary.BigEndian.Uint32(header[0:4]) {
+		case macho.Magic64:
+			order, headerSize = binary.BigEndian, 32
+		case macho.Magic32:
+			order, headerSize = binary.BigEndian, 28
+		default:
+			return [16]byte{}, errors.New("not a thin Mach-O executable")
+		}
+	}
+	count, size := order.Uint32(header[16:20]), order.Uint32(header[20:24])
+	if size > machoMaxLoadCommands || uint64(count)*8 > uint64(size) {
+		return [16]byte{}, errors.New("malformed Mach-O load commands")
+	}
+	commands := make([]byte, size)
+	if _, err := r.ReadAt(commands, headerSize); err != nil {
+		return [16]byte{}, errors.New("truncated Mach-O load commands")
+	}
+	for i, offset := uint32(0), uint32(0); i < count; i++ {
+		if size-offset < 8 {
+			return [16]byte{}, errors.New("malformed Mach-O load commands")
+		}
+		cmd, cmdSize := order.Uint32(commands[offset:]), order.Uint32(commands[offset+4:])
+		if cmdSize < 8 || cmdSize > size-offset {
+			return [16]byte{}, errors.New("malformed Mach-O load commands")
+		}
+		if cmd == machoLoadUUID {
+			var uuid [16]byte
+			if cmdSize != 24 {
+				return uuid, errors.New("malformed Mach-O build UUID")
+			}
+			copy(uuid[:], commands[offset+8:offset+24])
 			if uuid == ([16]byte{}) {
 				break
 			}
 			return uuid, nil
 		}
+		offset += cmdSize
 	}
-	return [16]byte{}, fmt.Errorf("%s has no build UUID", path)
+	return [16]byte{}, errors.New("no build UUID")
 }

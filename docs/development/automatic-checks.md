@@ -6,9 +6,13 @@ approval per run. The decision, its security tradeoff and its residual risk
 are in [ADR 0008](../adr/0008-automatic-network-quality-checks.md). This page
 describes how to use them and what the controller does.
 
-They are available on macOS, in a controller started with the check flags; the
-installed service passes them ([service guide](service.md)). HTTPS checks are
-not part of automatic cycles yet (ADR 0008 §4).
+They are available on macOS, in a controller that has the checks opted in. The
+[stored opt-ins](service.md#check-opt-ins) apply to every controller started on
+that state directory, plain `serve` and `cozysoc dev` included; the installed
+service's flags store them on its first run, and `cozysoc controller checks set
+gateway|resolver on|off` changes them. While automatic checks are on, any such
+controller runs cycles under the standing approval. HTTPS checks are not part
+of automatic cycles yet (ADR 0008 §4).
 
 ## Commands
 
@@ -97,7 +101,8 @@ Every 15 minutes, by the suspend-aware clock:
 3. It prepares the gateway check through the same gated coordinator a
    one-shot check uses, checks the fresh plan against the fingerprint, and
    runs it with the authorization and cycle recorded on every audit. The
-   check's flag must be on; otherwise the layer is reported `disabled`.
+   check must be opted in for this run, by its stored opt-in or its serve
+   flag; otherwise the layer is reported `disabled`.
 4. If the gateway check completed, it does the same for the resolver check.
 5. It records which layers ran or were skipped, and why.
 

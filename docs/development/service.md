@@ -40,10 +40,14 @@ and bootstraps it. The definition runs exactly:
   new location.
 - The state directory defaults to the same directory the other commands use.
 - The three flags make the gateway, resolver and HTTPS checks available in the
-  installed controller. They send nothing by themselves: each check runs only after its own
+  installed controller, and its first run with them stores them as
+  [check opt-ins](#check-opt-ins). They send nothing by themselves: each check runs only after its own
   one-shot approval in the browser or Terminal, as described in
   [network quality](network-quality.md), or under the standing approval of
   [automatic checks](automatic-checks.md) if the user turns them on.
+- The definition does not pass `--launchd`, so a developer install keeps the
+  explicit paths above and does not [restart itself](#restart-when-the-executable-is-replaced)
+  when its executable changes.
 - `RunAtLoad` and `KeepAlive` are set with a 10-second `ThrottleInterval`:
   launchd starts the controller at login and restarts it whenever it exits, at
   most once per 10 seconds.
@@ -65,7 +69,8 @@ Install refuses, and registers nothing, when:
   is group- or world-writable;
 - a `Cozy SOC.app` is present but its directories, `Info.plist` or executable
   are symlinks, are owned by another user or are group- or world-writable; its
-  `Info.plist` differs from the one this build ships; or its executable does not
+  `Info.plist` differs from the one this build renders (see
+  [Versions](#versions)); or its executable does not
   have the same Mach-O build UUID as the `cozysoc` running install;
 - a directory above the executable is not owned by the user or root, or is
   group- or world-writable without being a root-owned sticky directory, so
@@ -105,10 +110,11 @@ the permission. Apple documents command-line tools run from Terminal as exempt, 
 is why the same checks pass when `serve` is started from Terminal.
 
 On macOS, `scripts/build-dev-bundle.sh` therefore adds a minimal `Cozy SOC.app`
-next to `cozysoc`. It holds the fixed `Info.plist` from
-`cmd/cozysoc/macos/Info.plist` (bundle identifier `com.cozysoc.controller` and a
-Local Network usage description) and a copy of the executable, and it is
-ad-hoc signed by `scripts/make-macos-app.sh`. Signing the bundle rewrites only
+next to `cozysoc`. It holds an `Info.plist` rendered from
+`cmd/cozysoc/macos/Info.plist.template` (bundle identifier
+`com.cozysoc.controller`, a Local Network usage description, macOS 13.0 as the
+minimum and the build's [version](#versions)) and a copy of the executable, and
+it is ad-hoc signed by `scripts/make-macos-app.sh`. Signing the bundle rewrites only
 the copy's code signature, so the two executables share their Mach-O build
 UUID (`LC_UUID`), which is also what Local Network privacy keys on, and the
 top-level one keeps a signature that verifies on its own.
@@ -133,8 +139,13 @@ permission across rebuilds, build with `COZYSOC_CODESIGN_IDENTITY` set to a
 code-signing identity in your keychain (for example a Developer ID Application
 or Apple Development identity listed by `security find-identity -v -p
 codesigning`); `make-macos-app.sh` then signs the app with it instead of
-ad-hoc. That is a local developer signature, not the project's release
-signing, which #28 still has to decide. If
+ad-hoc, with the hardened runtime (`--options runtime`) and a secure timestamp,
+which notarization needs. The timestamp comes from Apple's timestamp service, so
+signing with an identity needs network access; the ad-hoc path does not. It adds no entitlements. `BUILD-INFO.txt` records
+whether the hardened runtime was used; an ad-hoc build keeps the ad-hoc
+signature without it or a timestamp. A named identity is still a local developer
+signature, not the project's release signing, which
+[ADR 0012](../adr/0012-macos-installer-and-updates.md) describes. If
 LaunchServices registration fails, install still registers the service and
 says that local network traffic may be blocked.
 
@@ -280,6 +291,138 @@ renamed and replaced during the controller's startup, the controller can be
 using a directory it has not locked. The files are deleted normally. This is
 not a secure erase, and backups such as Time Machine may still hold copies.
 
+## Versions
+
+`cozysoc version` prints the version stamped at link time with
+`-ldflags "-X main.version=MAJOR.MINOR.PATCH -X main.buildNumber=N"`, for
+example `cozysoc 1.2.3 (build 42)`. An unstamped build, or one whose stamp is not
+in that form, reports the Go module version or `dev`, as before. The controller
+reports the same version in its status. Every build still reports the developer
+build channel.
+
+`scripts/build-dev-bundle.sh` stamps the build when `COZYSOC_VERSION`
+(`MAJOR.MINOR.PATCH` without leading zeros) or `COZYSOC_BUILD_NUMBER` (a positive
+integer) is set, refuses other values, and records both in `BUILD-INFO.txt`
+(`unstamped` when unset). `scripts/make-macos-app.sh` reads the same variables
+and fills them into the app's `Info.plist` as `CFBundleShortVersionString` and
+`CFBundleVersion`, or `0.0.0` and `0` when they are unset.
+
+Install compares the app's `Info.plist` byte for byte with the template filled
+with the installing executable's own stamped version and build number. Both
+renderers replace two placeholders, each present exactly once, with values of
+digits and dots only, so they produce the same bytes. An app built with
+different values from its executable, or an unstamped executable beside a
+stamped app, is refused.
+
+## Running from a fixed launchd definition
+
+[ADR 0012](../adr/0012-macos-installer-and-updates.md) has the app carry a
+launchd definition that is fixed when the app is signed, so it cannot name
+per-user paths or options. `cozysoc serve --launchd` runs from such a definition:
+
+- **State directory.** Without `--state-dir` it uses the default directory, as
+  every command does.
+- **Log.** Without `--log-file` it writes the [service log](#install) to
+  `~/Library/Logs/cozysoc/controller.log`, creating the directory with mode 0700.
+  Without `--launchd`, `serve` keeps logging to stderr unless `--log-file` is
+  given.
+- **Checks.** The [check opt-ins](#check-opt-ins) come from storage.
+- **Updates.** It [restarts itself](#restart-when-the-executable-is-replaced)
+  when its executable is replaced.
+
+`--launchd` is accepted only on macOS. The controller does not guess that it
+runs under launchd from its environment. `cozysoc service install` does not pass
+the flag.
+
+### Check opt-ins
+
+The gateway, resolver and HTTPS checks are each available in a run only when
+that check is opted in. An opt-in sends nothing by itself; every check still
+needs its own approval, or the standing approval of automatic checks.
+
+The opt-ins are stored in the controller's database (storage schema 11, table
+`check_opt_ins`), one row per check that has been chosen:
+
+1. A check's `--experimental-*-checks` flag always makes it available for that
+   run.
+2. The first run with a flag also stores that check as on, as chosen by a serve
+   flag, when nothing is stored for it yet. Existing developer installs, whose
+   definitions pass all three flags, therefore keep the checks when they move to
+   a definition without flags.
+3. Otherwise the stored choice applies. A check with nothing stored is off.
+4. `cozysoc controller checks set CHECK on|off` stores the local user's choice.
+   A flag never replaces it, but still makes the check available for the runs
+   it is passed to, so a `service install` definition keeps all three checks
+   available. Each run in which a flag makes available a check the user stored
+   as off writes a `check-opt-in-override` audit event naming the check, and
+   logs `check_opt_ins_loaded` with the number of such overrides.
+
+The stored opt-ins belong to the state directory, not to one launch path: every
+controller started on it uses them, including plain `serve` and `cozysoc dev`,
+which pass no flags. After the service has stored them, a `cozysoc dev`
+controller on the same state directory therefore has the checks available, and
+if [automatic checks](automatic-checks.md) are on it runs their cycles under the
+standing approval. Turn a check off with `cozysoc controller checks set CHECK
+off` to stop that.
+
+Availability is fixed when the controller starts. A stored change applies at
+the next start; under launchd, `cozysoc controller restart` starts it again
+now. Every stored change writes a `check-opt-in` audit event with the check, the
+previous and new value and the source. On platforms other than macOS nothing is
+stored from flags (they are refused), stored opt-ins are ignored, and turning a
+check on is refused.
+
+```bash
+cozysoc controller checks [--state-dir PATH]
+cozysoc controller checks set [--state-dir PATH] gateway|resolver|https on|off
+```
+
+`checks` shows, for each check, the stored choice and who made it, and whether
+it is available in this run and whether that run was started with its flag.
+Both use the verified-peer native methods `controller.check-opt-ins` and
+`controller.check-opt-in-set`.
+
+### Restart when the executable is replaced
+
+macOS keeps a running process alive when the file behind it is replaced, so
+after an update the old build would keep running. Under `--launchd` the
+controller records the Mach-O build UUID (`LC_UUID`) of the executable at its
+own path when it starts, and reads that path again every minute. When it holds
+a different build that reads the same again 10 seconds later, with the same
+size and modification time, the controller logs `controller_executable_replaced`
+and `controller_restart_starting` with reason `executable-replaced`, shuts down
+exactly as on `SIGTERM`, and exits 0. The definition's unconditional
+`KeepAlive` makes launchd start the new build from the same path, within its
+10-second `ThrottleInterval`.
+
+The watch never stops the controller for:
+
+- the same build, including one that was signed again, which keeps its build
+  UUID;
+- a path that is missing, is not a regular executable file, or is not a Mach-O
+  file with a build UUID, since launchd could not start it; or
+- a run without `--launchd`, such as `serve` from Terminal, `cozysoc dev` or a
+  `service install` definition.
+
+If the executable cannot be identified when the controller starts, it logs
+`executable_watch_unavailable` and runs without the watch. A file replaced
+between the process starting and that first read is not noticed. The log lines
+carry no paths or identifiers.
+
+### Restarting the controller
+
+```bash
+cozysoc controller restart [--state-dir PATH]
+```
+
+This calls the verified-peer native method `controller.restart`, which takes an
+empty object. The controller answers first, then shuts down cleanly and exits
+0, so launchd starts it again; a controller started by hand stays stopped. The
+first request returns `stopping`; a request while it stops returns
+`already-stopping` and changes nothing. The log records the number of requests
+and a fixed reason. The menu app of ADR 0012 is meant to use it after an
+update.
+
 ## What the agent does not provide
 
 - **No pre-login or boot-time monitoring.** A per-user agent starts at login. A
@@ -291,7 +434,9 @@ not a secure erase, and backups such as Time Machine may still hold copies.
   permissions to the code signature, so the app's ad-hoc signed copy can be
   asked again for credentials a differently signed build saved.
 - **No update, repair or signature check.** Replacing the executable in place
-  changes what the service runs at its next start.
+  changes what a `service install` definition runs at its next start. Only a
+  `serve --launchd` controller restarts itself for a replaced build, and it
+  checks the build UUID, not a signature.
 
 ## Authority boundary
 
@@ -300,6 +445,10 @@ it, and it accepts no program, label or argument list from the caller. It runs
 the system `/bin/launchctl` directly, without a shell, with the fixed
 subcommands `print`, `bootstrap` and `bootout`. A definition file that differs
 in any byte from what install writes is reported as unrecognized.
+
+`controller.restart` and the executable watch only stop the controller. They
+start, register and run nothing; launchd starts the controller again from the
+definition it already holds. The web process has no route to either.
 
 ## Recorded check: November 30, 2026
 

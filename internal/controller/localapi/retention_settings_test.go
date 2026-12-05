@@ -146,7 +146,7 @@ func TestRetentionSettingsRequireAuthenticationAndVerifiedPeer(t *testing.T) {
 		}
 	}
 
-	unverified, err := newServer(t.TempDir(), h, nil, func(net.Conn) (PeerIdentity, error) { return PeerIdentity{UID: os.Geteuid(), Verified: false}, nil })
+	unverified, err := newServer(socketTestDir(t), h, nil, func(net.Conn) (PeerIdentity, error) { return PeerIdentity{UID: os.Geteuid(), Verified: false}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
