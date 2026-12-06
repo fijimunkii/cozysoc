@@ -799,13 +799,14 @@ COZYSOC_VERSION=$version COZYSOC_BUILD_NUMBER=$build_number COZYSOC_CODESIGN_IDE
 if ! grep -qxF -- "Build channel: $build_channel" "$bundle/BUILD-INFO.txt"; then
   fail "the bundle does not carry the $build_channel build channel"
 fi
-# The controller reads its channel from the link-time stamp; check the copy the
-# app runs, not only the build record.
-for channel_file in "$bundle/ui/dist/build-channel.txt" "$app/Contents/Resources/ui/dist/build-channel.txt"; do
+# The UI records the channel it was built for beside its assets.
+for channel_file in "$bundle/ui/dist/build-channel.txt" "$bundle/Cozy SOC.app/Contents/Resources/ui/dist/build-channel.txt"; do
   if [[ ! -f $channel_file || -L $channel_file || $(<"$channel_file") != "$build_channel" ]]; then
     fail "the UI in ${channel_file#"$bundle/"} was not built for the $build_channel build channel"
   fi
 done
+# The controller reads its channel from the link-time stamp; check the copy the
+# app runs, not only the build record.
 controller_version_output=$("$bundle/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" version) ||
   fail "the app's controller cannot print its version"
 if ! grep -q "^Build channel: $build_channel\. " <<<"$controller_version_output"; then
