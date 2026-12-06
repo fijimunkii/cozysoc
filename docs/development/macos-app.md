@@ -63,7 +63,7 @@ beta. The SBOM, notices and the release checks follow `Package.resolved`.
 puts a helper app.
 
 `scripts/build-dev-bundle.sh` runs it on macOS after the UI build, as
-`make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" ui/dist`, so the
+`make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" "$stage/ui/dist"`, so the
 developer bundle holds the UI twice: in `ui/dist` beside the top-level
 `cozysoc`, and in the app's `Contents/Resources/ui/dist` for **Open Cozy SOC**.
 Building the bundle on macOS therefore needs Xcode; the build stops early

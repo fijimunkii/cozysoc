@@ -9,7 +9,14 @@ if (buildChannel !== "developer" && buildChannel !== "release") {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), {
+    // scripts/build-dev-bundle.sh and scripts/release-macos.sh check that the
+    // UI shipped in a bundle was built for the bundle's channel.
+    name: "cozysoc-build-channel",
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: "build-channel.txt", source: buildChannel });
+    },
+  }],
   define: {
     __COZYSOC_BUILD_CHANNEL__: JSON.stringify(buildChannel),
   },

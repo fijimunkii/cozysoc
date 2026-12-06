@@ -7,8 +7,9 @@ installer, does not authenticate the executable's publisher and is not a
 platform support claim. Issue #28 owns installers, signing and updates.
 
 The app-bundled `SMAppService` path in
-[ADR 0006](../adr/0006-reference-platforms-and-service-lifecycle.md) needs a
-signed bundle, which v0.1 does not have.
+[ADR 0006](../adr/0006-reference-platforms-and-service-lifecycle.md) is the one
+the signed, notarized app uses: its menu-bar app registers the controller (see
+[macOS app](macos-app.md) and [Releases](release.md)).
 
 ## Commands
 

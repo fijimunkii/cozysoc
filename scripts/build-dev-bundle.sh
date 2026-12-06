@@ -42,6 +42,11 @@ if [[ $build_channel == release && -z ${COZYSOC_VERSION:-} ]]; then
   echo "COZYSOC_BUILD_CHANNEL=release needs COZYSOC_VERSION and COZYSOC_BUILD_NUMBER" >&2
   exit 2
 fi
+# A release is the signed macOS app; an ad-hoc or unsigned build is never one.
+if [[ $build_channel == release && ( $(uname -s) != Darwin || -z ${COZYSOC_CODESIGN_IDENTITY:-} || ${COZYSOC_CODESIGN_IDENTITY:-} == - ) ]]; then
+  echo "COZYSOC_BUILD_CHANNEL=release needs the macOS app signed with COZYSOC_CODESIGN_IDENTITY" >&2
+  exit 2
+fi
 export COZYSOC_BUILD_CHANNEL=$build_channel
 # On macOS the bundle includes the Swift menu-bar app, which needs Xcode.
 if [[ $(uname -s) == Darwin ]] && ! xcrun --find swift >/dev/null 2>&1; then
@@ -62,7 +67,14 @@ stage=$(mktemp -d "$destination.tmp.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 npm --prefix ui ci --ignore-scripts --no-audit --no-fund
-npm --prefix ui run build
+# Build the UI into the stage, not the shared ui/dist, so a concurrent build of
+# another channel cannot swap the assets and nothing a later `cozysoc dev`
+# serves is left behind. The build writes build-channel.txt beside them.
+npm --prefix ui run build -- --outDir "$stage/ui/dist" --emptyOutDir
+if [[ $(<"$stage/ui/dist/build-channel.txt") != "$build_channel" ]]; then
+  echo "the UI build does not carry the $build_channel build channel" >&2
+  exit 1
+fi
 ldflags=""
 if [[ -n ${COZYSOC_VERSION:-} ]]; then
   ldflags="-X main.version=$COZYSOC_VERSION"
@@ -81,10 +93,8 @@ if [[ $(uname -s) == Darwin ]]; then
   # scripts/make-macos-app.sh). Signing the bundle rewrites only that copy's
   # code signature; install matches it to the top-level executable by their
   # shared Mach-O build UUID.
-  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" ui/dist
+  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" "$stage/ui/dist"
 fi
-mkdir -p "$stage/ui/dist"
-cp -R ui/dist/. "$stage/ui/dist/"
 cp LICENSE "$stage/LICENSE.txt"
 
 source_commit=$(git rev-parse HEAD)
@@ -135,10 +145,13 @@ if [[ -d "$stage/Cozy SOC.app" ]]; then
     fi
     per_item_lines+="macOS signature: $name: identifier ${identifier:-none}, $kind, hardened runtime $runtime, secure timestamp $timestamp"$'\n'
   done
-  if [[ $build_channel == release ]]; then
-    # scripts/release-macos.sh checks the signatures and notarizes the app.
+  if [[ $build_channel == release && $all_adhoc == yes ]]; then
+    echo "a release-channel build was signed ad hoc; it needs COZYSOC_CODESIGN_IDENTITY" >&2
+    exit 1
+  elif [[ $build_channel == release ]]; then
+    # scripts/release-macos.sh verifies the signatures and notarizes the app.
     title="Cozy SOC release-channel bundle before notarization"
-    signature_lines+="macOS app signature: identity from COZYSOC_CODESIGN_IDENTITY, checked by scripts/release-macos.sh"$'\n'
+    signature_lines+="macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY; not yet verified or notarized by scripts/release-macos.sh"$'\n'
   elif [[ $all_adhoc == yes ]]; then
     title="Cozy SOC ad-hoc signed developer bundle"
     signature_lines+="macOS app signature: ad-hoc"$'\n'

@@ -1,4 +1,4 @@
-import type { BuildChannel } from "../build-channel";
+import { type BuildChannel, parseBuildChannel } from "../build-channel";
 import { readBoundedWebJSON } from "../web-json";
 
 const ID_PATTERN = /^[a-z][a-z0-9._:-]{0,127}$/;
@@ -95,7 +95,9 @@ export function parseToolsSnapshot(statusRaw: unknown, capabilitiesRaw: unknown)
   const capabilities = object(capabilitiesRaw, "capability list");
   const parsedStatus: ToolControllerStatus = {
     controller_version: text(status.controller_version, "controller version", 128),
-    build_channel: status.build_channel === undefined ? "developer" : literal(status.build_channel, new Set(["developer", "release"]), "controller build channel") as BuildChannel,
+    // Anything but "release" reads as a developer build rather than failing
+    // the whole snapshot; it never shows a stronger label.
+    build_channel: parseBuildChannel(status.build_channel),
     started_at: timestamp(status.started_at, "controller started_at"),
     config_schema_version: positiveInt(status.config_schema_version, "config schema version", 1_000_000),
     transport: literal(status.transport, new Set(["unix"]), "controller transport") as "unix",

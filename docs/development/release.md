@@ -99,7 +99,9 @@ Each step then stops the release with exit status 1 if it fails:
    `developer`), which labels the controller, the UI, the SBOM and the
    third-party notices as a release. It then checks that the build left the
    tree clean, that `BUILD-INFO.txt` names the clean commit and the channel,
-   and that the app's nested `cozysoc version` reports the same channel. See
+   that the app's nested `cozysoc version` reports the same channel, and that
+   the UI's `build-channel.txt`, in the bundle and in the app, names it too.
+   A release-channel build refuses an ad-hoc signature. See
    [Build environment](#build-environment).
 2. **Checks.** They require the [bundle layout](macos-app.md#bundle-layout):
    `Cozy SOC.app` (`com.cozysoc.app`), whose main executable is the menu-bar
@@ -210,8 +212,8 @@ integrity hash, and runs with install scripts off.
 | `THIRD-PARTY-NOTICES.txt` | the bundle's third-party license notices |
 | `LICENSE.txt` | the project license |
 
-The developer bundle's `BUILD-INFO.txt` is not copied, because it describes a
-developer signature. `RELEASE-INFO.txt` takes its place. `SHA256SUMS` shows
+The bundle's `BUILD-INFO.txt` is not copied, because it describes the app
+before notarization. `RELEASE-INFO.txt` takes its place. `SHA256SUMS` shows
 only that a download is complete. It is not a signature: authenticity comes
 from the Developer ID signature and the notarization ticket.
 

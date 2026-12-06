@@ -5,7 +5,7 @@ Issue #84 tracks consolidation of Cozy SOC's user-facing command surface under o
 Current modes:
 
 - `cozysoc serve` — independently managed controller process; `serve --launchd` runs it from a fixed macOS launchd definition with the default log file, stored check opt-ins and a restart when its executable is replaced, described in the [service guide](service.md#running-from-a-fixed-launchd-definition);
-- `cozysoc version` — this executable's version and build channel, without contacting a controller: the version stamped at link time, with its build number, or the module version or `dev` when unstamped; a build `scripts/release-macos.sh` made reports the release channel, and every other build reports itself as an unsigned developer build;
+- `cozysoc version` — this executable's version and build channel, without contacting a controller: the version stamped at link time, with its build number, or the module version or `dev` when unstamped; a build `scripts/release-macos.sh` made for publishing (not a dry run) reports the release channel, and every other build reports itself as an unsigned developer build;
 - `cozysoc status`, `health`, `capabilities`, `devices`, `networks`, `coverage`, and capability-specific typed commands — local authenticated CLI access;
 - `cozysoc web` — separate authenticated loopback UI process backed by the controller's protected UDS client;
 - `cozysoc service install`, `status`, `uninstall` and `erase-data` — macOS-only registration of `cozysoc serve` as a per-user launchd agent, described in the [service guide](service.md);
