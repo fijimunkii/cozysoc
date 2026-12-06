@@ -9,6 +9,7 @@ import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import { DeviceDeletionStatus } from "../devices/DeviceDeletionPanel";
 import type { DeviceDeletionStatusLoader } from "../devices/deletion";
+import { controllerBuildLabel } from "../build-channel";
 import "./tools.css";
 
 export interface ToolsPageProps {
@@ -39,7 +40,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
           <p>Runtime identity is intentionally minimized here. Process IDs and controller credentials never enter the browser.</p>
         </div>
         <dl className="tools-facts">
-          <Fact label="Build" value={`${tools.status.controller_version} · unsigned developer build`} />
+          <Fact label="Build" value={`${tools.status.controller_version} · ${controllerBuildLabel(tools.status.build_channel)}`} />
           <Fact label="Started" value={formatTimestamp(tools.status.started_at)} />
           <Fact label="Config schema" value={`v${tools.status.config_schema_version}`} />
           <Fact label="Management transport" value="Protected local Unix socket" />

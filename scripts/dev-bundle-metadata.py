@@ -2,6 +2,7 @@
 """Inventory shipped developer-bundle dependencies and copy their notices."""
 
 import json
+import os
 import pathlib
 import plistlib
 import posixpath
@@ -250,13 +251,31 @@ def license_texts(directory: pathlib.Path) -> list[tuple[str, str]]:
     return [(path.name, path.read_text(encoding="utf-8")) for path in files]
 
 
-def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.Path, bundle: pathlib.Path) -> None:
+def bundle_identity(channel: str, version: str) -> tuple[str, str]:
+    """Return the SBOM component name and the notices' subject for a build.
+
+    COZYSOC_BUILD_CHANNEL=release, which scripts/release-macos.sh sets, names
+    the release; every other build is the unsigned developer bundle.
+    """
+    if channel == "release":
+        if not version:
+            raise ValueError("a release build needs COZYSOC_VERSION")
+        return "Cozy SOC", f"Cozy SOC {version}"
+    if channel not in ("", "developer"):
+        raise ValueError(f"COZYSOC_BUILD_CHANNEL must be developer or release, not {channel!r}")
+    return "Cozy SOC unsigned developer bundle", "the unsigned Cozy SOC developer bundle"
+
+
+def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.Path, bundle: pathlib.Path,
+           channel: str = "developer", release_version: str = "") -> None:
     if not binary.is_file() or not bundle.is_dir() or binary.parent != bundle:
         raise ValueError("expected the built executable inside the bundle")
+    # release_version, not version: the dependency loops below bind version.
+    component_name, notices_subject = bundle_identity(channel, release_version)
     directories = go_module_directories()
     go_version, go_root = go_toolchain(binary)
     dependencies = [{"type": "library", "name": "Go standard library", "version": go_version}]
-    notices = ["Third-party notices for the unsigned Cozy SOC developer bundle.\n",
+    notices = [f"Third-party notices for {notices_subject}.\n",
                "This lists the Go standard library and modules embedded in the executable, plus production npm packages for the browser UI. "
                "On macOS it also describes the first-party menu-bar app in Cozy SOC.app, which nests a copy of the same executable as its controller, "
                "and the Sparkle updater framework the app embeds.\n"]
@@ -285,7 +304,8 @@ def create(binary: pathlib.Path, lockfile: pathlib.Path, node_modules: pathlib.P
         dependencies.append(sparkle[0])
         notices.append(sparkle[1])
     sbom ={"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
-            "metadata": {"component": {"type": "application", "name": "Cozy SOC unsigned developer bundle"}},
+            "metadata": {"component": {"type": "application", "name": component_name,
+                                       **({"version": release_version} if channel == "release" else {})}},
             "components": dependencies}
     (bundle / "SBOM.json").write_text(json.dumps(sbom, indent=2) + "\n", encoding="utf-8")
     (bundle / "THIRD-PARTY-NOTICES.txt").write_text("".join(notices), encoding="utf-8")
@@ -296,7 +316,8 @@ def main() -> int:
         print(f"usage: {sys.argv[0]} BINARY PACKAGE_LOCK NODE_MODULES BUNDLE", file=sys.stderr)
         return 2
     try:
-        create(*(pathlib.Path(value) for value in sys.argv[1:]))
+        create(*(pathlib.Path(value) for value in sys.argv[1:]),
+               channel=os.environ.get("COZYSOC_BUILD_CHANNEL", ""), release_version=os.environ.get("COZYSOC_VERSION", ""))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         print(f"developer bundle metadata failed: {error}", file=sys.stderr)
         return 1

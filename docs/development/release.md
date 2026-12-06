@@ -14,11 +14,11 @@ SBOM and notices beside them.
   (see [Tests](#tests)).
 - **What it does not do.** It uploads nothing. Publishing to GitHub Releases is
   a later step (see [Publishing](#publishing)).
-- **Status.** The Apple-side steps (Developer ID signing, `notarytool`,
-  `stapler` and `spctl`) have not yet been run against Apple. The k1 update
-  key was generated on 2026-12-05 and its public key is in
-  `App-Info.plist.template`. No release exists, and no
-  [gate status](../architecture/v0.1-gate-status.md) changes.
+- **Status.** The script has run end to end against Apple on the reference
+  Mac: Developer ID signing, `notarytool`, `stapler` and `spctl` all passed for
+  0.1.0 build 1, which was not published (see
+  [gate status](../architecture/v0.1-gate-status.md)). The k1 update key's
+  public key is in `App-Info.plist.template`.
 
 ## Prerequisites
 
@@ -95,8 +95,13 @@ Each step then stops the release with exit status 1 if it fails:
    `Updater.app` and framework under Sparkle's own identifiers, then the
    nested controller app as `com.cozysoc.controller`, the menu executable and
    the outer app as `com.cozysoc.app` (see [Signing](macos-app.md#signing)).
-   It then checks that the build left the tree clean and that
-   `BUILD-INFO.txt` names the clean commit. See
+   The build sets `COZYSOC_BUILD_CHANNEL=release` (a dry run keeps
+   `developer`), which labels the controller, the UI, the SBOM and the
+   third-party notices as a release. It then checks that the build left the
+   tree clean, that `BUILD-INFO.txt` names the clean commit and the channel,
+   that the app's nested `cozysoc version` reports the same channel, and that
+   the UI's `build-channel.txt`, in the bundle and in the app, names it too.
+   A release-channel build refuses an ad-hoc signature. See
    [Build environment](#build-environment).
 2. **Checks.** They require the [bundle layout](macos-app.md#bundle-layout):
    `Cozy SOC.app` (`com.cozysoc.app`), whose main executable is the menu-bar
@@ -207,8 +212,8 @@ integrity hash, and runs with install scripts off.
 | `THIRD-PARTY-NOTICES.txt` | the bundle's third-party license notices |
 | `LICENSE.txt` | the project license |
 
-The developer bundle's `BUILD-INFO.txt` is not copied, because it describes a
-developer signature. `RELEASE-INFO.txt` takes its place. `SHA256SUMS` shows
+The bundle's `BUILD-INFO.txt` is not copied, because it describes the app
+before notarization. `RELEASE-INFO.txt` takes its place. `SHA256SUMS` shows
 only that a download is complete. It is not a signature: authenticity comes
 from the Developer ID signature and the notarization ticket.
 

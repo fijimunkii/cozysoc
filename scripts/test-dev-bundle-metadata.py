@@ -16,6 +16,32 @@ SPEC.loader.exec_module(metadata)
 
 
 class BundleMetadataTests(unittest.TestCase):
+    def test_release_channel_names_the_release_and_others_stay_developer(self):
+        self.assertEqual(metadata.bundle_identity("release", "0.1.1"), ("Cozy SOC", "Cozy SOC 0.1.1"))
+        for channel in ("", "developer"):
+            self.assertEqual(metadata.bundle_identity(channel, "0.1.1"),
+                             ("Cozy SOC unsigned developer bundle", "the unsigned Cozy SOC developer bundle"))
+        with self.assertRaisesRegex(ValueError, "needs COZYSOC_VERSION"):
+            metadata.bundle_identity("release", "")
+        with self.assertRaisesRegex(ValueError, "developer or release"):
+            metadata.bundle_identity("Release", "0.1.1")
+
+    def test_release_sbom_carries_the_release_version_not_a_dependency_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = pathlib.Path(directory)
+            binary = bundle / "cozysoc"
+            binary.write_bytes(b"binary")
+            with mock.patch.object(metadata, "go_module_directories", return_value={("example.com/mod", "v9.9.9"): bundle}), \
+                    mock.patch.object(metadata, "go_toolchain", return_value=("go1.27.4", bundle)), \
+                    mock.patch.object(metadata, "go_binary_modules", return_value=[("example.com/mod", "v9.9.9")]), \
+                    mock.patch.object(metadata, "npm_runtime_packages", return_value=[("scheduler", "0.27.0", bundle)]), \
+                    mock.patch.object(metadata, "license_texts", return_value=[("LICENSE", "text")]), \
+                    mock.patch.object(metadata, "menu_app_component", return_value=None):
+                metadata.create(binary, bundle / "package-lock.json", bundle, bundle, channel="release", release_version="0.1.1")
+            sbom = json.loads((bundle / "SBOM.json").read_text())
+            self.assertEqual(sbom["metadata"]["component"], {"type": "application", "name": "Cozy SOC", "version": "0.1.1"})
+            self.assertTrue((bundle / "THIRD-PARTY-NOTICES.txt").read_text().startswith("Third-party notices for Cozy SOC 0.1.1.\n"))
+
     def test_rejects_toolchain_that_did_not_build_the_binary(self):
         with mock.patch.object(metadata.subprocess, "run", side_effect=[
             SimpleNamespace(stdout="go1.27.1\n/tmp/go\n"),

@@ -29,6 +29,25 @@ if [[ -n ${COZYSOC_BUILD_NUMBER:-} && ! $COZYSOC_BUILD_NUMBER =~ ^[1-9][0-9]{0,8
   echo "COZYSOC_BUILD_NUMBER must be a positive integer" >&2
   exit 2
 fi
+# COZYSOC_BUILD_CHANNEL=release is for scripts/release-macos.sh, which signs
+# and notarizes what this builds. It labels the controller, the UI and the
+# SBOM and notices as a release; it is not a signature, and every other build
+# is a developer build.
+build_channel=${COZYSOC_BUILD_CHANNEL:-developer}
+if [[ $build_channel != developer && $build_channel != release ]]; then
+  echo "COZYSOC_BUILD_CHANNEL must be developer or release" >&2
+  exit 2
+fi
+if [[ $build_channel == release && -z ${COZYSOC_VERSION:-} ]]; then
+  echo "COZYSOC_BUILD_CHANNEL=release needs COZYSOC_VERSION and COZYSOC_BUILD_NUMBER" >&2
+  exit 2
+fi
+# A release is the signed macOS app; an ad-hoc or unsigned build is never one.
+if [[ $build_channel == release && ( $(uname -s) != Darwin || -z ${COZYSOC_CODESIGN_IDENTITY:-} || ${COZYSOC_CODESIGN_IDENTITY:-} == - ) ]]; then
+  echo "COZYSOC_BUILD_CHANNEL=release needs the macOS app signed with COZYSOC_CODESIGN_IDENTITY" >&2
+  exit 2
+fi
+export COZYSOC_BUILD_CHANNEL=$build_channel
 # On macOS the bundle includes the Swift menu-bar app, which needs Xcode.
 if [[ $(uname -s) == Darwin ]] && ! xcrun --find swift >/dev/null 2>&1; then
   echo "building the macOS bundle needs Xcode (xcrun swift) for Cozy SOC.app" >&2
@@ -48,13 +67,23 @@ stage=$(mktemp -d "$destination.tmp.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 
 npm --prefix ui ci --ignore-scripts --no-audit --no-fund
-npm --prefix ui run build
+# Build the UI into the stage, not the shared ui/dist, so a concurrent build of
+# another channel cannot swap the assets and nothing a later `cozysoc dev`
+# serves is left behind. The build writes build-channel.txt beside them.
+npm --prefix ui run build -- --outDir "$stage/ui/dist" --emptyOutDir
+if [[ $(<"$stage/ui/dist/build-channel.txt") != "$build_channel" ]]; then
+  echo "the UI build does not carry the $build_channel build channel" >&2
+  exit 1
+fi
 ldflags=""
 if [[ -n ${COZYSOC_VERSION:-} ]]; then
   ldflags="-X main.version=$COZYSOC_VERSION"
 fi
 if [[ -n ${COZYSOC_BUILD_NUMBER:-} ]]; then
   ldflags="${ldflags:+$ldflags }-X main.buildNumber=$COZYSOC_BUILD_NUMBER"
+fi
+if [[ $build_channel == release ]]; then
+  ldflags="$ldflags -X main.buildChannel=release"
 fi
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/cozysoc" ./cmd/cozysoc
 if [[ $(uname -s) == Darwin ]]; then
@@ -64,10 +93,8 @@ if [[ $(uname -s) == Darwin ]]; then
   # scripts/make-macos-app.sh). Signing the bundle rewrites only that copy's
   # code signature; install matches it to the top-level executable by their
   # shared Mach-O build UUID.
-  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" ui/dist
+  bash scripts/make-macos-app.sh "$stage/cozysoc" "$stage/Cozy SOC.app" "$stage/ui/dist"
 fi
-mkdir -p "$stage/ui/dist"
-cp -R ui/dist/. "$stage/ui/dist/"
 cp LICENSE "$stage/LICENSE.txt"
 
 source_commit=$(git rev-parse HEAD)
@@ -118,7 +145,14 @@ if [[ -d "$stage/Cozy SOC.app" ]]; then
     fi
     per_item_lines+="macOS signature: $name: identifier ${identifier:-none}, $kind, hardened runtime $runtime, secure timestamp $timestamp"$'\n'
   done
-  if [[ $all_adhoc == yes ]]; then
+  if [[ $build_channel == release && $all_adhoc == yes ]]; then
+    echo "a release-channel build was signed ad hoc; it needs COZYSOC_CODESIGN_IDENTITY" >&2
+    exit 1
+  elif [[ $build_channel == release ]]; then
+    # scripts/release-macos.sh verifies the signatures and notarizes the app.
+    title="Cozy SOC release-channel bundle before notarization"
+    signature_lines+="macOS app signature: local identity from COZYSOC_CODESIGN_IDENTITY; not yet verified or notarized by scripts/release-macos.sh"$'\n'
+  elif [[ $all_adhoc == yes ]]; then
     title="Cozy SOC ad-hoc signed developer bundle"
     signature_lines+="macOS app signature: ad-hoc"$'\n'
   else
@@ -136,6 +170,7 @@ Source tree: $source_state
 Platform: $(go env GOOS)/$(go env GOARCH)
 Version: ${COZYSOC_VERSION:-unstamped}
 Build number: ${COZYSOC_BUILD_NUMBER:-unstamped}
+Build channel: $build_channel
 Release support: none
 EOF
 printf '%s' "$signature_lines" >> "$stage/BUILD-INFO.txt"

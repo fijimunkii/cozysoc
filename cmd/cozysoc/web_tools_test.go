@@ -202,6 +202,14 @@ func TestWebCapabilitiesProjectsOnlyToolPresentationFields(t *testing.T) {
 	}
 }
 
+func TestWebStatusPassesOnlyKnownBuildChannels(t *testing.T) {
+	for reported, want := range map[string]string{"release": "release", "developer": "developer", "nightly": "developer", "Release": "developer"} {
+		if got := projectWebStatus(api.Status{ControllerVersion: "0.1.1", BuildChannel: reported, Transport: "unix"}).BuildChannel; got != want {
+			t.Fatalf("reported %q: build channel = %q, want %q", reported, got, want)
+		}
+	}
+}
+
 func TestWebStatusReadsMissingBuildChannelAsDeveloper(t *testing.T) {
 	if got := projectWebStatus(api.Status{ControllerVersion: "dev", Transport: "unix"}).BuildChannel; got != api.BuildChannelDeveloper {
 		t.Fatalf("build channel = %q, want %q", got, api.BuildChannelDeveloper)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type capabilityLister interface {
 
 type Controller struct {
 	version       string
+	buildChannel  string
 	configVersion int
 	startedAt     time.Time
 	// haveBorn is false if the Elapsed clock could not be read and paired
@@ -127,6 +129,7 @@ func newController(version string, configVersion int, tickInterval time.Duration
 	}
 	c := &Controller{
 		version:       version,
+		buildChannel:  api.BuildChannelDeveloper,
 		configVersion: configVersion,
 		startedAt:     startedAt,
 		haveBorn:      born.paired,
@@ -223,6 +226,18 @@ func (c *Controller) baselineLocked(o clockObservation) {
 
 func (c *Controller) Version() string {
 	return c.version
+}
+
+// SetBuildChannel sets the channel Status reports, api.BuildChannelDeveloper
+// until it is called. Any other value is refused and changes nothing.
+func (c *Controller) SetBuildChannel(channel string) error {
+	if channel != api.BuildChannelDeveloper && channel != api.BuildChannelRelease {
+		return fmt.Errorf("unknown build channel %q", channel)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.buildChannel = channel
+	return nil
 }
 
 func (c *Controller) Start(ctx context.Context) {
@@ -401,7 +416,7 @@ func (c *Controller) Status() api.Status {
 	return api.Status{
 		APIVersion:          api.Version,
 		ControllerVersion:   c.version,
-		BuildChannel:        api.BuildChannelDeveloper,
+		BuildChannel:        c.buildChannel,
 		PID:                 os.Getpid(),
 		StartedAt:           c.startedAt.UTC(),
 		UptimeMS:            c.uptimeLocked().Milliseconds(),

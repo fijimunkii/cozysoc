@@ -8,6 +8,11 @@ import { parseRetentionApplyResult, parseRetentionPreview, parseRetentionSetting
 import { retentionApplyFixture, retentionPreviewFixture, retentionSettingsFixture } from "./retention-fixtures.test-helper";
 
 describe("ToolsPage", () => {
+  it("labels a release controller as a release build", () => {
+    render(<ToolsPage tools={parseToolsSnapshot({ ...demoStatusRaw, controller_version: "0.1.1", build_channel: "release" }, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
+    expect(screen.getByText("0.1.1 · release build")).toBeTruthy();
+  });
+
   it("keeps candidate and unmeasured claims explicit", () => {
     render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
     expect(screen.getByRole("heading", { name: "Local Cozy SOC controller" })).toBeTruthy();

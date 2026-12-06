@@ -43,6 +43,7 @@ import { createWebSetupClient, loadDeviceMergesFromWeb, loadDeviceSplitsFromWeb,
 import { ToolsPage } from "./tools/ToolsPage";
 import { loadRetentionSettingsFromWeb, type RetentionSettingsClient, type RetentionSettingsLoader } from "./tools/retention";
 import { parseToolsSnapshot } from "./tools/tools";
+import { sidebarBuildLabel, uiBuildChannel } from "./build-channel";
 
 type Page = "overview" | "devices" | "activity" | "findings" | "coverage" | "tools";
 type DataView =
@@ -253,8 +254,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       <aside className="app-sidebar">
         <div className="brand-lockup">
           <strong>Cozy SOC</strong><span>Local home security</span>
-          {/* There is no signed release pipeline yet (#28): every build of this UI is a developer build. */}
-          <span className="build-channel">Unsigned developer build</span>
+          <span className="build-channel">{sidebarBuildLabel(uiBuildChannel)}</span>
         </div>
         <nav className="primary-nav" aria-label="Primary">
           <NavButton page="overview" current={page} onNavigate={setPage}>Overview</NavButton>

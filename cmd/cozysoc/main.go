@@ -371,6 +371,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		return fmt.Errorf("initialize capability lifecycle: %w", err)
 	}
 	controller := core.New(buildVersion(), cfg.SchemaVersion, defaultTickInterval, lifecycle)
+	if err := controller.SetBuildChannel(stampedBuildChannel()); err != nil {
+		return err
+	}
 	controller.Start(ctx)
 
 	deviceWatchControl, err := newDeviceWatchControl(configManager, lifecycle, deviceWatchDriver, store, logger)
