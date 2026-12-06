@@ -6,7 +6,8 @@ describe("parseToolsSnapshot", () => {
   it("reads a controller without a build channel as a developer build and rejects unknown channels", () => {
     const { build_channel: _omitted, ...older } = demoStatusRaw;
     expect(parseToolsSnapshot(older, demoCapabilitiesRaw).status.build_channel).toBe("developer");
-    expect(() => parseToolsSnapshot({ ...demoStatusRaw, build_channel: "release" }, demoCapabilitiesRaw)).toThrow(/build channel/);
+    expect(parseToolsSnapshot({ ...demoStatusRaw, build_channel: "release" }, demoCapabilitiesRaw).status.build_channel).toBe("release");
+    expect(() => parseToolsSnapshot({ ...demoStatusRaw, build_channel: "nightly" }, demoCapabilitiesRaw)).toThrow(/build channel/);
   });
 
   it("parses the bounded Device Watch tool projection", () => {

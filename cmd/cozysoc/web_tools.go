@@ -223,10 +223,12 @@ func loadCapabilitiesFromController(ctx context.Context, stateDir string) (api.C
 
 func projectWebStatus(status api.Status) webStatus {
 	// A controller built before the field existed omits it; every such build
-	// was an unsigned developer build.
-	channel := status.BuildChannel
-	if channel == "" {
-		channel = api.BuildChannelDeveloper
+	// was an unsigned developer build. Any value but release reads as a
+	// developer build, so the browser never shows a stronger label than the
+	// controller gave.
+	channel := api.BuildChannelDeveloper
+	if status.BuildChannel == api.BuildChannelRelease {
+		channel = api.BuildChannelRelease
 	}
 	return webStatus{
 		ControllerVersion:   status.ControllerVersion,

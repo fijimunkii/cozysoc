@@ -29,6 +29,20 @@ if [[ -n ${COZYSOC_BUILD_NUMBER:-} && ! $COZYSOC_BUILD_NUMBER =~ ^[1-9][0-9]{0,8
   echo "COZYSOC_BUILD_NUMBER must be a positive integer" >&2
   exit 2
 fi
+# COZYSOC_BUILD_CHANNEL=release is for scripts/release-macos.sh, which signs
+# and notarizes what this builds. It labels the controller, the UI and the
+# SBOM and notices as a release; it is not a signature, and every other build
+# is a developer build.
+build_channel=${COZYSOC_BUILD_CHANNEL:-developer}
+if [[ $build_channel != developer && $build_channel != release ]]; then
+  echo "COZYSOC_BUILD_CHANNEL must be developer or release" >&2
+  exit 2
+fi
+if [[ $build_channel == release && -z ${COZYSOC_VERSION:-} ]]; then
+  echo "COZYSOC_BUILD_CHANNEL=release needs COZYSOC_VERSION and COZYSOC_BUILD_NUMBER" >&2
+  exit 2
+fi
+export COZYSOC_BUILD_CHANNEL=$build_channel
 # On macOS the bundle includes the Swift menu-bar app, which needs Xcode.
 if [[ $(uname -s) == Darwin ]] && ! xcrun --find swift >/dev/null 2>&1; then
   echo "building the macOS bundle needs Xcode (xcrun swift) for Cozy SOC.app" >&2
@@ -55,6 +69,9 @@ if [[ -n ${COZYSOC_VERSION:-} ]]; then
 fi
 if [[ -n ${COZYSOC_BUILD_NUMBER:-} ]]; then
   ldflags="${ldflags:+$ldflags }-X main.buildNumber=$COZYSOC_BUILD_NUMBER"
+fi
+if [[ $build_channel == release ]]; then
+  ldflags="$ldflags -X main.buildChannel=release"
 fi
 CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/cozysoc" ./cmd/cozysoc
 if [[ $(uname -s) == Darwin ]]; then
@@ -118,7 +135,11 @@ if [[ -d "$stage/Cozy SOC.app" ]]; then
     fi
     per_item_lines+="macOS signature: $name: identifier ${identifier:-none}, $kind, hardened runtime $runtime, secure timestamp $timestamp"$'\n'
   done
-  if [[ $all_adhoc == yes ]]; then
+  if [[ $build_channel == release ]]; then
+    # scripts/release-macos.sh checks the signatures and notarizes the app.
+    title="Cozy SOC release-channel bundle before notarization"
+    signature_lines+="macOS app signature: identity from COZYSOC_CODESIGN_IDENTITY, checked by scripts/release-macos.sh"$'\n'
+  elif [[ $all_adhoc == yes ]]; then
     title="Cozy SOC ad-hoc signed developer bundle"
     signature_lines+="macOS app signature: ad-hoc"$'\n'
   else
@@ -136,6 +157,7 @@ Source tree: $source_state
 Platform: $(go env GOOS)/$(go env GOARCH)
 Version: ${COZYSOC_VERSION:-unstamped}
 Build number: ${COZYSOC_BUILD_NUMBER:-unstamped}
+Build channel: $build_channel
 Release support: none
 EOF
 printf '%s' "$signature_lines" >> "$stage/BUILD-INFO.txt"

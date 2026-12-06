@@ -95,8 +95,11 @@ Each step then stops the release with exit status 1 if it fails:
    `Updater.app` and framework under Sparkle's own identifiers, then the
    nested controller app as `com.cozysoc.controller`, the menu executable and
    the outer app as `com.cozysoc.app` (see [Signing](macos-app.md#signing)).
-   It then checks that the build left the tree clean and that
-   `BUILD-INFO.txt` names the clean commit. See
+   The build sets `COZYSOC_BUILD_CHANNEL=release` (a dry run keeps
+   `developer`), which labels the controller, the UI, the SBOM and the
+   third-party notices as a release. It then checks that the build left the
+   tree clean, that `BUILD-INFO.txt` names the clean commit and the channel,
+   and that the app's nested `cozysoc version` reports the same channel. See
    [Build environment](#build-environment).
 2. **Checks.** They require the [bundle layout](macos-app.md#bundle-layout):
    `Cozy SOC.app` (`com.cozysoc.app`), whose main executable is the menu-bar

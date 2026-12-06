@@ -612,6 +612,22 @@ func TestStatusSeparatesAPIVersionFromControllerVersion(t *testing.T) {
 	}
 }
 
+func TestStatusReportsTheSetBuildChannel(t *testing.T) {
+	controller := New("0.1.1", 2, time.Second, nil)
+	if err := controller.SetBuildChannel("release"); err != nil {
+		t.Fatal(err)
+	}
+	if got := controller.Status().BuildChannel; got != "release" {
+		t.Fatalf("build channel = %q, want release", got)
+	}
+	if err := controller.SetBuildChannel("nightly"); err == nil {
+		t.Fatal("an unknown build channel was accepted")
+	}
+	if got := controller.Status().BuildChannel; got != "release" {
+		t.Fatalf("a refused channel changed the status to %q", got)
+	}
+}
+
 // Uptime counts time the host was suspended and ignores wall-clock changes.
 func TestStatusUptimeCountsSuspendedTimeAndIgnoresClockChanges(t *testing.T) {
 	controller, clock := fakeController(time.Second)

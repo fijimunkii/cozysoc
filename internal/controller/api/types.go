@@ -64,9 +64,17 @@ type Error struct {
 	Message string `json:"message"`
 }
 
-// BuildChannelDeveloper marks an unsigned developer build. Cozy SOC has no
-// signed release pipeline yet, so every controller reports it.
-const BuildChannelDeveloper = "developer"
+// Build channels a controller reports. Developer is every build that
+// scripts/release-macos.sh did not make: unsigned, ad-hoc or locally signed,
+// and not supported. Release is a build that scripts/release-macos.sh stamped
+// for signing and notarization. The channel is a link-time label, not
+// authentication: anyone building from source can stamp it, so only the app's
+// Developer ID signature and notarization, which macOS checks, show that a
+// build is a published release.
+const (
+	BuildChannelDeveloper = "developer"
+	BuildChannelRelease   = "release"
+)
 
 type Status struct {
 	APIVersion        int    `json:"api_version"`

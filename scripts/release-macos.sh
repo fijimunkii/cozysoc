@@ -788,8 +788,25 @@ toolchain_node=$(node --version) || fail "cannot read the Node version"
 toolchain_npm=$(npm --version) || fail "cannot read the npm version"
 toolchain_macos="$(sw_vers -productVersion) ($(sw_vers -buildVersion))"
 bundle="$work/bundle"
+# A dry run is not a release, so it keeps the developer label.
+build_channel=release
+if [[ $dry_run -eq 1 ]]; then
+  build_channel=developer
+fi
 COZYSOC_VERSION=$version COZYSOC_BUILD_NUMBER=$build_number COZYSOC_CODESIGN_IDENTITY=$signing_identity \
+  COZYSOC_BUILD_CHANNEL=$build_channel \
   bash "$repo_root/scripts/build-dev-bundle.sh" "$bundle" || fail "the bundle build failed"
+if ! grep -qxF -- "Build channel: $build_channel" "$bundle/BUILD-INFO.txt"; then
+  fail "the bundle does not carry the $build_channel build channel"
+fi
+# The controller reads its channel from the link-time stamp; check the copy the
+# app runs, not only the build record.
+controller_version_output=$("$bundle/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc" version) ||
+  fail "the app's controller cannot print its version"
+if ! grep -q "^Build channel: $build_channel\. " <<<"$controller_version_output"; then
+  printf '%s\n' "$controller_version_output" >&2
+  fail "the app's controller does not report the $build_channel build channel"
+fi
 app="$bundle/Cozy SOC.app"
 dirty=$(git status --porcelain --untracked-files=all)
 if [[ -n $dirty ]]; then

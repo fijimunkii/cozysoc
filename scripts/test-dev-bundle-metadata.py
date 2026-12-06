@@ -16,6 +16,16 @@ SPEC.loader.exec_module(metadata)
 
 
 class BundleMetadataTests(unittest.TestCase):
+    def test_release_channel_names_the_release_and_others_stay_developer(self):
+        self.assertEqual(metadata.bundle_identity("release", "0.1.1"), ("Cozy SOC", "Cozy SOC 0.1.1"))
+        for channel in ("", "developer"):
+            self.assertEqual(metadata.bundle_identity(channel, "0.1.1"),
+                             ("Cozy SOC unsigned developer bundle", "the unsigned Cozy SOC developer bundle"))
+        with self.assertRaisesRegex(ValueError, "needs COZYSOC_VERSION"):
+            metadata.bundle_identity("release", "")
+        with self.assertRaisesRegex(ValueError, "developer or release"):
+            metadata.bundle_identity("Release", "0.1.1")
+
     def test_rejects_toolchain_that_did_not_build_the_binary(self):
         with mock.patch.object(metadata.subprocess, "run", side_effect=[
             SimpleNamespace(stdout="go1.27.1\n/tmp/go\n"),

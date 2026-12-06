@@ -368,8 +368,12 @@ not a secure erase, and backups such as Time Machine may still hold copies.
 `-ldflags "-X main.version=MAJOR.MINOR.PATCH -X main.buildNumber=N"`, for
 example `cozysoc 1.2.3 (build 42)`. An unstamped build, or one whose stamp is not
 in that form, reports the Go module version or `dev`, as before. The controller
-reports the same version in its status. Every build still reports the developer
-build channel.
+reports the same version in its status. It reports the release build channel
+only when the build also carries `-X main.buildChannel=release` with a valid
+version and build number, which `scripts/build-dev-bundle.sh` adds for
+`COZYSOC_BUILD_CHANNEL=release` (set by `scripts/release-macos.sh`, except in a
+dry run); every other build reports the developer channel. The channel is a
+label, not a signature.
 
 `scripts/build-dev-bundle.sh` stamps the build when `COZYSOC_VERSION`
 (`MAJOR.MINOR.PATCH` without leading zeros) and `COZYSOC_BUILD_NUMBER` (a positive
