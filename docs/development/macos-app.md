@@ -27,9 +27,15 @@ build checks for updates.
 | `…/Cozy SOC Controller.app/Contents/Info.plist` | `cmd/cozysoc/macos/Controller-Info.plist.template` with the version filled in |
 | `Contents/Library/LaunchAgents/com.cozysoc.controller.plist` | the agent the app registers, from `macos/CozySOCApp/Bundle/LaunchAgents` |
 | `Contents/Frameworks/Sparkle.framework` | the [updater](#updates), from the Swift package's pinned Sparkle release |
+| `Contents/Resources/AppIcon.icns` | the app icon that `CFBundleIconFile` names, from `macos/CozySOCApp/Bundle/Resources` |
 | `Contents/Resources/ui/dist` | the built UI, only when `UI_DIST` is given |
 
-The outer app's `Contents/MacOS` holds only the menu-bar app.
+The outer app's `Contents/MacOS` holds only the menu-bar app. The controller
+app has no icon of its own.
+
+The icon is checked in. `macos/CozySOCApp/Icon/make-icon.sh` regenerates it:
+`make-icon.swift` draws every size with Core Graphics and `iconutil` packs them
+into `AppIcon.icns`.
 
 ### Sparkle
 
@@ -230,8 +236,9 @@ See [Upgrading from an earlier developer bundle](service.md#upgrading-from-an-ea
     - while stopping a developer service: launchd may have stopped it, but its
       plist is still in `~/Library/LaunchAgents`, so launchd loads it again at
       the next login, or at once with `cozysoc service install`;
-    - after the plist is removed and before registration: nothing is
-      registered and the data is kept; open the app and choose **Turn On**;
+    - after the plist is removed and before registration, including while
+      retrying a refused registration: nothing is registered and the data is
+      kept; open the app and choose **Turn On**;
     - while turning off or uninstalling: the menu shows the registration state
       at the next launch; choose **Turn Off** or **Uninstall…** again.
 
@@ -278,18 +285,36 @@ only when the person chooses **Turn On**. In order:
    replacing it. The question names the plist, compares the state directory it
    names with the app's default, and says integration credentials may need to
    be entered again, since Keychain items made by a differently signed build
-   may not be readable. Declining changes nothing. A path that is not a regular
-   file is refused. When the person agrees:
+   may not be readable. When `SMAppService.statusForLegacyPlist(at:)` reports
+   the developer service as switched off in Login Items (`requiresApproval`),
+   the question also says macOS may refuse the app's service for about a
+   minute after the developer service is removed. Declining changes nothing. A
+   path that is not a regular file is refused. When the person agrees:
    1. `launchctl bootout gui/<uid>/com.cozysoc.controller`;
    2. `launchctl print` until launchd no longer reports the job, for up to 30
       seconds;
    3. the plist is removed;
-   4. the agent is registered.
+   4. the agent is registered. If `register()` throws POSIX `EPERM`, the app
+      tries again every 5 seconds for up to 90 seconds; other errors are not
+      retried.
 
    If a step fails, later steps do not run and the app says what remains: still
    registered (bootout), possibly still running with its plist in place (stop
    not confirmed), stopped but loaded again at next login (plist not removed),
    or nothing registered at all with the data kept (registration failed).
+
+   **Why registration can be refused.** The Login Items database keys the
+   developer agent and the app's agent by the same label. While it still holds
+   the removed developer item, it applies that item's state to the app's
+   agent, so a developer item switched off in Login Items makes `smd` refuse
+   the app's agent ("Job is not allowed to bootstrap"), and `register()` throws
+   `EPERM`. macOS forgets the removed item about a minute later, after which
+   registration succeeds. If the retries run out, the message says the
+   developer service is already removed, nothing is registered and the data is
+   unchanged, and asks the person to wait a minute, choose **Turn On** again
+   and check that Cozy SOC is allowed in System Settings > General > Login
+   Items & Extensions. An `EPERM` without a replacement is not retried; its
+   message gives the same advice.
 3. Without a developer plist, the app refuses if launchd already has a job with
    the label that the app did not register.
 4. After registering, if macOS needs approval, the app says so and offers

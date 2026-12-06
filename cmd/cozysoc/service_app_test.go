@@ -93,6 +93,7 @@ func TestServiceAppInfoPlistsDeclareTheirIdentities(t *testing.T) {
 	for _, want := range []string{
 		"<key>CFBundleIdentifier</key><string>" + serviceAppBundleID + "</string>",
 		"<key>CFBundleExecutable</key><string>" + serviceAppMainExecName + "</string>",
+		"<key>CFBundleIconFile</key><string>AppIcon</string>",
 		"<key>CFBundlePackageType</key><string>APPL</string>",
 		"<key>LSUIElement</key><true/>",
 		"<key>LSMinimumSystemVersion</key><string>13.0</string>",

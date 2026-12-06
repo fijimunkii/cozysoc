@@ -62,6 +62,10 @@ public struct ServiceCoordinator: Sendable {
     public var sleeper: Sleeper
     public var stopTimeout: Double
     public var pollInterval: Double
+    /// After a developer install is replaced, how long and how often to retry
+    /// a registration that macOS refuses (`isRegistrationRefusal`).
+    public var registrationRetryTimeout: Double
+    public var registrationRetryInterval: Double
 
     public init(
         agent: AgentRegistration,
@@ -74,7 +78,9 @@ public struct ServiceCoordinator: Sendable {
         mustMoveToApplications: Bool = false,
         sleeper: Sleeper = TaskSleeper(),
         stopTimeout: Double = 30,
-        pollInterval: Double = 0.2
+        pollInterval: Double = 0.2,
+        registrationRetryTimeout: Double = 90,
+        registrationRetryInterval: Double = 5
     ) {
         self.agent = agent
         self.launchd = launchd
@@ -87,6 +93,8 @@ public struct ServiceCoordinator: Sendable {
         self.sleeper = sleeper
         self.stopTimeout = stopTimeout
         self.pollInterval = pollInterval
+        self.registrationRetryTimeout = registrationRetryTimeout
+        self.registrationRetryInterval = registrationRetryInterval
     }
 
     // MARK: Turn On
@@ -100,6 +108,9 @@ public struct ServiceCoordinator: Sendable {
             text += " The app's service keeps using \(paths.stateDirectory)."
         }
         text += " Integration credentials saved by the developer build may not be readable by this app, so you may need to enter them again."
+        if install.loginItemSwitchedOff {
+            text += " Login Items shows the developer service as switched off. macOS may refuse the app's service for about a minute after the developer service is removed, so Cozy SOC keeps trying for up to \(Int(registrationRetryTimeout)) seconds; no Cozy SOC service runs in that time."
+        }
         return text
     }
 
@@ -143,16 +154,51 @@ public struct ServiceCoordinator: Sendable {
             }
         }
 
-        do {
-            try agent.register()
-        } catch {
-            let remaining = install == nil
-                ? "No Cozy SOC service is registered."
-                : "The developer service was stopped and its definition removed, so no Cozy SOC service is registered now. Your data in \(paths.stateDirectory) is unchanged. Turn the service on again, or reinstall the developer service with `cozysoc service install`."
-            return .failed(step: .register, detail: describe(error), remaining: remaining)
+        if let failure = await register(afterReplacing: install != nil) {
+            return failure
         }
         let status = agent.status()
         return .registered(status: status == .requiresApproval ? .requiresApproval : .enabled, replacedDeveloperInstall: install != nil)
+    }
+
+    /// Registers the agent. Right after a developer install was replaced,
+    /// macOS can refuse the agent while it still remembers the removed
+    /// developer item (see `isRegistrationRefusal`), so that refusal is
+    /// retried every `registrationRetryInterval` seconds for up to
+    /// `registrationRetryTimeout` seconds. Other errors are not retried.
+    private func register(afterReplacing replaced: Bool) async -> TurnOnOutcome? {
+        let retries = replaced && registrationRetryInterval > 0
+            ? max(0, Int((registrationRetryTimeout / registrationRetryInterval).rounded(.down)))
+            : 0
+        var attempt = 0
+        while true {
+            do {
+                try agent.register()
+                return nil
+            } catch {
+                let refused = isRegistrationRefusal(error)
+                if refused, attempt < retries {
+                    attempt += 1
+                    await sleeper.sleep(seconds: registrationRetryInterval)
+                    continue
+                }
+                return .failed(step: .register, detail: describe(error), remaining: registrationFailureRemaining(replaced: replaced, refused: refused, waited: Double(attempt) * registrationRetryInterval))
+            }
+        }
+    }
+
+    private func registrationFailureRemaining(replaced: Bool, refused: Bool, waited: Double) -> String {
+        let checkLoginItems = "check in System Settings > General > Login Items & Extensions that Cozy SOC is allowed"
+        switch (replaced, refused) {
+        case (false, false):
+            return "No Cozy SOC service is registered."
+        case (false, true):
+            return "macOS refused the registration, so no Cozy SOC service is registered. If a developer service was removed in the last minute, wait a minute and choose Turn On again; otherwise \(checkLoginItems)."
+        case (true, false):
+            return "The developer service was stopped and its definition removed, so no Cozy SOC service is registered now. Your data in \(paths.stateDirectory) is unchanged. Turn the service on again, or reinstall the developer service with `cozysoc service install`."
+        case (true, true):
+            return "The developer service was stopped and its definition removed, but macOS kept refusing to register the app's service for \(Int(waited)) seconds, so no Cozy SOC service is registered now. Your data in \(paths.stateDirectory) is unchanged. macOS can refuse for about a minute after a developer service is removed, especially one switched off in Login Items: wait a minute and choose Turn On again, and \(checkLoginItems). Or reinstall the developer service with `cozysoc service install`."
+        }
     }
 
     private func replaceDeveloperInstall(_ install: DeveloperInstall) async -> TurnOnOutcome? {

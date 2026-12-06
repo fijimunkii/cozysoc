@@ -25,6 +25,9 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     var currentStatus: BackgroundServiceStatus
     var statusAfterRegister: BackgroundServiceStatus = .enabled
     var registerError: Error?
+    /// Errors thrown by the first register calls, in order, before
+    /// `registerError` applies.
+    var registerErrors: [Error] = []
     var unregisterError: Error?
     /// What launchd reports once the app's agent is unregistered.
     var onUnregister: (() -> Void)?
@@ -40,6 +43,9 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
 
     func register() throws {
         log.add("register")
+        if !registerErrors.isEmpty {
+            throw registerErrors.removeFirst()
+        }
         if let registerError {
             throw registerError
         }
@@ -144,6 +150,26 @@ struct InstantSleeper: Sleeper {
     func sleep(seconds: Double) async {}
 }
 
+/// Records every requested wait without waiting.
+final class RecordingSleeper: Sleeper, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waits: [Double] = []
+
+    func sleep(seconds: Double) async {
+        lock.withLock { waits.append(seconds) }
+    }
+
+    var all: [Double] {
+        lock.lock()
+        defer { lock.unlock() }
+        return waits
+    }
+}
+
+/// The error `SMAppService.register()` throws while macOS still remembers a
+/// switched-off item with the same label.
+let registrationRefusal = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+
 let developerVersionOutput = "cozysoc dev\nBuild channel: developer. This is an unsigned developer build, not a signed or supported release.\n"
 
 struct Harness {
@@ -156,6 +182,7 @@ struct Harness {
     var appVersion = AppVersion(shortVersion: nil, build: nil)
     var mustMoveToApplications = false
     let paths = ServicePaths(home: "/Users/person")
+    let sleeper = RecordingSleeper()
 
     init(status: BackgroundServiceStatus, loaded: Bool, install: DeveloperInstall?) {
         agent = FakeAgent(log: log, status: status)
@@ -175,9 +202,11 @@ struct Harness {
             paths: paths,
             controllerExecutable: "/Applications/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc",
             mustMoveToApplications: mustMoveToApplications,
-            sleeper: InstantSleeper(),
+            sleeper: sleeper,
             stopTimeout: 1,
-            pollInterval: 0.1
+            pollInterval: 0.1,
+            registrationRetryTimeout: 20,
+            registrationRetryInterval: 5
         )
     }
 

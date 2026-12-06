@@ -160,6 +160,76 @@ final class TurnOnTests: XCTestCase {
         XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register"])
     }
 
+    func testMigrationRetriesARefusedRegistrationUntilMacOSAccepts() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.agent.registerErrors = [registrationRefusal, registrationRefusal]
+        let outcome = await h.coordinator.turnOn { _ in true }
+        XCTAssertEqual(outcome, .registered(status: .enabled, replacedDeveloperInstall: true))
+        XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register", "register", "register"])
+        XCTAssertEqual(h.sleeper.all.filter { $0 == 5 }, [5, 5], "waited the retry interval between attempts")
+    }
+
+    func testMigrationStopsRetryingARefusedRegistrationAtTheBound() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.agent.registerError = registrationRefusal
+        let outcome = await h.coordinator.turnOn { _ in true }
+        guard case .failed(.register, _, let remaining) = outcome else {
+            return XCTFail("\(outcome)")
+        }
+        // A 20-second bound at 5-second intervals: one attempt and four retries.
+        XCTAssertEqual(h.log.all, ["bootout", "remove-plist"] + Array(repeating: "register", count: 5))
+        XCTAssertEqual(h.sleeper.all.filter { $0 == 5 }.count, 4)
+        XCTAssertTrue(remaining.contains("for 20 seconds"))
+        XCTAssertTrue(remaining.contains("no Cozy SOC service is registered now"))
+        XCTAssertTrue(remaining.contains("/Users/person/Library/Application Support/cozysoc is unchanged"))
+        XCTAssertTrue(remaining.contains("wait a minute and choose Turn On again"))
+        XCTAssertTrue(remaining.contains("Login Items & Extensions"))
+        XCTAssertTrue(remaining.contains("cozysoc service install"))
+        XCTAssertTrue(outcome.dialog.message.hasPrefix("The background service could not be registered"))
+    }
+
+    func testMigrationDoesNotRetryOtherRegistrationErrors() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.agent.registerError = NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))
+        let outcome = await h.coordinator.turnOn { _ in true }
+        guard case .failed(.register, _, let remaining) = outcome else {
+            return XCTFail("\(outcome)")
+        }
+        XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register"])
+        XCTAssertFalse(remaining.contains("kept refusing"))
+    }
+
+    func testRefusedRegistrationWithoutMigrationIsNotRetried() async {
+        let h = Harness(status: .notRegistered, loaded: false, install: nil)
+        h.agent.registerError = registrationRefusal
+        let outcome = await h.coordinator.turnOn { _ in true }
+        guard case .failed(.register, _, let remaining) = outcome else {
+            return XCTFail("\(outcome)")
+        }
+        XCTAssertEqual(h.log.all, ["register"])
+        XCTAssertEqual(h.sleeper.all, [])
+        XCTAssertTrue(remaining.contains("wait a minute and choose Turn On again"))
+        XCTAssertTrue(remaining.contains("Login Items & Extensions"))
+    }
+
+    func testMigrationPromptWarnsWhenTheDeveloperLoginItemIsSwitchedOff() {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        XCTAssertFalse(h.coordinator.replacementPrompt(for: Harness.developerInstall).contains("switched off"))
+        var off = Harness.developerInstall
+        off.loginItemSwitchedOff = true
+        let prompt = h.coordinator.replacementPrompt(for: off)
+        XCTAssertTrue(prompt.contains("Login Items shows the developer service as switched off"))
+        XCTAssertTrue(prompt.contains("about a minute"))
+        XCTAssertTrue(prompt.contains("up to 20 seconds"))
+    }
+
+    func testRegistrationRefusalIsOnlyPOSIXEPERM() {
+        XCTAssertTrue(isRegistrationRefusal(registrationRefusal))
+        XCTAssertFalse(isRegistrationRefusal(NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))))
+        XCTAssertFalse(isRegistrationRefusal(NSError(domain: NSCocoaErrorDomain, code: Int(EPERM))))
+        XCTAssertFalse(isRegistrationRefusal(SimpleError("Operation not permitted")))
+    }
+
     func testRegistrationFailureWithoutMigration() async {
         let h = Harness(status: .notRegistered, loaded: false, install: nil)
         h.agent.registerError = SimpleError("Invalid argument")
