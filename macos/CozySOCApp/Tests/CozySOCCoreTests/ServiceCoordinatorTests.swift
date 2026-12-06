@@ -188,6 +188,44 @@ final class TurnOnTests: XCTestCase {
         XCTAssertTrue(outcome.dialog.message.hasPrefix("The background service could not be registered"))
     }
 
+    func testMigrationRetryBoundCountsTimeAsleep() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.agent.registerError = registrationRefusal
+        h.sleeper.asleepOnFirstWait = 600
+        let outcome = await h.coordinator.turnOn { _ in true }
+        guard case .failed(.register, _, let remaining) = outcome else {
+            return XCTFail("\(outcome)")
+        }
+        // Waking past the deadline ends the retries without another attempt,
+        // and the message gives the real time waited.
+        XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register"])
+        XCTAssertTrue(remaining.contains("for 605 seconds"), remaining)
+    }
+
+    func testFailedRegistrationIsNotReportedWhenTheAgentIsRegisteredAnyway() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.agent.registerErrors = [registrationRefusal]
+        h.agent.registerError = NSError(domain: "SMAppServiceErrorDomain", code: 12)
+        h.agent.statusAfterFailedRegister = .enabled
+        let outcome = await h.coordinator.turnOn { _ in true }
+        XCTAssertEqual(outcome, .registered(status: .enabled, replacedDeveloperInstall: true))
+        XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register", "register"])
+    }
+
+    func testRegistrationFailureNamesTheDeveloperStateDirectory() async {
+        let install = DeveloperInstall(path: Harness.developerInstall.path, stateDirectory: "/Volumes/x/my state")
+        for error: Error in [registrationRefusal, SimpleError("Invalid argument")] {
+            let h = Harness(status: .notRegistered, loaded: true, install: install)
+            h.agent.registerError = error
+            let outcome = await h.coordinator.turnOn { _ in true }
+            guard case .failed(.register, _, let remaining) = outcome else {
+                return XCTFail("\(outcome)")
+            }
+            XCTAssertTrue(remaining.contains("Your data in /Volumes/x/my state is unchanged"), remaining)
+            XCTAssertTrue(remaining.contains("`cozysoc service install --state-dir '/Volumes/x/my state'`"), remaining)
+        }
+    }
+
     func testMigrationDoesNotRetryOtherRegistrationErrors() async {
         let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
         h.agent.registerError = NSError(domain: NSPOSIXErrorDomain, code: Int(EINVAL))

@@ -28,6 +28,9 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     /// Errors thrown by the first register calls, in order, before
     /// `registerError` applies.
     var registerErrors: [Error] = []
+    /// The status a failed register leaves, as when another copy of the app
+    /// registered the agent meanwhile.
+    var statusAfterFailedRegister: BackgroundServiceStatus?
     var unregisterError: Error?
     /// What launchd reports once the app's agent is unregistered.
     var onUnregister: (() -> Void)?
@@ -47,6 +50,9 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
             throw registerErrors.removeFirst()
         }
         if let registerError {
+            if let statusAfterFailedRegister {
+                currentStatus = statusAfterFailedRegister
+            }
             throw registerError
         }
         currentStatus = statusAfterRegister
@@ -150,19 +156,32 @@ struct InstantSleeper: Sleeper {
     func sleep(seconds: Double) async {}
 }
 
-/// Records every requested wait without waiting.
+/// Records every requested wait without waiting, and advances a fake clock
+/// by it. `asleepOnFirstWait` adds time the Mac spent asleep during the first
+/// wait.
 final class RecordingSleeper: Sleeper, @unchecked Sendable {
     private let lock = NSLock()
     private var waits: [Double] = []
+    private var clock: Double = 1000
+    var asleepOnFirstWait: Double = 0
 
     func sleep(seconds: Double) async {
-        lock.withLock { waits.append(seconds) }
+        lock.withLock {
+            clock += seconds + (waits.isEmpty ? asleepOnFirstWait : 0)
+            waits.append(seconds)
+        }
     }
 
     var all: [Double] {
         lock.lock()
         defer { lock.unlock() }
         return waits
+    }
+
+    var now: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return clock
     }
 }
 
@@ -206,7 +225,8 @@ struct Harness {
             stopTimeout: 1,
             pollInterval: 0.1,
             registrationRetryTimeout: 20,
-            registrationRetryInterval: 5
+            registrationRetryInterval: 5,
+            now: { [sleeper] in sleeper.now }
         )
     }
 
