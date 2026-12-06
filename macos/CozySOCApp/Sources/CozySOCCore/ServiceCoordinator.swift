@@ -66,8 +66,8 @@ public struct ServiceCoordinator: Sendable {
     /// a registration that macOS refuses (`isRegistrationRefusal`).
     public var registrationRetryTimeout: Double
     public var registrationRetryInterval: Double
-    /// Seconds on a clock that keeps counting while the Mac sleeps, so the
-    /// retry bound is real time.
+    /// Seconds on a monotonic clock that keeps counting while the Mac sleeps
+    /// and ignores changes to the wall clock, so the retry bound is real time.
     public var now: @Sendable () -> Double
 
     public init(
@@ -84,7 +84,7 @@ public struct ServiceCoordinator: Sendable {
         pollInterval: Double = 0.2,
         registrationRetryTimeout: Double = 90,
         registrationRetryInterval: Double = 5,
-        now: @escaping @Sendable () -> Double = { Date().timeIntervalSinceReferenceDate }
+        now: @escaping @Sendable () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
     ) {
         self.agent = agent
         self.launchd = launchd
@@ -182,11 +182,8 @@ public struct ServiceCoordinator: Sendable {
                 try agent.register()
                 return nil
             } catch {
-                switch agent.status() {
-                case .enabled, .requiresApproval:
+                if isRegisteredAnyway() {
                     return nil
-                case .notRegistered, .notFound, .unknown:
-                    break
                 }
                 let refused = isRegistrationRefusal(error)
                 if install != nil, refused, registrationRetryInterval > 0, now() + registrationRetryInterval <= deadline {
@@ -194,9 +191,23 @@ public struct ServiceCoordinator: Sendable {
                     if now() <= deadline {
                         continue
                     }
+                    // Woke past the deadline: no further attempt, but the
+                    // agent may have been registered meanwhile.
+                    if isRegisteredAnyway() {
+                        return nil
+                    }
                 }
                 return .failed(step: .register, detail: describe(error), remaining: registrationFailureRemaining(replaced: install, refused: refused, waited: now() - start))
             }
+        }
+    }
+
+    private func isRegisteredAnyway() -> Bool {
+        switch agent.status() {
+        case .enabled, .requiresApproval:
+            return true
+        case .notRegistered, .notFound, .unknown:
+            return false
         }
     }
 
@@ -210,12 +221,20 @@ public struct ServiceCoordinator: Sendable {
         // The developer service's own state directory, which a reinstall must
         // name again to keep its devices and settings.
         let dataDirectory = install.stateDirectory ?? paths.stateDirectory
-        var reinstall = "cozysoc service install"
+        let kept = "Your data in \(displayLine(dataDirectory, limit: Self.pathDisplayLimit)) is unchanged."
+        let reinstallHint: String
         if let dir = install.stateDirectory, dir != paths.stateDirectory {
-            reinstall += " --state-dir " + shellQuote(dir)
+            let command = "cozysoc service install --state-dir " + shellQuote(dir)
+            // Shown only when nothing had to be dropped to fit one printable
+            // line, so the command pastes as written.
+            if displayLine(command, limit: Self.pathDisplayLimit) == command {
+                reinstallHint = "reinstall the developer service with `\(command)`."
+            } else {
+                reinstallHint = "reinstall the developer service with `cozysoc service install --state-dir` and the state directory its definition named."
+            }
+        } else {
+            reinstallHint = "reinstall the developer service with `cozysoc service install`."
         }
-        let kept = "Your data in \(displayLine(dataDirectory)) is unchanged."
-        let reinstallHint = "reinstall the developer service with `\(displayLine(reinstall))`."
         if refused {
             return "The developer service was stopped and its definition removed, but macOS kept refusing to register the app's service for \(Int(waited.rounded())) seconds, so no Cozy SOC service is registered now. \(kept) macOS can refuse for about a minute after a developer service is removed, especially one switched off in Login Items: wait a minute and choose Turn On again, and \(checkLoginItems). Or \(reinstallHint)"
         }
@@ -357,6 +376,10 @@ public struct ServiceCoordinator: Sendable {
             )
         }
     }
+
+    /// Long enough for any path macOS accepts (`PATH_MAX`), quoted, with the
+    /// command around it.
+    static let pathDisplayLimit = 2 * 1024 + 64
 
     // MARK: Polling
 

@@ -295,8 +295,9 @@ only when the person chooses **Turn On**. In order:
       seconds;
    3. the plist is removed;
    4. the agent is registered. If `register()` throws POSIX `EPERM`, the app
-      tries again every 5 seconds until 90 seconds have passed, counting time
-      the Mac spends asleep; other errors are not retried. A failed call whose
+      tries again every 5 seconds while the next attempt still falls within 90
+      seconds of the first, on a clock that counts time the Mac spends asleep
+      and ignores wall-clock changes; other errors are not retried. A failed call whose
       agent turns out to be registered anyway, as when another copy of the app
       registered it, counts as registered.
 
@@ -317,7 +318,9 @@ only when the person chooses **Turn On**. In order:
    and check that Cozy SOC is allowed in System Settings > General > Login
    Items & Extensions. Every registration failure after a replacement names
    the developer service's own state directory, and its reinstall command
-   passes that directory with `--state-dir` when it is not the default. An `EPERM` without a replacement is not retried; its
+   passes that directory with `--state-dir` when it is not the default. A
+   directory that cannot be shown as one printable line gets the instruction
+   without a command to paste. An `EPERM` without a replacement is not retried; its
    message gives the same advice.
 3. Without a developer plist, the app refuses if launchd already has a job with
    the label that the app did not register.

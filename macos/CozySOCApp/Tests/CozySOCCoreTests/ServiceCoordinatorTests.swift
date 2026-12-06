@@ -206,10 +206,40 @@ final class TurnOnTests: XCTestCase {
         let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
         h.agent.registerErrors = [registrationRefusal]
         h.agent.registerError = NSError(domain: "SMAppServiceErrorDomain", code: 12)
-        h.agent.statusAfterFailedRegister = .enabled
+        // The first refusal leaves it unregistered; the second call fails
+        // because another copy registered it.
+        h.sleeper.afterWait = { [agent = h.agent] in agent.statusAfterFailedRegister = .enabled }
         let outcome = await h.coordinator.turnOn { _ in true }
         XCTAssertEqual(outcome, .registered(status: .enabled, replacedDeveloperInstall: true))
         XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register", "register"])
+    }
+
+    func testWakingPastTheDeadlineStillNoticesARegistrationMadeMeanwhile() async {
+        let h = Harness(status: .notRegistered, loaded: true, install: Harness.developerInstall)
+        h.agent.registerError = registrationRefusal
+        h.sleeper.asleepOnFirstWait = 600
+        h.sleeper.afterWait = { [agent = h.agent] in agent.currentStatus = .enabled }
+        let outcome = await h.coordinator.turnOn { _ in true }
+        XCTAssertEqual(outcome, .registered(status: .enabled, replacedDeveloperInstall: true))
+        XCTAssertEqual(h.log.all, ["bootout", "remove-plist", "register"], "no attempt after the deadline")
+    }
+
+    func testALongStateDirectoryIsNeverShownAsATruncatedCommand() async {
+        let long = "/Volumes/x/" + String(repeating: "deep dir/", count: 20) + "state"
+        let odd = "/Volumes/x/line\nbreak"
+        for (dir, wantsCommand) in [(long, true), (odd, false)] {
+            let h = Harness(status: .notRegistered, loaded: true, install: DeveloperInstall(path: Harness.developerInstall.path, stateDirectory: dir))
+            h.agent.registerError = registrationRefusal
+            let outcome = await h.coordinator.turnOn { _ in true }
+            guard case .failed(.register, _, let remaining) = outcome else {
+                return XCTFail("\(outcome)")
+            }
+            if wantsCommand {
+                XCTAssertTrue(remaining.contains("`cozysoc service install --state-dir " + shellQuote(dir) + "`"), remaining)
+            } else {
+                XCTAssertTrue(remaining.contains("`cozysoc service install --state-dir` and the state directory its definition named"), remaining)
+            }
+        }
     }
 
     func testRegistrationFailureNamesTheDeveloperStateDirectory() async {

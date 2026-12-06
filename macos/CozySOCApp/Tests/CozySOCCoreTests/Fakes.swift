@@ -28,8 +28,8 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     /// Errors thrown by the first register calls, in order, before
     /// `registerError` applies.
     var registerErrors: [Error] = []
-    /// The status a failed register leaves, as when another copy of the app
-    /// registered the agent meanwhile.
+    /// The status every failed register leaves, as when another copy of the
+    /// app registered the agent meanwhile.
     var statusAfterFailedRegister: BackgroundServiceStatus?
     var unregisterError: Error?
     /// What launchd reports once the app's agent is unregistered.
@@ -46,14 +46,11 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
 
     func register() throws {
         log.add("register")
-        if !registerErrors.isEmpty {
-            throw registerErrors.removeFirst()
-        }
-        if let registerError {
+        if let error = registerErrors.isEmpty ? registerError : registerErrors.removeFirst() {
             if let statusAfterFailedRegister {
                 currentStatus = statusAfterFailedRegister
             }
-            throw registerError
+            throw error
         }
         currentStatus = statusAfterRegister
     }
@@ -164,12 +161,15 @@ final class RecordingSleeper: Sleeper, @unchecked Sendable {
     private var waits: [Double] = []
     private var clock: Double = 1000
     var asleepOnFirstWait: Double = 0
+    /// Runs after each wait, for state that changes while the app waits.
+    var afterWait: (() -> Void)?
 
     func sleep(seconds: Double) async {
         lock.withLock {
             clock += seconds + (waits.isEmpty ? asleepOnFirstWait : 0)
             waits.append(seconds)
         }
+        afterWait?()
     }
 
     var all: [Double] {
