@@ -85,9 +85,14 @@ final class BundlePlistTests: XCTestCase {
         XCTAssertTrue(checkVersions(app: AppVersion(infoDictionary: stamped), controllerOutput: "cozysoc 0.1.0 (build 1)\n").allowsRegistration)
     }
 
-    func testTheTwoAppsDifferOnlyInIdentityExecutableAndUpdates() throws {
+    func testTheTwoAppsDifferOnlyInIdentityExecutableIconAndUpdates() throws {
         var app = try appInfoPlist(version: "0.1.0", build: "1")
         var controller = try controllerInfoPlist(version: "0.1.0", build: "1")
+        // Only the outer app, which people see in Finder, Login Items and
+        // dialogs, has an icon.
+        XCTAssertEqual(app["CFBundleIconFile"] as? String, "AppIcon")
+        XCTAssertNil(controller["CFBundleIconFile"])
+        app["CFBundleIconFile"] = nil
         for key in ["CFBundleIdentifier", "CFBundleExecutable"] {
             XCTAssertNotEqual(app[key] as? String, controller[key] as? String, key)
             app[key] = nil
@@ -99,6 +104,14 @@ final class BundlePlistTests: XCTestCase {
             app[key] = nil
         }
         XCTAssertEqual(NSDictionary(dictionary: app), NSDictionary(dictionary: controller))
+    }
+
+    /// scripts/make-macos-app.sh copies the checked-in icon that
+    /// CFBundleIconFile names into Contents/Resources.
+    func testMenuAppIconIsCheckedIn() throws {
+        let icon = try Data(contentsOf: packageRoot.appendingPathComponent("Bundle/Resources/AppIcon.icns"))
+        XCTAssertEqual(icon.prefix(4), Data("icns".utf8))
+        XCTAssertEqual(Int(icon[4]) << 24 | Int(icon[5]) << 16 | Int(icon[6]) << 8 | Int(icon[7]), icon.count, "the icns header length matches the file")
     }
 
     /// ADR 0012 §4: a signed feed at the fixed per-key URL, verification before

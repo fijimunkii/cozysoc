@@ -5,6 +5,7 @@
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleDisplayName</key><string>Cozy SOC</string>
   <key>CFBundleExecutable</key><string>Cozy SOC</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleIdentifier</key><string>com.cozysoc.app</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>Cozy SOC</string>
@@ -19,7 +20,7 @@
        is the generation of the EdDSA key in SUPublicEDKey, and the two change
        together when the key is rotated. SUPublicEDKey is the public half of
        key generation k1, whose private half is kept in the maintainer's login
-       keychain under the account cozysoc-sparkle-k1, with an offline backup.
+       keychain under the account cozysoc-sparkle-k1, with no offline backup.
        See docs/development/release.md#update-keys. -->
   <key>SUFeedURL</key><string>https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml</string>
   <key>SUPublicEDKey</key><string>k/vx5M941upgeiPOtOOzlmC9d9Ek54gfDnoGL2J94Zc=</string>

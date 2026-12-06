@@ -56,7 +56,17 @@ public func shellQuote(_ value: String) -> String {
     if !value.isEmpty && value.allSatisfy({ safe.contains($0) }) {
         return value
     }
-    return "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    // Per Unicode scalar: an apostrophe followed by a combining mark is one
+    // Character to Swift and Foundation but still a quote to the shell.
+    var quoted = "'"
+    for scalar in value.unicodeScalars {
+        if scalar == "'" {
+            quoted += "'\\''"
+        } else {
+            quoted.unicodeScalars.append(scalar)
+        }
+    }
+    return quoted + "'"
 }
 
 /// Keeps one bounded printable line of untrusted text (process output, file

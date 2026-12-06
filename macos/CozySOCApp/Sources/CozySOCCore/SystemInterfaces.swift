@@ -72,10 +72,16 @@ public struct DeveloperInstall: Sendable, Equatable {
     public var path: String
     /// The `--state-dir` the definition names, when it could be read.
     public var stateDirectory: String?
+    /// Login Items shows the developer service as switched off
+    /// (`SMAppService.statusForLegacyPlist(at:)` reports `.requiresApproval`).
+    /// macOS can then refuse the app's agent, which has the same label, until
+    /// it forgets the removed developer item, about a minute later.
+    public var loginItemSwitchedOff: Bool
 
-    public init(path: String, stateDirectory: String?) {
+    public init(path: String, stateDirectory: String?, loginItemSwitchedOff: Bool = false) {
         self.path = path
         self.stateDirectory = stateDirectory
+        self.loginItemSwitchedOff = loginItemSwitchedOff
     }
 
     /// Reads `--state-dir` from a plist's ProgramArguments, if present.
@@ -95,6 +101,17 @@ public struct SimpleError: Error, Sendable, Equatable, CustomStringConvertible {
     public init(_ description: String) {
         self.description = description
     }
+}
+
+/// Whether a registration error is macOS refusing the agent outright:
+/// `SMAppService.register()` throws POSIX `EPERM` when the Login Items
+/// database still holds a switched-off item with the same label, such as a
+/// developer agent whose plist was just removed. It stops once macOS forgets
+/// that item, so after replacing a developer install the registration is
+/// worth retrying.
+public func isRegistrationRefusal(_ error: Error) -> Bool {
+    let error = error as NSError
+    return error.domain == NSPOSIXErrorDomain && error.code == Int(EPERM)
 }
 
 /// A readable one-line description of an error from a system interface.

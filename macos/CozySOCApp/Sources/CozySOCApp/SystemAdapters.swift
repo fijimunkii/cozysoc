@@ -73,7 +73,10 @@ struct FileDeveloperPlistStore: DeveloperPlistStore {
                 stateDirectory = DeveloperInstall.stateDirectory(fromPlist: data)
             }
         }
-        return DeveloperInstall(path: path, stateDirectory: stateDirectory)
+        // A developer item switched off in Login Items can make macOS refuse
+        // the app's agent for a while after the plist is removed.
+        let loginItem = SMAppService.statusForLegacyPlist(at: URL(fileURLWithPath: path))
+        return DeveloperInstall(path: path, stateDirectory: stateDirectory, loginItemSwitchedOff: loginItem == .requiresApproval)
     }
 
     func remove() throws {

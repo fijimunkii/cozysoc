@@ -10,6 +10,7 @@
 #   Contents/Library/LaunchAgents/com.cozysoc.controller.plist  agent the app registers with SMAppService
 #   Contents/Frameworks/Sparkle.framework                       the updater (ADR 0012 §4), arm64 only, without
 #                                                               its XPC services, headers and module maps
+#   Contents/Resources/AppIcon.icns                             the app icon, from macos/CozySOCApp/Bundle/Resources
 #   Contents/Resources/ui/dist                                  built UI, when UI_DIST is given
 #
 # Sparkle comes from the Swift package's pinned release (Package.swift and
@@ -117,6 +118,7 @@ app_template="$repo_root/cmd/cozysoc/macos/App-Info.plist.template"
 controller_template="$repo_root/cmd/cozysoc/macos/Controller-Info.plist.template"
 package="$repo_root/macos/CozySOCApp"
 agent_plist="$package/Bundle/LaunchAgents/com.cozysoc.controller.plist"
+app_icon="$package/Bundle/Resources/AppIcon.icns"
 resolved="$package/Package.resolved"
 for template in "$app_template" "$controller_template"; do
   for placeholder in @COZYSOC_VERSION@ @COZYSOC_BUILD_NUMBER@; do
@@ -181,6 +183,7 @@ render() {
 render "$app_template" "$bundle/Contents/Info.plist"
 render "$controller_template" "$controller/Contents/Info.plist"
 cp -- "$agent_plist" "$bundle/Contents/Library/LaunchAgents/com.cozysoc.controller.plist"
+cp -- "$app_icon" "$bundle/Contents/Resources/AppIcon.icns"
 cp -- "$menu_executable" "$bundle/Contents/MacOS/Cozy SOC"
 cp -- "$executable" "$controller/Contents/MacOS/cozysoc"
 # ditto keeps the framework's symlinks and, with --arch, only the arm64 slice of

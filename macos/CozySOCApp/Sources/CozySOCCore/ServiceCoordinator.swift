@@ -62,6 +62,14 @@ public struct ServiceCoordinator: Sendable {
     public var sleeper: Sleeper
     public var stopTimeout: Double
     public var pollInterval: Double
+    /// After a developer install is replaced, how long and how often to retry
+    /// a registration that macOS refuses (`isRegistrationRefusal`).
+    public var registrationRetryTimeout: Double
+    public var registrationRetryInterval: Double
+    /// Seconds on a monotonic clock that keeps counting while the Mac sleeps
+    /// and is not derived from the wall clock (`mach_continuous_time`), so the
+    /// retry bound is real time.
+    public var now: @Sendable () -> Double
 
     public init(
         agent: AgentRegistration,
@@ -74,7 +82,10 @@ public struct ServiceCoordinator: Sendable {
         mustMoveToApplications: Bool = false,
         sleeper: Sleeper = TaskSleeper(),
         stopTimeout: Double = 30,
-        pollInterval: Double = 0.2
+        pollInterval: Double = 0.2,
+        registrationRetryTimeout: Double = 90,
+        registrationRetryInterval: Double = 5,
+        now: @escaping @Sendable () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
     ) {
         self.agent = agent
         self.launchd = launchd
@@ -87,6 +98,9 @@ public struct ServiceCoordinator: Sendable {
         self.sleeper = sleeper
         self.stopTimeout = stopTimeout
         self.pollInterval = pollInterval
+        self.registrationRetryTimeout = registrationRetryTimeout
+        self.registrationRetryInterval = registrationRetryInterval
+        self.now = now
     }
 
     // MARK: Turn On
@@ -100,6 +114,9 @@ public struct ServiceCoordinator: Sendable {
             text += " The app's service keeps using \(paths.stateDirectory)."
         }
         text += " Integration credentials saved by the developer build may not be readable by this app, so you may need to enter them again."
+        if install.loginItemSwitchedOff {
+            text += " Login Items shows the developer service as switched off. macOS may refuse the app's service for about a minute after the developer service is removed, so Cozy SOC keeps trying for up to \(Int(registrationRetryTimeout)) seconds; no Cozy SOC service runs in that time."
+        }
         return text
     }
 
@@ -143,16 +160,89 @@ public struct ServiceCoordinator: Sendable {
             }
         }
 
-        do {
-            try agent.register()
-        } catch {
-            let remaining = install == nil
-                ? "No Cozy SOC service is registered."
-                : "The developer service was stopped and its definition removed, so no Cozy SOC service is registered now. Your data in \(paths.stateDirectory) is unchanged. Turn the service on again, or reinstall the developer service with `cozysoc service install`."
-            return .failed(step: .register, detail: describe(error), remaining: remaining)
+        if let failure = await register(replacing: install) {
+            return failure
         }
         let status = agent.status()
         return .registered(status: status == .requiresApproval ? .requiresApproval : .enabled, replacedDeveloperInstall: install != nil)
+    }
+
+    /// Registers the agent. Right after a developer install was replaced,
+    /// macOS can refuse the agent while it still remembers the removed
+    /// developer item (see `isRegistrationRefusal`), so that refusal is
+    /// retried every `registrationRetryInterval` seconds until
+    /// `registrationRetryTimeout` seconds have passed on `now`, which counts
+    /// time asleep too. Other errors are not retried. A failed call is not
+    /// reported as a failure when the agent turns out to be registered, as when
+    /// another copy of the app registered it meanwhile.
+    private func register(replacing install: DeveloperInstall?) async -> TurnOnOutcome? {
+        let start = now()
+        let deadline = start + registrationRetryTimeout
+        while true {
+            do {
+                try agent.register()
+                return nil
+            } catch {
+                if isRegisteredAnyway() {
+                    return nil
+                }
+                let refused = isRegistrationRefusal(error)
+                if install != nil, refused, registrationRetryInterval > 0, now() + registrationRetryInterval <= deadline {
+                    await sleeper.sleep(seconds: registrationRetryInterval)
+                    if now() <= deadline {
+                        continue
+                    }
+                    // Woke past the deadline: no further attempt, but the
+                    // agent may have been registered meanwhile.
+                    if isRegisteredAnyway() {
+                        return nil
+                    }
+                }
+                return .failed(step: .register, detail: describe(error), remaining: registrationFailureRemaining(replaced: install, refused: refused, waited: now() - start))
+            }
+        }
+    }
+
+    private func isRegisteredAnyway() -> Bool {
+        switch agent.status() {
+        case .enabled, .requiresApproval:
+            return true
+        case .notRegistered, .notFound, .unknown:
+            return false
+        }
+    }
+
+    private func registrationFailureRemaining(replaced install: DeveloperInstall?, refused: Bool, waited: Double) -> String {
+        let checkLoginItems = "check in System Settings > General > Login Items & Extensions that Cozy SOC is allowed"
+        guard let install else {
+            return refused
+                ? "macOS refused the registration, so no Cozy SOC service is registered. If a developer service was removed in the last minute, wait a minute and choose Turn On again; otherwise \(checkLoginItems)."
+                : "No Cozy SOC service is registered."
+        }
+        // The developer service's own state directory, which a reinstall must
+        // name again to keep its devices and settings. A directory is named,
+        // and put in a command to paste, only when it shows exactly as one
+        // printable line; otherwise the text says which directory it means.
+        let dataDirectory = install.stateDirectory ?? paths.stateDirectory
+        let shownExactly = displayLine(dataDirectory, limit: Self.pathDisplayLimit) == dataDirectory
+        let kept = shownExactly
+            ? "Your data in \(dataDirectory) is unchanged."
+            : "Your data in the developer service's state directory is unchanged."
+        let reinstallHint: String
+        if let dir = install.stateDirectory, dir != paths.stateDirectory {
+            let command = "cozysoc service install --state-dir " + shellQuote(dir)
+            if shownExactly, displayLine(command, limit: Self.pathDisplayLimit) == command {
+                reinstallHint = "reinstall the developer service with `\(command)`."
+            } else {
+                reinstallHint = "reinstall the developer service with `cozysoc service install --state-dir` followed by that directory."
+            }
+        } else {
+            reinstallHint = "reinstall the developer service with `cozysoc service install`."
+        }
+        if refused {
+            return "The developer service was stopped and its definition removed, but macOS kept refusing to register the app's service for \(Int(waited.rounded())) seconds, so no Cozy SOC service is registered now. \(kept) macOS can refuse for about a minute after a developer service is removed, especially one switched off in Login Items: wait a minute and choose Turn On again, and \(checkLoginItems). Or \(reinstallHint)"
+        }
+        return "The developer service was stopped and its definition removed, so no Cozy SOC service is registered now. \(kept) Turn the service on again, or \(reinstallHint)"
     }
 
     private func replaceDeveloperInstall(_ install: DeveloperInstall) async -> TurnOnOutcome? {
@@ -291,6 +381,10 @@ public struct ServiceCoordinator: Sendable {
         }
     }
 
+    /// Long enough for any path macOS accepts (`PATH_MAX` bytes), with every
+    /// character quoted as `'\''`, and the command around it.
+    static let pathDisplayLimit = 4 * 1024 + 64
+
     // MARK: Polling
 
     private enum UnloadWait {
@@ -330,7 +424,7 @@ public extension TurnOnOutcome {
         case .refusedLocation:
             return ("Move Cozy SOC to Applications", AppLocation.moveExplanation + " Nothing was registered.")
         case .declined:
-            return ("Nothing was changed", "The developer service is still installed and running as before.")
+            return ("Nothing was changed", "The developer service is still installed, as it was.")
         case .refusedDeveloperPlist(let reason):
             return ("Developer service could not be checked", reason)
         case .refusedUnknownJob:

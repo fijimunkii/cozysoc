@@ -25,6 +25,12 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     var currentStatus: BackgroundServiceStatus
     var statusAfterRegister: BackgroundServiceStatus = .enabled
     var registerError: Error?
+    /// Errors thrown by the first register calls, in order, before
+    /// `registerError` applies.
+    var registerErrors: [Error] = []
+    /// The status every failed register leaves, as when another copy of the
+    /// app registered the agent meanwhile.
+    var statusAfterFailedRegister: BackgroundServiceStatus?
     var unregisterError: Error?
     /// What launchd reports once the app's agent is unregistered.
     var onUnregister: (() -> Void)?
@@ -40,8 +46,11 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
 
     func register() throws {
         log.add("register")
-        if let registerError {
-            throw registerError
+        if let error = registerErrors.isEmpty ? registerError : registerErrors.removeFirst() {
+            if let statusAfterFailedRegister {
+                currentStatus = statusAfterFailedRegister
+            }
+            throw error
         }
         currentStatus = statusAfterRegister
     }
@@ -144,6 +153,42 @@ struct InstantSleeper: Sleeper {
     func sleep(seconds: Double) async {}
 }
 
+/// Records every requested wait without waiting, and advances a fake clock
+/// by it. `asleepOnFirstWait` adds time the Mac spent asleep during the first
+/// wait.
+final class RecordingSleeper: Sleeper, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waits: [Double] = []
+    private var clock: Double = 1000
+    var asleepOnFirstWait: Double = 0
+    /// Runs after each wait, for state that changes while the app waits.
+    var afterWait: (() -> Void)?
+
+    func sleep(seconds: Double) async {
+        lock.withLock {
+            clock += seconds + (waits.isEmpty ? asleepOnFirstWait : 0)
+            waits.append(seconds)
+        }
+        afterWait?()
+    }
+
+    var all: [Double] {
+        lock.lock()
+        defer { lock.unlock() }
+        return waits
+    }
+
+    var now: Double {
+        lock.lock()
+        defer { lock.unlock() }
+        return clock
+    }
+}
+
+/// The error `SMAppService.register()` throws while macOS still remembers a
+/// switched-off item with the same label.
+let registrationRefusal = NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+
 let developerVersionOutput = "cozysoc dev\nBuild channel: developer. This is an unsigned developer build, not a signed or supported release.\n"
 
 struct Harness {
@@ -156,6 +201,7 @@ struct Harness {
     var appVersion = AppVersion(shortVersion: nil, build: nil)
     var mustMoveToApplications = false
     let paths = ServicePaths(home: "/Users/person")
+    let sleeper = RecordingSleeper()
 
     init(status: BackgroundServiceStatus, loaded: Bool, install: DeveloperInstall?) {
         agent = FakeAgent(log: log, status: status)
@@ -175,9 +221,12 @@ struct Harness {
             paths: paths,
             controllerExecutable: "/Applications/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc",
             mustMoveToApplications: mustMoveToApplications,
-            sleeper: InstantSleeper(),
+            sleeper: sleeper,
             stopTimeout: 1,
-            pollInterval: 0.1
+            pollInterval: 0.1,
+            registrationRetryTimeout: 20,
+            registrationRetryInterval: 5,
+            now: { [sleeper] in sleeper.now }
         )
     }
 

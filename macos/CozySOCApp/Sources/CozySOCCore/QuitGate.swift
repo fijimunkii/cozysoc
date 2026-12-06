@@ -39,8 +39,10 @@ public struct QuitGate: Sendable, Equatable {
         case later(id: Int)
     }
 
-    /// The longest single wait in a step: the 30-second launchd stop poll, plus
-    /// a margin for the calls around it.
+    /// The 30-second launchd stop poll, plus a margin for the calls around
+    /// it. Turn On's retry of a refused registration after replacing a
+    /// developer service can run longer; a quit cuts it off with nothing
+    /// registered and the data kept, which Turn On recovers.
     public static let stepBound: Double = 35
 
     public private(set) var phase: Phase = .idle
