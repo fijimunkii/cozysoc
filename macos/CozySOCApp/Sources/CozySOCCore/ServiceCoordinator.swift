@@ -67,7 +67,8 @@ public struct ServiceCoordinator: Sendable {
     public var registrationRetryTimeout: Double
     public var registrationRetryInterval: Double
     /// Seconds on a monotonic clock that keeps counting while the Mac sleeps
-    /// and ignores changes to the wall clock, so the retry bound is real time.
+    /// and is not derived from the wall clock (`mach_continuous_time`), so the
+    /// retry bound is real time.
     public var now: @Sendable () -> Double
 
     public init(
@@ -84,7 +85,7 @@ public struct ServiceCoordinator: Sendable {
         pollInterval: Double = 0.2,
         registrationRetryTimeout: Double = 90,
         registrationRetryInterval: Double = 5,
-        now: @escaping @Sendable () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1_000_000_000 }
+        now: @escaping @Sendable () -> Double = { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
     ) {
         self.agent = agent
         self.launchd = launchd
@@ -219,18 +220,21 @@ public struct ServiceCoordinator: Sendable {
                 : "No Cozy SOC service is registered."
         }
         // The developer service's own state directory, which a reinstall must
-        // name again to keep its devices and settings.
+        // name again to keep its devices and settings. A directory is named,
+        // and put in a command to paste, only when it shows exactly as one
+        // printable line; otherwise the text says which directory it means.
         let dataDirectory = install.stateDirectory ?? paths.stateDirectory
-        let kept = "Your data in \(displayLine(dataDirectory, limit: Self.pathDisplayLimit)) is unchanged."
+        let shownExactly = displayLine(dataDirectory, limit: Self.pathDisplayLimit) == dataDirectory
+        let kept = shownExactly
+            ? "Your data in \(dataDirectory) is unchanged."
+            : "Your data in the developer service's state directory is unchanged."
         let reinstallHint: String
         if let dir = install.stateDirectory, dir != paths.stateDirectory {
             let command = "cozysoc service install --state-dir " + shellQuote(dir)
-            // Shown only when nothing had to be dropped to fit one printable
-            // line, so the command pastes as written.
-            if displayLine(command, limit: Self.pathDisplayLimit) == command {
+            if shownExactly, displayLine(command, limit: Self.pathDisplayLimit) == command {
                 reinstallHint = "reinstall the developer service with `\(command)`."
             } else {
-                reinstallHint = "reinstall the developer service with `cozysoc service install --state-dir` and the state directory its definition named."
+                reinstallHint = "reinstall the developer service with `cozysoc service install --state-dir` followed by that directory."
             }
         } else {
             reinstallHint = "reinstall the developer service with `cozysoc service install`."
@@ -377,9 +381,9 @@ public struct ServiceCoordinator: Sendable {
         }
     }
 
-    /// Long enough for any path macOS accepts (`PATH_MAX`), quoted, with the
-    /// command around it.
-    static let pathDisplayLimit = 2 * 1024 + 64
+    /// Long enough for any path macOS accepts (`PATH_MAX` bytes), with every
+    /// character quoted as `'\''`, and the command around it.
+    static let pathDisplayLimit = 4 * 1024 + 64
 
     // MARK: Polling
 

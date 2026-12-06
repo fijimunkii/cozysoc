@@ -227,7 +227,8 @@ final class TurnOnTests: XCTestCase {
     func testALongStateDirectoryIsNeverShownAsATruncatedCommand() async {
         let long = "/Volumes/x/" + String(repeating: "deep dir/", count: 20) + "state"
         let odd = "/Volumes/x/line\nbreak"
-        for (dir, wantsCommand) in [(long, true), (odd, false)] {
+        let separator = "/Volumes/x/line\u{2028}break"
+        for (dir, wantsCommand) in [(long, true), (odd, false), (separator, false)] {
             let h = Harness(status: .notRegistered, loaded: true, install: DeveloperInstall(path: Harness.developerInstall.path, stateDirectory: dir))
             h.agent.registerError = registrationRefusal
             let outcome = await h.coordinator.turnOn { _ in true }
@@ -236,8 +237,11 @@ final class TurnOnTests: XCTestCase {
             }
             if wantsCommand {
                 XCTAssertTrue(remaining.contains("`cozysoc service install --state-dir " + shellQuote(dir) + "`"), remaining)
+                XCTAssertTrue(remaining.contains("Your data in \(dir) is unchanged"), remaining)
             } else {
-                XCTAssertTrue(remaining.contains("`cozysoc service install --state-dir` and the state directory its definition named"), remaining)
+                XCTAssertTrue(remaining.contains("`cozysoc service install --state-dir` followed by that directory"), remaining)
+                XCTAssertTrue(remaining.contains("Your data in the developer service's state directory is unchanged"), remaining)
+                XCTAssertFalse(remaining.contains("/Volumes/x/line"), "never names a cut-off path")
             }
         }
     }
@@ -401,6 +405,8 @@ final class HelperTests: XCTestCase {
         XCTAssertEqual(shellQuote("/with space"), "'/with space'")
         XCTAssertEqual(shellQuote("/it's"), "'/it'\\''s'")
         XCTAssertEqual(shellQuote(""), "''")
+        // An apostrophe with a combining accent is still a shell quote.
+        XCTAssertEqual(shellQuote("/O'\u{301}Brien").unicodeScalars.map(\.value), "'/O'\\''\u{301}Brien'".unicodeScalars.map(\.value))
     }
 
     func testDisplayLineKeepsOnePrintableBoundedLine() {
