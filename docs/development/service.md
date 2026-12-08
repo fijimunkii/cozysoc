@@ -169,8 +169,10 @@ executable, and those builds kept their Local Network access across rebuilds
 and reinstalls. With this nested layout the developer `service install` path
 was confirmed on the reference Mac on 2026-12-05: the installed service's first
 automatic gateway check got three of three replies. Registration through
-`SMAppService` from the menu-bar app is not yet confirmed ([ADR 0012
-§2](../adr/0012-macos-installer-and-updates.md#2-service-registration) and the
+`SMAppService` from the notarized menu-bar app ([ADR 0012
+§2](../adr/0012-macos-installer-and-updates.md#2-service-registration)) was
+confirmed there on 2026-12-06, replacing that developer service: the service it
+registered kept Local Network access with no new prompt (see the
 [gate status](../architecture/v0.1-gate-status.md)). The first check that
 reaches the local network is expected to make macOS ask whether Cozy SOC may
 find and connect to devices on your local network, unless it already has a
