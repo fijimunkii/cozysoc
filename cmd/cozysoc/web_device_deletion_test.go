@@ -231,6 +231,28 @@ func TestWebDeviceDeletionPreviewShowsRefusalsAndPendingDeletions(t *testing.T) 
 	}
 }
 
+// The browser lists only the enrolled network's devices, so it does not
+// offer a review for a device the controller found in a retired network.
+func TestWebDeviceDeletionPreviewDoesNotOfferARetiredNetworkDevice(t *testing.T) {
+	fake := newDeletionFake()
+	h := deletionWebHandler(t, fake)
+	retired := time.Now().Add(-time.Hour).UTC()
+	fake.preview.NetworkRetiredAt = &retired
+	w := deletionPost(t, h, "preview", `{"device_id":"device.one"}`)
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "not_found") || strings.Contains(w.Body.String(), fake.preview.ReviewID) {
+		t.Fatalf("retired preview %d: %s", w.Code, w.Body.String())
+	}
+	if len(fake.confirmed) != 0 {
+		t.Fatal("confirmed")
+	}
+	// Nor a pending deletion of one.
+	pending := nativeDeletionRecord("pending")
+	fake.preview = api.DeviceDeletionPreview{SchemaVersion: 1, DeviceID: "device.one", Pending: &pending, NetworkRetiredAt: &retired}
+	if w := deletionPost(t, h, "preview", `{"device_id":"device.one"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("retired pending %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestWebDeviceDeletionPreviewRejectsWhatTheControllerCouldNotIssue(t *testing.T) {
 	for name, edit := range map[string]func(*api.DeviceDeletionPreview){
 		"schema":            func(p *api.DeviceDeletionPreview) { p.SchemaVersion = 2 },

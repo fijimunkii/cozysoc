@@ -29,8 +29,7 @@ const (
 
 var (
 	errDeletionUnavailable = localapi.PublicError{Code: localapi.DeletionUnavailable, Message: "device deletion is unavailable; nothing was changed"}
-	errDeletionNotEnrolled = localapi.PublicError{Code: localapi.DeletionNotFound, Message: "no network is enrolled, so there is no device to delete"}
-	errDeletionNotFound    = localapi.PublicError{Code: localapi.DeletionNotFound, Message: "the device is not in the current device view of the enrolled network"}
+	errDeletionNotFound    = localapi.PublicError{Code: localapi.DeletionNotFound, Message: "the device is not in the current device view of the enrolled network or of a retired network"}
 	errDeletionReview      = localapi.PublicError{Code: localapi.DeletionReviewExpired, Message: "the deletion review is unknown, already used or expired; preview the deletion again"}
 	errDeletionChanged     = localapi.PublicError{Code: localapi.DeletionReviewChanged, Message: "the device or what its deletion would leave changed since the preview; preview the deletion again"}
 	errDeletionCorrected   = localapi.PublicError{Code: localapi.DeletionRefused, Message: "the device is part of a merge or split; undo the correction first, then preview again"}
@@ -41,6 +40,8 @@ var (
 type deviceDeletionStore interface {
 	PreviewDeviceDeletion(context.Context, string, string) (storage.DeviceDeletionPreview, error)
 	AcceptDeviceDeletion(context.Context, string, string) (storage.DeviceDeletion, bool, error)
+	AcceptReviewedDeviceDeletion(context.Context, string, string, func(storage.DeviceDeletionPreview) error) (storage.DeviceDeletion, bool, error)
+	DeviceDeletionScopes(context.Context, string) ([]string, error)
 	ListDeviceDeletions(context.Context) ([]storage.DeviceDeletion, bool, error)
 }
 
@@ -123,52 +124,70 @@ func (r *deviceDeletionReviews) consume(id string) (deviceDeletionReview, bool) 
 func deviceDeletionDigest(p storage.DeviceDeletionPreview) [32]byte {
 	encoded, _ := json.Marshal(struct {
 		ScopeID, DeviceID, Label string
+		ScopeRetired             bool
 		CreatedAt                int64
 		HardwareAddresses        []string
 		UnlinkedSightings        bool
 		Settings                 []storage.DeviceDeletionSetting
 		Corrections              []storage.DeviceDeletionCorrection
 		Pending                  bool
-	}{p.ScopeID, p.DeviceID, p.Label, p.CreatedAt.UnixNano(), p.HardwareAddresses, p.UnlinkedSightings > 0 || p.UnlinkedAtLeast,
+	}{p.ScopeID, p.DeviceID, p.Label, p.ScopeRetiredAt != nil, p.CreatedAt.UnixNano(), p.HardwareAddresses, p.UnlinkedSightings > 0 || p.UnlinkedAtLeast,
 		p.Settings, p.Corrections, p.Pending != nil})
 	return sha256.Sum256(encoded)
 }
 
-// deletionScope returns the deletion store and the enrolled scope. Deletion
-// follows the enrollment, not Device Watch: a person can delete a device after
-// turning Device Watch off.
-func (h *controllerAPIHandler) deletionScope(ctx context.Context) (deviceDeletionStore, string, error) {
+// deletionPreview resolves the device's network and previews its deletion
+// there. Deletion follows the enrollment, not Device Watch: a person can
+// delete a device after turning Device Watch off. The enrolled network is
+// tried first. A device it does not have is looked up in the retired Device
+// Watch networks that name it; it must be named by exactly one.
+func (h *controllerAPIHandler) deletionPreview(ctx context.Context, deviceID string) (deviceDeletionStore, storage.DeviceDeletionPreview, error) {
 	store, ok := h.store.(deviceDeletionStore)
 	if !ok {
-		return nil, "", errDeletionUnavailable
+		return nil, storage.DeviceDeletionPreview{}, errDeletionUnavailable
 	}
 	scopes, err := h.store.ListActiveDeviceWatchScopes(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, storage.DeviceDeletionPreview{}, err
 	}
-	switch len(scopes) {
-	case 0:
-		return nil, "", errDeletionNotEnrolled
-	case 1:
-		return store, scopes[0].ID, nil
-	default:
-		return nil, "", fmt.Errorf("multiple active Device Watch scopes violate the v0.1 enrollment invariant")
+	if len(scopes) > 1 {
+		return nil, storage.DeviceDeletionPreview{}, fmt.Errorf("multiple active Device Watch scopes violate the v0.1 enrollment invariant")
 	}
+	if len(scopes) == 1 {
+		preview, err := store.PreviewDeviceDeletion(ctx, scopes[0].ID, deviceID)
+		if !errors.Is(err, storage.ErrDeviceNotInScope) {
+			return store, preview, err
+		}
+	}
+	named, err := store.DeviceDeletionScopes(ctx, deviceID)
+	if err != nil {
+		return nil, storage.DeviceDeletionPreview{}, err
+	}
+	if len(named) != 1 {
+		return nil, storage.DeviceDeletionPreview{}, storage.ErrDeviceNotInScope
+	}
+	preview, err := store.PreviewDeviceDeletion(ctx, named[0], deviceID)
+	// Only a retired network is looked up this way; any other network that
+	// is not enrolled is not offered.
+	if err == nil && preview.Pending == nil && preview.ScopeRetiredAt == nil {
+		return nil, storage.DeviceDeletionPreview{}, storage.ErrDeviceNotInScope
+	}
+	return store, preview, err
 }
 
 func (h *controllerAPIHandler) DeviceDeletePreview(ctx context.Context, p api.DeviceDeletePreviewParams) (api.DeviceDeletionPreview, error) {
 	if !deviceIDPattern.MatchString(p.DeviceID) {
 		return api.DeviceDeletionPreview{}, errDeletionNotFound
 	}
-	store, scopeID, err := h.deletionScope(ctx)
-	if err != nil {
-		return api.DeviceDeletionPreview{}, err
-	}
-	preview, err := store.PreviewDeviceDeletion(ctx, scopeID, p.DeviceID)
+	_, preview, err := h.deletionPreview(ctx, p.DeviceID)
 	switch {
 	case errors.Is(err, storage.ErrDeviceDeletionAddressLimit):
 		out := newDeviceDeletionPreview(p.DeviceID)
 		out.Refusal = &api.DeviceDeletionRefusal{Code: api.DeviceDeletionRefusedAddressLimit, Message: errDeletionTooMany.Message}
+		if preview.ScopeRetiredAt != nil {
+			retired := preview.ScopeRetiredAt.UTC()
+			out.NetworkRetiredAt = &retired
+		}
 		return out, nil
 	case errors.Is(err, storage.ErrDeviceNotInScope):
 		return api.DeviceDeletionPreview{}, errDeletionNotFound
@@ -179,7 +198,7 @@ func (h *controllerAPIHandler) DeviceDeletePreview(ctx context.Context, p api.De
 	if out.Pending != nil || out.Refusal != nil {
 		return out, nil
 	}
-	id, expires, err := h.deletionReviews.issue(scopeID, p.DeviceID, deviceDeletionDigest(preview))
+	id, expires, err := h.deletionReviews.issue(preview.ScopeID, p.DeviceID, deviceDeletionDigest(preview))
 	if err != nil {
 		return api.DeviceDeletionPreview{}, err
 	}
@@ -192,16 +211,13 @@ func (h *controllerAPIHandler) DeviceDelete(ctx context.Context, p api.DeviceDel
 	if !ok {
 		return api.DeviceDeleteResult{}, errDeletionReview
 	}
-	store, scopeID, err := h.deletionScope(ctx)
-	if err != nil {
-		return api.DeviceDeleteResult{}, err
-	}
-	if scopeID != review.scopeID {
-		return api.DeviceDeleteResult{}, errDeletionChanged
-	}
-	preview, err := store.PreviewDeviceDeletion(ctx, scopeID, review.deviceID)
+	store, preview, err := h.deletionPreview(ctx, review.deviceID)
 	if err := deletionRefusal(err); err != nil {
 		return api.DeviceDeleteResult{}, err
+	}
+	// The device must still resolve to the network the preview showed.
+	if preview.ScopeID != review.scopeID {
+		return api.DeviceDeleteResult{}, errDeletionChanged
 	}
 	if preview.Pending != nil {
 		h.wakeDeletionWorker()
@@ -213,8 +229,18 @@ func (h *controllerAPIHandler) DeviceDelete(ctx context.Context, p api.DeviceDel
 	if deviceDeletionDigest(preview) != review.digest {
 		return api.DeviceDeleteResult{}, errDeletionChanged
 	}
-	// Accept re-validates in its own write transaction.
-	record, created, err := store.AcceptDeviceDeletion(ctx, scopeID, review.deviceID)
+	// Accept re-reads the preview in its own write transaction, in the same
+	// network, and checks it against the review there, so a change such as
+	// the network being retired cannot land between this check and the write.
+	record, created, err := store.AcceptReviewedDeviceDeletion(ctx, review.scopeID, review.deviceID, func(current storage.DeviceDeletionPreview) error {
+		if deviceDeletionDigest(current) != review.digest {
+			return errDeletionChanged
+		}
+		return nil
+	})
+	if errors.Is(err, errDeletionChanged) {
+		return api.DeviceDeleteResult{}, errDeletionChanged
+	}
 	if err := deletionRefusal(err); err != nil {
 		return api.DeviceDeleteResult{}, err
 	}
@@ -307,7 +333,12 @@ func projectDeviceDeletionPreview(p storage.DeviceDeletionPreview) api.DeviceDel
 	if p.Pending != nil {
 		record := projectDeviceDeletion(*p.Pending)
 		out.Pending = &record
+		out.NetworkRetiredAt = p.PendingScopeRetiredAt
 		return out
+	}
+	if p.ScopeRetiredAt != nil {
+		retired := p.ScopeRetiredAt.UTC()
+		out.NetworkRetiredAt = &retired
 	}
 	if len(p.Corrections) != 0 {
 		out.Refusal = &api.DeviceDeletionRefusal{Code: api.DeviceDeletionRefusedCorrected, Message: errDeletionCorrected.Message}

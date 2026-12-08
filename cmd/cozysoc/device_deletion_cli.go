@@ -193,12 +193,16 @@ func runDeviceDeletionsCommand(ctx context.Context, args []string, stdout, stder
 // The label is quoted so that no character in it can change the display.
 func formatDeviceDeletionPreview(p api.DeviceDeletionPreview) string {
 	var b strings.Builder
+	retiredLine := ""
+	if p.NetworkRetiredAt != nil {
+		retiredLine = fmt.Sprintf("  network: retired %s; the device is recorded only there\n", p.NetworkRetiredAt.UTC().Format(time.RFC3339))
+	}
 	if p.Pending != nil {
-		fmt.Fprintf(&b, "Device %s already has a deletion in progress; nothing more to confirm.\n  %s\n%s\n", printableText(p.DeviceID), formatDeviceDeletionRecord(*p.Pending), deviceDeletionsHint)
+		fmt.Fprintf(&b, "Device %s already has a deletion in progress; nothing more to confirm.\n  %s\n%s%s\n", printableText(p.DeviceID), formatDeviceDeletionRecord(*p.Pending), retiredLine, deviceDeletionsHint)
 		return b.String()
 	}
 	if p.Refusal != nil {
-		fmt.Fprintf(&b, "Cozy SOC cannot delete device %s: %s\n", printableText(p.DeviceID), printableText(p.Refusal.Message))
+		fmt.Fprintf(&b, "Cozy SOC cannot delete device %s: %s\n%s", printableText(p.DeviceID), printableText(p.Refusal.Message), retiredLine)
 		for _, c := range p.Refusal.Corrections {
 			switch c.Kind {
 			case "merge":
@@ -220,6 +224,7 @@ func formatDeviceDeletionPreview(p api.DeviceDeletionPreview) string {
 	if p.CreatedAt != nil {
 		fmt.Fprintf(&b, "  first recorded: %s\n", p.CreatedAt.UTC().Format(time.RFC3339))
 	}
+	b.WriteString(retiredLine)
 	fmt.Fprintf(&b, "  hardware addresses: %s\n", printableList(p.HardwareAddresses, "no hardware addresses"))
 	fmt.Fprintf(&b, "  current IP addresses: %s\n", printableList(p.CurrentAddresses, "none"))
 	b.WriteString("\nDeleting it removes:\n")

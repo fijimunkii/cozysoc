@@ -95,6 +95,13 @@ type NetworkHandler interface {
 	Networks(context.Context) (api.NetworkList, error)
 }
 
+// RetiredNetworkHandler lists retired Device Watch networks and pages through
+// their devices.
+type RetiredNetworkHandler interface {
+	RetiredNetworks(context.Context) (api.RetiredNetworkList, error)
+	RetiredDevices(context.Context, api.RetiredDevicesParams) (api.RetiredDevicePage, error)
+}
+
 type NetworkEnrollHandler interface {
 	EnrollNetwork(context.Context, api.NetworkEnrollParams) (api.NetworkEnrollResult, error)
 }
@@ -810,6 +817,52 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = networkList
+	case api.MethodNetworksRetired:
+		if s.rejectUnexpectedParams(conn, request) {
+			return
+		}
+		retiredHandler, ok := s.handler.(RetiredNetworkHandler)
+		if !ok {
+			s.writeError(conn, request.ID, "method_not_found", "method is not available")
+			return
+		}
+		requestCtx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		retired, retiredErr := retiredHandler.RetiredNetworks(requestCtx)
+		cancel()
+		if retiredErr != nil {
+			s.logger.Warn("local_api_request_failed", "method", api.MethodNetworksRetired)
+			s.writeError(conn, request.ID, "internal_error", "unable to load retired networks")
+			return
+		}
+		result = retired
+	case api.MethodRetiredDevices:
+		retiredHandler, ok := s.handler.(RetiredNetworkHandler)
+		if !ok {
+			s.writeError(conn, request.ID, "method_not_found", "method is not available")
+			return
+		}
+		var params api.RetiredDevicesParams
+		if decodeGatewayObject(request.Params, map[string]any{"scope_id": &params.ScopeID, "after_id": &params.AfterID}) != nil {
+			s.writeError(conn, request.ID, "invalid_request", "networks.retired-devices requires exact fields")
+			return
+		}
+		requestCtx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		page, pageErr := retiredHandler.RetiredDevices(requestCtx, params)
+		cancel()
+		if pageErr != nil {
+			var public PublicError
+			switch {
+			case errors.As(pageErr, &public):
+				s.writeError(conn, request.ID, public.Code, public.Message)
+			case errors.Is(pageErr, ErrInvalidMutation):
+				s.writeError(conn, request.ID, "invalid_request", "networks.retired-devices requires a network ID and an optional device ID")
+			default:
+				s.logger.Warn("local_api_request_failed", "method", api.MethodRetiredDevices)
+				s.writeError(conn, request.ID, "internal_error", "unable to load the retired network's devices")
+			}
+			return
+		}
+		result = page
 	case api.MethodNetworkEnroll:
 		enrollHandler, ok := s.handler.(NetworkEnrollHandler)
 		if !ok {

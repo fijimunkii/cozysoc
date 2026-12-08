@@ -105,6 +105,12 @@ const resolverConfigurationSelect = `SELECT c.id, c.scope_id, c.created_at_ns, c
  FROM resolver_configurations c JOIN network_scopes n ON n.id = c.scope_id
  WHERE c.retired_at_ns IS NULL AND n.retired_at_ns IS NULL AND n.kind = 'lan'`
 
+// resolverConfigurationInScopeSelect also reads a retired scope's
+// configurations, which keep their targets after the scope is retired.
+const resolverConfigurationInScopeSelect = `SELECT c.id, c.scope_id, c.created_at_ns, c.configuration, c.resolver_id, c.query_id
+ FROM resolver_configurations c JOIN network_scopes n ON n.id = c.scope_id
+ WHERE c.retired_at_ns IS NULL AND n.kind = 'lan'`
+
 // ListActiveResolverConfigurations permits reloading settings after restart or an
 // uncertain write response without assuming that creation failed and retrying it.
 func (s *Store) ListActiveResolverConfigurations(ctx context.Context, scopeID string) ([]ResolverConfiguration, error) {
@@ -119,10 +125,21 @@ func (s *Store) ListActiveResolverConfigurations(ctx context.Context, scopeID st
 // listActiveResolverConfigurations reads through the caller's reader, so a
 // caller-owned read-only transaction can include it in one snapshot.
 func listActiveResolverConfigurations(ctx context.Context, reader identityQueryReader, scopeID string) ([]ResolverConfiguration, error) {
+	return listScopeResolverConfigurations(ctx, reader, scopeID, false)
+}
+
+// listScopeResolverConfigurations lists the scope's configurations that were
+// not retired themselves. Unless inRetiredScope is set, the scope must also
+// be active.
+func listScopeResolverConfigurations(ctx context.Context, reader identityQueryReader, scopeID string, inRetiredScope bool) ([]ResolverConfiguration, error) {
 	if reader == nil || len(scopeID) == 0 || len(scopeID) > 128 {
 		return nil, ErrResolverConfiguration
 	}
-	rows, err := reader.QueryContext(ctx, resolverConfigurationSelect+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
+	base := resolverConfigurationSelect
+	if inRetiredScope {
+		base = resolverConfigurationInScopeSelect
+	}
+	rows, err := reader.QueryContext(ctx, base+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
 	if err != nil {
 		return nil, ErrResolverConfiguration
 	}

@@ -187,6 +187,48 @@ func (s *Store) EnrollDeviceWatchScope(ctx context.Context, metadata json.RawMes
 	return scope, true, nil
 }
 
+// ListRetiredDeviceWatchScopes lists retired Device Watch networks, most
+// recently retired first, at most limit of them, and reports whether more
+// exist. Their evidence stays until it expires; this listing is how a person
+// finds a device recorded only there.
+func (s *Store) ListRetiredDeviceWatchScopes(ctx context.Context, limit int) ([]domain.NetworkScope, bool, error) {
+	if s == nil || s.conn == nil {
+		return nil, false, fmt.Errorf("storage is unavailable")
+	}
+	if limit < 1 || limit > MaxQueryLimit {
+		return nil, false, fmt.Errorf("invalid retired network limit")
+	}
+	rows, err := s.conn.QueryContext(ctx, `SELECT id, kind, enrolled_at_ns, retired_at_ns, metadata
+		FROM network_scopes
+		WHERE retired_at_ns IS NOT NULL AND kind = 'lan' AND json_type(metadata, '$.device_watch') = 'object'
+		ORDER BY retired_at_ns DESC, id LIMIT ?`, limit+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list retired Device Watch scopes: %w", err)
+	}
+	defer rows.Close()
+	var scopes []domain.NetworkScope
+	for rows.Next() {
+		var scope domain.NetworkScope
+		var enrolledAt, retiredAt int64
+		var metadata string
+		if err := rows.Scan(&scope.ID, &scope.Kind, &enrolledAt, &retiredAt, &metadata); err != nil {
+			return nil, false, fmt.Errorf("scan retired Device Watch scope: %w", err)
+		}
+		scope.EnrolledAt = time.Unix(0, enrolledAt).UTC()
+		retired := time.Unix(0, retiredAt).UTC()
+		scope.RetiredAt = &retired
+		scope.Metadata = json.RawMessage(metadata)
+		scopes = append(scopes, scope)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, fmt.Errorf("iterate retired Device Watch scopes: %w", err)
+	}
+	if len(scopes) > limit {
+		return scopes[:limit], true, nil
+	}
+	return scopes, false, nil
+}
+
 func (s *Store) ListActiveDeviceWatchScopes(ctx context.Context) ([]domain.NetworkScope, error) {
 	if s == nil || s.conn == nil {
 		return nil, fmt.Errorf("storage is unavailable")
