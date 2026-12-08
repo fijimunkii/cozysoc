@@ -489,9 +489,13 @@ func (s *Store) StorageEventCount(ctx context.Context, kind string) (int, error)
 
 func (s *Store) configure(ctx context.Context) error {
 	for _, statement := range []string{
+		// First: later pragmas read the schema, which waits for, rather than
+		// fails at once on, another connection's exclusive lock only once a
+		// busy timeout is set. A mutation's writer opens while a worker may be
+		// committing.
+		"PRAGMA busy_timeout = 5000",
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA synchronous = FULL",
-		"PRAGMA busy_timeout = 5000",
 		"PRAGMA trusted_schema = OFF",
 		// Overwrite freed pages, so deleted evidence does not linger in free
 		// pages of the database file (ADR 0010). Every writer comes here.
