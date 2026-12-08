@@ -245,6 +245,12 @@ func TestWebDeviceDeletionPreviewDoesNotOfferARetiredNetworkDevice(t *testing.T)
 	if len(fake.confirmed) != 0 {
 		t.Fatal("confirmed")
 	}
+	// Nor a pending deletion of one.
+	pending := nativeDeletionRecord("pending")
+	fake.preview = api.DeviceDeletionPreview{SchemaVersion: 1, DeviceID: "device.one", Pending: &pending, NetworkRetiredAt: &retired}
+	if w := deletionPost(t, h, "preview", `{"device_id":"device.one"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("retired pending %d: %s", w.Code, w.Body.String())
+	}
 }
 
 func TestWebDeviceDeletionPreviewRejectsWhatTheControllerCouldNotIssue(t *testing.T) {

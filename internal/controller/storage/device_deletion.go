@@ -158,12 +158,15 @@ type DeviceDeletionPreview struct {
 	ScopeID, DeviceID string
 	// ScopeRetiredAt is set when the device's network was retired: its
 	// enrollment was withdrawn and Device Watch no longer collects in it.
-	ScopeRetiredAt    *time.Time
-	Label             string
-	CreatedAt         time.Time
-	Corrections       []DeviceDeletionCorrection
-	HardwareAddresses []string
-	CurrentAddresses  []string
+	ScopeRetiredAt *time.Time
+	// PendingScopeRetiredAt is ScopeRetiredAt for a preview that reports a
+	// pending deletion, which is not reviewed again.
+	PendingScopeRetiredAt *time.Time
+	Label                 string
+	CreatedAt             time.Time
+	Corrections           []DeviceDeletionCorrection
+	HardwareAddresses     []string
+	CurrentAddresses      []string
 	// Linked evidence, in both formats. CountsAtLeast marks lower bounds.
 	Observations, Claims int
 	CountsAtLeast        bool
@@ -575,6 +578,14 @@ func previewDeviceDeletion(ctx context.Context, tx *sql.Tx, now time.Time, scope
 	if err == nil && existing.State != DeviceDeletionComplete {
 		if existing.ScopeID != scopeID {
 			return preview, ErrDeviceNotInScope
+		}
+		var retired sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT retired_at_ns FROM network_scopes WHERE id=?`, scopeID).Scan(&retired); err != nil {
+			return preview, err
+		}
+		if retired.Valid {
+			at := time.Unix(0, retired.Int64).UTC()
+			preview.PendingScopeRetiredAt = &at
 		}
 		preview.Pending = &existing
 		return preview, nil

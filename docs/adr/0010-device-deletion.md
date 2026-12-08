@@ -159,7 +159,8 @@ Deletion first looked only in the enrolled network, so a device recorded only
 in a network that was later retired could never be deleted: retention expires
 its evidence, but not its device row or label. Deletion now also resolves the
 device in the retired Device Watch network that names it, and
-`networks.retired` lists those networks and their devices so a person can find
+`networks.retired` and `networks.retired-devices` list those networks and
+page through their devices so a person can find
 it. The review binds the network and whether it was retired, and is checked
 again inside the accepting transaction. A device that more than one network
 names is refused, because removal works by device ID in every network.

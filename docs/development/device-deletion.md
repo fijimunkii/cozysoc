@@ -13,7 +13,7 @@ status](../architecture/v0.1-gate-status.md).
 ```sh
 cozysoc device delete [--state-dir PATH] [--apply] DEVICE_ID
 cozysoc device deletions [--state-dir PATH]
-cozysoc retired-networks [--state-dir PATH]
+cozysoc retired-networks [--state-dir PATH] [--network SCOPE_ID [--after DEVICE_ID]]
 ```
 
 `cozysoc device delete DEVICE_ID` prints the preview and changes nothing:
@@ -97,14 +97,16 @@ Errors carry a fixed message and one of these codes; any other failure is
 | --- | --- |
 | `not_found` | The device is not in the corrected device view of the enrolled network, and no single retired network names it (see [Retired networks](#retired-networks)) |
 | `review_expired` | The review ID is unknown, already used, superseded or expired |
-| `review_changed` | The device's label, first-recorded time or hardware addresses, whether unlinked sightings carry one of its addresses, the settings that keep its current address, or the enrolled network changed since the preview |
+| `review_changed` | The device's label, first-recorded time or hardware addresses, whether unlinked sightings carry one of its addresses, the settings that keep its current address, or the network the device was found in, or whether that network is retired, changed since the preview |
 | `refused` | The device became part of a merge or split, or has more hardware addresses than a deletion records (64) |
 | `unavailable` | Storage failed or is busy; the message says nothing was changed |
 
 ### Review IDs
 
 A review ID is 32 random bytes in hex, kept only in controller memory, and is
-forgotten on restart. It is bound to the enrolled network, the device and a
+forgotten on restart. It is bound to the network the device was found in
+(the enrolled one, or a [retired one](#retired-networks)), whether that network
+is retired, the device and a
 SHA-256 digest of what the preview showed and what decides what the deletion
 removes: the label, first-recorded time, hardware addresses, whether any
 unlinked sightings carry one of those addresses (the preview warns that other
@@ -277,12 +279,18 @@ row and its label never expire. Such a device can be deleted the same way:
 
 - `cozysoc retired-networks` (native `networks.retired`, which needs the
   session secret like `networks.list`) lists retired Device Watch networks,
-  most recently retired first, with the devices still recorded in each: ID,
-  label, and when each was first and last recorded. It lists at most 8
-  networks and 200 devices per network, with `truncated` and
-  `devices_truncated` when more exist. The browser does not show retired
-  networks, and its preview answers `not_found` for a device the controller
-  finds only in one.
+  most recently retired first: ID, interface, and when each was enrolled and
+  retired, at most 200, with `truncated` when more exist.
+- `cozysoc retired-networks --network SCOPE_ID [--after DEVICE_ID]` (native
+  `networks.retired-devices {"scope_id", "after_id"}`, both fields required,
+  `after_id` empty for the first page) lists one page of up to 200 devices
+  still recorded in that retired network, by device ID: ID, label, and when
+  each was first and last recorded. `next_id`, when set, is the `--after` of
+  the next page. A network that is not a retired Device Watch network is
+  `not_found`.
+- The browser does not show retired networks, and its preview answers
+  `not_found` for a device the controller finds only in one, or whose pending
+  deletion is in one.
 - `device.delete-preview` looks for the device in the enrolled network first.
   If that network does not have it, or none is enrolled, it looks for the
   networks that name the device: through its evidence in either format, a

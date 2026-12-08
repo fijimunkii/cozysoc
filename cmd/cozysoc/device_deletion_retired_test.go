@@ -47,15 +47,34 @@ func TestDeviceInRetiredNetworkIsListedPreviewedAndDeleted(t *testing.T) {
 		t.Fatal("retired list", list, err)
 	}
 	network := list.Networks[0]
-	if network.ScopeID != scopeID || network.ScopeID == newScope || network.Interface.InterfaceName != "fixture0" || network.RetiredAt.IsZero() || network.DevicesTruncated {
+	if network.ScopeID != scopeID || network.ScopeID == newScope || network.Interface.InterfaceName != "fixture0" || network.RetiredAt.IsZero() {
 		t.Fatalf("network = %+v", network)
 	}
+	page, err := h.RetiredDevices(ctx, api.RetiredDevicesParams{ScopeID: scopeID})
+	if err != nil || page.ScopeID != scopeID || page.NextID != "" {
+		t.Fatal("devices", page, err)
+	}
 	labels := map[string]string{}
-	for _, d := range network.Devices {
+	for _, d := range page.Devices {
 		labels[d.ID] = d.UserLabel
 	}
 	if label, ok := labels[deletionDevice]; !ok || label != "Kitchen speaker" || len(labels) != 3 {
-		t.Fatalf("devices = %+v", network.Devices)
+		t.Fatalf("devices = %+v", page.Devices)
+	}
+	// Paging continues after a device ID.
+	if next, err := h.RetiredDevices(ctx, api.RetiredDevicesParams{ScopeID: scopeID, AfterID: page.Devices[0].ID}); err != nil || len(next.Devices) != 2 {
+		t.Fatal("next page", next, err)
+	}
+	// Only a retired network's devices are listed this way.
+	for _, bad := range []api.RetiredDevicesParams{{ScopeID: newScope}, {ScopeID: "scope.unknown"}} {
+		if _, err := h.RetiredDevices(ctx, bad); deletionCode(t, err) != "not_found" {
+			t.Fatal(bad, err)
+		}
+	}
+	for _, bad := range []api.RetiredDevicesParams{{ScopeID: "Bad Scope"}, {ScopeID: scopeID, AfterID: "Bad ID"}} {
+		if _, err := h.RetiredDevices(ctx, bad); !errors.Is(err, localapi.ErrInvalidMutation) {
+			t.Fatal(bad, err)
+		}
 	}
 	preview, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: deletionDevice})
 	if err != nil {
@@ -75,7 +94,7 @@ func TestDeviceInRetiredNetworkIsListedPreviewedAndDeleted(t *testing.T) {
 		t.Fatal(result, err)
 	}
 	again, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: deletionDevice})
-	if err != nil || again.Pending == nil || again.ReviewID != "" {
+	if err != nil || again.Pending == nil || again.ReviewID != "" || again.NetworkRetiredAt == nil {
 		t.Fatalf("pending preview = %+v %v", again, err)
 	}
 	for i := 0; ; i++ {
@@ -90,9 +109,9 @@ func TestDeviceInRetiredNetworkIsListedPreviewedAndDeleted(t *testing.T) {
 	if _, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: deletionDevice}); deletionCode(t, err) != localapi.DeletionNotFound {
 		t.Fatal("deleted device previewed", err)
 	}
-	list, err = h.RetiredNetworks(ctx)
-	if err != nil || len(list.Networks) != 1 || len(list.Networks[0].Devices) != 2 {
-		t.Fatal("after deletion", list, err)
+	page, err = h.RetiredDevices(ctx, api.RetiredDevicesParams{ScopeID: scopeID})
+	if err != nil || len(page.Devices) != 2 {
+		t.Fatal("after deletion", page, err)
 	}
 }
 
@@ -207,8 +226,18 @@ func TestRetiredNetworksCLIAndDeletePreviewNameTheNetwork(t *testing.T) {
 	if err := run(ctx, []string{"retired-networks", "--state-dir", dir}, out, out); err != nil {
 		t.Fatal(err)
 	}
-	if text := read(); !strings.Contains(text, scopeID) || !strings.Contains(text, deletionDevice) || !strings.Contains(text, "Kitchen speaker") {
+	if text := read(); !strings.Contains(text, scopeID) || strings.Contains(text, deletionDevice) {
 		t.Fatalf("retired-networks:\n%s", text)
+	}
+	devicesOut, readDevices := outputFile(t)
+	if err := run(ctx, []string{"retired-networks", "--state-dir", dir, "--network", scopeID}, devicesOut, devicesOut); err != nil {
+		t.Fatal(err)
+	}
+	if text := readDevices(); !strings.Contains(text, deletionDevice) || !strings.Contains(text, "Kitchen speaker") {
+		t.Fatalf("retired-networks --network:\n%s", text)
+	}
+	if err := run(ctx, []string{"retired-networks", "--state-dir", dir, "--after", deletionDevice}, out, out); err == nil {
+		t.Fatal("--after without --network accepted")
 	}
 	previewOut, readPreview := outputFile(t)
 	if err := run(ctx, []string{"device", "delete", "--state-dir", dir, deletionDevice}, previewOut, previewOut); err != nil {

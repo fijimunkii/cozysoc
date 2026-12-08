@@ -790,58 +790,88 @@ func (h *controllerAPIHandler) Networks(ctx context.Context) (api.NetworkList, e
 	return result, nil
 }
 
-// Bounds of networks.retired: the most recently retired networks, each with
-// one page of its devices.
+// Bounds of networks.retired and networks.retired-devices.
 const (
-	maxRetiredNetworks       = 8
+	maxRetiredNetworks       = storage.MaxQueryLimit
 	maxRetiredNetworkDevices = storage.MaxQueryLimit
 )
 
-// retiredNetworkStore is the storage networks.retired reads.
+// retiredNetworkStore is the storage the retired-network reads use.
 type retiredNetworkStore interface {
 	ListRetiredDeviceWatchScopes(context.Context, int) ([]domain.NetworkScope, bool, error)
+	GetNetworkScope(context.Context, string) (domain.NetworkScope, error)
 }
 
-// RetiredNetworks lists retired Device Watch networks with the devices still
-// recorded in each, so that a device no longer in the enrolled network's view
-// can be found and deleted (ADR 0010). It reads and changes nothing else.
+// ErrRetiredNetworkNotFound is answered for a scope that is not a retired
+// Device Watch network.
+var ErrRetiredNetworkNotFound = localapi.PublicError{Code: "not_found", Message: "no retired network has that ID"}
+
+// RetiredNetworks lists retired Device Watch networks, most recently retired
+// first (ADR 0010). It reads and changes nothing else.
 func (h *controllerAPIHandler) RetiredNetworks(ctx context.Context) (api.RetiredNetworkList, error) {
 	store, ok := h.store.(retiredNetworkStore)
 	if h.store == nil || !ok {
 		return api.RetiredNetworkList{}, fmt.Errorf("network enrollment service is unavailable")
 	}
-	asOf := h.now().UTC()
 	scopes, truncated, err := store.ListRetiredDeviceWatchScopes(ctx, maxRetiredNetworks)
 	if err != nil {
 		return api.RetiredNetworkList{}, err
 	}
-	result := api.RetiredNetworkList{SchemaVersion: 1, AsOf: asOf, Networks: make([]api.RetiredNetwork, 0, len(scopes)), Truncated: truncated}
+	result := api.RetiredNetworkList{SchemaVersion: 1, Networks: make([]api.RetiredNetwork, 0, len(scopes)), Truncated: truncated}
 	for _, scope := range scopes {
-		binding, err := devicewatch.ParseScopeBinding(scope)
+		network, err := retiredNetwork(scope)
 		if err != nil {
 			return api.RetiredNetworkList{}, err
-		}
-		if scope.RetiredAt == nil {
-			return api.RetiredNetworkList{}, fmt.Errorf("retired network has no retirement time")
-		}
-		presence, err := devicewatch.ListPresence(ctx, h.store, scope.ID, asOf, "", maxRetiredNetworkDevices)
-		if err != nil {
-			return api.RetiredNetworkList{}, err
-		}
-		network := api.RetiredNetwork{
-			ScopeID:          scope.ID,
-			EnrolledAt:       scope.EnrolledAt,
-			RetiredAt:        scope.RetiredAt.UTC(),
-			Interface:        networkInterface(binding),
-			Devices:          make([]api.RetiredNetworkDevice, 0, len(presence.Devices)),
-			DevicesTruncated: presence.NextID != "",
-		}
-		for _, device := range presence.Devices {
-			network.Devices = append(network.Devices, api.RetiredNetworkDevice{ID: device.ID, UserLabel: device.UserLabel, FirstSeen: device.FirstSeen, LastSeen: device.LastSeen})
 		}
 		result.Networks = append(result.Networks, network)
 	}
 	return result, nil
+}
+
+func retiredNetwork(scope domain.NetworkScope) (api.RetiredNetwork, error) {
+	if scope.RetiredAt == nil {
+		return api.RetiredNetwork{}, fmt.Errorf("retired network has no retirement time")
+	}
+	binding, err := devicewatch.ParseScopeBinding(scope)
+	if err != nil {
+		return api.RetiredNetwork{}, err
+	}
+	return api.RetiredNetwork{ScopeID: scope.ID, EnrolledAt: scope.EnrolledAt, RetiredAt: scope.RetiredAt.UTC(), Interface: networkInterface(binding)}, nil
+}
+
+// RetiredDevices returns one page of the devices still recorded in a retired
+// Device Watch network: ID, label, and when each was first and last recorded.
+func (h *controllerAPIHandler) RetiredDevices(ctx context.Context, params api.RetiredDevicesParams) (api.RetiredDevicePage, error) {
+	store, ok := h.store.(retiredNetworkStore)
+	if h.store == nil || !ok {
+		return api.RetiredDevicePage{}, fmt.Errorf("network enrollment service is unavailable")
+	}
+	if !deviceIDPattern.MatchString(params.ScopeID) || params.AfterID != "" && !deviceIDPattern.MatchString(params.AfterID) {
+		return api.RetiredDevicePage{}, localapi.ErrInvalidMutation
+	}
+	scope, err := store.GetNetworkScope(ctx, params.ScopeID)
+	if errors.Is(err, storage.ErrNetworkScopeNotFound) {
+		return api.RetiredDevicePage{}, ErrRetiredNetworkNotFound
+	}
+	if err != nil {
+		return api.RetiredDevicePage{}, err
+	}
+	if scope.RetiredAt == nil || scope.Kind != "lan" {
+		return api.RetiredDevicePage{}, ErrRetiredNetworkNotFound
+	}
+	if _, err := devicewatch.ParseScopeBinding(scope); err != nil {
+		return api.RetiredDevicePage{}, ErrRetiredNetworkNotFound
+	}
+	asOf := h.now().UTC()
+	presence, err := devicewatch.ListPresence(ctx, h.store, scope.ID, asOf, params.AfterID, maxRetiredNetworkDevices)
+	if err != nil {
+		return api.RetiredDevicePage{}, err
+	}
+	page := api.RetiredDevicePage{SchemaVersion: 1, ScopeID: scope.ID, AsOf: asOf, Devices: make([]api.RetiredNetworkDevice, 0, len(presence.Devices)), NextID: presence.NextID}
+	for _, device := range presence.Devices {
+		page.Devices = append(page.Devices, api.RetiredNetworkDevice{ID: device.ID, UserLabel: device.UserLabel, FirstSeen: device.FirstSeen, LastSeen: device.LastSeen})
+	}
+	return page, nil
 }
 
 func (h *controllerAPIHandler) EnrollNetwork(ctx context.Context, params api.NetworkEnrollParams) (api.NetworkEnrollResult, error) {

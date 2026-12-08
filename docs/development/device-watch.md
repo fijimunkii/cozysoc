@@ -10,7 +10,7 @@ Changing an enrolled network requires disabling Device Watch and waiting for its
 
 Device Watch never chooses a network on its own.
 
-Retired networks and the devices still recorded in each are listed by the authenticated `networks.retired` API (CLI: `cozysoc retired-networks`), most recently retired first, at most 8 networks with up to 200 devices each; it reads stored evidence only. A device recorded there can be [deleted](device-deletion.md#retired-networks).
+Retired networks are listed by the authenticated `networks.retired` API (CLI: `cozysoc retired-networks`), most recently retired first, and the devices still recorded in one are paged by `networks.retired-devices` (CLI: `cozysoc retired-networks --network SCOPE_ID`); both read stored evidence only. A device recorded there can be [deleted](device-deletion.md#retired-networks).
 
 The authenticated `networks.list` API (CLI: `cozysoc networks`) lists local interfaces that are currently eligible for enrollment. Candidate discovery reads only local interface/address metadata through Go's networking APIs. It does not ping, resolve names, scan ports, enumerate an IPv6 address space, or otherwise send network traffic.
 

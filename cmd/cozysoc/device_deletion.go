@@ -329,6 +329,7 @@ func projectDeviceDeletionPreview(p storage.DeviceDeletionPreview) api.DeviceDel
 	if p.Pending != nil {
 		record := projectDeviceDeletion(*p.Pending)
 		out.Pending = &record
+		out.NetworkRetiredAt = p.PendingScopeRetiredAt
 		return out
 	}
 	if p.ScopeRetiredAt != nil {
