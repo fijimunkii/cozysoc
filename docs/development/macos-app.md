@@ -363,24 +363,26 @@ first step that works:
    not help.
 2. **Probe.** It asks which controller answers on the state directory
    (`cozysoc status`, which reports the version and process ID) and inspects
-   that process (`proc_pidpath` and `proc_pidinfo`). The service's own
-   controller is the bundled executable, with symlinks resolved, whose parent
-   is launchd (process 1) and whose process ID is the one `launchctl print`
-   reports for the job; a process whose launcher exited is reparented to
-   launchd too, so the parent alone is not enough. If that answers at the
-   bundled version, nothing is changed. If another executable answers, or the
-   bundled one started some other way, such as from Terminal, it holds the
-   state directory and the service's controller cannot start: the result
-   names the process and says to stop it, and nothing is changed. When launchd
-   reports no process for the job, or its report cannot be read, the answer is
-   not taken as the service's and Repair… goes on to restart it. A controller that answers is service
+   that process (`proc_pidpath`). The service's own controller is the process
+   whose ID `launchctl print` reports for the job; its parent is not enough,
+   since a process whose launcher exited is reparented to launchd too. If the
+   job's process is the bundled executable, with symlinks resolved, at the
+   bundled version, nothing is changed. If it is another copy's controller,
+   Repair… goes on to restart it and register the service from this copy. If
+   the process that answered is not the job's and is still running, it holds
+   the state directory and the service's controller cannot start: the result
+   names it and says to stop it, and nothing is changed. A process that has
+   exited by then, as when launchd was replacing it, and a job for which
+   launchd reports no process, or whose report cannot be read, count as not
+   answering yet. A controller that answers is service
    health, not network coverage.
 3. **Restart.** `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, then
    waits for the service's controller to answer at the bundled version, which
    covers launchd's 10-second throttle and startup. A refused kickstart goes on
    to the next step.
 4. **Register again.** As Turn Off does, it unregisters the agent and waits up
-   to 30 seconds for launchd to confirm the job stopped. If that is not
+   to 30 seconds, on the monotonic clock, for launchd to confirm the job
+   stopped. If that is not
    confirmed it stops there: the registration is removed but the old job may
    still run, and the result says to choose Turn On once launchd has stopped
    it. Just before registering it reads the developer plist again, since
