@@ -16,8 +16,8 @@ SBOM and notices beside them.
   a later step (see [Publishing](#publishing)).
 - **Status.** The script has run end to end against Apple on the reference
   Mac: Developer ID signing, `notarytool`, `stapler` and `spctl` all passed for
-  0.1.0 build 1, which was not published (see
-  [gate status](../architecture/v0.1-gate-status.md)). The k1 update key's
+  0.1.0 build 1, which was not published, and 0.1.1 build 2, the first
+  published release (see [gate status](../architecture/v0.1-gate-status.md)). The k1 update key's
   public key is in `App-Info.plist.template`.
 
 ## Prerequisites
