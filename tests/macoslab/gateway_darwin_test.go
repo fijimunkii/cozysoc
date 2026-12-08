@@ -248,7 +248,14 @@ func (p *peer) assertEchoes(t *testing.T, want int) {
 		t.Fatalf("missing peer evidence: count=%d summaries=%d", count, summaries)
 	}
 	if err := checkEchoPacing(p.events); err != nil {
-		t.Fatal(err)
+		// Everything the peer captured, with kernel capture times, and the
+		// kernel's neighbor entry for the peer now, so a burst can be told
+		// apart from a request held behind an ARP request the peer missed.
+		events, _ := json.Marshal(p.events)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		neighbor, arpErr := exec.CommandContext(ctx, "/usr/sbin/arp", "-n", target).CombinedOutput()
+		cancel()
+		t.Fatalf("%v\npeer events: %s\nneighbor entry (%v): %s\npeer stderr: %s", err, events, arpErr, bytes.TrimSpace(neighbor), p.stderr.String())
 	}
 }
 func fixtureIfconfig(t *testing.T, args ...string) {
