@@ -438,3 +438,10 @@ select {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* One collapsed place per card for what its evidence does and does not show. */
+.card-limits { margin-top: 1rem; border-top: 1px solid #ebe8df; padding-top: .75rem; color: #62675e; font-size: .88rem; }
+.card-limits summary { cursor: pointer; color: #4e6651; font-weight: 600; }
+.card-limits summary:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }
+.card-limits p { line-height: 1.6; }
+.card-read-line { color: #6c7166; font-size: .85rem; }

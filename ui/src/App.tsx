@@ -4,6 +4,7 @@ import "./connection.css";
 import { ActivityPage } from "./activity/ActivityPage";
 import { parseDeviceActivity } from "./activity/activity";
 import "./app-shell.css";
+import { RefreshTick } from "./auto-read";
 import { type AppData, loadAppDataFromWeb } from "./app-data";
 import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
@@ -117,6 +118,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
+  // Raised with every live read that succeeds, so the panels that read for
+  // themselves read again with the page.
+  const [refreshTick, setRefreshTick] = useState(0);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
   // view a read has just published even before it is rendered.
@@ -170,6 +174,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         if (cancelled || load.interrupted) return;
         lastSuccessfulRead.current = Date.now();
         setView({ mode: "live", data });
+        setRefreshTick((value) => value + 1);
       })
       .catch(() => {
         if (cancelled || load.interrupted) return;
@@ -250,6 +255,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const copy = pageCopy[page];
 
   return (
+    <RefreshTick.Provider value={refreshTick}>
     <div className="product-shell">
       <aside className="app-sidebar">
         <div className="brand-lockup">
@@ -324,6 +330,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         ) : null}
       </main>
     </div>
+    </RefreshTick.Provider>
   );
 }
 
