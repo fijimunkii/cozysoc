@@ -8,8 +8,8 @@ describes how to use them and what the controller does.
 
 They are available on macOS, in a controller that has the checks opted in. The
 [stored opt-ins](service.md#check-opt-ins) apply to every controller started on
-that state directory, plain `serve` and `cozysoc dev` included; the installed
-service's flags store them on its first run, and `cozysoc controller checks set
+that state directory, plain `serve` and `cozysoc dev` included; the developer
+`service install` definition's flags store them on its first run, and `cozysoc controller checks set
 gateway|resolver on|off` changes them. While automatic checks are on, any such
 controller runs cycles under the standing approval. HTTPS checks are not part
 of automatic cycles yet (ADR 0008 §4).

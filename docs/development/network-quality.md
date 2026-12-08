@@ -106,9 +106,11 @@ paths disabled.
 the [check opt-ins](service.md#check-opt-ins) stored from them or by
 `cozysoc controller checks set`. Stored opt-ins apply to every controller
 started on that state directory, plain `serve` and `cozysoc dev` included. The
-installed service passes all three flags, so in the installed alpha the checks are
-available and each run needs its own approval, unless the user turns on
-[automatic checks](automatic-checks.md) under one standing approval. To reach the gateway or a
+developer `service install` definition passes all three flags. The service the
+menu-bar app registers passes none and uses the stored opt-ins, so on a fresh
+app install the checks stay off until `cozysoc controller checks set` turns them
+on. An available check's runs each need their own approval, unless the user
+turns on [automatic checks](automatic-checks.md) under one standing approval. To reach the gateway or a
 local resolver, the service also needs the user's macOS Local Network
 permission, which it can receive only when it runs from `Cozy SOC.app`; see
 [Local Network access](service.md#local-network-access). Automatic checks under

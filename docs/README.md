@@ -22,8 +22,8 @@ support through their open/closed status.
   main executable of the developer bundle's `Cozy SOC.app`, which nests the
   controller as the main executable of its own app; built and tested ad hoc.
 - [macOS release](development/release.md): the maintainer-only script that signs,
-  notarizes and packages `Cozy SOC.app` in a `.dmg`. It has not yet been run
-  against Apple, and it publishes nothing.
+  notarizes and packages `Cozy SOC.app` in a `.dmg`. It has run against Apple,
+  and it publishes nothing; publishing is a separate step.
 - [Frontend and local web](development/frontend.md).
 - [Onboarding](development/onboarding.md), [Device Watch](development/device-watch.md)
   and [coverage](development/coverage.md).

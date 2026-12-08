@@ -9,9 +9,8 @@ of [macOS service registration](service.md) also uses. The bundle is signed ad
 hoc, or with a local identity. On the maintainer's Mac,
 [`scripts/release-macos.sh`](release.md) signs the same build with the
 Developer ID, notarizes it, packages it in a `.dmg` and writes the signed
-Sparkle appcast for it. It has not yet been run against Apple. The app embeds
-[Sparkle 2](#updates) for updates; no release or update key exists yet, so no
-build checks for updates.
+Sparkle appcast for it; 0.1.1 is the first release published this way. The app
+embeds [Sparkle 2](#updates) for updates.
 
 ## Bundle layout
 
@@ -372,19 +371,25 @@ update key and its feed:
 | --- | --- | --- |
 | `SUFeedURL` | `https://github.com/fijimunkii/cozysoc/releases/latest/download/appcast-k1.xml` | A fixed GitHub Releases URL per EdDSA key. `k1` is the key generation; a [key rotation](release.md#rotating-the-eddsa-key) moves to `appcast-k2.xml`. |
 | `SUPublicEDKey` | the EdDSA public key of generation `k1`, generated on 2026-12-05 | Sparkle checks each update's EdDSA signature against it. |
-| `SURequireSignedFeed` | `YES` | The appcast itself must be EdDSA-signed, so its version, OS and hardware metadata are authenticated. |
+| `SURequireSignedFeed` | `YES` | The appcast itself must be EdDSA-signed, so its version, OS and hardware metadata are authenticated. After 20 days of failed feed signatures (`SUSignedFeedFailureExpirationInterval`), Sparkle accepts the feed unauthenticated; the update itself is still checked ([ADR 0012](../adr/0012-macos-installer-and-updates.md)). |
 | `SUVerifyUpdateBeforeExtraction` | `YES` | The archive is verified before it is opened. |
 | `SUEnableSystemProfiling` | `NO` | No system profile is sent. |
 | `SUPromptUserOnFirstLaunch` | `YES` | Sparkle asks on first launch whether to check automatically. |
 | `SUEnableAutomaticChecks` | unset | Automatic checks stay off until the person agrees. |
 
-The app starts the updater only when all of these hold: the build is stamped
-(not a developer build), `SUPublicEDKey` is a 32-byte base64 key and not the
+The app starts the updater only when all of these hold: the build carries a
+version stamp (an unstamped developer build never checks, but a developer
+bundle stamped with `COZYSOC_VERSION` does), `SUPublicEDKey` is a 32-byte base64 key and not the
 placeholder, `SUFeedURL` has exactly the shape above, and every other row is as
 shown. Otherwise it does not create the updater at all and disables **Check for
-Updates…**. The k1 key exists ([update keys](release.md#update-keys)), but no
-release or feed has been published, so no installed build has checked for
-updates yet.
+Updates…**. The k1 key exists ([update keys](release.md#update-keys)), and 0.1.1
+published the first feed.
+On 2026-12-08 the reference Mac's 0.1.0 install was offered 0.1.1 through its
+feed and installed it; the app relaunched as 0.1.1, still accepted as notarized
+Developer ID, and launchd restarted the controller as 0.1.1 on the release
+channel. Its first automatic cycle after the update completed with three of
+three gateway replies and a matching router DNS answer, so Local Network access
+survived it ([gate status](../architecture/v0.1-gate-status.md)).
 
 The controller's install check compares the app's `Info.plist` byte for byte
 with this template, and `BundlePlistTests` and the Go Info.plist tests pin each
@@ -520,9 +525,10 @@ Not covered by automated tests: the AppKit menu, the `WebSession` process
 handling around the tested monitor, the real `SMAppService`, `launchctl`,
 `cozysoc status` and `cozysoc controller restart` adapters, approval in Login
 Items, Local Network attribution through the controller app, for either install
-path, and Sparkle itself: no update has been checked for, downloaded, verified
-or installed, because no release or feed has been published yet. None of the reference-Mac evidence ADR 0012 requires exists yet, including an update
-from one signed release to the next, an interrupted update, refused tampered,
-downgraded and wrong-key updates, and Local Network and Keychain access
-surviving an update. No [gate status](../architecture/v0.1-gate-status.md)
-changes.
+path, and Sparkle itself. On the reference Mac, the notarized 0.1.0 app has
+registered the controller through `SMAppService` and kept Local Network access
+(see the [gate status](../architecture/v0.1-gate-status.md)), and updated
+from 0.1.0 to 0.1.1 with Local Network access intact. The rest of the
+reference-Mac evidence ADR 0012 requires is not recorded, including an
+interrupted update, refused tampered, downgraded and wrong-key updates, and
+Keychain access surviving an update.
