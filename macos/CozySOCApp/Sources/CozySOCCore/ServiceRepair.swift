@@ -277,13 +277,15 @@ public struct ServiceRepair: Sendable {
     private func waitForBundled(_ version: String, timeout: Double) async -> Wait {
         let deadline = coordinator.now() + timeout
         var last: String?
-        var suspect: String?
+        var suspect: Suspect?
         while true {
             // Always one status call; after that, none once the time is up,
             // even after a sleep that overran it, as while the Mac slept.
             if let last, coordinator.now() >= deadline {
-                if let suspect {
-                    return .other(suspect)
+                // Named only if it is still there now: the service's own
+                // controller may have answered just before it exited.
+                if let suspect, processes.describe(pid: suspect.pid) != nil {
+                    return .other(suspect.message)
                 }
                 return .failed("within \(Int(timeout)) seconds: \(last)")
             }
@@ -310,7 +312,13 @@ public struct ServiceRepair: Sendable {
         /// process that is not the job's answered, while launchd reported no
         /// process for the job, as when the job exits at startup because
         /// that process holds the state directory.
-        case notYet(String, suspect: String? = nil)
+        case notYet(String, suspect: Suspect? = nil)
+    }
+
+    /// A process that answered while launchd reported the job not running.
+    private struct Suspect {
+        var pid: Int32
+        var message: String
     }
 
     /// One status call, and which process answered it. A process launchd did
@@ -343,7 +351,11 @@ public struct ServiceRepair: Sendable {
             }
             // Possibly the job's previous process on its way out; if it keeps
             // answering until the time is up, it is the one in the way.
-            return .notYet("launchd reports no running process for the service, while process \(process.pid) answers", suspect: elsewhere)
+            let detail = "launchd reports no running process for the service, while process \(process.pid) answers"
+            guard processes.describe(pid: process.pid) != nil else {
+                return .notYet(detail)
+            }
+            return .notYet(detail, suspect: Suspect(pid: process.pid, message: elsewhere))
         case .unknown:
             // Without launchd's answer nothing is known about who answered.
             return .notYet("launchd's report on the service could not be read, while process \(process.pid) answers")

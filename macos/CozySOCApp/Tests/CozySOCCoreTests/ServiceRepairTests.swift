@@ -211,6 +211,17 @@ final class ServiceRepairTests: XCTestCase {
         XCTAssertGreaterThan(h.controller.calls, 1)
     }
 
+    func testTheServicesOwnControllerExitingAsLaunchdRestartsItIsNotNamed() async {
+        // It answers, then exits before launchd's report is read, and the
+        // job is between restarts for the rest of the wait.
+        let h = RepairHarness(answers: [.success(Self.oldService)])
+        h.base.launchd.pid = nil
+        h.processes.exitAfterFirstLook = [Self.oldService.pid]
+        h.answersAfterKickstart()
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .restarted(version: "0.1.1"))
+    }
+
     func testAServiceRunFromAnotherCopyOfTheAppIsRegisteredAgainFromThisOne() async {
         let h = RepairHarness(answers: [.success(RunningProcess(version: "0.1.1", pid: 500))])
         h.processes.processes[500] = ProcessDescription(executablePath: "/Users/person/Downloads/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc", parentPID: 1)
