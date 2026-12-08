@@ -26,6 +26,43 @@ public protocol RunningController: Sendable {
     func requestRestart() async throws
 }
 
+/// The controller that answered `cozysoc status`: its version and process ID.
+public struct RunningProcess: Sendable, Equatable {
+    public var version: String
+    public var pid: Int32
+
+    public init(version: String, pid: Int32) {
+        self.version = version
+        self.pid = pid
+    }
+}
+
+/// The controller that answers on the app's state directory, as Repair… sees
+/// it. Any controller started on that directory answers there, so Repair…
+/// also checks which process answered (`ProcessInspector`).
+public protocol AnsweringController: Sendable {
+    /// Throws when no controller answers.
+    func answeringProcess() async throws -> RunningProcess
+}
+
+/// What the system reports about a process: its executable and its parent.
+public struct ProcessDescription: Sendable, Equatable {
+    /// The executable's path with symlinks resolved.
+    public var executablePath: String
+    public var parentPID: Int32
+
+    public init(executablePath: String, parentPID: Int32) {
+        self.executablePath = executablePath
+        self.parentPID = parentPID
+    }
+}
+
+/// Reads a process's executable and parent (`proc_pidpath`, `proc_pidinfo`).
+public protocol ProcessInspector: Sendable {
+    /// Nil when the process is gone or cannot be read.
+    func describe(pid: Int32) -> ProcessDescription?
+}
+
 /// `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, the fallback
 /// when the running controller does not answer a restart request. It needs no
 /// root for the person's own job and changes no registration.

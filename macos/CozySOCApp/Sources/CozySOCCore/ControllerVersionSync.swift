@@ -220,3 +220,20 @@ public func runningControllerVersion(fromStatusOutput data: Data) -> String? {
     }
     return version
 }
+
+/// Reads `controller_version` and `pid` from `cozysoc status`. The output is
+/// untrusted: only a version token and a positive process ID are accepted.
+public func runningControllerProcess(fromStatusOutput data: Data) -> RunningProcess? {
+    guard data.count <= 64 * 1024,
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let version = object["controller_version"] as? String,
+          ControllerVersion.isVersionToken(version),
+          let number = object["pid"] as? NSNumber,
+          CFGetTypeID(number) == CFNumberGetTypeID(),
+          !CFNumberIsFloatType(number),
+          let pid = Int32(exactly: number.int64Value), pid > 1
+    else {
+        return nil
+    }
+    return RunningProcess(version: version, pid: pid)
+}

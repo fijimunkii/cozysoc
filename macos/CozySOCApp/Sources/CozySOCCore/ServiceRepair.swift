@@ -13,24 +13,31 @@ public enum RepairOutcome: Sendable, Equatable {
     /// checked or changed.
     case refusedLocation
     /// The service is not on, so there is nothing to repair; the status says
-    /// what to do instead.
+    /// what to do instead. Nothing was changed.
     case notOn(BackgroundServiceStatus)
-    /// A developer service with the same label is installed, so the running
-    /// controller may not be this app's.
-    case refusedDeveloperInstall(path: String)
+    /// A developer service with the same label is installed, so the job
+    /// launchd runs under the label may not be this app's.
+    case refusedDeveloperInstall(path: String, changed: Bool)
     case refusedDeveloperPlist(String)
     /// The bundled controller is missing, unreadable or not this app's
     /// version, so registering it again would not help.
     case damagedApp(String)
-    /// The controller already answers as the bundled version.
+    /// A controller that launchd does not run from this app answers on the
+    /// state directory, so the service's controller cannot start. Nothing was
+    /// changed.
+    case otherController(String)
+    /// The controller launchd runs from this app already answers as the
+    /// bundled version.
     case healthy(version: String)
     /// launchd restarted the job and the bundled version now answers.
     case restarted(version: String)
     /// The service was registered again and the bundled version now answers.
     case reregistered(version: String)
-    /// The service was registered again and macOS needs approval before it
-    /// runs.
-    case reregisteredNeedsApproval
+    /// The service is registered but macOS needs approval before it runs.
+    case needsApproval
+    /// The registration changed while repairing, for example another copy of
+    /// the app turned the service off.
+    case changedMeanwhile(BackgroundServiceStatus)
     case failed(step: RepairStep, detail: String, remaining: String)
 }
 
@@ -41,38 +48,51 @@ public enum RepairOutcome: Sendable, Equatable {
 /// 1. checks that this copy may manage the service, that no developer service
 ///    shares the label, and that the bundled controller reports this app's
 ///    version, as Turn On does;
-/// 2. asks the running controller for its version: if it answers as the
-///    bundled build, nothing is changed;
-/// 3. `launchctl kickstart -k` restarts the job, and the bundled version must
-///    answer;
+/// 2. asks which controller answers on the state directory: if it is the
+///    bundled executable, run by launchd, at the bundled version, nothing is
+///    changed; if it is another process, nothing is changed either, since
+///    restarting or registering the service cannot displace it;
+/// 3. `launchctl kickstart -k` restarts the job, and the bundled controller
+///    must answer;
 /// 4. the agent is unregistered, launchd must confirm the job stopped, the
-///    agent is registered again, and the bundled version must answer.
+///    agent is registered again, and the bundled controller must answer.
 ///
-/// It never removes a developer service, never deletes data or credentials
-/// and never runs anything but the bundled controller and `launchctl`.
+/// Before each change it reads the registration and the developer plist
+/// again, so a change made meanwhile, by another copy of the app or by
+/// `cozysoc service install`, stops the repair. It never removes a developer
+/// service, never deletes data or credentials and never runs anything but the
+/// bundled controller and `launchctl`.
 public struct ServiceRepair: Sendable {
     public var coordinator: ServiceCoordinator
-    public var running: RunningController
+    public var controller: AnsweringController
+    public var processes: ProcessInspector
     public var kickstarter: ControllerKickstarter
-    /// How long the running controller may take to answer before it counts as
-    /// not answering.
+    /// The bundled controller's path with symlinks resolved, as
+    /// `ProcessInspector` reports executables.
+    public var expectedExecutable: String
+    /// How long, in seconds on `coordinator.now`, the controller may take to
+    /// answer before it counts as not answering. Each status call counts.
     public var probeTimeout: Double
-    /// How long the bundled version may take to answer after a restart or a
-    /// new registration: launchd's 10-second `ThrottleInterval` plus startup.
+    /// How long the bundled controller may take to answer after a restart or
+    /// a new registration: launchd's 10-second `ThrottleInterval` plus startup.
     public var confirmTimeout: Double
     public var pollInterval: Double
 
     public init(
         coordinator: ServiceCoordinator,
-        running: RunningController,
+        controller: AnsweringController,
+        processes: ProcessInspector,
         kickstarter: ControllerKickstarter,
+        expectedExecutable: String,
         probeTimeout: Double = 10,
         confirmTimeout: Double = 45,
         pollInterval: Double = 1
     ) {
         self.coordinator = coordinator
-        self.running = running
+        self.controller = controller
+        self.processes = processes
         self.kickstarter = kickstarter
+        self.expectedExecutable = expectedExecutable
         self.probeTimeout = probeTimeout
         self.confirmTimeout = confirmTimeout
         self.pollInterval = pollInterval
@@ -86,12 +106,8 @@ public struct ServiceRepair: Sendable {
         guard status == .enabled else {
             return .notOn(status)
         }
-        do {
-            if let install = try coordinator.developerPlist.inspect() {
-                return .refusedDeveloperInstall(path: install.path)
-            }
-        } catch {
-            return .refusedDeveloperPlist("\(coordinator.paths.developerPlist) could not be checked: \(describe(error)). Nothing was changed.")
+        if let refusal = developerInstallRefusal(changed: false) {
+            return refusal
         }
 
         let bundled: String
@@ -108,47 +124,169 @@ public struct ServiceRepair: Sendable {
             return .damagedApp("The bundled controller's version could not be read: \(describe(error)).")
         }
 
-        let poller = ControllerVersionPoller(running: running, sleeper: coordinator.sleeper, pollInterval: pollInterval)
-        if case .answered = await poller.wait(for: bundled, timeout: probeTimeout) {
+        switch await waitForBundled(bundled, timeout: probeTimeout) {
+        case .bundled:
             return .healthy(version: bundled)
+        case .other(let detail):
+            return .otherController(detail)
+        case .failed:
+            break
         }
 
-        // launchd restarts the job from the registered definition. A failed
-        // kickstart is not final: registering again may still work.
-        if (try? await kickstarter.kickstart()) != nil,
-           case .answered = await poller.wait(for: bundled, timeout: confirmTimeout) {
-            return .restarted(version: bundled)
+        // Restart the job from the registered definition. A failed or
+        // unhelpful kickstart is not final: registering again may still work.
+        if let stop = changedSinceStart(changed: false) {
+            return stop
+        }
+        if (try? await kickstarter.kickstart()) != nil {
+            switch await waitForBundled(bundled, timeout: confirmTimeout) {
+            case .bundled:
+                return .restarted(version: bundled)
+            case .other(let detail):
+                return .otherController(detail)
+            case .failed:
+                break
+            }
         }
 
+        if let stop = changedSinceStart(changed: true) {
+            return stop
+        }
         switch await coordinator.turnOff() {
         case .stopped:
             break
         case .unregisteredDeveloperInstallRemains(let path):
-            return .failed(step: .unregister, detail: "A developer service appeared at \(path) while repairing.", remaining: "This app's service is off. Remove the developer service with `cozysoc service uninstall`, then choose Turn On. Your data is kept.")
+            return .refusedDeveloperInstall(path: path, changed: true)
         case .failed(let detail, let remaining):
-            return .failed(step: .unregister, detail: detail, remaining: remaining + " Your data is kept.")
+            return .failed(step: .unregister, detail: detail, remaining: remaining + " Your data is kept. Choose Turn On, or Turn Off, once launchd has stopped it.")
         }
 
-        if case .failed(_, let detail, _) = await coordinator.register(replacing: nil) {
-            return .failed(step: .register, detail: detail, remaining: "The service was turned off to register it again, so no Cozy SOC service is registered now. Your data is kept. Choose Turn On to try again, and check that Cozy SOC is allowed in System Settings > General > Login Items & Extensions.")
+        do {
+            try coordinator.agent.register()
+        } catch {
+            let now = coordinator.agent.status()
+            let remaining = now == .notRegistered || now == .notFound
+                ? "The service was turned off to register it again, so no Cozy SOC service is registered now. Your data is kept. Choose Turn On to try again, and check that Cozy SOC is allowed in System Settings > General > Login Items & Extensions."
+                : "The service is registered again, possibly by another copy of Cozy SOC, which then runs the controller from that copy. Quit other copies of Cozy SOC, then choose Repair… again. Your data is kept."
+            return .failed(step: .register, detail: describe(error), remaining: remaining)
         }
         if coordinator.agent.status() == .requiresApproval {
-            return .reregisteredNeedsApproval
+            return .needsApproval
         }
-        switch await poller.wait(for: bundled, timeout: confirmTimeout) {
-        case .answered:
+        switch await waitForBundled(bundled, timeout: confirmTimeout) {
+        case .bundled:
             return .reregistered(version: bundled)
+        case .other(let detail):
+            return .otherController(detail)
         case .failed(let detail):
-            return .failed(step: .confirm, detail: "The service was registered again, but the controller did not answer as \(bundled) \(detail).", remaining: Self.reinstallAdvice)
+            switch coordinator.agent.status() {
+            case .enabled:
+                return .failed(step: .confirm, detail: "The service was registered again, but its controller did not answer as \(bundled) \(detail).", remaining: Self.reinstallAdvice)
+            case .requiresApproval:
+                return .needsApproval
+            case let other:
+                return .changedMeanwhile(other)
+            }
         }
     }
 
     /// What to do when registering again did not help: the app itself may be
     /// damaged, and only a fresh copy replaces it.
     public static let reinstallAdvice = "Your data is kept. Download Cozy SOC again from its GitHub Releases page, replace the app in Applications, open it and choose Repair… again."
+
+    // MARK: Checks made again before each change
+
+    private func developerInstallRefusal(changed: Bool) -> RepairOutcome? {
+        do {
+            if let install = try coordinator.developerPlist.inspect() {
+                return .refusedDeveloperInstall(path: install.path, changed: changed)
+            }
+        } catch {
+            return .refusedDeveloperPlist("\(coordinator.paths.developerPlist) could not be checked: \(describe(error)). \(changed ? "The controller may have been restarted; nothing else was changed." : "Nothing was changed.")")
+        }
+        return nil
+    }
+
+    private func changedSinceStart(changed: Bool) -> RepairOutcome? {
+        let status = coordinator.agent.status()
+        if status != .enabled {
+            return .changedMeanwhile(status)
+        }
+        return developerInstallRefusal(changed: changed)
+    }
+
+    // MARK: Waiting for the bundled controller
+
+    private enum Wait {
+        /// The bundled executable, run by launchd, answered as the bundled
+        /// version.
+        case bundled
+        /// Another process answered, which restarting or registering the
+        /// service cannot displace.
+        case other(String)
+        case failed(String)
+    }
+
+    /// Polls until the bundled controller answers or `timeout` seconds pass on
+    /// `coordinator.now`, which counts the time each status call takes. An
+    /// answer from an older bundled build, as launchd restarts it, is waited
+    /// out; an answer from any other executable, or from one launchd did not
+    /// start, ends the wait.
+    private func waitForBundled(_ version: String, timeout: Double) async -> Wait {
+        let deadline = coordinator.now() + timeout
+        while true {
+            let last: String
+            switch await probe(version) {
+            case .bundled:
+                return .bundled
+            case .other(let detail):
+                return .other(detail)
+            case .notYet(let detail):
+                last = detail
+            }
+            let remaining = deadline - coordinator.now()
+            if remaining <= 0 {
+                return .failed("within \(Int(timeout)) seconds: \(last)")
+            }
+            await coordinator.sleeper.sleep(seconds: min(pollInterval, remaining))
+        }
+    }
+
+    private enum Probe {
+        case bundled
+        case other(String)
+        case notYet(String)
+    }
+
+    /// One status call, and which process answered it. A process launchd did
+    /// not start, or another executable, cannot be the service's controller.
+    /// A process that is gone by the time it is inspected may be one launchd
+    /// is replacing.
+    private func probe(_ version: String) async -> Probe {
+        let process: RunningProcess
+        do {
+            process = try await controller.answeringProcess()
+        } catch {
+            return .notYet(describe(error))
+        }
+        guard let description = processes.describe(pid: process.pid) else {
+            return .notYet("the process that answered (\(process.pid)) could not be inspected")
+        }
+        if description.executablePath != expectedExecutable {
+            return .other("Process \(process.pid), \(displayLine(description.executablePath)), answers on Cozy SOC's data directory, so the background service's controller cannot start. Quit that process, then choose Repair… again.")
+        }
+        if description.parentPID != 1 {
+            return .other("Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again.")
+        }
+        if ControllerVersionSync.same(process.version, version) {
+            return .bundled
+        }
+        return .notYet("the controller still reports \(process.version)")
+    }
 }
 
-/// Polls the running controller until it answers as a given version.
+/// Polls the running controller until it answers as a given version, for the
+/// launch-time check. It counts attempts, not elapsed time.
 struct ControllerVersionPoller: Sendable {
     var running: RunningController
     var sleeper: Sleeper
@@ -191,24 +329,26 @@ public extension RepairOutcome {
         switch self {
         case .refusedLocation:
             return ("Move Cozy SOC to Applications", AppLocation.moveExplanation + " Nothing was changed.")
-        case .notOn(.requiresApproval):
-            return ("Approve Cozy SOC in Login Items", "The background service is registered but waits for your approval. Open Login Items Settings and allow Cozy SOC. Nothing was changed.")
-        case .notOn:
-            return ("Background service is off", "There is no running service to repair. Choose Turn On. Nothing was changed.")
-        case .refusedDeveloperInstall(let path):
-            return ("Developer service installed", "A developer service with the same label is installed at \(path), so the controller launchd runs may not be this app's. Nothing was changed. Remove it with `cozysoc service uninstall`, then choose Turn On.")
+        case .notOn(let status):
+            return Self.statusDialog(status, prefix: "Nothing was changed.")
+        case .changedMeanwhile(let status):
+            return Self.statusDialog(status, prefix: "The background service changed while Cozy SOC was repairing it, so the repair stopped.")
+        case .refusedDeveloperInstall(let path, let changed):
+            return ("Developer service installed", "A developer service with the same label is installed at \(path), so the controller launchd runs may not be this app's. \(changed ? "The repair stopped; the app's service may have been restarted or turned off." : "Nothing was changed.") Remove it with `cozysoc service uninstall`, then choose Turn On.")
         case .refusedDeveloperPlist(let reason):
             return ("Developer service could not be checked", reason)
         case .damagedApp(let reason):
             return ("This copy of Cozy SOC is damaged", "\(reason) Nothing was changed. Download Cozy SOC again from its GitHub Releases page and replace the app in Applications.")
+        case .otherController(let detail):
+            return ("Another controller is running", "\(detail) The background service was not registered again.")
         case .healthy(let version):
-            return ("Nothing to repair", "The background service is on and its controller answers as \(version), the version in this app. Nothing was changed. A running service is not network coverage.")
+            return ("Nothing to repair", "The background service is on and launchd runs this app's controller, which answers as \(version). Nothing was changed. A running service is not network coverage.")
         case .restarted(let version):
             return ("Background service repaired", "launchd restarted the controller and it now answers as \(version). Your data is kept. A running service is not network coverage.")
         case .reregistered(let version):
             return ("Background service repaired", "The service was registered again and its controller now answers as \(version). Your data is kept. A running service is not network coverage.")
-        case .reregisteredNeedsApproval:
-            return ("Approve Cozy SOC in Login Items", "The service was registered again, but macOS needs your approval before it runs. Open Login Items Settings and allow Cozy SOC. Your data is kept.")
+        case .needsApproval:
+            return ("Approve Cozy SOC in Login Items", "The background service is registered, but macOS needs your approval before it runs. Open Login Items Settings and allow Cozy SOC. Your data is kept.")
         case .failed(let step, let detail, let remaining):
             let what: String
             switch step {
@@ -217,6 +357,27 @@ public extension RepairOutcome {
             case .confirm: what = "The repair did not bring the controller back"
             }
             return ("Background service not repaired", "\(what): \(detail) \(remaining)")
+        }
+    }
+
+    private static func statusDialog(_ status: BackgroundServiceStatus, prefix: String) -> (title: String, message: String) {
+        switch status {
+        case .requiresApproval:
+            return ("Approve Cozy SOC in Login Items", "\(prefix) The background service waits for your approval. Open Login Items Settings and allow Cozy SOC.")
+        case .unknown:
+            return ("Background service status unknown", "\(prefix) macOS reports a status this version of Cozy SOC does not know. Check Cozy SOC in System Settings > General > Login Items.")
+        case .enabled, .notRegistered, .notFound:
+            return ("Background service is off", "\(prefix) There is no running service to repair. Choose Turn On.")
+        }
+    }
+
+    /// Whether the dialog should offer Login Items Settings.
+    var offersLoginItemsSettings: Bool {
+        switch self {
+        case .needsApproval, .notOn(.requiresApproval), .changedMeanwhile(.requiresApproval), .notOn(.unknown), .changedMeanwhile(.unknown):
+            return true
+        default:
+            return false
         }
     }
 }

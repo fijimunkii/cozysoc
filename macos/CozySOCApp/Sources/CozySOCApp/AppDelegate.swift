@@ -192,12 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 await bundled.repair.run()
             }, report: { outcome in
                 let dialog = outcome.dialog
-                switch outcome {
-                case .notOn(.requiresApproval), .reregisteredNeedsApproval:
+                if outcome.offersLoginItemsSettings {
                     if self.ask(dialog.title, dialog.message, confirm: "Open Login Items Settings") {
                         SMAppServiceRegistration.openLoginItemsSettings()
                     }
-                default:
+                } else {
                     self.show(dialog.title, dialog.message)
                 }
             })
@@ -391,8 +390,10 @@ struct BundledController {
         )
         repair = ServiceRepair(
             coordinator: coordinator,
-            running: BundledControllerClient(executable: executable, stateDirectory: paths.stateDirectory),
-            kickstarter: LaunchctlKickstarter()
+            controller: BundledControllerClient(executable: executable, stateDirectory: paths.stateDirectory),
+            processes: DarwinProcessInspector(),
+            kickstarter: LaunchctlKickstarter(),
+            expectedExecutable: DarwinProcessInspector.resolved(executable)
         )
     }
 }
