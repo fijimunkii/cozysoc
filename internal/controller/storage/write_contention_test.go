@@ -2,10 +2,19 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 )
+
+var contentionScope = json.RawMessage(`{"device_watch":{"interface_name":"en0","interface_index":7,"prefixes":["192.168.1.0/24"]}}`)
+
+type mutationResult struct {
+	err error
+	at  time.Time
+}
 
 // A worker step (device deletion, retention clamp, evidence ingestion) holds
 // an immediate write transaction on its own pinned connection. A store
@@ -14,15 +23,14 @@ import (
 // transaction on the store's connection did: its promotion from reading to
 // writing skips the busy handler. The controller's device deletion worker runs
 // such a step as soon as it starts, so enrolling a network right after startup
-// used to fail.
+// used to fail. While it waits, the store's own connection stays free.
 func TestStoreMutationsWaitForAWorkerWriteTransaction(t *testing.T) {
-	metadata := json.RawMessage(`{"device_watch":{"interface_name":"en0","interface_index":7,"prefixes":["192.168.1.0/24"]}}`)
 	for _, mutation := range []struct {
 		name string
 		run  func(context.Context, *Store) error
 	}{
 		{"enroll network", func(ctx context.Context, store *Store) error {
-			_, _, err := store.EnrollDeviceWatchScope(ctx, metadata)
+			_, _, err := store.EnrollDeviceWatchScope(ctx, contentionScope)
 			return err
 		}},
 		{"set check opt-in", func(ctx context.Context, store *Store) error {
@@ -42,38 +50,69 @@ func TestStoreMutationsWaitForAWorkerWriteTransaction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			released := make(chan struct{})
-			var releasedAt time.Time
-			time.AfterFunc(300*time.Millisecond, func() { releasedAt = time.Now(); _ = tx.Rollback(); close(released) })
 			// The worker's transaction ends before the stores close, even when
-			// the mutation fails.
-			defer func() { <-released }()
+			// an assertion fails first.
+			defer tx.Rollback()
 
-			started := time.Now()
-			result := make(chan error, 1)
-			go func() { result <- mutation.run(ctx, store) }()
-			// While the mutation waits, the store's own connection stays free:
-			// a read on it answers at once instead of queuing behind the wait,
-			// and could not run inside the mutation's transaction.
-			time.Sleep(50 * time.Millisecond)
+			done := make(chan mutationResult, 1)
+			go func() {
+				err := mutation.run(ctx, store)
+				done <- mutationResult{err: err, at: time.Now()}
+			}()
+			time.Sleep(100 * time.Millisecond)
+			select {
+			case got := <-done:
+				t.Fatalf("returned while the worker held the write lock: %v", got.err)
+			default:
+			}
+			// The worker still holds the lock: a read on the store's own
+			// connection answers at once rather than queuing behind the wait,
+			// where it would run inside the mutation's transaction.
 			readStarted := time.Now()
 			if _, err := store.ListActiveDeviceWatchScopes(ctx); err != nil {
-				t.Errorf("read while a mutation waits: %v", err)
+				t.Fatalf("read while a mutation waits: %v", err)
 			}
 			if read := time.Since(readStarted); read > 150*time.Millisecond {
-				t.Errorf("read on the store's connection took %v while a mutation waited", read)
+				t.Fatalf("read on the store's connection took %v while a mutation waited", read)
 			}
-			err = <-result
-			returned := time.Now()
-			if err != nil {
-				t.Fatalf("during a worker write, after %v: %v", returned.Sub(started), err)
+
+			releasedAt := time.Now()
+			if err := tx.Rollback(); err != nil {
+				t.Fatal(err)
 			}
-			<-released
-			// A mutation that finished first would have written while the
-			// worker held the write lock.
-			if returned.Before(releasedAt) {
-				t.Fatalf("returned at %v, before the worker released the write lock at %v", returned, releasedAt)
+			got := <-done
+			if got.err != nil {
+				t.Fatalf("after the worker released the write lock: %v", got.err)
+			}
+			if got.at.Before(releasedAt) {
+				t.Fatalf("returned at %v, before the worker released the write lock at %v", got.at, releasedAt)
 			}
 		})
+	}
+}
+
+// A mutation opens its own writer by path, so after Close it must be refused
+// rather than reopening the database, as one on the closed store connection
+// was.
+func TestStoreMutationAfterCloseWritesNothing(t *testing.T) {
+	store, err := Open(t.TempDir(), testLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := store.Path()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.EnrollDeviceWatchScope(context.Background(), contentionScope); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("enrollment after Close: %v", err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var scopes int
+	if err := db.QueryRow(`SELECT count(*) FROM network_scopes`).Scan(&scopes); err != nil || scopes != 0 {
+		t.Fatalf("network scopes after a refused enrollment: %d %v", scopes, err)
 	}
 }

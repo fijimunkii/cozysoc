@@ -32,11 +32,11 @@ func (s *Store) RetireDeviceWatchScope(ctx context.Context, expectedID string) (
 	}
 	deviceWatchEnrollmentMu.Lock()
 	defer deviceWatchEnrollmentMu.Unlock()
-	pinned, tx, err := s.beginWrite(ctx)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin network retirement transaction: %w", err)
 	}
-	defer pinned.Close()
+	defer endWrite()
 	defer tx.Rollback()
 	active, err := listActiveDeviceWatchScopesTx(ctx, tx, 2)
 	if err != nil {
@@ -105,11 +105,11 @@ func (s *Store) EnrollDeviceWatchScope(ctx context.Context, metadata json.RawMes
 	}
 
 	now := s.now().UTC()
-	pinned, tx, err := s.beginWrite(ctx)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return domain.NetworkScope{}, false, fmt.Errorf("begin network enrollment transaction: %w", err)
 	}
-	defer pinned.Close()
+	defer endWrite()
 	defer tx.Rollback()
 
 	existing, err := listActiveDeviceWatchScopesTx(ctx, tx, 2)

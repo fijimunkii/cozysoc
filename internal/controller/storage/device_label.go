@@ -48,11 +48,11 @@ func (s *Store) SetDeviceLabel(ctx context.Context, scopeID, deviceID, label str
 		return false, err
 	}
 
-	pinned, tx, err := s.beginWrite(ctx)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin device label transaction: %w", err)
 	}
-	defer pinned.Close()
+	defer endWrite()
 	defer tx.Rollback()
 	changed, err := setDeviceLabelTx(ctx, tx, now, expiresAt, scopeID, deviceID, label)
 	if err != nil || !changed {

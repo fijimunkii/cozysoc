@@ -43,8 +43,9 @@ func nativeConsentSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	command.Stdout, command.Stderr = log, log
-	// Registered before stop, so it runs after the controller has been joined
-	// and its logs are complete. Only a failed run prints them.
+	// Registered before stop, so it runs after the attempt to stop and join the
+	// controller; if that timed out, the logs may be incomplete. Only a failed
+	// run prints them.
 	t.Cleanup(func() {
 		if t.Failed() {
 			for _, name := range []string{"controller.log", "controller-supervisor.log"} {

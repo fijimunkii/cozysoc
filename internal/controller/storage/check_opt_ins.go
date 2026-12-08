@@ -126,11 +126,11 @@ func (s *Store) RecordCheckOptInFlags(ctx context.Context, checks []string) (rec
 	if err != nil {
 		return nil, nil, err
 	}
-	pinned, tx, err := s.beginWrite(ctx)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("begin check opt-in transaction: %w", err)
 	}
-	defer pinned.Close()
+	defer endWrite()
 	defer tx.Rollback()
 	stored, err := readCheckOptIns(ctx, tx)
 	if err != nil {
@@ -181,11 +181,11 @@ func (s *Store) SetCheckOptIn(ctx context.Context, check string, enabled bool) (
 	if err != nil {
 		return CheckOptIn{}, CheckOptIn{}, err
 	}
-	pinned, tx, err := s.beginWrite(ctx)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return CheckOptIn{}, CheckOptIn{}, fmt.Errorf("begin check opt-in transaction: %w", err)
 	}
-	defer pinned.Close()
+	defer endWrite()
 	defer tx.Rollback()
 	all, err := readCheckOptIns(ctx, tx)
 	if err != nil {
