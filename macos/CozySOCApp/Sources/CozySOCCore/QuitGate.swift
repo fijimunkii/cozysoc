@@ -5,12 +5,14 @@ public enum ServiceOperation: Sendable, Equatable {
     case turningOn
     case turningOff
     case uninstalling
+    case repairing
 
     public var menuLabel: String {
         switch self {
         case .turningOn: "Turning on…"
         case .turningOff: "Turning off…"
         case .uninstalling: "Uninstalling…"
+        case .repairing: "Repairing…"
         }
     }
 }
@@ -42,6 +44,9 @@ public struct QuitGate: Sendable, Equatable {
     /// The 30-second launchd stop poll, plus a margin for the calls around
     /// it. Turn On's retry of a refused registration after replacing a
     /// developer service can run longer; a quit cuts it off with nothing
+    /// registered and the data kept, which Turn On recovers. Repair… can run
+    /// longer too; a quit cuts it off with the service still registered, or,
+    /// between turning it off and registering it again, with nothing
     /// registered and the data kept, which Turn On recovers.
     public static let stepBound: Double = 35
 

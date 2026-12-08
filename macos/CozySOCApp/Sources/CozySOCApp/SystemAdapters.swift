@@ -32,7 +32,8 @@ struct SMAppServiceRegistration: AgentRegistration {
 
 /// The fixed job `gui/<uid>/com.cozysoc.controller`, through the system
 /// `/bin/launchctl` with the fixed subcommands `print` and `bootout`
-/// (`LaunchctlKickstarter` adds `kickstart -k`).
+/// (`LaunchctlKickstarter` adds `kickstart -k`). Only Repair… reads `print`'s
+/// output, for the job's state and process ID.
 struct LaunchctlJob: LaunchdJob {
     static let launchctl = "/bin/launchctl"
     static let timeout = 30.0
@@ -50,6 +51,14 @@ struct LaunchctlJob: LaunchdJob {
         // A nonzero exit includes "already unloading"; the caller confirms
         // with isLoaded, as `cozysoc service uninstall` does.
         _ = try await ProcessRunner.run(Self.launchctl, ["bootout", target], timeout: Self.timeout)
+    }
+
+    func runningState() async -> LaunchdJobState {
+        // Short, since Repair… polls it within its own time limits.
+        guard let result = try? await ProcessRunner.run(Self.launchctl, ["print", target], timeout: 5), result.status == 0 else {
+            return .unknown
+        }
+        return launchdJobState(fromPrintOutput: result.stdout)
     }
 }
 
@@ -102,7 +111,7 @@ struct FileDeveloperPlistStore: DeveloperPlistStore {
 /// The controller launchd runs now, reached through the bundled `cozysoc`'s
 /// local API client with fixed arguments: `status` and `controller restart`,
 /// both on the app's state directory.
-struct BundledControllerClient: RunningController {
+struct BundledControllerClient: RunningController, AnsweringController {
     var executable: String
     var stateDirectory: String
 
@@ -115,6 +124,17 @@ struct BundledControllerClient: RunningController {
             throw SimpleError("cozysoc status printed no readable controller version")
         }
         return version
+    }
+
+    func answeringProcess() async throws -> RunningProcess {
+        let result = try await ProcessRunner.run(executable, ["status", "--state-dir", stateDirectory], timeout: 10)
+        guard result.status == 0 else {
+            throw SimpleError("cozysoc status exited \(result.status) (\(displayLine(String(decoding: result.stderr, as: UTF8.self))))")
+        }
+        guard let process = runningControllerProcess(fromStatusOutput: result.stdout) else {
+            throw SimpleError("cozysoc status printed no readable controller version and process ID")
+        }
+        return process
     }
 
     func requestRestart() async throws {
@@ -147,5 +167,32 @@ struct BundledVersionReader: ControllerVersionReader {
             throw SimpleError("cozysoc version exited \(result.status) (\(displayLine(String(decoding: result.stderr, as: UTF8.self))))")
         }
         return String(decoding: result.stdout, as: UTF8.self)
+    }
+}
+
+/// A process's executable and parent, from `proc_pidpath` and
+/// `proc_pidinfo(PROC_PIDTBSDINFO)`, which need no privileges for the
+/// person's own processes.
+struct DarwinProcessInspector: ProcessInspector {
+    func describe(pid: Int32) -> ProcessDescription? {
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else {
+            return nil
+        }
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else {
+            return nil
+        }
+        return ProcessDescription(executablePath: Self.resolved(String(cString: path)), parentPID: Int32(bitPattern: info.pbi_ppid))
+    }
+
+    /// The path with symlinks resolved, or the path itself when that fails.
+    static func resolved(_ path: String) -> String {
+        guard let real = realpath(path, nil) else {
+            return path
+        }
+        defer { free(real) }
+        return String(cString: real)
     }
 }

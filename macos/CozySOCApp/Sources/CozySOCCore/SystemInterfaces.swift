@@ -26,6 +26,43 @@ public protocol RunningController: Sendable {
     func requestRestart() async throws
 }
 
+/// The controller that answered `cozysoc status`: its version and process ID.
+public struct RunningProcess: Sendable, Equatable {
+    public var version: String
+    public var pid: Int32
+
+    public init(version: String, pid: Int32) {
+        self.version = version
+        self.pid = pid
+    }
+}
+
+/// The controller that answers on the app's state directory, as Repair… sees
+/// it. Any controller started on that directory answers there, so Repair…
+/// also checks which process answered (`ProcessInspector`).
+public protocol AnsweringController: Sendable {
+    /// Throws when no controller answers.
+    func answeringProcess() async throws -> RunningProcess
+}
+
+/// What the system reports about a process: its executable and its parent.
+public struct ProcessDescription: Sendable, Equatable {
+    /// The executable's path with symlinks resolved.
+    public var executablePath: String
+    public var parentPID: Int32
+
+    public init(executablePath: String, parentPID: Int32) {
+        self.executablePath = executablePath
+        self.parentPID = parentPID
+    }
+}
+
+/// Reads a process's executable and parent (`proc_pidpath`, `proc_pidinfo`).
+public protocol ProcessInspector: Sendable {
+    /// Nil when the process is gone or cannot be read.
+    func describe(pid: Int32) -> ProcessDescription?
+}
+
 /// `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, the fallback
 /// when the running controller does not answer a restart request. It needs no
 /// root for the person's own job and changes no registration.
@@ -40,6 +77,47 @@ public protocol LaunchdJob: Sendable {
     func isLoaded() async throws -> Bool
     /// Asks launchd to unload the job. Callers confirm with `isLoaded`.
     func bootout() async throws
+    /// Whether the job's instance is running, and its process ID.
+    func runningState() async -> LaunchdJobState
+}
+
+/// What `launchctl print` says about the job's instance.
+public enum LaunchdJobState: Sendable, Equatable {
+    case running(pid: Int32)
+    /// launchd reports the job loaded but not running, for example between
+    /// restarts.
+    case notRunning
+    /// Not loaded, or the report could not be read.
+    case unknown
+}
+
+/// Reads the job's own `state = …` and `pid = N` lines, one tab deep, from
+/// `launchctl print`. The output is not a stable interface: anything that
+/// does not read as a running instance with a process ID, or as a state other
+/// than running, is `unknown`.
+public func launchdJobState(fromPrintOutput data: Data) -> LaunchdJobState {
+    guard data.count <= 256 * 1024 else {
+        return .unknown
+    }
+    var state: Substring?
+    var pidText: Substring?
+    for line in String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
+        if state == nil, line.hasPrefix("\tstate = ") {
+            state = line.dropFirst("\tstate = ".count)
+        } else if pidText == nil, line.hasPrefix("\tpid = ") {
+            pidText = line.dropFirst("\tpid = ".count)
+        }
+    }
+    if let pidText {
+        guard state == "running", !pidText.isEmpty, pidText.allSatisfy({ $0.isASCII && $0.isNumber }), let pid = Int32(pidText), pid > 1 else {
+            return .unknown
+        }
+        return .running(pid: pid)
+    }
+    if let state, !state.isEmpty, state != "running" {
+        return .notRunning
+    }
+    return .unknown
 }
 
 /// The plist `cozysoc service install` writes under ~/Library/LaunchAgents.

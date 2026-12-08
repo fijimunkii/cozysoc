@@ -280,8 +280,9 @@ public struct ServiceCoordinator: Sendable {
 
     /// Confirms that nothing runs under the label. `unregistered` says whether
     /// this call follows an unregister, which the messages must not claim when
-    /// the app's agent was not registered to begin with.
-    private func confirmStopped(unregistered: Bool) async -> TurnOffOutcome {
+    /// the app's agent was not registered to begin with. Repair… calls it
+    /// after its own unregister.
+    func confirmStopped(unregistered: Bool) async -> TurnOffOutcome {
         let before = unregistered
             ? "The app's registration was removed"
             : "This app's background service was not registered"
@@ -393,9 +394,12 @@ public struct ServiceCoordinator: Sendable {
         case queryFailed(String)
     }
 
+    /// Waits up to `stopTimeout` seconds on `now`, which counts time asleep,
+    /// so a Mac that sleeps through the wait does not extend it. After a wait
+    /// it asks launchd once more, so the answer is what launchd reports now.
     private func waitUntilUnloaded() async -> UnloadWait {
-        let attempts = max(1, Int((stopTimeout / pollInterval).rounded(.up)))
-        for attempt in 0...attempts {
+        let deadline = now() + stopTimeout
+        while true {
             do {
                 if try await !launchd.isLoaded() {
                     return .unloaded
@@ -403,11 +407,12 @@ public struct ServiceCoordinator: Sendable {
             } catch {
                 return .queryFailed("launchd could not be asked about \(ServiceIdentity.label): \(describe(error))")
             }
-            if attempt < attempts {
-                await sleeper.sleep(seconds: pollInterval)
+            let remaining = deadline - now()
+            if remaining <= 0 {
+                return .stillLoaded
             }
+            await sleeper.sleep(seconds: min(pollInterval, remaining))
         }
-        return .stillLoaded
     }
 }
 

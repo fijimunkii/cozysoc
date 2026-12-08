@@ -189,29 +189,12 @@ public struct ControllerVersionSync: Sendable {
         return .failed(lastError)
     }
 
-    /// Waits until the running controller answers with `version`. The old
-    /// controller may still answer while it stops, and nothing answers while
-    /// launchd waits out its throttle interval.
+    /// Waits until the running controller answers with `version`.
     private func waitForVersion(_ version: String, timeout: Double) async -> Answer {
-        var last = "no answer"
-        let total = attempts(timeout)
-        for attempt in 0...total {
-            do {
-                let answered = try await running.runningVersion()
-                if Self.same(answered, version) {
-                    return .answered(answered)
-                }
-                last = ControllerVersion.isVersionToken(answered)
-                    ? "the controller still reports \(answered)"
-                    : "the controller reported an unreadable version"
-            } catch {
-                last = describe(error)
-            }
-            if attempt < total {
-                await sleeper.sleep(seconds: pollInterval)
-            }
+        switch await ControllerVersionPoller(running: running, sleeper: sleeper, pollInterval: pollInterval).wait(for: version, timeout: timeout) {
+        case .answered(let answered): return .answered(answered)
+        case .failed(let detail): return .failed(detail)
         }
-        return .failed("after \(Int(timeout)) seconds: \(last)")
     }
 
     /// Versions compare as `checkVersions` compares them, ignoring a leading
@@ -236,4 +219,21 @@ public func runningControllerVersion(fromStatusOutput data: Data) -> String? {
         return nil
     }
     return version
+}
+
+/// Reads `controller_version` and `pid` from `cozysoc status`. The output is
+/// untrusted: only a version token and a positive process ID are accepted.
+public func runningControllerProcess(fromStatusOutput data: Data) -> RunningProcess? {
+    guard data.count <= 64 * 1024,
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let version = object["controller_version"] as? String,
+          ControllerVersion.isVersionToken(version),
+          let number = object["pid"] as? NSNumber,
+          CFGetTypeID(number) == CFNumberGetTypeID(),
+          !CFNumberIsFloatType(number),
+          let pid = Int32(exactly: number.int64Value), pid > 1
+    else {
+        return nil
+    }
+    return RunningProcess(version: version, pid: pid)
 }
