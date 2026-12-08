@@ -221,6 +221,14 @@ func (s *Store) PreviewDeviceDeletion(ctx context.Context, scopeID, deviceID str
 // device that already has a pending or stuck deletion returns that record and
 // false.
 func (s *Store) AcceptDeviceDeletion(ctx context.Context, scopeID, deviceID string) (DeviceDeletion, bool, error) {
+	return s.AcceptReviewedDeviceDeletion(ctx, scopeID, deviceID, nil)
+}
+
+// AcceptReviewedDeviceDeletion is AcceptDeviceDeletion with a check of the
+// preview it re-reads inside the write transaction, before anything is
+// written. A check error rolls back and is returned, so what a person reviewed
+// cannot change between the check and the write.
+func (s *Store) AcceptReviewedDeviceDeletion(ctx context.Context, scopeID, deviceID string, check func(DeviceDeletionPreview) error) (DeviceDeletion, bool, error) {
 	if s == nil || s.conn == nil || s.now == nil {
 		return DeviceDeletion{}, false, fmt.Errorf("storage is unavailable")
 	}
@@ -248,6 +256,11 @@ func (s *Store) AcceptDeviceDeletion(ctx context.Context, scopeID, deviceID stri
 	}
 	if len(preview.Corrections) != 0 {
 		return DeviceDeletion{}, false, &DeviceDeletionCorrectionError{Corrections: preview.Corrections}
+	}
+	if check != nil {
+		if err := check(preview); err != nil {
+			return DeviceDeletion{}, false, err
+		}
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE devices SET retired_at_ns=max(?,created_at_ns) WHERE id=? AND retired_at_ns IS NULL`, now.UnixNano(), deviceID)
 	if err != nil {
@@ -580,6 +593,18 @@ func previewDeviceDeletion(ctx context.Context, tx *sql.Tx, now time.Time, scope
 		at := time.Unix(0, retiredAt.Int64).UTC()
 		preview.ScopeRetiredAt = &at
 	}
+	// The worker removes the device's evidence by device ID, in every
+	// network. A device another network also names is not previewed here,
+	// because the preview would show one network and the deletion reach two.
+	scopes, err := deviceScopeIDs(ctx, tx, deviceID)
+	if err != nil {
+		return preview, err
+	}
+	for _, id := range scopes {
+		if id != scopeID {
+			return preview, ErrDeviceNotInScope
+		}
+	}
 	if preview.Corrections, err = deviceDeletionCorrections(ctx, tx, deviceID); err != nil {
 		return preview, err
 	}
@@ -629,22 +654,22 @@ func previewDeviceDeletion(ctx context.Context, tx *sql.Tx, now time.Time, scope
 		return preview, err
 	}
 	preview.UnlinkedSightings += unlinked.records
-	if preview.Settings, err = deviceDeletionSettings(ctx, tx, scopeID, preview.CurrentAddresses); err != nil {
+	if preview.Settings, err = deviceDeletionSettings(ctx, tx, scopeID, preview.ScopeRetiredAt != nil, preview.CurrentAddresses); err != nil {
 		return preview, err
 	}
 	return preview, nil
 }
 
-// MaxRetiredDeviceDeletionScopes bounds RetiredDeviceDeletionScopes. A device
-// is recorded in one network; more than one candidate is refused.
+// MaxRetiredDeviceDeletionScopes bounds DeviceDeletionScopes and
+// RetiredCorrectionScopes. A device is recorded in one network; more than one
+// candidate is refused.
 const MaxRetiredDeviceDeletionScopes = 2
 
-// RetiredDeviceDeletionScopes lists the retired Device Watch networks that
-// name the device: through its linked evidence in either format, a merge or
-// split, or a deletion that is not complete. It reads one snapshot on the
-// read-only pool, writes nothing and returns at most
-// MaxRetiredDeviceDeletionScopes+1 scope IDs, sorted.
-func (s *Store) RetiredDeviceDeletionScopes(ctx context.Context, deviceID string) ([]string, error) {
+// DeviceDeletionScopes lists every network that names the device: through its
+// linked evidence in either format, a merge or split, or a deletion that is
+// not complete. It reads one snapshot on the read-only pool, writes nothing and
+// returns at most MaxRetiredDeviceDeletionScopes+1 scope IDs, sorted.
+func (s *Store) DeviceDeletionScopes(ctx context.Context, deviceID string) ([]string, error) {
 	if s == nil || s.gatewayHistoryDB == nil {
 		return nil, fmt.Errorf("storage is unavailable")
 	}
@@ -653,11 +678,15 @@ func (s *Store) RetiredDeviceDeletionScopes(ctx context.Context, deviceID string
 	}
 	tx, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, fmt.Errorf("begin retired deletion scope read: %w", err)
+		return nil, fmt.Errorf("begin deletion scope read: %w", err)
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT n.id FROM network_scopes n WHERE n.retired_at_ns IS NOT NULL
-		AND n.kind='lan' AND json_type(n.metadata,'$.device_watch')='object' AND n.id IN (
+	return deviceScopeIDs(ctx, tx, deviceID)
+}
+
+// deviceScopeIDs is DeviceDeletionScopes in the caller's transaction.
+func deviceScopeIDs(ctx context.Context, tx *sql.Tx, deviceID string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT scope_id FROM (
 		SELECT c.scope_id FROM device_claim_links l JOIN identity_claims c ON c.id=l.claim_id WHERE l.device_id=?
 		UNION SELECT s.scope_id FROM evidence_batch_identity_routes r INDEXED BY evidence_batch_identity_device
 			JOIN evidence_batch_identity_groups g ON g.id=r.group_id JOIN evidence_batch_sources s ON s.id=g.source_id
@@ -665,9 +694,9 @@ func (s *Store) RetiredDeviceDeletionScopes(ctx context.Context, deviceID string
 		UNION SELECT scope_id FROM device_identity_merges WHERE source_device_id=? OR target_device_id=?
 		UNION SELECT scope_id FROM device_identity_splits WHERE source_device_id=? OR target_device_id=?
 		UNION SELECT scope_id FROM device_deletions WHERE device_id=? AND state<>'complete')
-		ORDER BY n.id LIMIT ?`, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, MaxRetiredDeviceDeletionScopes+1)
+		ORDER BY scope_id LIMIT ?`, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, MaxRetiredDeviceDeletionScopes+1)
 	if err != nil {
-		return nil, fmt.Errorf("read retired deletion scopes: %w", err)
+		return nil, fmt.Errorf("read deletion scopes: %w", err)
 	}
 	defer rows.Close()
 	var scopes []string
@@ -849,7 +878,11 @@ func countDeviceDeletionEvidence(ctx context.Context, tx *sql.Tx, deviceID strin
 
 // deviceDeletionSettings names saved checks and the automatic-check
 // authorization in the scope whose target is one of the current addresses.
-func deviceDeletionSettings(ctx context.Context, tx *sql.Tx, scopeID string, addresses []string) ([]DeviceDeletionSetting, error) {
+//
+// In a retired network the saved checks are no longer run, but their targets
+// and history stay: it names those that were not retired themselves, and the
+// automatic-check authorization that the network's retirement revoked.
+func deviceDeletionSettings(ctx context.Context, tx *sql.Tx, scopeID string, scopeRetired bool, addresses []string) ([]DeviceDeletionSetting, error) {
 	current := map[netip.Addr]bool{}
 	for _, value := range addresses {
 		if addr, err := netip.ParseAddr(value); err == nil {
@@ -861,7 +894,7 @@ func deviceDeletionSettings(ctx context.Context, tx *sql.Tx, scopeID string, add
 	}
 	matches := func(addr netip.Addr) bool { return current[addr.Unmap().WithZone("")] }
 	var result []DeviceDeletionSetting
-	resolvers, err := listActiveResolverConfigurations(ctx, tx, scopeID)
+	resolvers, err := listScopeResolverConfigurations(ctx, tx, scopeID, scopeRetired)
 	if err != nil {
 		return nil, err
 	}
@@ -871,7 +904,7 @@ func deviceDeletionSettings(ctx context.Context, tx *sql.Tx, scopeID string, add
 			result = append(result, DeviceDeletionSetting{Kind: DeviceDeletionSettingResolver, ID: config.Selection.ID})
 		}
 	}
-	https, err := listActiveHTTPSConfigurations(ctx, tx, scopeID)
+	https, err := listScopeHTTPSConfigurations(ctx, tx, scopeID, scopeRetired)
 	if err != nil {
 		return nil, err
 	}
@@ -882,7 +915,7 @@ func deviceDeletionSettings(ctx context.Context, tx *sql.Tx, scopeID string, add
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,gateway FROM automatic_check_authorizations
-		WHERE scope_id=? AND revoked_at_ns IS NULL ORDER BY id LIMIT 2`, scopeID)
+		WHERE scope_id=? AND (revoked_at_ns IS NULL OR (? AND revoked_reason='scope-retired')) ORDER BY id LIMIT 2`, scopeID, scopeRetired)
 	if err != nil {
 		return nil, err
 	}

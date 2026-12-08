@@ -65,6 +65,11 @@ func TestDeviceInRetiredNetworkIsListedPreviewedAndDeleted(t *testing.T) {
 		strings.Join(preview.HardwareAddresses, ",") != deletionMAC || preview.Refusal != nil {
 		t.Fatalf("preview = %+v", preview)
 	}
+	// The saved DNS check that targets the device's address is still named:
+	// it keeps the address after the network is retired.
+	if len(preview.Settings) != 1 || preview.Settings[0].Kind != storage.DeviceDeletionSettingResolver {
+		t.Fatalf("settings = %+v", preview.Settings)
+	}
 	result, err := h.DeviceDelete(ctx, api.DeviceDeleteParams{ReviewID: preview.ReviewID})
 	if err != nil || result.Outcome != api.DeviceDeleteAccepted || *wakes != 1 {
 		t.Fatal(result, err)
@@ -104,6 +109,13 @@ func TestRetiredNetworkDeletionWithoutAnyEnrollment(t *testing.T) {
 	if _, err := h.DeviceDelete(ctx, api.DeviceDeleteParams{ReviewID: preview.ReviewID}); err != nil {
 		t.Fatal(err)
 	}
+	// With no network enrolled, an unknown correction is not found.
+	if _, err := h.UnmergeDevices(ctx, api.DeviceUnmergeParams{SourceDeviceID: "device.unknown"}); !errors.Is(err, localapi.ErrMutationTargetNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := h.UnsplitDeviceObservation(ctx, api.DeviceUnsplitParams{ObservationID: "observation.unknown"}); !errors.Is(err, localapi.ErrMutationTargetNotFound) {
+		t.Fatal(err)
+	}
 }
 
 // A review issued while the network was enrolled stays bound to it: the
@@ -133,8 +145,9 @@ func TestRetiredNetworkCorrectionsCanBeUndoneThenTheDeviceDeleted(t *testing.T) 
 	if _, err := s.MergeDevices(ctx, scopeID, "device.merge-source", "device.merge-target"); err != nil {
 		t.Fatal(err)
 	}
-	newScope := retireAndReenroll(t, s, scopeID)
-	h.deviceWatch = &fakeDeviceWatchAPIControl{scopeID: newScope, configured: true}
+	retireAndReenroll(t, s, scopeID)
+	// Device Watch is off: undo follows the enrollment, as deletion does.
+	h.deviceWatch = &fakeDeviceWatchAPIControl{}
 
 	preview, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: "device.merge-target"})
 	if err != nil || preview.Refusal == nil || preview.Refusal.Code != api.DeviceDeletionRefusedCorrected || preview.ReviewID != "" ||
@@ -170,14 +183,18 @@ func TestRetiredNetworkCorrectionsCanBeUndoneThenTheDeviceDeleted(t *testing.T) 
 			t.Fatal(device, err)
 		}
 	}
+}
 
-	// With no enrollment at all, an unknown correction is not found.
-	h.deviceWatch = &fakeDeviceWatchAPIControl{}
-	if _, err := h.UnmergeDevices(ctx, api.DeviceUnmergeParams{SourceDeviceID: "device.unknown"}); !errors.Is(err, localapi.ErrMutationTargetNotFound) {
+// Undo acts on the enrolled network while Device Watch is off.
+func TestUndoInTheEnrolledNetworkWhileDeviceWatchIsOff(t *testing.T) {
+	h, s, scopeID, _ := deletionHandler(t)
+	ctx := context.Background()
+	if _, err := s.MergeDevices(ctx, scopeID, "device.merge-source", "device.merge-target"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.UnsplitDeviceObservation(ctx, api.DeviceUnsplitParams{ObservationID: "observation.unknown"}); !errors.Is(err, localapi.ErrMutationTargetNotFound) {
-		t.Fatal(err)
+	h.deviceWatch = &fakeDeviceWatchAPIControl{}
+	if result, err := h.UnmergeDevices(ctx, api.DeviceUnmergeParams{SourceDeviceID: "device.merge-source"}); err != nil || !result.Changed {
+		t.Fatal(result, err)
 	}
 }
 

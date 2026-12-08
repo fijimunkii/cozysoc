@@ -587,21 +587,37 @@ func (h *controllerAPIHandler) retiredCorrectionScope(ctx context.Context, sourc
 }
 
 // enrolledScope is the enrolled Device Watch network, or "" when none is.
-func (h *controllerAPIHandler) enrolledScope() (string, error) {
-	if h.deviceWatch == nil {
-		return "", nil
+// Undo follows the enrollment, as deletion does, not whether Device Watch is
+// on: the running configuration names it when Device Watch is on, and the
+// stored enrollment does otherwise.
+func (h *controllerAPIHandler) enrolledScope(ctx context.Context) (string, error) {
+	if h.deviceWatch != nil {
+		scopeID, configured, err := h.deviceWatch.Current()
+		if err != nil {
+			return "", err
+		}
+		if configured && scopeID != "" {
+			return scopeID, nil
+		}
 	}
-	scopeID, configured, err := h.deviceWatch.Current()
-	if err != nil || !configured {
+	scopes, err := h.store.ListActiveDeviceWatchScopes(ctx)
+	if err != nil {
 		return "", err
 	}
-	return scopeID, nil
+	switch len(scopes) {
+	case 0:
+		return "", nil
+	case 1:
+		return scopes[0].ID, nil
+	default:
+		return "", fmt.Errorf("multiple active Device Watch scopes violate the v0.1 enrollment invariant")
+	}
 }
 
 // UnmergeDevices undoes a merge in the enrolled network or, when that network
 // has none for the source, in the one retired network that does.
 func (h *controllerAPIHandler) UnmergeDevices(ctx context.Context, params api.DeviceUnmergeParams) (api.DeviceIdentityCorrectionResult, error) {
-	scopeID, err := h.enrolledScope()
+	scopeID, err := h.enrolledScope(ctx)
 	if err != nil {
 		return api.DeviceIdentityCorrectionResult{}, err
 	}
@@ -680,7 +696,7 @@ func (h *controllerAPIHandler) SplitDeviceObservation(ctx context.Context, param
 // that network has none for the observation, in the one retired network that
 // does.
 func (h *controllerAPIHandler) UnsplitDeviceObservation(ctx context.Context, params api.DeviceUnsplitParams) (api.DeviceSplitResult, error) {
-	scopeID, err := h.enrolledScope()
+	scopeID, err := h.enrolledScope(ctx)
 	if err != nil {
 		return api.DeviceSplitResult{}, err
 	}

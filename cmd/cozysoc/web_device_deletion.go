@@ -335,6 +335,12 @@ func (h *webHandler) handleDeviceDeletePreview(w http.ResponseWriter, r *http.Re
 		unavailable()
 		return
 	}
+	// The browser shows only the enrolled network's devices, so it does not
+	// offer a device whose network was retired; that is the command line's.
+	if native.NetworkRetiredAt != nil {
+		writeWebError(w, http.StatusNotFound, "not_found", "this device is not in the current device view of the enrolled network")
+		return
+	}
 	preview, err := projectWebDeletionPreview(native, input.DeviceID, time.Now())
 	if err != nil {
 		unavailable()

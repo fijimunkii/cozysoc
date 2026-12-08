@@ -26,18 +26,14 @@ func TestDeviceInRetiredNetworkIsFoundPreviewedAndDeleted(t *testing.T) {
 	legacy := deletionRecord(4, "device.fixture", deletedMAC, "192.168.50.12")
 	storeLegacyDetailRecord(t, s, legacy)
 
-	// While the network is enrolled, no retired network names the device.
-	if scopes, err := s.RetiredDeviceDeletionScopes(ctx, "device.fixture"); err != nil || len(scopes) != 0 {
-		t.Fatal("enrolled", scopes, err)
-	}
 	retireFixtureScope(t, s)
 
 	for device, want := range map[string][]string{"device.fixture": {"scope.fixture"}, "device.other": {"scope.fixture"}, "device.missing": nil} {
-		if scopes, err := s.RetiredDeviceDeletionScopes(ctx, device); err != nil || !reflect.DeepEqual(scopes, want) {
+		if scopes, err := s.DeviceDeletionScopes(ctx, device); err != nil || !reflect.DeepEqual(scopes, want) {
 			t.Fatalf("%s: scopes = %v %v", device, scopes, err)
 		}
 	}
-	if _, err := s.RetiredDeviceDeletionScopes(ctx, "Not An ID"); err == nil {
+	if _, err := s.DeviceDeletionScopes(ctx, "Not An ID"); err == nil {
 		t.Fatal("invalid device id accepted")
 	}
 
@@ -61,7 +57,7 @@ func TestDeviceInRetiredNetworkIsFoundPreviewedAndDeleted(t *testing.T) {
 	}
 	// A pending deletion still names the retired network after its evidence
 	// starts to go, so its preview reports the deletion.
-	if scopes, err := s.RetiredDeviceDeletionScopes(ctx, "device.fixture"); err != nil || !reflect.DeepEqual(scopes, []string{"scope.fixture"}) {
+	if scopes, err := s.DeviceDeletionScopes(ctx, "device.fixture"); err != nil || !reflect.DeepEqual(scopes, []string{"scope.fixture"}) {
 		t.Fatal("pending", scopes, err)
 	}
 	runDeletionToCompletion(t, s, "device.fixture")
@@ -72,7 +68,7 @@ func TestDeviceInRetiredNetworkIsFoundPreviewedAndDeleted(t *testing.T) {
 		countRows(t, s, `SELECT count(*) FROM device_claim_links WHERE device_id='device.fixture'`); n != 0 {
 		t.Fatal("links remain", n)
 	}
-	if scopes, err := s.RetiredDeviceDeletionScopes(ctx, "device.fixture"); err != nil || len(scopes) != 0 {
+	if scopes, err := s.DeviceDeletionScopes(ctx, "device.fixture"); err != nil || len(scopes) != 0 {
 		t.Fatal("complete", scopes, err)
 	}
 	// The other device in the retired network keeps its evidence.
@@ -91,7 +87,7 @@ func TestRetiredNetworkCorrectionNamesTheNetwork(t *testing.T) {
 	}
 	retireFixtureScope(t, s)
 	// device.fixture has no evidence of its own; the merge names the network.
-	if scopes, err := s.RetiredDeviceDeletionScopes(ctx, "device.fixture"); err != nil || !reflect.DeepEqual(scopes, []string{"scope.fixture"}) {
+	if scopes, err := s.DeviceDeletionScopes(ctx, "device.fixture"); err != nil || !reflect.DeepEqual(scopes, []string{"scope.fixture"}) {
 		t.Fatal(scopes, err)
 	}
 	preview, err := s.PreviewDeviceDeletion(ctx, "scope.fixture", "device.fixture")
@@ -183,5 +179,63 @@ func TestListRetiredDeviceWatchScopesIsNewestFirstAndBounded(t *testing.T) {
 		if _, _, err := s.ListRetiredDeviceWatchScopes(ctx, limit); err == nil {
 			t.Fatal("limit accepted", limit)
 		}
+	}
+}
+
+// The worker removes a device's evidence in every network, so a device that
+// two networks name is not previewed in either.
+func TestDeviceNamedInTwoNetworksIsNotPreviewed(t *testing.T) {
+	s, db, now := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db, deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"))
+	retireFixtureScope(t, s)
+	seedScopeAndSensor(t, s, "scope.legacy", "sensor.legacy", now)
+	legacy := deletionRecord(2, "device.fixture", deletedMAC, "192.168.50.11")
+	legacy.Observation.ScopeID = "scope.legacy"
+	legacy.Observation.SensorID = "sensor.legacy"
+	for i := range legacy.Claims {
+		legacy.Claims[i].Claim.ScopeID = "scope.legacy"
+		legacy.Claims[i].Claim.SourceSensorID = "sensor.legacy"
+	}
+	storeLegacyDetailRecord(t, s, legacy)
+	scopes, err := s.DeviceDeletionScopes(ctx, "device.fixture")
+	if err != nil || !reflect.DeepEqual(scopes, []string{"scope.fixture", "scope.legacy"}) {
+		t.Fatal(scopes, err)
+	}
+	for _, scope := range scopes {
+		if _, err := s.PreviewDeviceDeletion(ctx, scope, "device.fixture"); !errors.Is(err, ErrDeviceNotInScope) {
+			t.Fatal(scope, err)
+		}
+		if _, _, err := s.AcceptDeviceDeletion(ctx, scope, "device.fixture"); !errors.Is(err, ErrDeviceNotInScope) {
+			t.Fatal(scope, err)
+		}
+	}
+}
+
+// A check of the re-read preview runs inside the write transaction; its error
+// writes nothing.
+func TestAcceptReviewedDeviceDeletionChecksInsideTheTransaction(t *testing.T) {
+	s, db, _ := deletionFixture(t)
+	ctx := context.Background()
+	appendDeletionRecords(t, db, deletionRecord(1, "device.fixture", deletedMAC, "192.168.50.10"))
+	refused := errors.New("review changed")
+	var seen DeviceDeletionPreview
+	if _, _, err := s.AcceptReviewedDeviceDeletion(ctx, "scope.fixture", "device.fixture", func(p DeviceDeletionPreview) error {
+		seen = p
+		return refused
+	}); !errors.Is(err, refused) || seen.DeviceID != "device.fixture" || seen.ScopeRetiredAt != nil {
+		t.Fatal(err, seen)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM devices WHERE retired_at_ns IS NOT NULL`) + countRows(t, s, `SELECT count(*) FROM device_deletions`); n != 0 {
+		t.Fatal("refused check wrote")
+	}
+	retireFixtureScope(t, s)
+	if _, created, err := s.AcceptReviewedDeviceDeletion(ctx, "scope.fixture", "device.fixture", func(p DeviceDeletionPreview) error {
+		if p.ScopeRetiredAt == nil {
+			return refused
+		}
+		return nil
+	}); err != nil || !created {
+		t.Fatal(created, err)
 	}
 }

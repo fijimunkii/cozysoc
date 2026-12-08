@@ -107,6 +107,12 @@ const httpsConfigurationSelect = `SELECT c.id, c.scope_id, c.created_at_ns, c.co
  FROM https_configurations c JOIN network_scopes n ON n.id = c.scope_id
  WHERE c.retired_at_ns IS NULL AND n.retired_at_ns IS NULL AND n.kind = 'lan'`
 
+// httpsConfigurationInScopeSelect also reads a retired scope's
+// configurations, which keep their targets after the scope is retired.
+const httpsConfigurationInScopeSelect = `SELECT c.id, c.scope_id, c.created_at_ns, c.configuration, c.endpoint_id, c.request_id, c.profile, n.enrolled_at_ns
+ FROM https_configurations c JOIN network_scopes n ON n.id = c.scope_id
+ WHERE c.retired_at_ns IS NULL AND n.kind = 'lan'`
+
 // ListActiveHTTPSConfigurations permits reloading settings after restart or an
 // uncertain write response without assuming that creation failed and retrying it.
 func (s *Store) ListActiveHTTPSConfigurations(ctx context.Context, scopeID string) ([]HTTPSConfiguration, error) {
@@ -121,10 +127,21 @@ func (s *Store) ListActiveHTTPSConfigurations(ctx context.Context, scopeID strin
 // listActiveHTTPSConfigurations reads through the caller's reader, so a
 // caller-owned read-only transaction can include it in one snapshot.
 func listActiveHTTPSConfigurations(ctx context.Context, reader identityQueryReader, scopeID string) ([]HTTPSConfiguration, error) {
+	return listScopeHTTPSConfigurations(ctx, reader, scopeID, false)
+}
+
+// listScopeHTTPSConfigurations lists the scope's configurations that were not
+// retired themselves. Unless inRetiredScope is set, the scope must also be
+// active.
+func listScopeHTTPSConfigurations(ctx context.Context, reader identityQueryReader, scopeID string, inRetiredScope bool) ([]HTTPSConfiguration, error) {
 	if reader == nil || len(scopeID) == 0 || len(scopeID) > 128 {
 		return nil, ErrHTTPSConfiguration
 	}
-	rows, err := reader.QueryContext(ctx, httpsConfigurationSelect+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
+	base := httpsConfigurationSelect
+	if inRetiredScope {
+		base = httpsConfigurationInScopeSelect
+	}
+	rows, err := reader.QueryContext(ctx, base+` AND c.scope_id = ? ORDER BY c.created_at_ns, c.id LIMIT 17`, scopeID)
 	if err != nil {
 		return nil, ErrHTTPSConfiguration
 	}

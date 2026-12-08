@@ -40,7 +40,8 @@ var (
 type deviceDeletionStore interface {
 	PreviewDeviceDeletion(context.Context, string, string) (storage.DeviceDeletionPreview, error)
 	AcceptDeviceDeletion(context.Context, string, string) (storage.DeviceDeletion, bool, error)
-	RetiredDeviceDeletionScopes(context.Context, string) ([]string, error)
+	AcceptReviewedDeviceDeletion(context.Context, string, string, func(storage.DeviceDeletionPreview) error) (storage.DeviceDeletion, bool, error)
+	DeviceDeletionScopes(context.Context, string) ([]string, error)
 	ListDeviceDeletions(context.Context) ([]storage.DeviceDeletion, bool, error)
 }
 
@@ -158,14 +159,19 @@ func (h *controllerAPIHandler) deletionPreview(ctx context.Context, deviceID str
 			return store, preview, err
 		}
 	}
-	retired, err := store.RetiredDeviceDeletionScopes(ctx, deviceID)
+	named, err := store.DeviceDeletionScopes(ctx, deviceID)
 	if err != nil {
 		return nil, storage.DeviceDeletionPreview{}, err
 	}
-	if len(retired) != 1 {
+	if len(named) != 1 {
 		return nil, storage.DeviceDeletionPreview{}, storage.ErrDeviceNotInScope
 	}
-	preview, err := store.PreviewDeviceDeletion(ctx, retired[0], deviceID)
+	preview, err := store.PreviewDeviceDeletion(ctx, named[0], deviceID)
+	// Only a retired network is looked up this way; any other network that
+	// is not enrolled is not offered.
+	if err == nil && preview.Pending == nil && preview.ScopeRetiredAt == nil {
+		return nil, storage.DeviceDeletionPreview{}, storage.ErrDeviceNotInScope
+	}
 	return store, preview, err
 }
 
@@ -219,8 +225,18 @@ func (h *controllerAPIHandler) DeviceDelete(ctx context.Context, p api.DeviceDel
 	if deviceDeletionDigest(preview) != review.digest {
 		return api.DeviceDeleteResult{}, errDeletionChanged
 	}
-	// Accept re-validates in its own write transaction, in the same network.
-	record, created, err := store.AcceptDeviceDeletion(ctx, review.scopeID, review.deviceID)
+	// Accept re-reads the preview in its own write transaction, in the same
+	// network, and checks it against the review there, so a change such as
+	// the network being retired cannot land between this check and the write.
+	record, created, err := store.AcceptReviewedDeviceDeletion(ctx, review.scopeID, review.deviceID, func(current storage.DeviceDeletionPreview) error {
+		if deviceDeletionDigest(current) != review.digest {
+			return errDeletionChanged
+		}
+		return nil
+	})
+	if errors.Is(err, errDeletionChanged) {
+		return api.DeviceDeleteResult{}, errDeletionChanged
+	}
 	if err := deletionRefusal(err); err != nil {
 		return api.DeviceDeleteResult{}, err
 	}
