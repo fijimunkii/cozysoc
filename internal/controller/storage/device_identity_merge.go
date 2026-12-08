@@ -140,10 +140,11 @@ func (s *Store) MergeDevices(ctx context.Context, scopeID, sourceID, targetID st
 	if err != nil {
 		return false, err
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	pinned, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin device merge: %w", err)
 	}
+	defer pinned.Close()
 	defer tx.Rollback()
 	var active int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM network_scopes WHERE id=? AND kind='lan' AND retired_at_ns IS NULL`, scopeID).Scan(&active); err != nil {
@@ -218,10 +219,11 @@ func (s *Store) UnmergeDevices(ctx context.Context, scopeID, sourceID string) (b
 	if err != nil {
 		return false, err
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	pinned, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin device unmerge: %w", err)
 	}
+	defer pinned.Close()
 	defer tx.Rollback()
 	var lan int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM network_scopes WHERE id=? AND kind='lan'`, scopeID).Scan(&lan); err != nil {

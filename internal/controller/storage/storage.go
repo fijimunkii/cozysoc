@@ -77,13 +77,7 @@ func Open(stateDir string, limits Limits) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve SQLite path: %w", err)
 	}
-	// Every transaction on this connection writes; reads go through the
-	// read-only history connection. They begin immediately, like the pinned
-	// writers' (openEvidenceBatchWriter explains why): a deferred transaction
-	// that reads first and then writes fails with SQLITE_BUSY at once, without
-	// the busy handler, while a worker step holds the write lock on its own
-	// connection. Beginning immediately waits under busy_timeout instead.
-	db, err := sql.Open("sqlite", dsn+"?_txlock=immediate")
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite store: %w", err)
 	}
