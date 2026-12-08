@@ -77,6 +77,30 @@ public protocol LaunchdJob: Sendable {
     func isLoaded() async throws -> Bool
     /// Asks launchd to unload the job. Callers confirm with `isLoaded`.
     func bootout() async throws
+    /// The process ID of the job's running instance, or nil when launchd
+    /// reports none: the job is not loaded, not running, or its report could
+    /// not be read.
+    func runningPID() async -> Int32?
+}
+
+/// Reads the job's own `pid = N` line, one tab deep, from `launchctl print`.
+/// The output is not a stable interface, so anything else gives nil, which
+/// callers treat as unknown.
+public func launchdJobPID(fromPrintOutput data: Data) -> Int32? {
+    guard data.count <= 256 * 1024 else {
+        return nil
+    }
+    for line in String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
+        guard line.hasPrefix("\tpid = ") else {
+            continue
+        }
+        let digits = line.dropFirst("\tpid = ".count)
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), let pid = Int32(digits), pid > 1 else {
+            return nil
+        }
+        return pid
+    }
+    return nil
 }
 
 /// The plist `cozysoc service install` writes under ~/Library/LaunchAgents.

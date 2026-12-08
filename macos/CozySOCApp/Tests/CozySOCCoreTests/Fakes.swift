@@ -36,6 +36,12 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     var onUnregister: (() -> Void)?
     /// Runs after a register call that succeeds.
     var onRegister: (() -> Void)?
+    /// Runs when unregister is called, before it fails or succeeds.
+    var beforeUnregister: (() -> Void)?
+    /// After this many more status reads, the status becomes
+    /// `requiresApproval`, as when the person switches Cozy SOC off in
+    /// Login Items.
+    var withdrawApprovalAfterReads: Int?
 
     init(log: CallLog, status: BackgroundServiceStatus) {
         self.log = log
@@ -43,7 +49,15 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     }
 
     func status() -> BackgroundServiceStatus {
-        currentStatus
+        if let reads = withdrawApprovalAfterReads {
+            if reads == 0 {
+                currentStatus = .requiresApproval
+                withdrawApprovalAfterReads = nil
+            } else {
+                withdrawApprovalAfterReads = reads - 1
+            }
+        }
+        return currentStatus
     }
 
     func register() throws {
@@ -60,6 +74,7 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
 
     func unregister() async throws {
         log.add("unregister")
+        beforeUnregister?()
         if let unregisterError {
             throw unregisterError
         }
@@ -77,6 +92,11 @@ final class FakeLaunchd: LaunchdJob, @unchecked Sendable {
     var bootoutError: Error?
     var queryError: Error?
     private(set) var queries = 0
+    /// The running instance's process ID while loaded.
+    var pid: Int32?
+    /// Runs on every isLoaded query, for state that changes while the app
+    /// waits for launchd.
+    var onUnloadQuery: (() -> Void)?
 
     init(log: CallLog, loaded: Bool) {
         self.log = log
@@ -85,6 +105,7 @@ final class FakeLaunchd: LaunchdJob, @unchecked Sendable {
 
     func isLoaded() async throws -> Bool {
         queries += 1
+        onUnloadQuery?()
         if let queryError {
             throw queryError
         }
@@ -110,6 +131,10 @@ final class FakeLaunchd: LaunchdJob, @unchecked Sendable {
             throw bootoutError
         }
         unloadRequested = true
+    }
+
+    func runningPID() async -> Int32? {
+        loaded ? pid : nil
     }
 }
 

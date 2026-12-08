@@ -365,11 +365,15 @@ first step that works:
    (`cozysoc status`, which reports the version and process ID) and inspects
    that process (`proc_pidpath` and `proc_pidinfo`). The service's own
    controller is the bundled executable, with symlinks resolved, whose parent
-   is launchd (process 1). If that answers at the bundled version, nothing is
-   changed. If another executable answers, or the bundled one started some
-   other way, such as from Terminal, it holds the state directory and the
-   service's controller cannot start: the result names the process and says
-   to stop it, and nothing is changed. A controller that answers is service
+   is launchd (process 1) and whose process ID is the one `launchctl print`
+   reports for the job; a process whose launcher exited is reparented to
+   launchd too, so the parent alone is not enough. If that answers at the
+   bundled version, nothing is changed. If another executable answers, or the
+   bundled one started some other way, such as from Terminal, it holds the
+   state directory and the service's controller cannot start: the result
+   names the process and says to stop it, and nothing is changed. When launchd
+   reports no process for the job, or its report cannot be read, the answer is
+   not taken as the service's and Repair… goes on to restart it. A controller that answers is service
    health, not network coverage.
 3. **Restart.** `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, then
    waits for the service's controller to answer at the bundled version, which
@@ -378,22 +382,31 @@ first step that works:
 4. **Register again.** As Turn Off does, it unregisters the agent and waits up
    to 30 seconds for launchd to confirm the job stopped. If that is not
    confirmed it stops there: the registration is removed but the old job may
-   still run, and the result says to choose Turn On, or Turn Off, once launchd
-   has stopped it. It then registers the agent once, without the retry that
+   still run, and the result says to choose Turn On once launchd has stopped
+   it. Just before registering it reads the developer plist again, since
+   `cozysoc service install` may have written one while launchd stopped the
+   job. It then registers the agent once, without the retry that
    follows replacing a developer service, and waits again for the service's
    controller. If macOS needs approval, the result offers Login Items
    Settings.
 
 The probe waits up to 10 seconds and each confirmation up to 45, measured on
-the monotonic clock, so a status call that hangs counts against the wait.
+the monotonic clock, so a status call that hangs counts against the wait, and
+no status call starts once the time is up, even after the Mac slept.
 Before the restart and before unregistering, it reads the registration and
 the developer plist again: if the service was turned off or changed, for
 example by another copy of the app, or a developer service appeared, the
-repair stops and says so. If registering fails and nothing is registered, the
+repair stops and says so. An unregister that fails because the service was
+already turned off is reported that way, not as still registered. Every
+success is reported only if the service is still on when the reply arrives;
+if approval was withdrawn meanwhile, the result offers Login Items Settings. If registering fails and nothing is registered, the
 result says to choose Turn On; if the registration call fails but the agent is
 registered anyway, as when another copy of the app registered it meanwhile,
 the result says to quit other copies and choose Repair… again rather than
-reporting success. If the controller still does not answer, the result says
+reporting success; if it is waiting for approval, the result offers Login
+Items Settings. If another process takes the state directory after the
+service is registered again, the result says the service is registered and
+starts once that process stops. If the controller still does not answer, the result says
 the data is kept and to download Cozy SOC again, replace the app in
 Applications and choose Repair… again; if approval was withdrawn meanwhile, it
 offers Login Items Settings instead. Repair does not check the app's own code

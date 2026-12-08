@@ -60,6 +60,7 @@ final class ServiceRepairTests: XCTestCase {
             controller = FakeAnsweringController(answers: answers)
             kickstarter = FakeKickstarter(log: base.log)
             let underLaunchd = ProcessDescription(executablePath: ServiceRepairTests.executable, parentPID: 1)
+            base.launchd.pid = status == .enabled ? ServiceRepairTests.oldService.pid : nil
             processes.processes = [
                 ServiceRepairTests.oldService.pid: underLaunchd,
                 ServiceRepairTests.service.pid: underLaunchd,
@@ -75,7 +76,11 @@ final class ServiceRepairTests: XCTestCase {
         func answersAfterKickstart() {
             controller.answersAfterSwitch = [.success(ServiceRepairTests.service)]
             let controller = controller
-            kickstarter.onKickstart = { controller.switchAnswers() }
+            let launchd = base.launchd
+            kickstarter.onKickstart = {
+                launchd.pid = ServiceRepairTests.service.pid
+                controller.switchAnswers()
+            }
         }
 
         /// The bundled build answers once the agent is registered again.
@@ -85,6 +90,7 @@ final class ServiceRepairTests: XCTestCase {
             let launchd = base.launchd
             base.agent.onRegister = {
                 launchd.loaded = true
+                launchd.pid = ServiceRepairTests.service.pid
                 controller.switchAnswers()
             }
         }
@@ -92,6 +98,7 @@ final class ServiceRepairTests: XCTestCase {
 
     func testTheServicesOwnControllerIsLeftAlone() async {
         let h = RepairHarness(answers: [.success(Self.service)])
+        h.base.launchd.pid = Self.service.pid
         let outcome = await h.repair.run()
         XCTAssertEqual(outcome, .healthy(version: "0.1.1"))
         XCTAssertEqual(h.base.log.all, [])
@@ -109,18 +116,56 @@ final class ServiceRepairTests: XCTestCase {
     func testAControllerStartedOutsideTheServiceIsNamedAndNothingChanges() async {
         let h = RepairHarness(answers: [.success(Self.manual)])
         let outcome = await h.repair.run()
-        guard case .otherController(let detail) = outcome else {
+        guard case .otherController(let detail, false) = outcome else {
             return XCTFail("unexpected \(outcome)")
         }
         XCTAssertTrue(detail.contains("700"))
         XCTAssertEqual(h.base.log.all, [])
     }
 
+    func testAControllerReparentedToLaunchdIsNotTakenForTheService() async {
+        // Started from Terminal, whose shell then exited: its parent is now
+        // launchd, but launchd's job is a different process.
+        let h = RepairHarness(answers: [.success(Self.manual)])
+        h.processes.processes[Self.manual.pid] = ProcessDescription(executablePath: Self.executable, parentPID: 1)
+        let outcome = await h.repair.run()
+        guard case .otherController(let detail, false) = outcome else {
+            return XCTFail("unexpected \(outcome)")
+        }
+        XCTAssertTrue(detail.contains("700"))
+        XCTAssertEqual(h.base.log.all, [])
+    }
+
+    func testAnAnswerWhileLaunchdReportsNoProcessIsNotHealthy() async {
+        let h = RepairHarness(answers: [.success(Self.service)])
+        h.base.launchd.pid = nil
+        h.answersAfterKickstart()
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .restarted(version: "0.1.1"))
+        XCTAssertEqual(h.base.log.all, ["kickstart"])
+    }
+
+    func testAManualControllerTakingOverAfterRegisteringSaysTheServiceIsRegistered() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        h.controller.answersAfterSwitch = [.success(Self.manual)]
+        let controller = h.controller
+        h.base.agent.onRegister = { [launchd = h.base.launchd] in
+            launchd.loaded = true
+            launchd.pid = Self.service.pid
+            controller.switchAnswers()
+        }
+        let outcome = await h.repair.run()
+        guard case .otherController(_, true) = outcome else {
+            return XCTFail("unexpected \(outcome)")
+        }
+        XCTAssertTrue(outcome.dialog.message.contains("registered again"))
+    }
+
     func testAnotherExecutableAnsweringIsNamedAndNothingChanges() async {
         let h = RepairHarness(answers: [.success(RunningProcess(version: "0.1.1", pid: 800))])
         h.processes.processes[800] = ProcessDescription(executablePath: "/Users/person/cozysoc/cozysoc", parentPID: 1)
         let outcome = await h.repair.run()
-        guard case .otherController(let detail) = outcome else {
+        guard case .otherController(let detail, false) = outcome else {
             return XCTFail("unexpected \(outcome)")
         }
         XCTAssertTrue(detail.contains("/Users/person/cozysoc/cozysoc"))
@@ -152,6 +197,17 @@ final class ServiceRepairTests: XCTestCase {
         XCTAssertEqual(outcome, .reregistered(version: "0.1.1"))
     }
 
+    func testNoStatusCallStartsAfterTheTimeIsUp() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        h.base.agent.onRegister = { [launchd = h.base.launchd] in launchd.loaded = true }
+        // The Mac sleeps through the first wait, past every deadline.
+        h.base.sleeper.asleepOnFirstWait = 3600
+        _ = await h.repair.run()
+        // The probe makes one call and none after the oversleep. Each
+        // confirmation then calls at 0, 1 and 2 seconds of its 3.
+        XCTAssertEqual(h.controller.calls, 1 + 3 + 3)
+    }
+
     func testWaitsAreBoundedInElapsedTimeNotAttempts() async {
         let h = RepairHarness(answers: [.failure(notAnswering)])
         h.base.agent.onRegister = { [launchd = h.base.launchd] in launchd.loaded = true }
@@ -177,6 +233,49 @@ final class ServiceRepairTests: XCTestCase {
         h.base.sleeper.afterWait = { if agent.currentStatus == .enabled && h.base.log.all.contains("register") { agent.currentStatus = .requiresApproval } }
         let outcome = await h.repair.run()
         XCTAssertEqual(outcome, .needsApproval)
+    }
+
+    func testARefusedRegistrationThatNeedsApprovalOffersLoginItems() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        h.base.agent.registerError = registrationRefusal
+        h.base.agent.statusAfterFailedRegister = .requiresApproval
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .needsApproval)
+    }
+
+    func testApprovalWithdrawnAsTheControllerAnswersIsNotReportedAsRepaired() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        let agent = h.base.agent
+        h.answersAfterRegister()
+        // The reply is valid, but approval is withdrawn by the time it lands:
+        // the status read right after registering still says enabled.
+        let original = h.base.agent.onRegister
+        h.base.agent.onRegister = {
+            original?()
+            agent.withdrawApprovalAfterReads = 1
+        }
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .needsApproval)
+    }
+
+    func testATurnOffElsewhereDuringUnregisterIsNotReportedAsStillRegistered() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        let agent = h.base.agent
+        h.base.agent.unregisterError = SimpleError("Operation not permitted")
+        h.base.agent.beforeUnregister = { agent.currentStatus = .notRegistered }
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .changedMeanwhile(.notRegistered))
+    }
+
+    func testADeveloperServiceWrittenWhileStoppingIsNotRegisteredOver() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        let plist = h.base.plist
+        h.base.launchd.onUnloadQuery = {
+            if plist.install == nil { plist.install = Harness.developerInstall }
+        }
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .refusedDeveloperInstall(path: Harness.developerInstall.path, changed: true))
+        XCTAssertFalse(h.base.log.all.contains("register"))
     }
 
     func testFailedRegistrationLeavesNothingRegisteredAndSaysTurnOn() async {
@@ -233,6 +332,7 @@ final class ServiceRepairTests: XCTestCase {
             return XCTFail("unexpected \(outcome)")
         }
         XCTAssertTrue(remaining.contains("registration was removed"))
+        XCTAssertFalse(remaining.contains("Turn Off"))
         XCTAssertEqual(h.base.log.all, ["kickstart", "unregister"])
     }
 
@@ -301,6 +401,15 @@ final class ServiceRepairTests: XCTestCase {
             return XCTFail("expected damagedApp")
         }
         XCTAssertEqual(h.base.log.all, [])
+    }
+
+    func testLaunchctlPrintYieldsOnlyTheJobsOwnProcessID() {
+        let print = "gui/501/com.cozysoc.controller = {\n\tactive count = 1\n\tstate = running\n\tpid = 73838\n\tendpoints = {\n\t\tpid = 12\n\t}\n}\n"
+        XCTAssertEqual(launchdJobPID(fromPrintOutput: Data(print.utf8)), 73838)
+        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("gui/501/x = {\n\tstate = not running\n\tendpoints = {\n\t\tpid = 12\n\t}\n}\n".utf8)))
+        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("\tpid = 12a\n".utf8)))
+        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("\tpid = 1\n".utf8)))
+        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("\tpid = 99999999999\n".utf8)))
     }
 
     func testStatusOutputYieldsVersionAndProcessID() {

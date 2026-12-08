@@ -23,9 +23,9 @@ public enum RepairOutcome: Sendable, Equatable {
     /// version, so registering it again would not help.
     case damagedApp(String)
     /// A controller that launchd does not run from this app answers on the
-    /// state directory, so the service's controller cannot start. Nothing was
-    /// changed.
-    case otherController(String)
+    /// state directory, so the service's controller cannot start.
+    /// `reregistered` says whether Repair… had registered the service again.
+    case otherController(String, reregistered: Bool)
     /// The controller launchd runs from this app already answers as the
     /// bundled version.
     case healthy(version: String)
@@ -126,9 +126,9 @@ public struct ServiceRepair: Sendable {
 
         switch await waitForBundled(bundled, timeout: probeTimeout) {
         case .bundled:
-            return .healthy(version: bundled)
+            return stillOn(.healthy(version: bundled))
         case .other(let detail):
-            return .otherController(detail)
+            return .otherController(detail, reregistered: false)
         case .failed:
             break
         }
@@ -141,9 +141,9 @@ public struct ServiceRepair: Sendable {
         if (try? await kickstarter.kickstart()) != nil {
             switch await waitForBundled(bundled, timeout: confirmTimeout) {
             case .bundled:
-                return .restarted(version: bundled)
+                return stillOn(.restarted(version: bundled))
             case .other(let detail):
-                return .otherController(detail)
+                return .otherController(detail, reregistered: false)
             case .failed:
                 break
             }
@@ -152,32 +152,51 @@ public struct ServiceRepair: Sendable {
         if let stop = changedSinceStart(changed: true) {
             return stop
         }
-        switch await coordinator.turnOff() {
+        do {
+            try await coordinator.agent.unregister()
+        } catch {
+            // Another copy may have turned the service off meanwhile, which
+            // also makes this unregister fail.
+            let now = coordinator.agent.status()
+            if now != .enabled {
+                return .changedMeanwhile(now)
+            }
+            return .failed(step: .unregister, detail: describe(error), remaining: "The service is still registered. Your data is kept. Choose Repair… again, or turn Cozy SOC off in System Settings > General > Login Items.")
+        }
+        switch await coordinator.confirmStopped(unregistered: true) {
         case .stopped:
             break
         case .unregisteredDeveloperInstallRemains(let path):
             return .refusedDeveloperInstall(path: path, changed: true)
         case .failed(let detail, let remaining):
-            return .failed(step: .unregister, detail: detail, remaining: remaining + " Your data is kept. Choose Turn On, or Turn Off, once launchd has stopped it.")
+            return .failed(step: .unregister, detail: detail, remaining: remaining + " Your data is kept. Choose Turn On once launchd has stopped it.")
         }
 
+        // `cozysoc service install` may have written its plist while launchd
+        // stopped the job; registering now would take its label.
+        if let refusal = developerInstallRefusal(changed: true) {
+            return refusal
+        }
         do {
             try coordinator.agent.register()
         } catch {
-            let now = coordinator.agent.status()
-            let remaining = now == .notRegistered || now == .notFound
-                ? "The service was turned off to register it again, so no Cozy SOC service is registered now. Your data is kept. Choose Turn On to try again, and check that Cozy SOC is allowed in System Settings > General > Login Items & Extensions."
-                : "The service is registered again, possibly by another copy of Cozy SOC, which then runs the controller from that copy. Quit other copies of Cozy SOC, then choose Repair… again. Your data is kept."
-            return .failed(step: .register, detail: describe(error), remaining: remaining)
+            switch coordinator.agent.status() {
+            case .notRegistered, .notFound:
+                return .failed(step: .register, detail: describe(error), remaining: "The service was turned off to register it again, so no Cozy SOC service is registered now. Your data is kept. Choose Turn On to try again, and check that Cozy SOC is allowed in System Settings > General > Login Items & Extensions.")
+            case .requiresApproval:
+                return .needsApproval
+            case .enabled, .unknown:
+                return .failed(step: .register, detail: describe(error), remaining: "The service is registered again, possibly by another copy of Cozy SOC, which then runs the controller from that copy. Quit other copies of Cozy SOC, then choose Repair… again. Your data is kept.")
+            }
         }
         if coordinator.agent.status() == .requiresApproval {
             return .needsApproval
         }
         switch await waitForBundled(bundled, timeout: confirmTimeout) {
         case .bundled:
-            return .reregistered(version: bundled)
+            return stillOn(.reregistered(version: bundled))
         case .other(let detail):
-            return .otherController(detail)
+            return .otherController(detail, reregistered: true)
         case .failed(let detail):
             switch coordinator.agent.status() {
             case .enabled:
@@ -195,6 +214,16 @@ public struct ServiceRepair: Sendable {
     public static let reinstallAdvice = "Your data is kept. Download Cozy SOC again from its GitHub Releases page, replace the app in Applications, open it and choose Repair… again."
 
     // MARK: Checks made again before each change
+
+    /// A success holds only while the service is still on: approval can be
+    /// withdrawn, or another copy can turn it off, while a reply is in flight.
+    private func stillOn(_ success: RepairOutcome) -> RepairOutcome {
+        switch coordinator.agent.status() {
+        case .enabled: return success
+        case .requiresApproval: return .needsApproval
+        case let other: return .changedMeanwhile(other)
+        }
+    }
 
     private func developerInstallRefusal(changed: Bool) -> RepairOutcome? {
         do {
@@ -234,8 +263,13 @@ public struct ServiceRepair: Sendable {
     /// start, ends the wait.
     private func waitForBundled(_ version: String, timeout: Double) async -> Wait {
         let deadline = coordinator.now() + timeout
+        var last: String?
         while true {
-            let last: String
+            // Always one status call; after that, none once the time is up,
+            // even after a sleep that overran it, as while the Mac slept.
+            if let last, coordinator.now() >= deadline {
+                return .failed("within \(Int(timeout)) seconds: \(last)")
+            }
             switch await probe(version) {
             case .bundled:
                 return .bundled
@@ -245,10 +279,9 @@ public struct ServiceRepair: Sendable {
                 last = detail
             }
             let remaining = deadline - coordinator.now()
-            if remaining <= 0 {
-                return .failed("within \(Int(timeout)) seconds: \(last)")
+            if remaining > 0 {
+                await coordinator.sleeper.sleep(seconds: min(pollInterval, remaining))
             }
-            await coordinator.sleeper.sleep(seconds: min(pollInterval, remaining))
         }
     }
 
@@ -275,8 +308,17 @@ public struct ServiceRepair: Sendable {
         if description.executablePath != expectedExecutable {
             return .other("Process \(process.pid), \(displayLine(description.executablePath)), answers on Cozy SOC's data directory, so the background service's controller cannot start. Quit that process, then choose Repair… again.")
         }
+        let manual = "Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again."
         if description.parentPID != 1 {
-            return .other("Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again.")
+            return .other(manual)
+        }
+        // A process whose launcher exited is reparented to launchd too, so
+        // only the job's own process ID tells the service's controller apart.
+        guard let jobPID = await coordinator.launchd.runningPID() else {
+            return .notYet("launchd reports no running process for the service, while process \(process.pid) answers")
+        }
+        if jobPID != process.pid {
+            return .other(manual)
         }
         if ControllerVersionSync.same(process.version, version) {
             return .bundled
@@ -339,8 +381,8 @@ public extension RepairOutcome {
             return ("Developer service could not be checked", reason)
         case .damagedApp(let reason):
             return ("This copy of Cozy SOC is damaged", "\(reason) Nothing was changed. Download Cozy SOC again from its GitHub Releases page and replace the app in Applications.")
-        case .otherController(let detail):
-            return ("Another controller is running", "\(detail) The background service was not registered again.")
+        case .otherController(let detail, let reregistered):
+            return ("Another controller is running", detail + (reregistered ? " The background service is registered again and starts once that process stops." : " The background service was not registered again."))
         case .healthy(let version):
             return ("Nothing to repair", "The background service is on and launchd runs this app's controller, which answers as \(version). Nothing was changed. A running service is not network coverage.")
         case .restarted(let version):

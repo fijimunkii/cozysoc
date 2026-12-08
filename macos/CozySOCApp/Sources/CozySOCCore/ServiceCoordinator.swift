@@ -280,8 +280,9 @@ public struct ServiceCoordinator: Sendable {
 
     /// Confirms that nothing runs under the label. `unregistered` says whether
     /// this call follows an unregister, which the messages must not claim when
-    /// the app's agent was not registered to begin with.
-    private func confirmStopped(unregistered: Bool) async -> TurnOffOutcome {
+    /// the app's agent was not registered to begin with. Repair… calls it
+    /// after its own unregister.
+    func confirmStopped(unregistered: Bool) async -> TurnOffOutcome {
         let before = unregistered
             ? "The app's registration was removed"
             : "This app's background service was not registered"

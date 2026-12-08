@@ -32,7 +32,8 @@ struct SMAppServiceRegistration: AgentRegistration {
 
 /// The fixed job `gui/<uid>/com.cozysoc.controller`, through the system
 /// `/bin/launchctl` with the fixed subcommands `print` and `bootout`
-/// (`LaunchctlKickstarter` adds `kickstart -k`).
+/// (`LaunchctlKickstarter` adds `kickstart -k`). Only Repair… reads `print`'s
+/// output, for the job's process ID.
 struct LaunchctlJob: LaunchdJob {
     static let launchctl = "/bin/launchctl"
     static let timeout = 30.0
@@ -50,6 +51,13 @@ struct LaunchctlJob: LaunchdJob {
         // A nonzero exit includes "already unloading"; the caller confirms
         // with isLoaded, as `cozysoc service uninstall` does.
         _ = try await ProcessRunner.run(Self.launchctl, ["bootout", target], timeout: Self.timeout)
+    }
+
+    func runningPID() async -> Int32? {
+        guard let result = try? await ProcessRunner.run(Self.launchctl, ["print", target], timeout: Self.timeout), result.status == 0 else {
+            return nil
+        }
+        return launchdJobPID(fromPrintOutput: result.stdout)
     }
 }
 
