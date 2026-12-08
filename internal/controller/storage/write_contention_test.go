@@ -173,7 +173,7 @@ func TestCloseWaitsForAStepWriterAndRefusesLaterOnes(t *testing.T) {
 	if _, err := store.PruneEvidenceBatchExpired(ctx, time.Now(), 10, 10); err == nil {
 		t.Fatal("expiry pruning after Close succeeded")
 	}
-	if err := store.MarkDeviceDeletionContended(ctx, "device-1"); err == nil {
-		t.Fatal("marking a deletion after Close succeeded")
+	if err := store.MarkDeviceDeletionContended(ctx, "device-1"); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("marking a deletion after Close: %v", err)
 	}
 }

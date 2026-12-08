@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/domain"
@@ -20,6 +21,9 @@ const (
 
 var (
 	ErrIngestorClosed = errors.New("ingestor is closed")
+	// ErrIngestorAbandoned is the outcome of work still queued when the
+	// owner abandoned the ingestor (Abandon): it was not written.
+	ErrIngestorAbandoned = errors.New("ingestor was abandoned before this work was written")
 	ErrQueueFull      = errors.New("ingestion queue is full")
 	ErrBackpressure   = errors.New("ingestion backpressure prevented enqueue")
 )
@@ -125,6 +129,9 @@ type Ingestor struct {
 	closeOnce  sync.Once
 	done       chan struct{}
 	closeErr   error // published by closing done after the owned sink is closed
+	// abandoned stops all further writes: queued items complete with
+	// ErrIngestorAbandoned and episodes are not recorded.
+	abandoned atomic.Bool
 
 	episodeMu      sync.Mutex
 	overflowActive bool
@@ -262,6 +269,20 @@ func (i *Ingestor) Close(ctx context.Context) error {
 	}
 }
 
+// Abandon is for an owner whose Close timed out and who is about to close the
+// parent Store: the ingestor writes on its own connection, so it could
+// otherwise still commit queued work after the Store closed. It stops all
+// further writes, lets the item in progress finish (each is bounded to ten
+// seconds), completes every other queued item with ErrIngestorAbandoned, and
+// waits for the ingestor to finish and release its writer.
+func (i *Ingestor) Abandon(ctx context.Context) error {
+	if i == nil {
+		return nil
+	}
+	i.abandoned.Store(true)
+	return i.Close(ctx)
+}
+
 func (i *Ingestor) submit(ctx context.Context, item ingestionItem, nonBlocking bool) (IngestionReceipt, error) {
 	if i == nil {
 		return IngestionReceipt{}, ErrIngestorClosed
@@ -334,6 +355,15 @@ func (i *Ingestor) run() {
 				return
 			}
 			<-item.receipt.accepted
+			if i.abandoned.Load() {
+				i.stateMu.Lock()
+				i.stats.Failed++
+				i.stateMu.Unlock()
+				i.latency.complete(item.receipt, item.receipt.acceptedAt, i.now().UTC(), i.now().UTC(), false)
+				item.receipt.outcome = ingestionOutcome{result: IngestionResult{Kind: item.kind}, err: ErrIngestorAbandoned}
+				close(item.receipt.ready)
+				continue
+			}
 			startedAt := i.now().UTC()
 			result, err := i.process(item)
 			completedAt := i.now().UTC()
@@ -362,6 +392,9 @@ func (i *Ingestor) drainEpisodes() {
 }
 
 func (i *Ingestor) writeEpisode(event ingestionEpisode) {
+	if i.abandoned.Load() {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	if err := i.sink.recordIngestionEvent(ctx, event.kind, event.occurredAt, event.details); err != nil {

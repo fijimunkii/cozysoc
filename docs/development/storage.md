@@ -259,7 +259,11 @@ described in [retention settings](retention-settings.md).
   path for one bounded step or mutation, so closing the store waits for
   writers in flight and refuses new ones: none writes after the store has
   closed. Batch ingestion keeps one writer for as long as Device Watch
-  ingests, and its owner closes the ingestor before the store.
+  ingests, and its owner closes the ingestor before the store. If the
+  ingestor does not finish within the controller's ten-second shutdown
+  deadline, the controller abandons it before closing the store: the item in
+  progress finishes, and every item still queued completes as not written,
+  with nothing more recorded.
 
 The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
 
