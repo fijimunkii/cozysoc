@@ -146,10 +146,11 @@ func (s *Store) AcknowledgeArrivalFinding(ctx context.Context, findingID string)
 		return time.Time{}, false, err
 	}
 	now := s.now().UTC()
-	tx, err := s.conn.BeginTx(ctx, nil)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return time.Time{}, false, fmt.Errorf("begin arrival acknowledgement: %w", err)
 	}
+	defer endWrite()
 	defer tx.Rollback()
 	var acknowledged sql.NullInt64
 	err = tx.QueryRowContext(ctx, `SELECT acknowledged_at_ns FROM findings

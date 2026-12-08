@@ -83,3 +83,41 @@ func openPinnedWriter(ctx context.Context, store *Store, query string, now func(
 	}
 	return writer, nil
 }
+
+// beginWrite begins an immediate write transaction on a new pinned writer,
+// for a mutation that reads before it writes. On the store's own connection
+// such a transaction would begin deferred, and its promotion from reading to
+// writing fails with SQLITE_BUSY at once, without the busy handler, while a
+// worker step (device deletion, retention clamp, ingestion, restore) holds the
+// write lock on its connection. Beginning immediately on its own connection
+// waits under busy_timeout instead, without holding the store's connection,
+// whose other callers' statements would otherwise run inside this
+// transaction. The writer holds the store's lifecycle until endWrite, so
+// Close waits for it and a mutation after Close is refused, as one on the
+// store's closed connection was. The caller defers endWrite() before
+// tx.Rollback(), so the transaction ends before its connection closes.
+func (s *Store) beginWrite(ctx context.Context) (endWrite func(), tx *sql.Tx, err error) {
+	if s == nil || s.conn == nil || s.now == nil {
+		return nil, nil, fmt.Errorf("storage is unavailable")
+	}
+	s.lifecycle.RLock()
+	if s.closed {
+		s.lifecycle.RUnlock()
+		return nil, nil, sql.ErrConnDone
+	}
+	pinned, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	if err != nil {
+		s.lifecycle.RUnlock()
+		return nil, nil, err
+	}
+	endWrite = func() {
+		_ = pinned.Close()
+		s.lifecycle.RUnlock()
+	}
+	tx, err = pinned.conn.BeginTx(ctx, nil)
+	if err != nil {
+		endWrite()
+		return nil, nil, err
+	}
+	return endWrite, tx, nil
+}

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/domain"
@@ -54,6 +55,12 @@ type Store struct {
 	path             string
 	limits           Limits
 	now              func() time.Time
+	// lifecycle is held for reading by each mutation's own writer (beginWrite)
+	// from before it opens until it closes, and for writing by Close, which so
+	// waits for them and refuses later ones: a writer opens the database by
+	// path, so it could otherwise write after Close returned.
+	lifecycle sync.RWMutex
+	closed    bool
 }
 
 func Open(stateDir string, limits Limits) (*Store, error) {
@@ -129,6 +136,9 @@ func (s *Store) Close() error {
 	if s == nil {
 		return nil
 	}
+	s.lifecycle.Lock()
+	s.closed = true
+	s.lifecycle.Unlock()
 	var result error
 	if s.gatewayHistoryDB != nil {
 		result = s.gatewayHistoryDB.Close()
@@ -479,9 +489,13 @@ func (s *Store) StorageEventCount(ctx context.Context, kind string) (int, error)
 
 func (s *Store) configure(ctx context.Context) error {
 	for _, statement := range []string{
+		// First: later pragmas read the schema, which waits for, rather than
+		// fails at once on, another connection's exclusive lock only once a
+		// busy timeout is set. A mutation's writer opens while a worker may be
+		// committing.
+		"PRAGMA busy_timeout = 5000",
 		"PRAGMA foreign_keys = ON",
 		"PRAGMA synchronous = FULL",
-		"PRAGMA busy_timeout = 5000",
 		"PRAGMA trusted_schema = OFF",
 		// Overwrite freed pages, so deleted evidence does not linger in free
 		// pages of the database file (ADR 0010). Every writer comes here.

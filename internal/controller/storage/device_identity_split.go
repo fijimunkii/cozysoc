@@ -169,10 +169,11 @@ func (s *Store) SplitDeviceObservation(ctx context.Context, scopeID, sourceID, o
 	if err != nil {
 		return "", false, err
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return "", false, fmt.Errorf("begin device split: %w", err)
 	}
+	defer endWrite()
 	defer tx.Rollback()
 	var active int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM network_scopes WHERE id=? AND kind='lan' AND retired_at_ns IS NULL`, scopeID).Scan(&active); err != nil {
@@ -284,10 +285,11 @@ func (s *Store) UndoDeviceSplitObservation(ctx context.Context, scopeID, observa
 	if err != nil {
 		return false, err
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return false, err
 	}
+	defer endWrite()
 	defer tx.Rollback()
 	var sourceID, targetID string
 	err = tx.QueryRowContext(ctx, `SELECT source_device_id,target_device_id FROM device_identity_splits WHERE scope_id=? AND observation_id=?`, scopeID, observationID).Scan(&sourceID, &targetID)
