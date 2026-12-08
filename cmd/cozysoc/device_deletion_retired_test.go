@@ -246,4 +246,19 @@ func TestRetiredNetworksCLIAndDeletePreviewNameTheNetwork(t *testing.T) {
 	if text := readPreview(); !strings.Contains(text, "network: retired ") || !strings.Contains(text, "Nothing was changed") {
 		t.Fatalf("preview:\n%s", text)
 	}
+	// A pending deletion's preview names the retired network too.
+	preview, err := h.DeviceDeletePreview(ctx, api.DeviceDeletePreviewParams{DeviceID: deletionDevice})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DeviceDelete(ctx, api.DeviceDeleteParams{ReviewID: preview.ReviewID}); err != nil {
+		t.Fatal(err)
+	}
+	pendingOut, readPending := outputFile(t)
+	if err := run(ctx, []string{"device", "delete", "--state-dir", dir, deletionDevice}, pendingOut, pendingOut); err != nil {
+		t.Fatal(err)
+	}
+	if text := readPending(); !strings.Contains(text, "already has a deletion in progress") || !strings.Contains(text, "network: retired ") {
+		t.Fatalf("pending:\n%s", text)
+	}
 }

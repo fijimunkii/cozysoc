@@ -184,6 +184,10 @@ func (h *controllerAPIHandler) DeviceDeletePreview(ctx context.Context, p api.De
 	case errors.Is(err, storage.ErrDeviceDeletionAddressLimit):
 		out := newDeviceDeletionPreview(p.DeviceID)
 		out.Refusal = &api.DeviceDeletionRefusal{Code: api.DeviceDeletionRefusedAddressLimit, Message: errDeletionTooMany.Message}
+		if preview.ScopeRetiredAt != nil {
+			retired := preview.ScopeRetiredAt.UTC()
+			out.NetworkRetiredAt = &retired
+		}
 		return out, nil
 	case errors.Is(err, storage.ErrDeviceNotInScope):
 		return api.DeviceDeletionPreview{}, errDeletionNotFound
