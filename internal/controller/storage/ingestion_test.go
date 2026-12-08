@@ -304,7 +304,7 @@ func stringsContain(value, part string) bool {
 func TestAbandonStopsQueuedWritesAfterACloseTimeout(t *testing.T) {
 	sink := newFakeIngestionSink()
 	sink.blockObservation = true
-	ingestor, err := newIngestor(sink, 4, nil)
+	ingestor, err := newIngestor(sink, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,6 +317,11 @@ func TestAbandonStopsQueuedWritesAfterACloseTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A full queue queues a backpressure episode, which must not be recorded
+	// once the ingestor is abandoned.
+	if _, err := ingestor.TrySubmitObservation(ingestionObservation("obs.3"), nil); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("overflow: %v", err)
+	}
 	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	if err := ingestor.Close(short); !errors.Is(err, context.DeadlineExceeded) {
@@ -325,10 +330,13 @@ func TestAbandonStopsQueuedWritesAfterACloseTimeout(t *testing.T) {
 
 	abandoned := make(chan error, 1)
 	go func() { abandoned <- ingestor.Abandon(context.Background()) }()
+	for !ingestor.abandoned.Load() {
+		time.Sleep(time.Millisecond)
+	}
 	select {
 	case err := <-abandoned:
 		t.Fatalf("Abandon returned while a write was in progress: %v", err)
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	close(sink.release)
 	if err := <-abandoned; err != nil {

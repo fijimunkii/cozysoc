@@ -263,7 +263,9 @@ described in [retention settings](retention-settings.md).
   ingestor does not finish within the controller's ten-second shutdown
   deadline, the controller abandons it before closing the store: the item in
   progress finishes, and every item still queued completes as not written,
-  with nothing more recorded.
+  with nothing more recorded. That wait is bounded too: a write stalled past
+  it, for example on a disk that stopped responding, may still commit as the
+  controller exits, after the store has closed.
 
 The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
 

@@ -24,8 +24,8 @@ var (
 	// ErrIngestorAbandoned is the outcome of work still queued when the
 	// owner abandoned the ingestor (Abandon): it was not written.
 	ErrIngestorAbandoned = errors.New("ingestor was abandoned before this work was written")
-	ErrQueueFull      = errors.New("ingestion queue is full")
-	ErrBackpressure   = errors.New("ingestion backpressure prevented enqueue")
+	ErrQueueFull         = errors.New("ingestion queue is full")
+	ErrBackpressure      = errors.New("ingestion backpressure prevented enqueue")
 )
 
 type IngestionKind string
