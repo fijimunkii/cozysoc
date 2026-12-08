@@ -160,7 +160,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
             </div> : null}
           </div>
         ) : (
-          <div className="device-table-wrap">
+          <div className="device-table-wrap" role="region" aria-label="Device table" tabIndex={0}>
             <table className="device-table">
               <thead>
                 <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence ? <th>Evidence</th> : null}{canEditLabels ? <th>Label</th> : null}</tr>
