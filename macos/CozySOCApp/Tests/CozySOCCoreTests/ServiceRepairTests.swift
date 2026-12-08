@@ -142,10 +142,16 @@ final class ServiceRepairTests: XCTestCase {
         XCTAssertEqual(h.base.log.all, [])
     }
 
-    func testAnAnswerWhileLaunchdReportsNoProcessIsNotHealthy() async {
+    func testAnAnswerWhileLaunchdsReportIsUnreadableIsNeitherHealthyNorBlamed() async {
         let h = RepairHarness(answers: [.success(Self.service)])
-        h.base.launchd.pid = nil
+        h.base.launchd.stateUnreadable = true
+        let launchd = h.base.launchd
         h.answersAfterKickstart()
+        let kickstart = h.kickstarter.onKickstart
+        h.kickstarter.onKickstart = {
+            launchd.stateUnreadable = false
+            kickstart?()
+        }
         let outcome = await h.repair.run()
         XCTAssertEqual(outcome, .restarted(version: "0.1.1"))
         XCTAssertEqual(h.base.log.all, ["kickstart"])
@@ -176,6 +182,33 @@ final class ServiceRepairTests: XCTestCase {
         h.answersAfterKickstart()
         let outcome = await h.repair.run()
         XCTAssertEqual(outcome, .restarted(version: "0.1.1"))
+    }
+
+    func testATerminalControllerThatKeepsTheJobFromStartingIsNamedNotReinstalled() async {
+        // launchd's job exits at startup, so it never has a process ID, while
+        // a controller started from Terminal answers throughout.
+        let h = RepairHarness(answers: [.success(Self.manual)])
+        h.base.launchd.pid = nil
+        let outcome = await h.repair.run()
+        guard case .otherController(let detail, false) = outcome else {
+            return XCTFail("unexpected \(outcome)")
+        }
+        XCTAssertTrue(detail.contains("700"))
+        XCTAssertEqual(h.base.log.all, [])
+    }
+
+    func testAReparentedControllerThatKeepsAnsweringWhileTheJobIsDownIsNamed() async {
+        let h = RepairHarness(answers: [.success(Self.manual)])
+        h.base.launchd.pid = nil
+        h.processes.processes[Self.manual.pid] = ProcessDescription(executablePath: Self.executable, parentPID: 1)
+        let outcome = await h.repair.run()
+        guard case .otherController(let detail, false) = outcome else {
+            return XCTFail("unexpected \(outcome)")
+        }
+        XCTAssertTrue(detail.contains("700"))
+        // It was given the whole probe time before being named.
+        XCTAssertEqual(h.base.log.all, [])
+        XCTAssertGreaterThan(h.controller.calls, 1)
     }
 
     func testAServiceRunFromAnotherCopyOfTheAppIsRegisteredAgainFromThisOne() async {
@@ -457,13 +490,18 @@ final class ServiceRepairTests: XCTestCase {
         XCTAssertEqual(h.base.log.all, [])
     }
 
-    func testLaunchctlPrintYieldsOnlyTheJobsOwnProcessID() {
-        let print = "gui/501/com.cozysoc.controller = {\n\tactive count = 1\n\tstate = running\n\tpid = 73838\n\tendpoints = {\n\t\tpid = 12\n\t}\n}\n"
-        XCTAssertEqual(launchdJobPID(fromPrintOutput: Data(print.utf8)), 73838)
-        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("gui/501/x = {\n\tstate = not running\n\tendpoints = {\n\t\tpid = 12\n\t}\n}\n".utf8)))
-        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("\tpid = 12a\n".utf8)))
-        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("\tpid = 1\n".utf8)))
-        XCTAssertNil(launchdJobPID(fromPrintOutput: Data("\tpid = 99999999999\n".utf8)))
+    func testLaunchctlPrintYieldsOnlyTheJobsOwnStateAndProcessID() {
+        func state(_ text: String) -> LaunchdJobState { launchdJobState(fromPrintOutput: Data(text.utf8)) }
+        XCTAssertEqual(state("gui/501/com.cozysoc.controller = {\n\tactive count = 1\n\tstate = running\n\tpid = 73838\n\tendpoints = {\n\t\tpid = 12\n\t}\n}\n"), .running(pid: 73838))
+        XCTAssertEqual(state("gui/501/x = {\n\tstate = not running\n\tendpoints = {\n\t\tpid = 12\n\t}\n}\n"), .notRunning)
+        XCTAssertEqual(state("gui/501/x = {\n\tstate = spawn scheduled\n}\n"), .notRunning)
+        XCTAssertEqual(state("gui/501/x = {\n\tstate = running\n}\n"), .unknown)
+        XCTAssertEqual(state("gui/501/x = {\n\t\tstate = not running\n}\n"), .unknown)
+        XCTAssertEqual(state("\tstate = running\n\tpid = 12a\n"), .unknown)
+        XCTAssertEqual(state("\tstate = running\n\tpid = 1\n"), .unknown)
+        XCTAssertEqual(state("\tstate = running\n\tpid = 99999999999\n"), .unknown)
+        XCTAssertEqual(state("\tstate = not running\n\tpid = 600\n"), .unknown)
+        XCTAssertEqual(state(""), .unknown)
     }
 
     func testStatusOutputYieldsVersionAndProcessID() {

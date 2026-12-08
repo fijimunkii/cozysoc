@@ -372,9 +372,12 @@ first step that works:
    the process that answered is not the job's and is still running, it holds
    the state directory and the service's controller cannot start: the result
    names it and says to stop it, and nothing is changed. A process that has
-   exited by then, as when launchd was replacing it, and a job for which
-   launchd reports no process, or whose report cannot be read, count as not
-   answering yet. A controller that answers is service
+   exited by then, as when launchd was replacing it, counts as not answering
+   yet. While launchd reports the job not running, as when it exits at startup
+   because another process holds the state directory, a process launchd did
+   not start is named at once, and one whose parent is launchd is named if it
+   is still answering when the time is up. When launchd's report cannot be
+   read, nothing is concluded about who answered. A controller that answers is service
    health, not network coverage.
 3. **Restart.** `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, then
    waits for the service's controller to answer at the bundled version, which

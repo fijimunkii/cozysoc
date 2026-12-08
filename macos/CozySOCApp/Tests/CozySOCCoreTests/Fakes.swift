@@ -92,8 +92,11 @@ final class FakeLaunchd: LaunchdJob, @unchecked Sendable {
     var bootoutError: Error?
     var queryError: Error?
     private(set) var queries = 0
-    /// The running instance's process ID while loaded.
+    /// The running instance's process ID while loaded; nil while loaded
+    /// means launchd reports it not running.
     var pid: Int32?
+    /// launchd's report cannot be read.
+    var stateUnreadable = false
     /// Runs on every isLoaded query, for state that changes while the app
     /// waits for launchd.
     var onUnloadQuery: (() -> Void)?
@@ -133,8 +136,11 @@ final class FakeLaunchd: LaunchdJob, @unchecked Sendable {
         unloadRequested = true
     }
 
-    func runningPID() async -> Int32? {
-        loaded ? pid : nil
+    func runningState() async -> LaunchdJobState {
+        guard loaded, !stateUnreadable else {
+            return .unknown
+        }
+        return pid.map { .running(pid: $0) } ?? .notRunning
     }
 }
 

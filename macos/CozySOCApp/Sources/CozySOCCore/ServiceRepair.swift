@@ -128,7 +128,7 @@ public struct ServiceRepair: Sendable {
         case .bundled:
             return stillOn(.healthy(version: bundled))
         case .other(let detail):
-            return .otherController(detail, reregistered: false)
+            return stillOn(.otherController(detail, reregistered: false))
         case .failed:
             break
         }
@@ -143,7 +143,7 @@ public struct ServiceRepair: Sendable {
             case .bundled:
                 return stillOn(.restarted(version: bundled))
             case .other(let detail):
-                return .otherController(detail, reregistered: false)
+                return stillOn(.otherController(detail, reregistered: false))
             case .failed:
                 break
             }
@@ -277,10 +277,14 @@ public struct ServiceRepair: Sendable {
     private func waitForBundled(_ version: String, timeout: Double) async -> Wait {
         let deadline = coordinator.now() + timeout
         var last: String?
+        var suspect: String?
         while true {
             // Always one status call; after that, none once the time is up,
             // even after a sleep that overran it, as while the Mac slept.
             if let last, coordinator.now() >= deadline {
+                if let suspect {
+                    return .other(suspect)
+                }
                 return .failed("within \(Int(timeout)) seconds: \(last)")
             }
             switch await probe(version) {
@@ -288,8 +292,9 @@ public struct ServiceRepair: Sendable {
                 return .bundled
             case .other(let detail):
                 return .other(detail)
-            case .notYet(let detail):
+            case .notYet(let detail, let latestSuspect):
                 last = detail
+                suspect = latestSuspect
             }
             let remaining = deadline - coordinator.now()
             if remaining > 0 {
@@ -301,7 +306,11 @@ public struct ServiceRepair: Sendable {
     private enum Probe {
         case bundled
         case other(String)
-        case notYet(String)
+        /// `suspect` is what to report if the wait ends this way: a live
+        /// process that is not the job's answered, while launchd reported no
+        /// process for the job, as when the job exits at startup because
+        /// that process holds the state directory.
+        case notYet(String, suspect: String? = nil)
     }
 
     /// One status call, and which process answered it. A process launchd did
@@ -318,10 +327,26 @@ public struct ServiceRepair: Sendable {
         guard let description = processes.describe(pid: process.pid) else {
             return .notYet("the process that answered (\(process.pid)) could not be inspected")
         }
+        let elsewhere = description.executablePath != expectedExecutable
+            ? "Process \(process.pid), \(displayLine(description.executablePath)), answers on Cozy SOC's data directory, so the background service's controller cannot start. Quit that process, then choose Repair… again."
+            : "Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again."
         // Its parent alone does not tell: a process whose launcher exited is
         // reparented to launchd (process 1) too. The job's own process ID does.
-        guard let jobPID = await coordinator.launchd.runningPID() else {
-            return .notYet("launchd reports no running process for the service, while process \(process.pid) answers")
+        let jobPID: Int32
+        switch await coordinator.launchd.runningState() {
+        case .running(let pid):
+            jobPID = pid
+        case .notRunning:
+            if description.parentPID != 1 {
+                // Not started by launchd at all.
+                return .other(elsewhere)
+            }
+            // Possibly the job's previous process on its way out; if it keeps
+            // answering until the time is up, it is the one in the way.
+            return .notYet("launchd reports no running process for the service, while process \(process.pid) answers", suspect: elsewhere)
+        case .unknown:
+            // Without launchd's answer nothing is known about who answered.
+            return .notYet("launchd's report on the service could not be read, while process \(process.pid) answers")
         }
         if jobPID == process.pid {
             if description.executablePath != expectedExecutable {
@@ -339,10 +364,7 @@ public struct ServiceRepair: Sendable {
         guard processes.describe(pid: process.pid) != nil else {
             return .notYet("process \(process.pid) answered and has since exited")
         }
-        if description.executablePath != expectedExecutable {
-            return .other("Process \(process.pid), \(displayLine(description.executablePath)), answers on Cozy SOC's data directory, so the background service's controller cannot start. Quit that process, then choose Repair… again.")
-        }
-        return .other("Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again.")
+        return .other(elsewhere)
     }
 }
 

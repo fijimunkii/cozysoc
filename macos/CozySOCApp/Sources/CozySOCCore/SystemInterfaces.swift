@@ -77,30 +77,47 @@ public protocol LaunchdJob: Sendable {
     func isLoaded() async throws -> Bool
     /// Asks launchd to unload the job. Callers confirm with `isLoaded`.
     func bootout() async throws
-    /// The process ID of the job's running instance, or nil when launchd
-    /// reports none: the job is not loaded, not running, or its report could
-    /// not be read.
-    func runningPID() async -> Int32?
+    /// Whether the job's instance is running, and its process ID.
+    func runningState() async -> LaunchdJobState
 }
 
-/// Reads the job's own `pid = N` line, one tab deep, from `launchctl print`.
-/// The output is not a stable interface, so anything else gives nil, which
-/// callers treat as unknown.
-public func launchdJobPID(fromPrintOutput data: Data) -> Int32? {
+/// What `launchctl print` says about the job's instance.
+public enum LaunchdJobState: Sendable, Equatable {
+    case running(pid: Int32)
+    /// launchd reports the job loaded but not running, for example between
+    /// restarts.
+    case notRunning
+    /// Not loaded, or the report could not be read.
+    case unknown
+}
+
+/// Reads the job's own `state = …` and `pid = N` lines, one tab deep, from
+/// `launchctl print`. The output is not a stable interface: anything that
+/// does not read as a running instance with a process ID, or as a state other
+/// than running, is `unknown`.
+public func launchdJobState(fromPrintOutput data: Data) -> LaunchdJobState {
     guard data.count <= 256 * 1024 else {
-        return nil
+        return .unknown
     }
+    var state: Substring?
+    var pidText: Substring?
     for line in String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false) {
-        guard line.hasPrefix("\tpid = ") else {
-            continue
+        if state == nil, line.hasPrefix("\tstate = ") {
+            state = line.dropFirst("\tstate = ".count)
+        } else if pidText == nil, line.hasPrefix("\tpid = ") {
+            pidText = line.dropFirst("\tpid = ".count)
         }
-        let digits = line.dropFirst("\tpid = ".count)
-        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), let pid = Int32(digits), pid > 1 else {
-            return nil
-        }
-        return pid
     }
-    return nil
+    if let pidText {
+        guard state == "running", !pidText.isEmpty, pidText.allSatisfy({ $0.isASCII && $0.isNumber }), let pid = Int32(pidText), pid > 1 else {
+            return .unknown
+        }
+        return .running(pid: pid)
+    }
+    if let state, !state.isEmpty, state != "running" {
+        return .notRunning
+    }
+    return .unknown
 }
 
 /// The plist `cozysoc service install` writes under ~/Library/LaunchAgents.
