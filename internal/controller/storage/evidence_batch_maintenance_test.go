@@ -149,7 +149,7 @@ func TestMixedRetentionCommitFailureDoesNotAcknowledge(t *testing.T) {
 	if ok, err := batchSQLAppend(t, db, r); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	writer, err := openEvidenceBatchWriter(context.Background(), s)
+	writer, err := openEvidenceBatchWriter(context.Background(), s, false)
 	if err != nil {
 		t.Fatal(err)
 	}

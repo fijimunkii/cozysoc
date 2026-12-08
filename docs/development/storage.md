@@ -255,6 +255,11 @@ described in [retention settings](retention-settings.md).
   failing at once, as a deferred transaction's promotion from reading to
   writing would, and it waits without holding the store's own connection,
   whose other statements would otherwise run inside its transaction.
+- **Closing.** Every writer except batch ingestion's opens the database by
+  path for one bounded step or mutation, so closing the store waits for
+  writers in flight and refuses new ones: none writes after the store has
+  closed. Batch ingestion keeps one writer for as long as Device Watch
+  ingests, and its owner closes the ingestor before the store.
 
 The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
 

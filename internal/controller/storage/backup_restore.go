@@ -181,7 +181,7 @@ func (s *Store) ApplyBackupRestore(ctx context.Context, input BackupRestoreInput
 	// autocommit writes, such as run audits, and roll them back with a failed
 	// restore. _txlock=immediate takes the write lock before planning, so the
 	// plan and the writes see one database state.
-	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	writer, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
 		return BackupRestorePlan{}, fmt.Errorf("open backup restore writer: %w", err)
 	}

@@ -29,7 +29,7 @@ func (s *Store) PruneEvidenceBatchExpired(ctx context.Context, now time.Time, ma
 	if err := validateMixedRetentionLimits(now, maxRows, maxBatches); err != nil {
 		return nil, err
 	}
-	writer, err := openEvidenceBatchWriter(ctx, s)
+	writer, err := openEvidenceBatchWriter(ctx, s, true)
 	if err != nil {
 		return nil, err
 	}

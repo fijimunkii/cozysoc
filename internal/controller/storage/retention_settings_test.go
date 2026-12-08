@@ -207,7 +207,7 @@ func TestRetentionPolicyIsLiveForOpenWritersAndStagers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer, err := openEvidenceBatchWriter(ctx, s)
+	writer, err := openEvidenceBatchWriter(ctx, s, false)
 	if err != nil {
 		t.Fatal(err)
 	}

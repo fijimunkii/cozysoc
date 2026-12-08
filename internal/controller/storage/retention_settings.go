@@ -540,7 +540,7 @@ func (s *Store) ApplyRetentionChange(ctx context.Context, class domain.Retention
 	defer policy.writes.Unlock()
 	current, _ := policy.duration(domain.RetentionStandard)
 	change := RetentionChange{Previous: current, Current: current}
-	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	writer, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
 		return RetentionChange{}, fmt.Errorf("open retention writer: %w", err)
 	}
@@ -631,7 +631,7 @@ func (s *Store) RunRetentionApplyStep(ctx context.Context) (RetentionApplyStep, 
 	if s == nil || s.conn == nil || s.now == nil {
 		return RetentionApplyStep{}, fmt.Errorf("storage is unavailable")
 	}
-	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	writer, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
 		return RetentionApplyStep{}, retentionApplyBusy(fmt.Errorf("open retention writer: %w", err))
 	}

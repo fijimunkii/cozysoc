@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
@@ -19,11 +20,21 @@ import (
 // waits under busy_timeout instead. Ingestion takes the retention policy hold
 // before it begins, and a retention change takes the policy lock before it
 // touches SQLite, so the two waits cannot form a cycle.
-func openEvidenceBatchWriter(ctx context.Context, store *Store) (*Store, error) {
+//
+// A step writer (step true) holds the store's lifecycle until it closes, as
+// openStepWriter does. The ingestor's long-lived writer does not: its owner
+// closes the ingestor before the store.
+func openEvidenceBatchWriter(ctx context.Context, store *Store, step bool) (*Store, error) {
 	if store == nil || store.conn == nil {
 		return nil, fmt.Errorf("batch writer requires storage")
 	}
-	writer, err := openPinnedWriter(ctx, store, "mode=rw&_txlock=immediate", time.Now)
+	var writer *Store
+	var err error
+	if step {
+		writer, err = store.openStepWriter(ctx, time.Now)
+	} else {
+		writer, err = openPinnedWriter(ctx, store, "mode=rw&_txlock=immediate", time.Now)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -84,36 +95,51 @@ func openPinnedWriter(ctx context.Context, store *Store, query string, now func(
 	return writer, nil
 }
 
-// beginWrite begins an immediate write transaction on a new pinned writer,
-// for a mutation that reads before it writes. On the store's own connection
-// such a transaction would begin deferred, and its promotion from reading to
+// openStepWriter opens an immediate pinned writer for one bounded write: a
+// mutation (beginWrite) or a worker step such as a device deletion, retention
+// or restore step. It holds the store's lifecycle from before it opens until
+// it closes, so Close waits for it, and refuses to open once the store is
+// closed: the writer opens the database by path, so it could otherwise write
+// after Close returned. Callers must not open a second step writer while
+// holding one, since a Close waiting between the two would block the second.
+func (s *Store) openStepWriter(ctx context.Context, now func() time.Time) (*Store, error) {
+	if s == nil || s.conn == nil || now == nil {
+		return nil, fmt.Errorf("storage is unavailable")
+	}
+	s.lifecycle.RLock()
+	if s.closed {
+		s.lifecycle.RUnlock()
+		return nil, sql.ErrConnDone
+	}
+	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", now)
+	if err != nil {
+		s.lifecycle.RUnlock()
+		return nil, err
+	}
+	var once sync.Once
+	writer.release = func() { once.Do(s.lifecycle.RUnlock) }
+	return writer, nil
+}
+
+// beginWrite begins an immediate write transaction on a new step writer, for
+// a mutation that reads before it writes. On the store's own connection such
+// a transaction would begin deferred, and its promotion from reading to
 // writing fails with SQLITE_BUSY at once, without the busy handler, while a
 // worker step (device deletion, retention clamp, ingestion, restore) holds the
 // write lock on its connection. Beginning immediately on its own connection
 // waits under busy_timeout instead, without holding the store's connection,
 // whose other callers' statements would otherwise run inside this
-// transaction. The writer holds the store's lifecycle until endWrite, so
-// Close waits for it and a mutation after Close is refused, as one on the
-// store's closed connection was. The caller defers endWrite() before
-// tx.Rollback(), so the transaction ends before its connection closes.
+// transaction. The caller defers endWrite() before tx.Rollback(), so the
+// transaction ends before its connection closes.
 func (s *Store) beginWrite(ctx context.Context) (endWrite func(), tx *sql.Tx, err error) {
 	if s == nil || s.conn == nil || s.now == nil {
 		return nil, nil, fmt.Errorf("storage is unavailable")
 	}
-	s.lifecycle.RLock()
-	if s.closed {
-		s.lifecycle.RUnlock()
-		return nil, nil, sql.ErrConnDone
-	}
-	pinned, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	pinned, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
-		s.lifecycle.RUnlock()
 		return nil, nil, err
 	}
-	endWrite = func() {
-		_ = pinned.Close()
-		s.lifecycle.RUnlock()
-	}
+	endWrite = func() { _ = pinned.Close() }
 	tx, err = pinned.conn.BeginTx(ctx, nil)
 	if err != nil {
 		endWrite()
