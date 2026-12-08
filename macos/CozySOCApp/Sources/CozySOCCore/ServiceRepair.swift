@@ -106,7 +106,7 @@ public struct ServiceRepair: Sendable {
         guard status == .enabled else {
             return .notOn(status)
         }
-        if let refusal = developerInstallRefusal(changed: false) {
+        if let refusal = developerInstallRefusal(.unchanged) {
             return refusal
         }
 
@@ -135,7 +135,7 @@ public struct ServiceRepair: Sendable {
 
         // Restart the job from the registered definition. A failed or
         // unhelpful kickstart is not final: registering again may still work.
-        if let stop = changedSinceStart(changed: false) {
+        if let stop = changedSinceStart(.unchanged) {
             return stop
         }
         if (try? await kickstarter.kickstart()) != nil {
@@ -149,7 +149,7 @@ public struct ServiceRepair: Sendable {
             }
         }
 
-        if let stop = changedSinceStart(changed: true) {
+        if let stop = changedSinceStart(.maybeRestarted) {
             return stop
         }
         do {
@@ -174,7 +174,7 @@ public struct ServiceRepair: Sendable {
 
         // `cozysoc service install` may have written its plist while launchd
         // stopped the job; registering now would take its label.
-        if let refusal = developerInstallRefusal(changed: true) {
+        if let refusal = developerInstallRefusal(.unregistered) {
             return refusal
         }
         do {
@@ -196,7 +196,7 @@ public struct ServiceRepair: Sendable {
         case .bundled:
             return stillOn(.reregistered(version: bundled))
         case .other(let detail):
-            return .otherController(detail, reregistered: true)
+            return stillOn(.otherController(detail, reregistered: true))
         case .failed(let detail):
             switch coordinator.agent.status() {
             case .enabled:
@@ -225,23 +225,36 @@ public struct ServiceRepair: Sendable {
         }
     }
 
-    private func developerInstallRefusal(changed: Bool) -> RepairOutcome? {
+    /// How far a repair got before a check stopped it, for the result text.
+    private enum Stage {
+        case unchanged
+        case maybeRestarted
+        case unregistered
+    }
+
+    private func developerInstallRefusal(_ stage: Stage) -> RepairOutcome? {
         do {
             if let install = try coordinator.developerPlist.inspect() {
-                return .refusedDeveloperInstall(path: install.path, changed: changed)
+                return .refusedDeveloperInstall(path: install.path, changed: stage != .unchanged)
             }
         } catch {
-            return .refusedDeveloperPlist("\(coordinator.paths.developerPlist) could not be checked: \(describe(error)). \(changed ? "The controller may have been restarted; nothing else was changed." : "Nothing was changed.")")
+            let state: String
+            switch stage {
+            case .unchanged: state = "Nothing was changed."
+            case .maybeRestarted: state = "The controller may have been restarted; nothing else was changed."
+            case .unregistered: state = "The service was turned off to register it again, so no Cozy SOC service is registered now. Your data is kept. Choose Turn On once that path is a regular file or gone."
+            }
+            return .refusedDeveloperPlist("\(coordinator.paths.developerPlist) could not be checked: \(describe(error)). \(state)")
         }
         return nil
     }
 
-    private func changedSinceStart(changed: Bool) -> RepairOutcome? {
+    private func changedSinceStart(_ stage: Stage) -> RepairOutcome? {
         let status = coordinator.agent.status()
         if status != .enabled {
             return .changedMeanwhile(status)
         }
-        return developerInstallRefusal(changed: changed)
+        return developerInstallRefusal(stage)
     }
 
     // MARK: Waiting for the bundled controller
@@ -305,25 +318,31 @@ public struct ServiceRepair: Sendable {
         guard let description = processes.describe(pid: process.pid) else {
             return .notYet("the process that answered (\(process.pid)) could not be inspected")
         }
-        if description.executablePath != expectedExecutable {
-            return .other("Process \(process.pid), \(displayLine(description.executablePath)), answers on Cozy SOC's data directory, so the background service's controller cannot start. Quit that process, then choose Repair… again.")
-        }
-        let manual = "Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again."
-        if description.parentPID != 1 {
-            return .other(manual)
-        }
-        // A process whose launcher exited is reparented to launchd too, so
-        // only the job's own process ID tells the service's controller apart.
+        // Its parent alone does not tell: a process whose launcher exited is
+        // reparented to launchd (process 1) too. The job's own process ID does.
         guard let jobPID = await coordinator.launchd.runningPID() else {
             return .notYet("launchd reports no running process for the service, while process \(process.pid) answers")
         }
-        if jobPID != process.pid {
-            return .other(manual)
+        if jobPID == process.pid {
+            if description.executablePath != expectedExecutable {
+                // The registration runs another copy of the app's controller,
+                // which registering from this copy replaces.
+                return .notYet("launchd runs the controller from \(displayLine(description.executablePath)), not from this copy of Cozy SOC")
+            }
+            if ControllerVersionSync.same(process.version, version) {
+                return .bundled
+            }
+            return .notYet("the controller still reports \(process.version)")
         }
-        if ControllerVersionSync.same(process.version, version) {
-            return .bundled
+        // Not the job's process. It may be the one launchd is replacing,
+        // which has exited by now.
+        guard processes.describe(pid: process.pid) != nil else {
+            return .notYet("process \(process.pid) answered and has since exited")
         }
-        return .notYet("the controller still reports \(process.version)")
+        if description.executablePath != expectedExecutable {
+            return .other("Process \(process.pid), \(displayLine(description.executablePath)), answers on Cozy SOC's data directory, so the background service's controller cannot start. Quit that process, then choose Repair… again.")
+        }
+        return .other("Process \(process.pid), this app's controller started outside the background service, answers on Cozy SOC's data directory, so the background service's controller cannot start. Stop that process, for example in the Terminal window running it, then choose Repair… again.")
     }
 }
 

@@ -394,9 +394,12 @@ public struct ServiceCoordinator: Sendable {
         case queryFailed(String)
     }
 
+    /// Waits up to `stopTimeout` seconds on `now`, which counts time asleep,
+    /// so a Mac that sleeps through the wait does not extend it. After a wait
+    /// it asks launchd once more, so the answer is what launchd reports now.
     private func waitUntilUnloaded() async -> UnloadWait {
-        let attempts = max(1, Int((stopTimeout / pollInterval).rounded(.up)))
-        for attempt in 0...attempts {
+        let deadline = now() + stopTimeout
+        while true {
             do {
                 if try await !launchd.isLoaded() {
                     return .unloaded
@@ -404,11 +407,12 @@ public struct ServiceCoordinator: Sendable {
             } catch {
                 return .queryFailed("launchd could not be asked about \(ServiceIdentity.label): \(describe(error))")
             }
-            if attempt < attempts {
-                await sleeper.sleep(seconds: pollInterval)
+            let remaining = deadline - now()
+            if remaining <= 0 {
+                return .stillLoaded
             }
+            await sleeper.sleep(seconds: min(pollInterval, remaining))
         }
-        return .stillLoaded
     }
 }
 

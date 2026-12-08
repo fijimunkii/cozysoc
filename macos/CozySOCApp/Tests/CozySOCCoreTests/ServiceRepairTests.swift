@@ -32,9 +32,15 @@ final class FakeAnsweringController: AnsweringController, @unchecked Sendable {
 
 final class FakeProcessInspector: ProcessInspector, @unchecked Sendable {
     var processes: [Int32: ProcessDescription] = [:]
+    /// Processes that exit right after they are first inspected.
+    var exitAfterFirstLook: Set<Int32> = []
 
     func describe(pid: Int32) -> ProcessDescription? {
-        processes[pid]
+        let description = processes[pid]
+        if exitAfterFirstLook.contains(pid) {
+            processes[pid] = nil
+        }
+        return description
     }
 }
 
@@ -159,6 +165,54 @@ final class ServiceRepairTests: XCTestCase {
             return XCTFail("unexpected \(outcome)")
         }
         XCTAssertTrue(outcome.dialog.message.contains("registered again"))
+    }
+
+    func testAControllerThatExitsAsLaunchdReplacesItIsNotTakenForAManualOne() async {
+        // The old controller answers, then launchd replaces it before its
+        // job's process ID is read.
+        let h = RepairHarness(answers: [.success(Self.oldService)])
+        h.base.launchd.pid = Self.service.pid
+        h.processes.exitAfterFirstLook = [Self.oldService.pid]
+        h.answersAfterKickstart()
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .restarted(version: "0.1.1"))
+    }
+
+    func testAServiceRunFromAnotherCopyOfTheAppIsRegisteredAgainFromThisOne() async {
+        let h = RepairHarness(answers: [.success(RunningProcess(version: "0.1.1", pid: 500))])
+        h.processes.processes[500] = ProcessDescription(executablePath: "/Users/person/Downloads/Cozy SOC.app/Contents/Helpers/Cozy SOC Controller.app/Contents/MacOS/cozysoc", parentPID: 1)
+        h.answersAfterRegister()
+        let outcome = await h.repair.run()
+        XCTAssertEqual(outcome, .reregistered(version: "0.1.1"))
+        XCTAssertEqual(h.base.log.all, ["kickstart", "unregister", "register"])
+    }
+
+    func testTheStopWaitDoesNotOutlastItsTimeWhenTheMacSleeps() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        h.base.launchd.stuck = true
+        let coordinator = h.base.coordinator
+        try? await h.base.agent.unregister()
+        h.base.sleeper.asleepOnFirstWait = 3600
+        let outcome = await coordinator.turnOff()
+        guard case .failed = outcome else {
+            return XCTFail("unexpected \(outcome)")
+        }
+        // One query, one wait that overslept, one query on waking, which
+        // reports what launchd says now, and no further wait.
+        XCTAssertEqual(h.base.launchd.queries, 2)
+        XCTAssertEqual(h.base.sleeper.all.count, 1)
+    }
+
+    func testAnUncheckableDeveloperPathAfterStoppingSaysTheServiceIsOff() async {
+        let h = RepairHarness(answers: [.failure(notAnswering)])
+        let plist = h.base.plist
+        h.base.launchd.onUnloadQuery = { plist.inspectError = SimpleError("is a directory") }
+        let outcome = await h.repair.run()
+        guard case .refusedDeveloperPlist(let reason) = outcome else {
+            return XCTFail("unexpected \(outcome)")
+        }
+        XCTAssertTrue(reason.contains("no Cozy SOC service is registered"))
+        XCTAssertFalse(h.base.log.all.contains("register"))
     }
 
     func testAnotherExecutableAnsweringIsNamedAndNothingChanges() async {
