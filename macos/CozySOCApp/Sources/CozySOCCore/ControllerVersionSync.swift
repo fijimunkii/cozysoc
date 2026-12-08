@@ -189,29 +189,12 @@ public struct ControllerVersionSync: Sendable {
         return .failed(lastError)
     }
 
-    /// Waits until the running controller answers with `version`. The old
-    /// controller may still answer while it stops, and nothing answers while
-    /// launchd waits out its throttle interval.
+    /// Waits until the running controller answers with `version`.
     private func waitForVersion(_ version: String, timeout: Double) async -> Answer {
-        var last = "no answer"
-        let total = attempts(timeout)
-        for attempt in 0...total {
-            do {
-                let answered = try await running.runningVersion()
-                if Self.same(answered, version) {
-                    return .answered(answered)
-                }
-                last = ControllerVersion.isVersionToken(answered)
-                    ? "the controller still reports \(answered)"
-                    : "the controller reported an unreadable version"
-            } catch {
-                last = describe(error)
-            }
-            if attempt < total {
-                await sleeper.sleep(seconds: pollInterval)
-            }
+        switch await ControllerVersionPoller(running: running, sleeper: sleeper, pollInterval: pollInterval).wait(for: version, timeout: timeout) {
+        case .answered(let answered): return .answered(answered)
+        case .failed(let detail): return .failed(detail)
         }
-        return .failed("after \(Int(timeout)) seconds: \(last)")
     }
 
     /// Versions compare as `checkVersions` compares them, ignoring a leading

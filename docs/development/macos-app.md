@@ -206,7 +206,7 @@ See [Upgrading from an earlier developer bundle](service.md#upgrading-from-an-ea
 
   | Status | Shown as | Actions |
   | --- | --- | --- |
-  | `enabled` | On | Turn Off |
+  | `enabled` | On | Repair…, Turn Off |
   | `notRegistered` | Off | Turn On |
   | `notFound` | Off (macOS also reports this for an agent never registered) | Turn On |
   | `requiresApproval` | Needs approval | Open Login Items Settings, Turn Off |
@@ -220,12 +220,14 @@ See [Upgrading from an earlier developer bundle](service.md#upgrading-from-an-ea
   reason under it: a developer build, a build whose update key is still the
   placeholder, or one whose update settings are not the release settings. See
   [Updates](#updates).
+- **Repair…** See [Repair](#repair). Offered only while the service is on, the
+  app runs from Applications and no developer service shares the label.
 - **Uninstall…** See [Uninstall](#uninstall).
 - **Quit Cozy SOC.** Quit, logout, restart and shutdown are handled alike:
   - With no service step running, or with only a question on screen and
     nothing changed yet (such as whether to replace a developer service), the
     app quits at once and abandons the operation.
-  - While Turn On, Turn Off or Uninstall… is changing the service, the app
+  - While Turn On, Turn Off, Repair… or Uninstall… is changing the service, the app
     defers the quit until that step finishes, then quits without showing the
     step's result. No question is asked once a quit is waiting; a pending
     replacement counts as declined.
@@ -239,7 +241,10 @@ See [Upgrading from an earlier developer bundle](service.md#upgrading-from-an-ea
       retrying a refused registration: nothing is registered and the data is
       kept; open the app and choose **Turn On**;
     - while turning off or uninstalling: the menu shows the registration state
-      at the next launch; choose **Turn Off** or **Uninstall…** again.
+      at the next launch; choose **Turn Off** or **Uninstall…** again;
+    - while repairing: the service is still registered, or, between turning it
+      off and registering it again, nothing is registered and the data is
+      kept; choose **Repair…** or **Turn On** again.
 
 ### Running from a temporary copy or a disk image
 
@@ -335,6 +340,44 @@ that plist instead of claiming the controller stopped.
 The `launchctl` calls use `/bin/launchctl` with the fixed subcommands `print`
 and `bootout` on the fixed label, without a shell. Only the exit status of
 `print` is used.
+
+## Repair
+
+**Repair…** brings a service that is on back to the one this copy of the app
+defines. It never removes a developer service, never deletes data, logs or
+credentials, and runs nothing but the bundled `cozysoc` and `/bin/launchctl`
+with fixed arguments. After the person confirms, in order, stopping at the
+first step that works:
+
+1. **Checks.** As for Turn On, it refuses, changing nothing, when the app runs
+   from a temporary copy or a mounted volume, when the service is not on (the
+   result says to choose Turn On, or to approve Cozy SOC in Login Items), and
+   when a developer service shares the label, since the running controller may
+   then not be this app's. When the bundled controller's version cannot be
+   read or does not match the app's, the app reports itself as damaged and
+   says to download Cozy SOC again: registering that controller again would
+   not help.
+2. **Probe.** It asks the running controller for its version
+   (`cozysoc status`) for up to 10 seconds. If it answers as the bundled
+   build, nothing is changed and the result says so. A controller that answers
+   is service health, not network coverage.
+3. **Restart.** `launchctl kickstart -k gui/<uid>/com.cozysoc.controller`, then
+   up to 45 seconds for the bundled version to answer, which covers launchd's
+   10-second throttle and startup. A refused kickstart goes on to the next
+   step.
+4. **Register again.** As Turn Off does, it unregisters the agent and waits up
+   to 30 seconds for launchd to confirm the job stopped; if that is not
+   confirmed it stops there, with the service still registered. It then
+   registers the agent once, without the retry that follows replacing a
+   developer service, and waits up to 45 seconds for the bundled version to
+   answer. If macOS needs approval, the result offers Login Items Settings.
+
+If registering again fails, nothing is registered and the result says to
+choose Turn On. If the controller still does not answer, the result says the
+data is kept and to download Cozy SOC again, replace the app in Applications
+and choose Repair… again. Repair does not check the app's own code signature:
+macOS refuses to open an app whose signature no longer matches, and a fresh
+copy is the remedy either way.
 
 ## The embedded agent
 
@@ -499,7 +542,10 @@ the URL parser, how ready lines are matched to requests (start, new bootstrap,
 timeout, child exit), the status-to-menu mapping, the app-location checks, the
 quit decisions (idle, question only, step running, step finishing, bound
 reached), the version check, each migration step
-(refusal, success and failure at every step), Turn Off, the uninstall report,
+(refusal, success and failure at every step), Turn Off, Repair… (each
+refusal with nothing changed, a controller left alone when it answers, a
+restart, registering again after a refused or unhelpful restart, approval, and
+failure at every step), the uninstall report,
 the checked-in plists including the update settings, when the updater may start
 (developer build, placeholder or malformed key, other feed URLs, each weakened
 setting), and the [launch-time check](#after-an-update): a match, a restart that

@@ -34,6 +34,8 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
     var unregisterError: Error?
     /// What launchd reports once the app's agent is unregistered.
     var onUnregister: (() -> Void)?
+    /// Runs after a register call that succeeds.
+    var onRegister: (() -> Void)?
 
     init(log: CallLog, status: BackgroundServiceStatus) {
         self.log = log
@@ -53,6 +55,7 @@ final class FakeAgent: AgentRegistration, @unchecked Sendable {
             throw error
         }
         currentStatus = statusAfterRegister
+        onRegister?()
     }
 
     func unregister() async throws {

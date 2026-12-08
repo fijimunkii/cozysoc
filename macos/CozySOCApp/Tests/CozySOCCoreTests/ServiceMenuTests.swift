@@ -4,7 +4,7 @@ import XCTest
 final class ServiceMenuTests: XCTestCase {
     func testEachStatusMapsToItsActions() {
         let cases: [(BackgroundServiceStatus, String, [ServiceMenuAction])] = [
-            (.enabled, "Background service: On", [.turnOff]),
+            (.enabled, "Background service: On", [.repair, .turnOff]),
             (.notRegistered, "Background service: Off", [.turnOn]),
             (.requiresApproval, "Background service: Needs approval", [.openLoginItemsSettings, .turnOff]),
             (.notFound, "Background service: Off", [.turnOn]),
@@ -34,9 +34,18 @@ final class ServiceMenuTests: XCTestCase {
         XCTAssertTrue(serviceMenuModel(status: .notRegistered, developerInstallPresent: false).notes.isEmpty)
     }
 
+    func testRepairIsNotOfferedWhereTheRunningControllerMayNotBeThisApps() {
+        XCTAssertEqual(serviceMenuModel(status: .enabled, developerInstallPresent: false, mustMoveToApplications: true).actions, [.turnOff])
+        XCTAssertEqual(serviceMenuModel(status: .enabled, developerInstallPresent: true).actions, [.turnOff])
+        for status in [BackgroundServiceStatus.notRegistered, .notFound, .requiresApproval, .unknown] {
+            XCTAssertFalse(serviceMenuModel(status: status, developerInstallPresent: false).actions.contains(.repair), "\(status)")
+        }
+    }
+
     func testActionTitles() {
         XCTAssertEqual(ServiceMenuAction.turnOn.menuTitle, "Turn On")
         XCTAssertEqual(ServiceMenuAction.turnOff.menuTitle, "Turn Off")
+        XCTAssertEqual(ServiceMenuAction.repair.menuTitle, "Repair…")
         XCTAssertEqual(ServiceMenuAction.openLoginItemsSettings.menuTitle, "Open Login Items Settings")
     }
 }

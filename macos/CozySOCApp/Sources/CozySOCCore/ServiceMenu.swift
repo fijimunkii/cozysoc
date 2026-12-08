@@ -14,6 +14,7 @@ public enum BackgroundServiceStatus: Sendable, Equatable {
 public enum ServiceMenuAction: Sendable, Equatable {
     case turnOn
     case turnOff
+    case repair
     case openLoginItemsSettings
 }
 
@@ -34,12 +35,13 @@ public struct ServiceMenuModel: Sendable, Equatable {
 /// Maps the registration status, and whether a developer LaunchAgent plist is
 /// present, to the menu. It describes service registration only: a service
 /// that is on is not evidence of network coverage. An app that must first be
-/// moved to Applications offers no Turn On (see `AppLocation`).
+/// moved to Applications offers no Turn On or Repair… (see `AppLocation`), and
+/// Repair… is not offered while a developer service shares the label.
 public func serviceMenuModel(status: BackgroundServiceStatus, developerInstallPresent: Bool, mustMoveToApplications: Bool = false) -> ServiceMenuModel {
     var model: ServiceMenuModel
     switch status {
     case .enabled:
-        model = ServiceMenuModel(title: "Background service: On", actions: [.turnOff])
+        model = ServiceMenuModel(title: "Background service: On", actions: developerInstallPresent || mustMoveToApplications ? [.turnOff] : [.repair, .turnOff])
         if developerInstallPresent {
             model.notes.append("A developer service definition with the same label is also installed. Remove it with `cozysoc service uninstall`.")
         }
@@ -79,6 +81,7 @@ public extension ServiceMenuAction {
         switch self {
         case .turnOn: "Turn On"
         case .turnOff: "Turn Off"
+        case .repair: "Repair…"
         case .openLoginItemsSettings: "Open Login Items Settings"
         }
     }

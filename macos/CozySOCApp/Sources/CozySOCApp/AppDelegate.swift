@@ -3,8 +3,8 @@ import CozySOCCore
 import os
 
 /// The menu-bar app of ADR 0012 §1. Launching it registers nothing: the
-/// background service changes only when the person chooses Turn On, Turn Off
-/// or Uninstall…. At launch it only checks that a running controller is the
+/// background service changes only when the person chooses Turn On, Turn Off,
+/// Repair… or Uninstall…. At launch it only checks that a running controller is the
 /// bundled build (ADR 0012 §4).
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -184,6 +184,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.show(dialog.title, dialog.message)
                 }
             })
+        case .repair:
+            guard ask("Repair the background service?", "Cozy SOC checks that the controller answers as the version in this app. If it does not, launchd restarts it, and if that does not help, the service is registered again. Checks in progress may stop. Your data is kept.", confirm: "Repair") else {
+                return
+            }
+            run(.repairing, step: {
+                await bundled.repair.run()
+            }, report: { outcome in
+                let dialog = outcome.dialog
+                switch outcome {
+                case .notOn(.requiresApproval), .reregisteredNeedsApproval:
+                    if self.ask(dialog.title, dialog.message, confirm: "Open Login Items Settings") {
+                        SMAppServiceRegistration.openLoginItemsSettings()
+                    }
+                default:
+                    self.show(dialog.title, dialog.message)
+                }
+            })
         case .turnOff:
             guard ask("Turn off the background service?", "launchd stops the controller and does not start it at login. Your data is kept.", confirm: "Turn Off") else {
                 return
@@ -329,6 +346,8 @@ struct BundledController {
     /// The launch-time check that the running controller is this build. It
     /// reads the registration status and never changes it.
     let versionSync: ControllerVersionSync
+    /// Repair…: restarts or registers again the service this app defines.
+    let repair: ServiceRepair
 
     init?(bundle: Bundle) {
         // The controller is the main executable of its own nested app, which
@@ -369,6 +388,11 @@ struct BundledController {
             running: BundledControllerClient(executable: executable, stateDirectory: paths.stateDirectory),
             kickstarter: LaunchctlKickstarter(),
             mustMoveToApplications: mustMove
+        )
+        repair = ServiceRepair(
+            coordinator: coordinator,
+            running: BundledControllerClient(executable: executable, stateDirectory: paths.stateDirectory),
+            kickstarter: LaunchctlKickstarter()
         )
     }
 }

@@ -174,8 +174,9 @@ public struct ServiceCoordinator: Sendable {
     /// `registrationRetryTimeout` seconds have passed on `now`, which counts
     /// time asleep too. Other errors are not retried. A failed call is not
     /// reported as a failure when the agent turns out to be registered, as when
-    /// another copy of the app registered it meanwhile.
-    private func register(replacing install: DeveloperInstall?) async -> TurnOnOutcome? {
+    /// another copy of the app registered it meanwhile. Repair… uses it too,
+    /// with no developer install.
+    func register(replacing install: DeveloperInstall?) async -> TurnOnOutcome? {
         let start = now()
         let deadline = start + registrationRetryTimeout
         while true {
