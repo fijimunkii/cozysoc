@@ -35,7 +35,7 @@ test("primary sections keep focus and pass automated accessibility checks", asyn
   await expect(page.getByRole("heading", { name: sections[1].heading })).toBeFocused();
 });
 
-test("primary sections reflow at 320 pixels with 200% text", async ({ page }) => {
+test("primary sections reflow at 320 pixels with 200% text and pass automated accessibility checks", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   await openDemo(page);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
@@ -44,5 +44,6 @@ test("primary sections reflow at 320 pixels with 200% text", async ({ page }) =>
     await expect(page.getByRole("heading", { name: section.heading, exact: true })).toBeVisible();
     const widths = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));
     expect(widths.content, section.button).toBeLessThanOrEqual(widths.viewport + 1);
+    await checkPage(page, `${section.button} at 320 pixels with 200% text`);
   }
 });
