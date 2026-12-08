@@ -9,7 +9,9 @@
 .section-header p:not(.eyebrow) { max-width: 720px; margin: 0; color: #62675e; line-height: 1.6; }
 .as-of-label { flex: none; color: #74796f; font-size: .78rem; white-space: nowrap; }
 .inline-notice { margin: 0 28px 16px; padding: 10px 12px; border-radius: 10px; background: #f3eee0; color: #5b5545; font-size: .85rem; }
+/* The wrapper is focusable so keyboard users can scroll the table sideways on narrow screens. */
 .device-table-wrap { overflow-x: auto; }
+.device-table-wrap:focus-visible { outline: 3px solid rgba(72, 91, 65, 0.25); outline-offset: 2px; }
 .device-table { width: 100%; border-collapse: collapse; }
 .device-table th, .device-table td { padding: 15px 28px; border-top: 1px solid #ebe8df; text-align: left; vertical-align: middle; }
 .device-table th { color: #70756b; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }

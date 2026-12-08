@@ -6,9 +6,13 @@ import { maxWebJSONBytes } from "../src/web-json";
 
 const wcagTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
-async function expectAccessibleNarrowState(page: Page) {
+async function expectNoAccessibilityViolations(page: Page) {
   const result = await new AxeBuilder({ page }).withTags(wcagTags).analyze();
   expect(result.violations, JSON.stringify(result.violations, null, 2)).toEqual([]);
+}
+
+async function expectAccessibleNarrowState(page: Page) {
+  await expectNoAccessibilityViolations(page);
   const widths = await page.evaluate(() => ({
     viewport: innerWidth,
     content: document.documentElement.scrollWidth,
@@ -69,7 +73,7 @@ test("live outage and stale refresh recover without substituting demo evidence",
   expect(coverageReads).toBe(4);
 });
 
-test("oversized live coverage JSON fails closed and a later bounded read recovers", async ({ page }) => {
+test("oversized live coverage JSON fails closed, a later bounded read recovers, and both states pass automated accessibility checks", async ({ page }) => {
   const asOf = new Date().toISOString();
   const oversized = JSON.stringify({ as_of: asOf, reports: [], private_value: `household-secret${"x".repeat(maxWebJSONBytes)}` });
   let coverageReads = 0;
@@ -89,7 +93,9 @@ test("oversized live coverage JSON fails closed and a later bounded read recover
   await page.goto("/");
   await expect(page.getByRole("alert", { name: "Live monitoring unavailable" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("household-secret");
+  await expectNoAccessibilityViolations(page);
   await page.getByRole("button", { name: "Retry live connection" }).click();
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   expect(coverageReads).toBe(2);
+  await expectNoAccessibilityViolations(page);
 });
