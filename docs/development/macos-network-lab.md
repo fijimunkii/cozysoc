@@ -178,7 +178,9 @@ even if the Go test dies. The outer monitor waits for child-drain confirmation,
 without signaling a PID read from a file. The dedicated lab test timeout is 210
 seconds and its monitor ceiling is 220 seconds; these changes do not alter any
 production probe or consent budget. See the native consent document for claims
-and remaining packaged/hardware limits.
+and remaining packaged/hardware limits. When the case fails, the test prints the
+last 32 KiB of the controller's own log and of its supervisor's log, after the
+controller has been joined, so a CI failure shows the controller's side of it.
 
 ## Restricted HTTPS TCP peer
 

@@ -43,6 +43,15 @@ func nativeConsentSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	command.Stdout, command.Stderr = log, log
+	// Registered before stop, so it runs after the controller has been joined
+	// and its logs are complete. Only a failed run prints them.
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, name := range []string{"controller.log", "controller-supervisor.log"} {
+				logTail(t, filepath.Join(work, name))
+			}
+		}
+	})
 	if err := command.Start(); err != nil {
 		log.Close()
 		t.Fatal(err)
@@ -488,4 +497,21 @@ func assertNativeHTTPSHistory(t *testing.T, ctx context.Context, client *localap
 	if err != nil || json.Unmarshal(out, &history) != nil || len(history.Runs) != 1 || history.Runs[0].RunID != runID {
 		t.Fatal("HTTPS history CLI unavailable", err)
 	}
+}
+
+// logTail prints at most the last 32 KiB of a lab log, so a failure in CI
+// shows the controller's own account of it. The lab's network and state are
+// synthetic.
+func logTail(t *testing.T, path string) {
+	t.Helper()
+	const limit = 32 << 10
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Logf("%s: %v", filepath.Base(path), err)
+		return
+	}
+	if len(data) > limit {
+		data = data[len(data)-limit:]
+	}
+	t.Logf("last %d bytes of %s:\n%s", len(data), filepath.Base(path), data)
 }

@@ -246,9 +246,14 @@ described in [retention settings](retention-settings.md).
   it runs one step every two seconds, or after five seconds when the database
   was busy. Its logs carry counts only. Shutdown waits for the step in
   progress.
-- **Ingestion contention.** The batch ingestion writer begins its
-  transactions immediately, so it waits under the busy timeout while a clamp
-  or deletion step holds the write lock instead of failing at once.
+- **Write contention.** Every writer begins its transactions immediately: the
+  store's own connection, which carries every other mutation such as network
+  enrollment, labels and check settings, as well as the batch ingestion,
+  clamp, deletion, restore and retention writers on their own connections. A
+  writer that starts while another holds the write lock waits under the
+  five-second busy timeout instead of failing at once, as a transaction that
+  reads first and then writes would. Reads use a separate read-only
+  connection.
 
 The current store hard-limits the main database with SQLite `max_page_count`; the default is the architecture target of 1 GiB. Transient filesystem overhead and sustained-growth behavior still require #29 measurement.
 
