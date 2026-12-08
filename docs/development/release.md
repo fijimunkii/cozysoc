@@ -517,8 +517,8 @@ enclosure's EdDSA signature are not tested.
   `sparkle:minimumUpdateVersion`.
 - **Build-number history.** The script cannot check that the build number is
   higher than every published release; the maintainer must.
-- **Evidence.** 0.1.0 and 0.1.1 were notarized, and 0.1.0 was installed and
-  registered its service on the reference Mac. The rest of the reference-Mac
-  evidence ADR 0012 requires, including an update from one release to the next
-  and refused tampered and downgraded updates, is not recorded (see the
+- **Evidence.** 0.1.0 and 0.1.1 were notarized; 0.1.0 was installed and
+  registered its service on the reference Mac, then updated to 0.1.1 in the
+  app. The rest of the reference-Mac evidence ADR 0012 requires, including
+  refused tampered and downgraded updates, is not recorded (see the
   [gate status](../architecture/v0.1-gate-status.md)).

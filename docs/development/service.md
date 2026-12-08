@@ -1,8 +1,9 @@
 # macOS controller service
 
 `cozysoc service` registers the controller as a **per-user launchd agent** so that
-launchd, not a terminal or the UI, owns its lifetime. It is the v0.1 alpha
-registration path and an **unsigned developer path**: it is not a signed
+launchd, not a terminal or the UI, owns its lifetime. It is the developer
+registration path; the notarized [menu-bar app](macos-app.md) registers the
+same agent through `SMAppService`. `service install` is an **unsigned developer path**: it is not a signed
 installer, does not authenticate the executable's publisher and is not a
 platform support claim. Issue #28 owns installers, signing and updates.
 
