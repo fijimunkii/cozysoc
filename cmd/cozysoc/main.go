@@ -352,6 +352,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 		defer cancel()
 		if err := ingestor.Close(closeCtx); err != nil {
 			logger.Warn("ingestion_close_failed")
+			// The store closes next, and the ingestor writes on its own
+			// connection: stop it writing before that.
+			abandonCtx, cancelAbandon := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancelAbandon()
+			if err := ingestor.Abandon(abandonCtx); err != nil {
+				logger.Warn("ingestion_abandon_failed")
+			}
 		}
 	}()
 

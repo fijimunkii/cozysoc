@@ -31,7 +31,7 @@ func NewEvidenceBatchIngestor(store *Store, capacity int, logger *slog.Logger, p
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	writer, err := openEvidenceBatchWriter(ctx, store)
+	writer, err := openEvidenceBatchWriter(ctx, store, false)
 	if err != nil {
 		return nil, err
 	}

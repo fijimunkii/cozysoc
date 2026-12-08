@@ -240,7 +240,7 @@ func (s *Store) AcceptReviewedDeviceDeletion(ctx context.Context, scopeID, devic
 	if err != nil {
 		return DeviceDeletion{}, false, err
 	}
-	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	writer, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
 		return DeviceDeletion{}, false, fmt.Errorf("open device deletion writer: %w", err)
 	}
@@ -330,7 +330,7 @@ func (s *Store) RunDeviceDeletionStep(ctx context.Context, deviceID string) (Dev
 	if err != nil {
 		return DeviceDeletionStep{}, err
 	}
-	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	writer, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
 		return DeviceDeletionStep{}, deviceDeletionBusy(fmt.Errorf("open device deletion writer: %w", err))
 	}
@@ -412,7 +412,7 @@ func (s *Store) MarkDeviceDeletionContended(ctx context.Context, deviceID string
 	if err := validateQueryID("device id", deviceID); err != nil {
 		return err
 	}
-	writer, err := openPinnedWriter(ctx, s, "mode=rw&_txlock=immediate", s.now)
+	writer, err := s.openStepWriter(ctx, s.now)
 	if err != nil {
 		return deviceDeletionBusy(fmt.Errorf("open device deletion writer: %w", err))
 	}

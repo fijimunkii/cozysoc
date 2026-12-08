@@ -22,6 +22,7 @@ type fakeIngestionSink struct {
 	observationNew   bool
 	observedPayload  string
 	checkpointCalls  int
+	observationCalls int
 	eventKinds       []string
 }
 
@@ -43,6 +44,7 @@ func (f *fakeIngestionSink) InsertObservation(ctx context.Context, observation d
 		}
 	}
 	f.mu.Lock()
+	f.observationCalls++
 	f.observedPayload = string(observation.Payload)
 	err := f.observationErr
 	inserted := f.observationNew
@@ -294,4 +296,64 @@ func stringsContain(value, part string) bool {
 		}
 	}
 	return false
+}
+
+// When Close times out with work queued, the owner abandons the ingestor
+// before closing the store: the item in progress finishes, nothing queued
+// behind it is written, and no episode is recorded after that.
+func TestAbandonStopsQueuedWritesAfterACloseTimeout(t *testing.T) {
+	sink := newFakeIngestionSink()
+	sink.blockObservation = true
+	ingestor, err := newIngestor(sink, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ingestor.SubmitObservation(context.Background(), ingestionObservation("obs.1"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-sink.started
+	second, err := ingestor.SubmitObservation(context.Background(), ingestionObservation("obs.2"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A full queue queues a backpressure episode, which must not be recorded
+	// once the ingestor is abandoned.
+	if _, err := ingestor.TrySubmitObservation(ingestionObservation("obs.3"), nil); !errors.Is(err, ErrQueueFull) {
+		t.Fatalf("overflow: %v", err)
+	}
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := ingestor.Close(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Close with a blocked write: %v", err)
+	}
+
+	abandoned := make(chan error, 1)
+	go func() { abandoned <- ingestor.Abandon(context.Background()) }()
+	for !ingestor.abandoned.Load() {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-abandoned:
+		t.Fatalf("Abandon returned while a write was in progress: %v", err)
+	default:
+	}
+	close(sink.release)
+	if err := <-abandoned; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.Wait(context.Background()); err != nil {
+		t.Fatalf("the write in progress: %v", err)
+	}
+	if _, err := second.Wait(context.Background()); !errors.Is(err, ErrIngestorAbandoned) {
+		t.Fatalf("queued write after Abandon: %v", err)
+	}
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	if sink.observationCalls != 1 {
+		t.Fatalf("observations written: %d, want only the one in progress", sink.observationCalls)
+	}
+	if sink.checkpointCalls != 0 || len(sink.eventKinds) != 0 {
+		t.Fatalf("writes after Abandon: checkpoints=%d events=%v", sink.checkpointCalls, sink.eventKinds)
+	}
 }

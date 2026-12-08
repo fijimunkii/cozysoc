@@ -126,3 +126,54 @@ func TestStoreMutationAfterCloseWritesNothing(t *testing.T) {
 		t.Fatalf("network scopes after a refused enrollment: %d %v", scopes, err)
 	}
 }
+
+// Worker steps (device deletion, retention apply, restore, expiry pruning)
+// open their own writers by path. Close waits for one in flight, and a step
+// writer cannot open after Close, so no step writes to a closed store.
+func TestCloseWaitsForAStepWriterAndRefusesLaterOnes(t *testing.T) {
+	store, err := Open(t.TempDir(), testLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	writer, err := store.openStepWriter(ctx, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- store.Close() }()
+	select {
+	case err := <-closed:
+		t.Fatalf("Close returned while a step writer was open: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, err := writer.conn.ExecContext(ctx, `PRAGMA user_version`); err != nil {
+		t.Fatalf("the open step writer stopped working while Close waited: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Closing a writer twice must not release the parent's lifecycle twice.
+	_ = writer.Close()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return after the step writer closed")
+	}
+
+	if _, err := store.openStepWriter(ctx, time.Now); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("step writer after Close: %v", err)
+	}
+	if _, err := store.RunRetentionApplyStep(ctx); err == nil {
+		t.Fatal("retention apply step after Close succeeded")
+	}
+	if _, err := store.PruneEvidenceBatchExpired(ctx, time.Now(), 10, 10); err == nil {
+		t.Fatal("expiry pruning after Close succeeded")
+	}
+	if err := store.MarkDeviceDeletionContended(ctx, "device-1"); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("marking a deletion after Close: %v", err)
+	}
+}

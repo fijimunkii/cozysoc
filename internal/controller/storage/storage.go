@@ -61,6 +61,9 @@ type Store struct {
 	// path, so it could otherwise write after Close returned.
 	lifecycle sync.RWMutex
 	closed    bool
+	// release, on a step writer (openStepWriter), lets go of its parent
+	// store's lifecycle once this writer has closed.
+	release func()
 }
 
 func Open(stateDir string, limits Limits) (*Store, error) {
@@ -150,6 +153,9 @@ func (s *Store) Close() error {
 		if err := s.db.Close(); err != nil && result == nil {
 			result = err
 		}
+	}
+	if s.release != nil {
+		s.release()
 	}
 	return result
 }
