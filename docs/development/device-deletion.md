@@ -13,6 +13,7 @@ status](../architecture/v0.1-gate-status.md).
 ```sh
 cozysoc device delete [--state-dir PATH] [--apply] DEVICE_ID
 cozysoc device deletions [--state-dir PATH]
+cozysoc retired-networks [--state-dir PATH]
 ```
 
 `cozysoc device delete DEVICE_ID` prints the preview and changes nothing:
@@ -94,7 +95,7 @@ Errors carry a fixed message and one of these codes; any other failure is
 
 | Code | Meaning |
 | --- | --- |
-| `not_found` | No network is enrolled, or the device is not in the corrected device view of the enrolled network. A device in a retired network is always `not_found`, so it cannot be deleted (see [Gaps](#gaps)) |
+| `not_found` | The device is not in the corrected device view of the enrolled network, and no single retired network names it (see [Retired networks](#retired-networks)) |
 | `review_expired` | The review ID is unknown, already used, superseded or expired |
 | `review_changed` | The device's label, first-recorded time or hardware addresses, whether unlinked sightings carry one of its addresses, the settings that keep its current address, or the enrolled network changed since the preview |
 | `refused` | The device became part of a merge or split, or has more hardware addresses than a deletion records (64) |
@@ -269,10 +270,36 @@ status read](#browser). If the summary cannot be read, `device_deletions` is
 unavailable"; the rest of the overview, including the retention change
 summary, is still shown.
 
+## Retired networks
+
+Retiring a network keeps its evidence until retention expires it, but a device
+row and its label never expire. Such a device can be deleted the same way:
+
+- `cozysoc retired-networks` (native `networks.retired`, which needs the
+  session secret like `networks.list`) lists retired Device Watch networks,
+  most recently retired first, with the devices still recorded in each: ID,
+  label, and when each was first and last recorded. It lists at most 8
+  networks and 200 devices per network, with `truncated` and
+  `devices_truncated` when more exist. The browser does not show retired
+  networks.
+- `device.delete-preview` looks for the device in the enrolled network first.
+  If that network does not have it, or none is enrolled, it looks in the
+  retired Device Watch networks that name the device: through its evidence in
+  either format, a merge or split, or a deletion that is not complete. Exactly
+  one must name it; otherwise the answer is `not_found`. The preview then
+  carries `network_retired_at`, and the CLI says `network: retired TIME; the
+  device is recorded only there`.
+- The review ID is bound to that network and to whether it was retired. If
+  at `device.delete` the device resolves to another network, or its network
+  was retired after the preview, the answer is `review_changed`.
+- Accepting, the worker and completion are unchanged: unlinked sightings are
+  removed in the deleted device's own network.
+- A device that a merge or split in a retired network names is refused as
+  `corrected`, like one in the enrolled network, with the same undo commands.
+  `device-unmerge` and `device-unsplit` act on the enrolled network first; when
+  it has no such merge or split, they undo the one in the single retired
+  network that has it. Merging and splitting still need the enrolled network.
+
 ## Gaps
 
-- **Retired networks.** Deletion uses the active enrolled network. A device
-  recorded only in a network that was later retired is never in that view, so
-  its preview is `not_found` and it cannot be deleted. Its evidence still
-  expires with retention, but its device row and label do not.
 - **Reference Mac.** The flow has not been run on the reference Mac.

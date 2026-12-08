@@ -50,8 +50,11 @@ const (
 // device that already has a deletion carries Pending and nothing else. A
 // refused preview carries Refusal and no review ID.
 type DeviceDeletionPreview struct {
-	SchemaVersion     int                       `json:"schema_version"`
-	DeviceID          string                    `json:"device_id"`
+	SchemaVersion int    `json:"schema_version"`
+	DeviceID      string `json:"device_id"`
+	// NetworkRetiredAt is set when the device was recorded only in a network
+	// whose enrollment was later retired.
+	NetworkRetiredAt  *time.Time                `json:"network_retired_at,omitempty"`
 	ReviewID          string                    `json:"review_id,omitempty"`
 	ExpiresAt         *time.Time                `json:"expires_at,omitempty"`
 	Label             string                    `json:"label,omitempty"`

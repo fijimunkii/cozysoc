@@ -10,6 +10,8 @@ Changing an enrolled network requires disabling Device Watch and waiting for its
 
 Device Watch never chooses a network on its own.
 
+Retired networks and the devices still recorded in each are listed by the authenticated `networks.retired` API (CLI: `cozysoc retired-networks`), most recently retired first, at most 8 networks with up to 200 devices each; it reads stored evidence only. A device recorded there can be [deleted](device-deletion.md#retired-networks).
+
 The authenticated `networks.list` API (CLI: `cozysoc networks`) lists local interfaces that are currently eligible for enrollment. Candidate discovery reads only local interface/address metadata through Go's networking APIs. It does not ping, resolve names, scan ports, enumerate an IPv6 address space, or otherwise send network traffic.
 
 The authenticated `network.enroll` mutation (CLI: `cozysoc network-enroll INTERFACE`) captures the selected interface **at execution time**. Enrollment stores a `device_watch` binding inside `NetworkScope.metadata` containing:
@@ -265,6 +267,10 @@ An identical merge and a repeated undo are no-ops. Each real transition and its
 `device-identity` audit event commit together; a failed audit rolls back the
 projection. The bounded active mapping remains inspectable through
 `device-merges` and the browser after the source disappears from the list.
+Undo also works for a merge in a retired network, when the enrolled network has
+none for that source, so that a device it names can be
+[deleted](device-deletion.md#retired-networks); merging needs the enrolled
+network.
 Browser changes require the same local session, origin, and CSRF checks as
 other mutations, plus a separate review of both Device IDs before merge or
 undo. Neither surface probes, alters network configuration, or increases
@@ -290,7 +296,9 @@ scope membership, and activity views; its original inferred links remain
 unchanged and visible as provenance. First/last-seen and address-change
 classification use the corrected evidence. Undo restores the original
 projection without reconstructing the observation; an empty Device created
-only for the split is removed after its last active split is undone.
+only for the split is removed after its last active split is undone. As with
+merges, undo also finds a split in a retired network when the enrolled network
+has none for that observation.
 
 Storage checks the current LAN scope and the selected observation's retained
 inferred links in one transaction. A real transition and its `device-identity`

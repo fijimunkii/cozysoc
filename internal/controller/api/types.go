@@ -28,6 +28,7 @@ const (
 	MethodDeviceUnsplit       = "device.unsplit"
 	MethodDeviceSplits        = "device.splits"
 	MethodNetworksList        = "networks.list"
+	MethodNetworksRetired     = "networks.retired"
 	MethodNetworkEnroll       = "network.enroll"
 	MethodNetworkRetire       = "network.retire"
 	MethodDeviceWatchCoverage = "device-watch.coverage"
@@ -384,6 +385,32 @@ type NetworkList struct {
 	Candidates          []NetworkInterface `json:"candidates"`
 	CandidatesTruncated bool               `json:"candidates_truncated"`
 	Enrolled            *EnrolledNetwork   `json:"enrolled,omitempty"`
+}
+
+// RetiredNetworkList lists retired Device Watch networks, most recently
+// retired first, with the devices still recorded in each, so a person can find
+// and delete a device that is no longer in the enrolled network's view.
+type RetiredNetworkList struct {
+	SchemaVersion int              `json:"schema_version"`
+	AsOf          time.Time        `json:"as_of"`
+	Networks      []RetiredNetwork `json:"networks"`
+	Truncated     bool             `json:"truncated"`
+}
+
+type RetiredNetwork struct {
+	ScopeID          string                 `json:"scope_id"`
+	EnrolledAt       time.Time              `json:"enrolled_at"`
+	RetiredAt        time.Time              `json:"retired_at"`
+	Interface        NetworkInterface       `json:"interface"`
+	Devices          []RetiredNetworkDevice `json:"devices"`
+	DevicesTruncated bool                   `json:"devices_truncated"`
+}
+
+type RetiredNetworkDevice struct {
+	ID        string    `json:"id"`
+	UserLabel string    `json:"user_label,omitempty"`
+	FirstSeen time.Time `json:"first_seen"`
+	LastSeen  time.Time `json:"last_seen"`
 }
 
 type NetworkEnrollParams struct {

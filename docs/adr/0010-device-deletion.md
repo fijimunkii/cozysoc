@@ -153,6 +153,18 @@ as stuck.
 - **Browser:** device detail gets a Delete action that shows the same preview
   and confirmation through the authenticated mutation path.
 
+### Amendment (2026-12-08): devices in retired networks
+
+Deletion first looked only in the enrolled network, so a device recorded only
+in a network that was later retired could never be deleted: retention expires
+its evidence, but not its device row or label. Deletion now also resolves the
+device in the retired Device Watch network that names it, and
+`networks.retired` lists those networks and their devices so a person can find
+it. The review binds the network, and the rest of the flow is unchanged.
+Corrections still come first: undoing a merge or split also works in a retired
+network, so section 3 holds there too. See [device
+deletion](../development/device-deletion.md#retired-networks).
+
 ## Consequences
 
 - One new storage table holds deletion records.

@@ -95,6 +95,11 @@ type NetworkHandler interface {
 	Networks(context.Context) (api.NetworkList, error)
 }
 
+// RetiredNetworkHandler lists retired Device Watch networks and their devices.
+type RetiredNetworkHandler interface {
+	RetiredNetworks(context.Context) (api.RetiredNetworkList, error)
+}
+
 type NetworkEnrollHandler interface {
 	EnrollNetwork(context.Context, api.NetworkEnrollParams) (api.NetworkEnrollResult, error)
 }
@@ -810,6 +815,24 @@ func (s *Server) handleConnContext(ctx context.Context, conn net.Conn) {
 			return
 		}
 		result = networkList
+	case api.MethodNetworksRetired:
+		if s.rejectUnexpectedParams(conn, request) {
+			return
+		}
+		retiredHandler, ok := s.handler.(RetiredNetworkHandler)
+		if !ok {
+			s.writeError(conn, request.ID, "method_not_found", "method is not available")
+			return
+		}
+		requestCtx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		retired, retiredErr := retiredHandler.RetiredNetworks(requestCtx)
+		cancel()
+		if retiredErr != nil {
+			s.logger.Warn("local_api_request_failed", "method", api.MethodNetworksRetired)
+			s.writeError(conn, request.ID, "internal_error", "unable to load retired networks")
+			return
+		}
+		result = retired
 	case api.MethodNetworkEnroll:
 		enrollHandler, ok := s.handler.(NetworkEnrollHandler)
 		if !ok {

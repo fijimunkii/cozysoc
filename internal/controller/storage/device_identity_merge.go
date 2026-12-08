@@ -201,6 +201,8 @@ func (s *Store) MergeDevices(ctx context.Context, scopeID, sourceID, targetID st
 
 // UnmergeDevices restores the source's original evidence projection. It does
 // not rewrite historical links or claim that a different split was performed.
+// It works in a retired network too, so that a device a merge there names can
+// be deleted; merging still needs the enrolled network.
 func (s *Store) UnmergeDevices(ctx context.Context, scopeID, sourceID string) (bool, error) {
 	if s == nil || s.conn == nil {
 		return false, fmt.Errorf("storage is unavailable")
@@ -221,11 +223,11 @@ func (s *Store) UnmergeDevices(ctx context.Context, scopeID, sourceID string) (b
 		return false, fmt.Errorf("begin device unmerge: %w", err)
 	}
 	defer tx.Rollback()
-	var active int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM network_scopes WHERE id=? AND kind='lan' AND retired_at_ns IS NULL`, scopeID).Scan(&active); err != nil {
+	var lan int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM network_scopes WHERE id=? AND kind='lan'`, scopeID).Scan(&lan); err != nil {
 		return false, err
 	}
-	if active != 1 {
+	if lan != 1 {
 		return false, ErrDeviceNotInScope
 	}
 	var targetID string

@@ -156,6 +156,9 @@ type DeviceDeletionCounts struct {
 // the deletion is refused until they are undone.
 type DeviceDeletionPreview struct {
 	ScopeID, DeviceID string
+	// ScopeRetiredAt is set when the device's network was retired: its
+	// enrollment was withdrawn and Device Watch no longer collects in it.
+	ScopeRetiredAt    *time.Time
 	Label             string
 	CreatedAt         time.Time
 	Corrections       []DeviceDeletionCorrection
@@ -563,15 +566,34 @@ func previewDeviceDeletion(ctx context.Context, tx *sql.Tx, now time.Time, scope
 		preview.Pending = &existing
 		return preview, nil
 	}
-	var active int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM network_scopes WHERE id=? AND kind='lan' AND retired_at_ns IS NULL`, scopeID).Scan(&active); err != nil {
-		return preview, err
-	}
-	if active != 1 {
+	// The scope is the enrolled Device Watch network or a retired one: a
+	// device recorded only in a retired network can still be deleted.
+	var retiredAt sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT retired_at_ns FROM network_scopes WHERE id=? AND kind='lan'`, scopeID).Scan(&retiredAt)
+	if errors.Is(err, sql.ErrNoRows) {
 		return preview, ErrDeviceNotInScope
 	}
-	if preview.Corrections, err = deviceDeletionCorrections(ctx, tx, deviceID); err != nil || len(preview.Corrections) != 0 {
+	if err != nil {
 		return preview, err
+	}
+	if retiredAt.Valid {
+		at := time.Unix(0, retiredAt.Int64).UTC()
+		preview.ScopeRetiredAt = &at
+	}
+	if preview.Corrections, err = deviceDeletionCorrections(ctx, tx, deviceID); err != nil {
+		return preview, err
+	}
+	if len(preview.Corrections) != 0 {
+		// Corrections are reported in the network that holds them. A device
+		// corrected only in another network is not in this one, so the
+		// caller can look for it there.
+		for _, c := range preview.Corrections {
+			if c.ScopeID == scopeID {
+				return preview, nil
+			}
+		}
+		preview.Corrections = nil
+		return preview, ErrDeviceNotInScope
 	}
 	snapshot, err := NewMixedIdentitySnapshot(tx, now)
 	if err != nil {
@@ -611,6 +633,88 @@ func previewDeviceDeletion(ctx context.Context, tx *sql.Tx, now time.Time, scope
 		return preview, err
 	}
 	return preview, nil
+}
+
+// MaxRetiredDeviceDeletionScopes bounds RetiredDeviceDeletionScopes. A device
+// is recorded in one network; more than one candidate is refused.
+const MaxRetiredDeviceDeletionScopes = 2
+
+// RetiredDeviceDeletionScopes lists the retired Device Watch networks that
+// name the device: through its linked evidence in either format, a merge or
+// split, or a deletion that is not complete. It reads one snapshot on the
+// read-only pool, writes nothing and returns at most
+// MaxRetiredDeviceDeletionScopes+1 scope IDs, sorted.
+func (s *Store) RetiredDeviceDeletionScopes(ctx context.Context, deviceID string) ([]string, error) {
+	if s == nil || s.gatewayHistoryDB == nil {
+		return nil, fmt.Errorf("storage is unavailable")
+	}
+	if err := validateQueryID("device id", deviceID); err != nil {
+		return nil, err
+	}
+	tx, err := s.gatewayHistoryDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("begin retired deletion scope read: %w", err)
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `SELECT n.id FROM network_scopes n WHERE n.retired_at_ns IS NOT NULL
+		AND n.kind='lan' AND json_type(n.metadata,'$.device_watch')='object' AND n.id IN (
+		SELECT c.scope_id FROM device_claim_links l JOIN identity_claims c ON c.id=l.claim_id WHERE l.device_id=?
+		UNION SELECT s.scope_id FROM evidence_batch_identity_routes r INDEXED BY evidence_batch_identity_device
+			JOIN evidence_batch_identity_groups g ON g.id=r.group_id JOIN evidence_batch_sources s ON s.id=g.source_id
+			WHERE r.device_id=?
+		UNION SELECT scope_id FROM device_identity_merges WHERE source_device_id=? OR target_device_id=?
+		UNION SELECT scope_id FROM device_identity_splits WHERE source_device_id=? OR target_device_id=?
+		UNION SELECT scope_id FROM device_deletions WHERE device_id=? AND state<>'complete')
+		ORDER BY n.id LIMIT ?`, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, deviceID, MaxRetiredDeviceDeletionScopes+1)
+	if err != nil {
+		return nil, fmt.Errorf("read retired deletion scopes: %w", err)
+	}
+	defer rows.Close()
+	var scopes []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, id)
+	}
+	return scopes, rows.Err()
+}
+
+// RetiredCorrectionScopes lists the retired Device Watch networks that hold a
+// merge whose source is sourceDeviceID, or a split of observationID; exactly
+// one of the two is given. It returns at most MaxRetiredDeviceDeletionScopes+1
+// scope IDs, sorted, and writes nothing.
+func (s *Store) RetiredCorrectionScopes(ctx context.Context, sourceDeviceID, observationID string) ([]string, error) {
+	if s == nil || s.gatewayHistoryDB == nil {
+		return nil, fmt.Errorf("storage is unavailable")
+	}
+	query, key := `SELECT scope_id FROM device_identity_merges WHERE source_device_id=?`, sourceDeviceID
+	if observationID != "" {
+		query, key = `SELECT scope_id FROM device_identity_splits WHERE observation_id=?`, observationID
+	}
+	if (sourceDeviceID == "") == (observationID == "") {
+		return nil, fmt.Errorf("give a source device or an observation")
+	}
+	if err := validateQueryID("correction key", key); err != nil {
+		return nil, err
+	}
+	rows, err := s.gatewayHistoryDB.QueryContext(ctx, `SELECT n.id FROM network_scopes n WHERE n.retired_at_ns IS NOT NULL
+		AND n.kind='lan' AND json_type(n.metadata,'$.device_watch')='object' AND n.id IN (`+query+`)
+		ORDER BY n.id LIMIT ?`, key, MaxRetiredDeviceDeletionScopes+1)
+	if err != nil {
+		return nil, fmt.Errorf("read retired correction scopes: %w", err)
+	}
+	defer rows.Close()
+	var scopes []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		scopes = append(scopes, id)
+	}
+	return scopes, rows.Err()
 }
 
 // deviceDeletionCorrections lists merges and splits, in any scope, that name

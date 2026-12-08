@@ -87,6 +87,8 @@ func run(ctx context.Context, args []string, stdout, stderr *os.File) error {
 		return runReadCommand(ctx, api.MethodDevicesList, args[1:], stdout, stderr)
 	case "networks":
 		return runReadCommand(ctx, api.MethodNetworksList, args[1:], stdout, stderr)
+	case "retired-networks":
+		return runReadCommand(ctx, api.MethodNetworksRetired, args[1:], stdout, stderr)
 	case "network-quality-diagnosis":
 		return runReadCommand(ctx, api.MethodQualityDiagnosis, args[1:], stdout, stderr)
 	case "https-history":
@@ -181,6 +183,7 @@ Usage:
   cozysoc capabilities [--state-dir PATH]
   cozysoc devices [--state-dir PATH]
   cozysoc networks [--state-dir PATH]
+  cozysoc retired-networks [--state-dir PATH]
   cozysoc network-quality [--state-dir PATH]
   cozysoc network-quality-history [--state-dir PATH] [RUN_ID]
   cozysoc network-quality-diagnosis [--state-dir PATH]

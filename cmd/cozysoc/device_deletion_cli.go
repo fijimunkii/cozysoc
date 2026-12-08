@@ -220,6 +220,9 @@ func formatDeviceDeletionPreview(p api.DeviceDeletionPreview) string {
 	if p.CreatedAt != nil {
 		fmt.Fprintf(&b, "  first recorded: %s\n", p.CreatedAt.UTC().Format(time.RFC3339))
 	}
+	if p.NetworkRetiredAt != nil {
+		fmt.Fprintf(&b, "  network: retired %s; the device is recorded only there\n", p.NetworkRetiredAt.UTC().Format(time.RFC3339))
+	}
 	fmt.Fprintf(&b, "  hardware addresses: %s\n", printableList(p.HardwareAddresses, "no hardware addresses"))
 	fmt.Fprintf(&b, "  current IP addresses: %s\n", printableList(p.CurrentAddresses, "none"))
 	b.WriteString("\nDeleting it removes:\n")
