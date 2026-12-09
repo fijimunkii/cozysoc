@@ -37,6 +37,8 @@ type fakeNames struct {
 	deleted   map[string]bool
 	// sendRefused makes a failing lookup one whose send the kernel refused.
 	sendRefused bool
+	// namesOff is the device-names setting turned off.
+	namesOff bool
 }
 
 func (f *fakeNames) deps() *routerNameDeps {
@@ -57,7 +59,8 @@ func (f *fakeNames) deps() *routerNameDeps {
 			f.recorded = append(f.recorded, l)
 			return nil
 		},
-		Usable: func(_ context.Context, _ string, id string) (bool, error) { return !f.deleted[id], nil },
+		Usable:  func(_ context.Context, _ string, id string) (bool, error) { return !f.deleted[id], nil },
+		Enabled: func(context.Context) (bool, error) { return !f.namesOff, nil },
 		Lookup: func(ctx context.Context, l resolverudp.NameLookup) (resolverudp.NameAnswer, error) {
 			f.mu.Lock()
 			f.asked = append(f.asked, l)
@@ -546,5 +549,38 @@ func TestReplacementSpacingSurvivesARestart(t *testing.T) {
 	restarted.tick(ctx)
 	if len(f.store.cycles) != cycles {
 		t.Fatal("after a restart, the replacement ran a cycle within the replaced one's interval")
+	}
+}
+
+func TestTheDeviceNamesSettingPausesAnApprovedLayer(t *testing.T) {
+	f, n := namesFixture(t)
+	f.approveNames(t, "", false)
+	n.namesOff = true
+	f.runDue()
+	if got := string(f.store.cycles[0].Summary); got != `{"gateway":"ran","names":"disabled","resolver":"not-included"}` || len(n.asked) != 0 {
+		t.Fatalf("summary %s, asked %d", got, len(n.asked))
+	}
+	n.namesOff = false
+	f.runDue()
+	if len(n.asked) == 0 {
+		t.Fatal("turning the setting back on did not resume lookups")
+	}
+}
+
+func TestTurningNamesOffStopsTheRestOfABatch(t *testing.T) {
+	f, n := namesFixture(t)
+	f.approveNames(t, "", false)
+	lookup := f.checks.deps.Names.Lookup
+	f.checks.deps.Names.Lookup = func(ctx context.Context, l resolverudp.NameLookup) (resolverudp.NameAnswer, error) {
+		answer, err := lookup(ctx, l)
+		n.namesOff = true // turned off while the first question was out
+		return answer, err
+	}
+	f.runDue()
+	// The second lookup's guard refuses it before anything is sent.
+	var summary map[string]string
+	_ = json.Unmarshal(f.store.cycles[0].Summary, &summary)
+	if summary["names_asked"] != "1" || len(n.recorded) != 1 || summary["names"] != layerSkipped {
+		t.Fatalf("summary %v, recorded %d", summary, len(n.recorded))
 	}
 }

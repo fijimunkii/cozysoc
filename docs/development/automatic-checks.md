@@ -67,7 +67,8 @@ The card can also turn checks on and off, through three POST routes with the
 browser's session, CSRF token and same-origin checks and an exact JSON body:
 
 - `POST /api/network-quality/automatic/review` (`{}`) asks the controller for
-  a gateway-only review. With `{"router_names": true|false}` it asks for a
+  a review of the gateway check, with [router names](router-names.md) if the
+  device-names setting is on. With `{"router_names": true|false}` it asks for a
   review that includes [router names](router-names.md) or not; while an
   approval is active, the web process reads the status itself and asks for a
   review that replaces it and keeps its DNS check. It accepts only a review

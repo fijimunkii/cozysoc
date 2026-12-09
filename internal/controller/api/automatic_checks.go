@@ -11,7 +11,35 @@ const (
 	MethodAutomaticConfirm = "network-quality.automatic-confirm"
 	MethodAutomaticRevoke  = "network-quality.automatic-revoke"
 	MethodAutomaticStatus  = "network-quality.automatic-status"
+	// The device-names setting (ADR 0013 §1): read it, or set it.
+	MethodRouterNamesSetting = "network-quality.router-names-setting"
+	MethodRouterNamesSet     = "network-quality.router-names-set"
 )
+
+// RouterNamesSetting is the device-names setting and whether the active
+// approval, if any, includes router names. Enabled with an approval that does
+// not include them means turning names on still needs a review.
+type RouterNamesSetting struct {
+	SchemaVersion int  `json:"schema_version"`
+	Enabled       bool `json:"enabled"`
+	ApprovalOn    bool `json:"approval_on"`
+	Included      bool `json:"included"`
+}
+
+// RouterNamesSettingView is the setting without its schema version.
+type RouterNamesSettingView struct {
+	Enabled    bool
+	ApprovalOn bool
+	Included   bool
+}
+
+func (s RouterNamesSetting) View() RouterNamesSettingView {
+	return RouterNamesSettingView{Enabled: s.Enabled, ApprovalOn: s.ApprovalOn, Included: s.Included}
+}
+
+type RouterNamesSetParams struct {
+	Enabled bool `json:"enabled"`
+}
 
 // AutomaticReviewParams names an optional saved resolver selection ("" for
 // gateway only), whether to include router names (ADR 0013), and whether the

@@ -7,6 +7,9 @@ import { AdGuardStatusPanel } from "./AdGuardStatusPanel";
 import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
 import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
+import { DeviceNamesSettingPanel } from "./DeviceNamesSettingPanel";
+import type { DeviceNamesClient, DeviceNamesSettingLoader } from "../quality/device-names";
+import type { AutomaticControlClient } from "../quality/automatic-checks";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import { deletionRecordText } from "../devices/DeviceDeletionPanel";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionStatusLoader } from "../devices/deletion";
@@ -23,9 +26,10 @@ export interface ToolsPageProps {
   loadDeletions?: DeviceDeletionStatusLoader | undefined;
   retentionClient?: RetentionSettingsClient | undefined;
   loadRetention?: RetentionSettingsLoader | undefined;
+  deviceNames?: { load: DeviceNamesSettingLoader; client: DeviceNamesClient; control: AutomaticControlClient } | undefined;
 }
 
-export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, loadDeletions, retentionClient, loadRetention }: ToolsPageProps) {
+export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, loadDeletions, retentionClient, loadRetention, deviceNames }: ToolsPageProps) {
   // Cards that offer an action or hold an answer about another service start
   // over when the tab comes back; the rest of the page stays as it is.
   const returns = useContext(TabReturns);
@@ -60,6 +64,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
         </dl>
       </section>
 
+      {mode === "live" && deviceNames ? <DeviceNamesSettingPanel key={`device-names-${returns}`} load={deviceNames.load} client={deviceNames.client} control={deviceNames.control} /> : null}
       <section className="product-card tools-storage" aria-labelledby="storage-title">
         <p className="eyebrow">Local data</p>
         <h2 id="storage-title">Storage and retention</h2>

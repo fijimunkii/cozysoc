@@ -1,3 +1,4 @@
+import { parseDeviceNamesSetting, type DeviceNamesClient } from "../quality/device-names";
 import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClient } from "../quality/gateway-check";
 import { parseResolverSelections, parseResolverReview, parseResolverResult, type ResolverCheckClient, type ResolverSelection, type ResolverSettings } from "../quality/resolver-check";
 import { parseHTTPSSelections, parseHTTPSReview, parseHTTPSResult, type HTTPSCheckClient, type HTTPSSelection, type HTTPSSettings } from "../quality/https-check";
@@ -193,7 +194,7 @@ export async function loadDeviceSplitsFromWeb(): Promise<DeviceSplitList> {
   return parseDeviceSplitList(await readJSON(response, "Device split response"));
 }
 
-export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient & DeviceDeletionClient & RetentionSettingsClient {
+export function createWebSetupClient(): SetupClient & DeviceLabelClient & DeviceCorrectionClient & DeviceSplitClient & GatewayCheckClient & ResolverCheckClient & HTTPSCheckClient & ResolverSettingsClient & HTTPSSettingsClient & AutomaticControlClient & DeviceDeletionClient & RetentionSettingsClient & DeviceNamesClient {
   let csrfToken: string | undefined;
 
   async function csrf(): Promise<string> {
@@ -312,9 +313,25 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
     },
     async reviewAutomatic(routerNames?: boolean) {
       const review = parseAutomaticReview(await mutate("/api/network-quality/automatic/review", routerNames === undefined ? {} : { router_names: routerNames }));
-      // A review that does not cover what was asked is never shown.
-      if (review.router_names !== (routerNames === true)) throw new SetupRequestError("invalid_response", "The automatic-check review did not match the request. Nothing changed.");
+      // A review that does not cover what was asked is never shown. Without a
+      // choice, the review follows the device-names setting.
+      if ((routerNames !== undefined && review.router_names !== routerNames) || (routerNames === undefined && review.replaces)) {
+        throw new SetupRequestError("invalid_response", "The automatic-check review did not match the request. Nothing changed.");
+      }
       return review;
+    },
+    async setDeviceNames(enabled: boolean) {
+      // A malformed answer after the change leaves its outcome unknown.
+      const raw = await mutate("/api/settings/device-names", { enabled });
+      let setting;
+      try {
+        setting = parseDeviceNamesSetting(raw);
+      } catch {
+        throw new SetupRequestError("invalid_response", "The device-names answer was unreadable.");
+      }
+      // An answer that contradicts the request leaves the outcome unknown.
+      if (setting.enabled !== enabled) throw new SetupRequestError("invalid_response", "The device-names answer did not match the request.");
+      return setting;
     },
     async decideAutomatic(reviewID: string, approve: boolean) {
       if (!automaticReviewIDPattern.test(reviewID)) throw new SetupRequestError("invalid_request", "Automatic-check review is invalid or expired.");

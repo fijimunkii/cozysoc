@@ -337,3 +337,26 @@ func TestRetentionShorteningClampsRouterNamesForGood(t *testing.T) {
 		t.Fatalf("a clamped name came back after the retention was raised: %+v", got)
 	}
 }
+
+func TestDeviceNamesSettingIsOnUntilTurnedOff(t *testing.T) {
+	s, _ := settingsStore(t)
+	ctx := context.Background()
+	if on, err := s.RouterNamesEnabled(ctx); err != nil || !on {
+		t.Fatalf("default: %v %v", on, err)
+	}
+	for _, want := range []bool{false, false, true} {
+		if err := s.SetRouterNamesEnabled(ctx, want); err != nil {
+			t.Fatal(err)
+		}
+		if on, err := s.RouterNamesEnabled(ctx); err != nil || on != want {
+			t.Fatalf("after setting %v: %v %v", want, on, err)
+		}
+	}
+	var audits int
+	if err := s.conn.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE kind = ?`, RouterNamesSettingAuditKind).Scan(&audits); err != nil || audits != 2 {
+		t.Fatalf("audits %d %v (a repeated choice writes none)", audits, err)
+	}
+	if _, err := s.conn.ExecContext(ctx, `INSERT INTO router_names_setting (id, enabled) VALUES (2, 1)`); err == nil {
+		t.Fatal("a second setting row was accepted")
+	}
+}

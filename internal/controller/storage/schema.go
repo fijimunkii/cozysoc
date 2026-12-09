@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 12
+const schemaVersion = 13
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -554,4 +554,17 @@ CREATE TRIGGER automatic_check_authorization_created AFTER INSERT ON automatic_c
   'router_names', json(CASE NEW.router_names WHEN 1 THEN 'true' ELSE 'false' END)),
  'audit', NEW.audit_expires_at_ns);
 END;
+`
+
+// The device-names setting (ADR 0013 §1). One row, on unless the local user
+// turned it off. It pauses or resumes the router-names layer of an approval
+// that includes it, and decides whether a new browser approval includes it;
+// it never adds traffic an approval does not cover.
+const migrationV13 = `
+CREATE TABLE router_names_setting (
+ id INTEGER PRIMARY KEY CHECK (id = 1),
+ enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+ changed_at_ns INTEGER CHECK (changed_at_ns IS NULL OR changed_at_ns > 0)
+) STRICT;
+INSERT INTO router_names_setting (id, enabled) VALUES (1, 1);
 `
