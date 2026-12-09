@@ -231,9 +231,33 @@ select {
   color: #62685e;
 }
 
+.scope-group li {
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-start;
+}
+
+.scope-group li > span:first-child {
+  flex: 0 1 8rem;
+}
+
+.scope-group li > strong {
+  flex: 1 1 8rem;
+  min-width: 0;
+}
+
 .scope-group li strong {
   overflow-wrap: anywhere;
+}
+
+.scope-group .scope-status {
+  margin-left: auto;
+  font-size: 0.78rem;
   text-align: right;
+}
+
+.scope-group .scope-status--verified {
+  color: #2f6b3a;
 }
 
 .empty-copy {

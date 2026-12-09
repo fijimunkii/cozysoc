@@ -46,6 +46,9 @@ test("primary sections reflow at 320 pixels with 200% text and pass automated ac
     await expect(page.getByRole("heading", { name: section.heading, exact: true })).toBeVisible();
     const widths = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));
     expect(widths.content, section.button).toBeLessThanOrEqual(widths.viewport + 1);
+    // Nothing inside a card is clipped either, such as the coverage list.
+    const clipped = await page.evaluate(() => [...document.querySelectorAll(".scope-group li")].filter((li) => li.scrollWidth > li.clientWidth + 1).length);
+    expect(clipped, `${section.button} clipped list items`).toBe(0);
     await checkPage(page, `${section.button} at 320 pixels with 200% text`);
   }
 });

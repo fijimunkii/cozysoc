@@ -210,7 +210,7 @@ func CurrentCoverage(ctx context.Context, reader CoverageSampleReader, scopeID s
 	case unavailable == 0:
 		report.State = CoverageActiveLimited
 		report.Reason = "fresh-limited"
-		report.NextStep = "Use Traffic Watch rather than Device Watch when packet or flow visibility is required."
+		report.NextStep = "Packet and flow visibility needs Traffic Watch, which is not available yet; Device Watch does not show traffic."
 	case unavailable < len(report.Sources):
 		report.State = CoverageDegraded
 		report.Reason = "source-partial"
@@ -416,7 +416,7 @@ func deviceWatchBlindSpots(families NeighborFamilies) []CoverageBlindSpot {
 		ID:       "no-traffic-monitoring",
 		Summary:  "Device Watch does not observe other devices' traffic",
 		Detail:   "ARP/NDP neighbor evidence does not show internet uploads, east-west flows, packet contents, or application behavior.",
-		NextStep: "Use Traffic Watch when packet or flow visibility is needed; do not infer traffic coverage from Device Watch.",
+		NextStep: "Do not infer traffic coverage from Device Watch. Packet and flow visibility needs Traffic Watch, which is not available yet.",
 	})
 }
 

@@ -18,7 +18,9 @@ Each observation point contains:
 - stable point identity and kind;
 - the source sensor when known;
 - point state/reason and one next step;
-- configured, verified, and expected-but-unverified scope dimensions;
+- configured, verified, and expected-but-unverified scope dimensions (the
+  browser lists each dimension once, marked verified or not, and names a
+  network scope "Your enrolled network" rather than by its identifier);
 - source state;
 - directions actually observed;
 - the evidence time window and freshness boundary;
