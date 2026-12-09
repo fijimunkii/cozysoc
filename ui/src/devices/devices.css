@@ -7,7 +7,7 @@
 .section-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 26px 28px 18px; }
 .section-header h2 { margin: 5px 0 8px; font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.025em; }
 .section-header p:not(.eyebrow) { max-width: 720px; margin: 0; color: #62675e; line-height: 1.6; }
-.as-of-label { flex: none; color: #74796f; font-size: .78rem; white-space: nowrap; }
+.as-of-label { flex: none; color: #62675e; font-size: .78rem; white-space: nowrap; }
 .inline-notice { margin: 0 28px 16px; padding: 10px 12px; border-radius: 10px; background: #f3eee0; color: #5b5545; font-size: .85rem; }
 /* The wrapper is focusable so keyboard users can scroll the table sideways on narrow screens. */
 /* It is also the containing block for the hidden header text, which would

@@ -52,7 +52,9 @@ test("the standard retention setting previews, needs confirmation, reports an un
   await expect(page.getByRole("heading", { name: "Standard retention setting" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "30 days (current) (default)" })).toBeChecked();
   await expect(page.getByRole("button", { name: /Refresh retention setting|Read deletion status/ })).toHaveCount(0);
-  await expect(page.getByText("Device evidence kept for")).toBeVisible();
+  // The period is stated once, by the setting, which withholds it when in doubt.
+  await expect(page.getByText(/Standard evidence is kept for 30 days/)).toBeVisible();
+  await expect(page.getByText("Device evidence kept for")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Stored data inventory" })).toBeHidden();
   await page.getByRole("radio", { name: "7 days" }).check();
   await page.getByRole("button", { name: "Preview change" }).click();

@@ -6,7 +6,6 @@ import { adminLinkSharesWebCookieHost } from "./adguard-status";
 import { createWebOPNsenseCollectionClient, type OPNsenseCollectionClient, type OPNsenseCollectionReview, type OPNsenseCollectionResult } from "./opnsense-collection";
 import { loadOPNsenseStatus, type OPNsenseStatus } from "./opnsense-status";
 
-const isConnected = (status: { connected: boolean }) => status.connected;
 
 const defaultCollectionClient = createWebOPNsenseCollectionClient();
 type StatusLoader = (signal: AbortSignal) => Promise<OPNsenseStatus>;
@@ -38,7 +37,7 @@ export function OPNsenseStatusPanel({ mode, connection = "unknown", load = loadO
 }
 
 function LiveOPNsenseStatus({ connection, load, collection, webHostname, onCollected }: { connection: ExternalConnection; load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined }) {
-  const { state, reading, ask: reload } = useAskedRead(load, isConnected, connection !== "not-connected");
+  const { state, reading, ask: reload } = useAskedRead(load, connection !== "not-connected");
   const [review, setReview] = useState<OPNsenseCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<OPNsenseCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");

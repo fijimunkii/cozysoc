@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 
 import { useAutoRead } from "../auto-read";
+import { automaticDoubt } from "./AutomaticChecksPanel";
 import { loadAutomaticStatusFromWeb, type AutomaticStatus, type AutomaticStatusLoader } from "./automatic-checks";
 import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader, type HistoryRun } from "./gateway-history";
 import { loadResolverHistoryFromWeb, type ResolverEvidence, type ResolverHistoryLoader, type ResolverHistoryRun } from "./resolver-history";
@@ -50,7 +51,9 @@ function LiveSummary({ loadStatus, loadGateway, loadResolver, onOpen }: { loadSt
     ]);
     return resolver === undefined ? { status, gateway } : { status, gateway, resolver };
   }, [loadStatus, loadGateway, loadResolver]);
-  const { state, reading } = useAutoRead(load);
+  // An unconfirmed change to the schedule puts this summary in doubt too.
+  const { state: read, reading, doubted } = useAutoRead(load, { doubt: automaticDoubt });
+  const state = read.kind === "ready" && doubted ? { kind: "loading" as const } : read;
 
   const copy = state.kind === "ready" ? describe(state.data) : state.kind === "loading"
     ? { headline: "Reading…", lines: ["Reading the saved results of the latest checks."] }

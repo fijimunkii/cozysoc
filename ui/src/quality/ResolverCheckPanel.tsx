@@ -33,7 +33,8 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [invalid, setInvalid] = useState(false);
   const busy = useRef(false), mounted = useRef(true);
-  const items = state.kind === "ready" ? state.data : null;
+  // While the saved list is in doubt nothing from it is shown.
+  const items = state.kind === "ready" && !doubted ? state.data : null;
   const chosen = items?.some((item) => item.selection_id === selected) ? selected : items?.[0]?.selection_id ?? "";
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -80,7 +81,7 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
     <p className="eyebrow">Network checks · run a check</p><h2 id={titleID}>Check a selected DNS resolver</h2>
     <p>Send one DNS question to a saved target, after you review and approve it.</p>
     <div aria-busy={reading}>
-      {state.kind === "loading" ? <p role="status">Reading saved DNS targets…</p> : null}
+      {state.kind === "loading" || (state.kind === "ready" && doubted) ? <p role="status">Reading saved DNS targets…</p> : null}
       {state.kind === "error" ? <>
         <p role="alert">Saved DNS targets could not be read, so there is nothing to choose from. No network may be enrolled, or the controller did not answer.</p>
         <button type="button" onClick={reload}>Try again</button>

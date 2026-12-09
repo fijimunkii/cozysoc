@@ -4,6 +4,7 @@ import type { AppData } from "./app-data";
 import { useAutoRead } from "./auto-read";
 import { coverageStatePresentation } from "./coverage/presentation";
 import { deviceName, deviceSubtitle, type AddressHints } from "./devices/display";
+import { findingsDoubt } from "./findings/ArrivalFindingsPage";
 import { loadArrivalFindings, type ArrivalFindingList } from "./findings/arrivals";
 import { shortTime } from "./quality/ConnectionSummary";
 
@@ -93,8 +94,9 @@ export function OverviewPage({ data, mode, connection, hints, onNavigate, loadFi
 // there is something to review: a failed or empty read shows nothing here, and
 // the Findings page reports a failed read itself.
 function NewDevicesNotice({ load, onReview }: { load: (signal: AbortSignal) => Promise<ArrivalFindingList>; onReview: () => void }) {
-  const { state } = useAutoRead(load);
-  if (state.kind !== "ready") return null;
+  // An unconfirmed review puts the count in doubt: it is not shown until read again.
+  const { state, doubted } = useAutoRead(load, { doubt: findingsDoubt });
+  if (state.kind !== "ready" || doubted) return null;
   const pending = state.data.items.filter((item) => item.acknowledged_at === undefined);
   if (pending.length === 0) return null;
   const newest = pending.reduce((latest, item) => Date.parse(item.recorded_at) > Date.parse(latest.recorded_at) ? item : latest);

@@ -3,6 +3,9 @@ import { loadResolverSelectionsFromWeb, type ResolverSettingsClient } from "../s
 import type { ResolverSelection, ResolverSettings } from "./resolver-check";
 import { SavedTargetsCard } from "./SavedTargetsCard";
 import { resolverTargetsDoubt } from "./target-doubts";
+// Retiring the DNS target of the automatic schedule revokes that schedule, so
+// an unconfirmed change here puts the schedule in doubt too.
+import { automaticDoubt } from "./AutomaticChecksPanel";
 
 type Draft = { [K in keyof ResolverSettings]: string };
 const empty: Draft = { endpoint: "", name: "", family: "", transport: "", query_type: "", expect: "", destination_scope: "" };
@@ -19,7 +22,7 @@ export function ResolverSettingsPanel({ client, loadSelections = loadResolverSel
   return <SavedTargetsCard
     noun="DNS" article="a" sends="query" title="DNS check targets"
     lede="The exact resolver and question a DNS check may use. Saving one sends nothing."
-    loadSelections={loadSelections} describe={describe} onChanged={onChanged} doubt={resolverTargetsDoubt}
+    loadSelections={loadSelections} describe={describe} onChanged={onChanged} doubt={resolverTargetsDoubt} onUnknown={automaticDoubt.raise}
     validate={() => Object.values(settings).some((value) => !value.trim()) ? "Complete every DNS setting before saving." : null}
     save={() => client.saveResolverSettings(settings as unknown as ResolverSettings)}
     clear={() => setSettings(empty)}

@@ -70,9 +70,12 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
   async function startPreview() {
     if (busy || selected === null) return;
     setBusy(true); setNotice(null); setPreview(null); setAcknowledged(false);
+    const raisedBefore = retentionDoubt.count();
     try {
       const result = await client.previewRetention(selected);
       if (!mounted.current) return;
+      // The setting came into doubt while the preview was being made.
+      if (retentionDoubt.count() !== raisedBefore) return;
       if (result.direction === "same") setNotice({ text: `Standard retention is already ${formatRetentionSeconds(result.current_seconds)}. Nothing to change.`, alert: false });
       else setPreview(result);
     } catch (error) {
@@ -136,7 +139,7 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
       </> : null}
       {preview ? <PreviewDetails preview={preview} acknowledged={acknowledged} onAcknowledge={setAcknowledged} /> : null}
       {preview ? <div className="retention-actions">
-        <button type="button" className="primary-action" disabled={busy || (needsAcknowledgement(preview) && !acknowledged)} onClick={() => { void confirm(); }}>Set standard retention to {preview.target_days} days</button>{" "}
+        <button type="button" className="primary-action" disabled={busy || doubted || (needsAcknowledgement(preview) && !acknowledged)} onClick={() => { void confirm(); }}>Set standard retention to {preview.target_days} days</button>{" "}
         <button type="button" disabled={busy} onClick={() => { setPreview(null); setAcknowledged(false); setNotice({ text: "Cancelled. Nothing was changed.", alert: false }); }}>Cancel</button>
       </div> : null}
       {notice ? <p role={notice.alert ? "alert" : "status"}>{notice.text}</p> : null}

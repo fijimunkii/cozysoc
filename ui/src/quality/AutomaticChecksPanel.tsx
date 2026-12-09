@@ -36,7 +36,10 @@ export function AutomaticChecksPanel({ mode, load = loadAutomaticStatusFromWeb, 
 }
 
 function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; control: AutomaticControlClient | undefined }) {
-  const { state, reading, doubted, reload, show } = useAutoRead(load, { doubt: automaticDoubt });
+  const { state, reading, doubted, reload, show, answeredRaise } = useAutoRead(load, { doubt: automaticDoubt });
+  useEffect(() => {
+    if (!doubted && state.kind === "ready") automaticDoubt.settle(answeredRaise);
+  }, [doubted, state, answeredRaise]);
   const [review, setReview] = useState<AutomaticReview | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
@@ -54,12 +57,17 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
   // What an action said about the state is true of that moment. The page's
   // next refresh reads the state itself, and the notice gives way to it.
   const tick = useContext(RefreshTick);
-  useEffect(() => { setNotice(null); }, [tick]);
+  // An alert about an outcome stays until the next action: it is about a
+  // change, not about the state.
+  useEffect(() => { setNotice((current) => current?.alert ? current : null); }, [tick]);
+  // A review was made against a status that is now in doubt.
+  useEffect(() => { if (doubted) setReview(null); }, [doubted]);
   const startReview = () => act(async () => { setReview(await control!.reviewAutomatic()); },
     (error) => setNotice({ text: error instanceof SetupRequestError ? error.message : "The automatic-check review is unavailable.", alert: true }));
   const decide = (approve: boolean) => {
     const pending = review; setReview(null);
-    if (pending === null) return Promise.resolve();
+    // Nothing is turned on from a review of a status that is in doubt.
+    if (pending === null || (approve && automaticDoubt.pending())) return Promise.resolve();
     return act(async () => {
       const decision = await control!.decideAutomatic(pending.review_id, approve);
       if (decision.status) show(decision.status);
@@ -101,7 +109,7 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
     </div>
     {control && status && !review && status.state === "off" && !status.reason ? <button type="button" className="primary-action" disabled={busy} onClick={() => { void startReview(); }}>Review automatic checks</button> : null}
     {control && review ? <div>
-      <button type="button" className="primary-action" disabled={busy} onClick={() => { void decide(true); }}>Turn on automatic checks</button>{" "}
+      <button type="button" className="primary-action" disabled={busy || inDoubt} onClick={() => { void decide(true); }}>Turn on automatic checks</button>{" "}
       <button type="button" disabled={busy} onClick={() => { void decide(false); }}>Decline</button>
     </div> : null}
     {control && status && !review && status.state !== "off" ? <button type="button" disabled={busy} onClick={() => { void turnOff(); }}>Turn off automatic checks</button> : null}
@@ -133,6 +141,6 @@ function ReviewDetails({ review }: { review: AutomaticReview }) {
   return <div role="group" aria-label="Automatic-check review">
     <p><strong>Review before turning on.</strong> Every {review.interval_minutes} minutes, while macOS reports this network's router ({review.gateway}, with its hardware address) on {review.interface_name} ({review.prefixes.join(", ")}), Cozy SOC sends at most 3 ICMP echo requests (40 bytes each), 1 second apart, to the gateway {review.gateway}. The kernel also sends ARP for these addresses. Each run uses the same limits and audits as a check you approve yourself.</p>
     <p>The network match is best effort: if this Mac joins another network that reuses this router's address, macOS can keep reporting the old router, so checks can go to that network until macOS notices, and their results are recorded as this network's.</p>
-    <p>Checks stop when this Mac is not on this network. You can turn them off here at any time. This review expires at <time dateTime={review.expires_at}>{when(review.expires_at)}</time>.</p>
+    <p>Checks stop when the controller sees that this Mac is not on this network, which has the limit described above. You can turn them off here at any time. This review expires at <time dateTime={review.expires_at}>{when(review.expires_at)}</time>.</p>
   </div>;
 }

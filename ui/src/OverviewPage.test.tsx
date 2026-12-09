@@ -6,6 +6,7 @@ import { parseCoverageBundle } from "./coverage/bundle";
 import { demoCoverageRaw } from "./demo/coverage";
 import { parseDeviceList } from "./devices/devices";
 import type { ArrivalFindingItem, ArrivalFindingList } from "./findings/arrivals";
+import { findingsDoubt } from "./findings/ArrivalFindingsPage";
 import { OverviewPage } from "./OverviewPage";
 import { parseNetworkList } from "./setup/setup";
 
@@ -99,6 +100,21 @@ describe("overview", () => {
     await settle();
     expect(screen.queryByRole("status", { name: "New devices to review" })).toBeNull();
     expect(unread).not.toHaveBeenCalled();
+  });
+
+  it("withdraws the new-device count while a review's outcome is unknown, until the findings are read again", async () => {
+    let answer!: (value: ArrivalFindingList) => void;
+    const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce({ as_of: "2026-09-10T01:00:00Z", items: [finding(1), finding(2)], truncated: false })
+      .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<OverviewPage data={data([device(1, "visible")])} mode="live" connection={connection} onNavigate={() => undefined} loadFindings={load} />);
+    await settle();
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("2 new devices");
+    act(() => findingsDoubt.raise());
+    expect(screen.queryByRole("status", { name: "New devices to review" })).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => { answer({ as_of: "2026-09-10T01:01:00Z", items: [finding(1, true), finding(2)], truncated: false }); });
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("1 new device to review");
+    findingsDoubt.settle();
   });
 
   it("does not infer presence or absence when the device read failed", async () => {

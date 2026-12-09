@@ -48,7 +48,7 @@ function LiveHistoryPanel({ load }: { load: GatewayHistoryLoader }) {
 function HistoryDetails({ data }: { data: GatewayHistory }) {
   return <>
     <p role="status" className="card-read-line">Saved results from <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} /> · up to 20 shown.</p>
-    {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 ? <p>No gateway checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
+    {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 && !data.scan_truncated ? <p>No gateway checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
     {/* More than 20 saved checks is the normal case with automatic checks on,
         so it is a plain line. A read that stopped at its record limit may have
         missed runs inside the list's own period, which is worth a warning. */}

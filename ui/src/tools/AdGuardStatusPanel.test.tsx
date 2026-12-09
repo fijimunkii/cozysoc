@@ -70,16 +70,17 @@ describe("AdGuardStatusPanel", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it("shows the last answer again when the card comes back, with its time, without asking", async () => {
+  it("keeps nothing between visits: a card that comes back has to be asked again", async () => {
     const load = vi.fn().mockResolvedValue(connected());
     const first = render(<AdGuardStatusPanel mode="live" connection="connected" load={load} />);
     await check();
+    expect(screen.getByText("v0.107.79")).toBeTruthy();
     first.unmount();
     render(<AdGuardStatusPanel mode="live" connection="connected" load={load} />);
     await settle();
     expect(load).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("v0.107.79")).toBeTruthy();
-    expect(screen.getByText(/^Checked/)).toBeTruthy();
+    expect(screen.queryByText("v0.107.79")).toBeNull();
+    expect(screen.getByRole("button", { name: "Check AdGuard Home status" })).toBeTruthy();
   });
 
   it("shows nothing remembered about a connection once the capability list says it is gone", async () => {

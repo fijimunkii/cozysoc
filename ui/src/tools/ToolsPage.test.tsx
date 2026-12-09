@@ -4,7 +4,6 @@ import { demoCapabilitiesRaw, demoStatusRaw } from "../demo/tools";
 import { RefreshTick } from "../auto-read";
 import { parseToolsSnapshot } from "./tools";
 import { ToolsPage } from "./ToolsPage";
-import { retentionDoubt } from "./RetentionSettingsPanel";
 import { parseStorageOverview } from "./storage";
 import { parseRetentionApplyResult, parseRetentionPreview, parseRetentionSettings } from "./retention";
 import { retentionApplyFixture, retentionPreviewFixture, retentionSettingsFixture } from "./retention-fixtures.test-helper";
@@ -131,7 +130,7 @@ describe("ToolsPage", () => {
     expect(navigate.mock.calls.map(([page]) => page)).toEqual(["devices", "activity", "coverage"]);
   });
 
-  it("does not show the retention period as current from a storage read that predates a retention change of unknown outcome", () => {
+  it("states the retention period once: the setting below says it, and the storage read above does not repeat it", async () => {
     const raw = {
       as_of: "2026-09-25T12:00:00Z", quota_state: "current", database_bytes: 80 * 1048576, used_bytes: 70 * 1048576, reusable_bytes: 10 * 1048576, max_bytes: 1000 * 1048576,
       filesystem_state: "full", filesystem_supported: true, filesystem_total_bytes: 1000 * 1048576, filesystem_available_bytes: 500 * 1048576,
@@ -140,16 +139,21 @@ describe("ToolsPage", () => {
       device_deletions: { pending: 0, stuck: 0, stuck_error_classes: [] }, retention_apply: { state: "idle" },
     };
     const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
-    const fact = () => screen.getByText("Device evidence kept for").parentElement!.textContent;
-    const { rerender } = render(<ToolsPage tools={tools} storage={parseStorageOverview(raw)} onNavigate={() => undefined} />);
-    expect(fact()).toContain("30 days");
-    act(() => retentionDoubt.raise());
-    expect(fact()).toContain("Being read again");
-    expect(fact()).not.toContain("30 days");
-    // The storage read that follows replaces it.
-    rerender(<ToolsPage tools={tools} storage={parseStorageOverview({ ...raw, retention: raw.retention.map((item) => item.class === "standard" ? { ...item, duration_seconds: 7 * 86400 } : item) })} onNavigate={() => undefined} />);
-    expect(fact()).toContain("7 days");
-    retentionDoubt.settle();
+    const storage = parseStorageOverview(raw);
+    // Without the setting on screen (demo, or no mutation client) the storage card says it.
+    const { unmount } = render(<ToolsPage tools={tools} storage={storage} onNavigate={() => undefined} />);
+    expect(screen.getByText("Device evidence kept for").parentElement!.textContent).toContain("30 days");
+    expect(screen.getByText("Retention change")).toBeTruthy();
+    unmount();
+    // With the setting on screen, which withholds itself after a change of
+    // unknown outcome, the storage read does not state the same figures.
+    const c = { previewRetention: vi.fn(), applyRetention: vi.fn() };
+    await act(async () => { render(<ToolsPage tools={tools} storage={storage} mode="live" retentionClient={c} loadRetention={async () => parseRetentionSettings(retentionSettingsFixture())} loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />); });
+    expect(screen.queryByText("Device evidence kept for")).toBeNull();
+    expect(screen.queryByText("Retention change")).toBeNull();
+    expect(screen.getByText(/Standard evidence is kept for 30 days/)).toBeTruthy();
+    expect(screen.queryByText("Standard evidence")).toBeNull();
+    expect(screen.getByText("Audit records")).toBeTruthy();
   });
 
   it("explains live database usage and retention without treating volume space as quota", () => {

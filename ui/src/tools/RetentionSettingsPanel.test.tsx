@@ -247,6 +247,19 @@ describe("retention settings panel", () => {
     expect(c.applyRetention).not.toHaveBeenCalled();
   });
 
+  it("does not open a preview that answers after the setting came into doubt", async () => {
+    let answerPreview!: (value: ReturnType<typeof parseRetentionPreview>) => void;
+    const c = client({ previewRetention: vi.fn(() => new Promise<ReturnType<typeof parseRetentionPreview>>((resolve) => { answerPreview = resolve; })) });
+    await renderPanel(c, vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>().mockResolvedValueOnce(idle()).mockReturnValue(new Promise(() => undefined)));
+    await choose(60);
+    fireEvent.click(screen.getByRole("button", { name: "Preview change" }));
+    act(() => retentionDoubt.raise());
+    await act(async () => { answerPreview(parseRetentionPreview(retentionPreviewFixture(60), 60)); });
+    expect(screen.queryByRole("group", { name: "Retention change preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Set standard retention/ })).toBeNull();
+    expect(c.applyRetention).not.toHaveBeenCalled();
+  });
+
   it("treats only definite refusals as nothing changed", async () => {
     const refusal = new SetupRequestError("review_changed", "the retention setting or a change being applied changed since the preview; nothing was changed. Preview the change again", 409);
     const c = client({ applyRetention: vi.fn(async () => { throw refusal; }) });

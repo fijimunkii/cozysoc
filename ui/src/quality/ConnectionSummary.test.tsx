@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RefreshTick } from "../auto-read";
 import type { AutomaticStatus } from "./automatic-checks";
+import { automaticDoubt } from "./AutomaticChecksPanel";
 import { ConnectionSummary, shortTime } from "./ConnectionSummary";
 import { historyFixture } from "./history-fixtures.test-helper";
 import { resolverHistoryFixture } from "./resolver-history-fixtures.test-helper";
@@ -176,6 +177,22 @@ describe("connection summary", () => {
     await settle();
     expect(headline()).toBe("192.168.50.1 answered");
     expect(loadStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not go on stating the schedule after a change to it ends with an unknown outcome", async () => {
+    let answer!: (value: AutomaticStatus) => void;
+    const loadStatus = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<ConnectionSummary mode="live" loadStatus={loadStatus} loadGateway={async () => historyFixture()} onOpen={() => undefined} />);
+    await settle();
+    expect(headline()).toBe("192.168.50.1 answered");
+    act(() => automaticDoubt.raise());
+    expect(headline()).toBe("Reading…");
+    expect(card()).not.toContain("Runs every 15 minutes");
+    expect(loadStatus).toHaveBeenCalledTimes(2);
+    await act(async () => { answer({ state: "off", resolver_included: false }); });
+    await settle();
+    expect(headline()).toBe("Off");
+    automaticDoubt.settle();
   });
 
   it("reads nothing in the synthetic demo", () => {

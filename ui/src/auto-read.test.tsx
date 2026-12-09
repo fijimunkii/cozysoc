@@ -229,11 +229,39 @@ describe("useAutoRead", () => {
   });
 });
 
+describe("createDoubt", () => {
+  it("is settled only by a read that began after its latest raise", () => {
+    const doubt = createDoubt();
+    expect(doubt.pending()).toBe(false);
+    doubt.raise();
+    const firstReadBeganAt = doubt.count();
+    // A second change becomes uncertain before the first reread is settled.
+    doubt.raise();
+    doubt.settle(firstReadBeganAt);
+    expect(doubt.pending()).toBe(true);
+    doubt.settle(doubt.count());
+    expect(doubt.pending()).toBe(false);
+  });
+
+  it("tells its subscribers when it is raised and when it is settled, and no longer after they leave", () => {
+    const doubt = createDoubt();
+    const heard = vi.fn();
+    const leave = doubt.subscribe(heard);
+    doubt.raise();
+    doubt.settle();
+    doubt.settle();
+    expect(heard).toHaveBeenCalledTimes(2);
+    leave();
+    doubt.raise();
+    expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("useAskedRead", () => {
   type Status = { connected: boolean; version: string };
   let ask: () => void;
-  function Card({ load }: { load: (signal: AbortSignal) => Promise<Status> }) {
-    const { state, reading, ask: asked } = useAskedRead(load, (status: Status) => status.connected);
+  function Card({ load, connected = true }: { load: (signal: AbortSignal) => Promise<Status>; connected?: boolean }) {
+    const { state, reading, ask: asked } = useAskedRead(load, connected);
     ask = asked;
     return <p data-testid="card">{state.kind === "ready" ? `${state.data.connected ? state.data.version : "not connected"} @${state.readAt}` : state.kind}{reading ? " (reading)" : ""}</p>;
   }
@@ -255,95 +283,75 @@ describe("useAskedRead", () => {
     await flush();
     expect(load).toHaveBeenCalledTimes(1);
     expect(card()).toBe(`v1 @${Date.now()}`);
+    // Asking again keeps the answer on screen while the new one is read.
+    act(() => ask());
+    expect(card()).toContain("v1");
+    expect(card()).toContain("(reading)");
   });
 
-  it("shows the last answer again, with its time, when the card comes back, without asking", async () => {
-    vi.setSystemTime(new Date("2026-09-10T12:00:00Z"));
-    const at = Date.now();
-    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>().mockResolvedValueOnce({ connected: true, version: "v1" }).mockResolvedValue({ connected: true, version: "v2" });
+  it("keeps nothing between visits: a card that comes back has to be asked again", async () => {
+    const load = vi.fn(async (): Promise<Status> => ({ connected: true, version: "v1" }));
     const first = mount(load);
     act(() => ask());
     await flush();
+    expect(card()).toContain("v1");
     first.unmount();
-    vi.setSystemTime(new Date("2026-09-10T15:00:00Z"));
     mount(load);
     await flush();
+    expect(card()).toBe("idle");
     expect(load).toHaveBeenCalledTimes(1);
-    expect(card()).toBe(`v1 @${at}`);
-    // Asking keeps the answer on screen while the new one is read.
-    act(() => ask());
-    expect(card()).toBe(`v1 @${at} (reading)`);
-    await flush();
-    expect(card()).toBe(`v2 @${Date.now()}`);
   });
 
-  it("remembers no answer given without contacting the service, and none after a failure or a timeout", async () => {
-    const hang = deferred() as unknown as { promise: Promise<Status> };
+  it("drops the answer, and a read in flight, when the connection goes away or the loader changes", async () => {
+    const hang = deferred() as unknown as { promise: Promise<Status>; resolve: (value: Status) => void };
     let signal: AbortSignal | undefined;
-    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>()
-      .mockResolvedValueOnce({ connected: false, version: "" }).mockResolvedValueOnce({ connected: true, version: "v1" })
-      .mockRejectedValueOnce(new Error("gone")).mockResolvedValueOnce({ connected: true, version: "v2" })
-      .mockImplementationOnce((s) => { signal = s; return hang.promise; });
-    const first = mount(load);
-    act(() => ask());
-    await flush();
-    expect(card()).toContain("not connected");
-    first.unmount();
-    const second = mount(load);
-    expect(card()).toBe("idle");
+    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>().mockResolvedValueOnce({ connected: true, version: "v1" }).mockImplementationOnce((s) => { signal = s; return hang.promise; });
+    const view = render(<Card load={load} />);
     act(() => ask());
     await flush();
     expect(card()).toContain("v1");
     act(() => ask());
-    await flush();
-    expect(card()).toBe("error");
-    second.unmount();
-    const third = mount(load);
+    view.rerender(<Card load={load} connected={false} />);
     expect(card()).toBe("idle");
+    expect(signal?.aborted).toBe(true);
+    await act(async () => { hang.resolve({ connected: true, version: "late" }); });
+    expect(card()).toBe("idle");
+    // Connected again, perhaps to another service: nothing of the old answer returns.
+    view.rerender(<Card load={load} />);
+    expect(card()).toBe("idle");
+    // A read in flight for one loader is not shown under another.
+    const slow = deferred() as unknown as { promise: Promise<Status>; resolve: (value: Status) => void };
+    const pending = vi.fn(() => slow.promise);
+    view.rerender(<Card load={pending} />);
+    act(() => ask());
+    const other = vi.fn(async (): Promise<Status> => ({ connected: true, version: "other" }));
+    view.rerender(<Card load={other} />);
+    await act(async () => { slow.resolve({ connected: true, version: "from the old loader" }); });
+    expect(card()).toBe("idle");
+  });
+
+  it("fails a read that does not answer in time or is refused, without keeping anything", async () => {
+    let signal: AbortSignal | undefined;
+    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>().mockRejectedValueOnce(new Error("gone")).mockImplementationOnce((s) => { signal = s; return new Promise(() => undefined); });
+    mount(load);
     act(() => ask());
     await flush();
-    expect(card()).toContain("v2");
+    expect(card()).toBe("error");
     act(() => ask());
     act(() => { vi.advanceTimersByTime(6000); });
     expect(card()).toBe("error");
     expect(signal?.aborted).toBe(true);
-    third.unmount();
-    mount(load);
-    expect(card()).toBe("idle");
   });
 
-  it("lets an abandoned read neither replace nor remove the answer a later read stored", async () => {
-    const abandoned = deferred() as unknown as { promise: Promise<Status>; resolve: (value: Status) => void; reject: (error: Error) => void };
-    const lost = deferred() as unknown as typeof abandoned;
-    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>()
-      .mockReturnValueOnce(abandoned.promise).mockResolvedValueOnce({ connected: true, version: "v2" }).mockReturnValueOnce(lost.promise);
-    // The card goes away while its read is in flight, then comes back and asks.
-    const first = mount(load);
-    act(() => ask());
-    first.unmount();
-    const second = mount(load);
-    act(() => ask());
-    await flush();
-    expect(card()).toContain("v2");
-    await act(async () => { abandoned.resolve({ connected: true, version: "v1" }); });
-    second.unmount();
-    const third = mount(load);
-    expect(card()).toContain("v2");
-    // A read that is abandoned and then fails leaves v2 remembered.
-    act(() => ask());
-    third.unmount();
-    await act(async () => { lost.reject(new Error("gone")); });
-    mount(load);
-    expect(card()).toContain("v2");
-    expect(load).toHaveBeenCalledTimes(3);
-  });
-
-  it("starts no read loop when its callback is a new function on every render", async () => {
-    const load = vi.fn(async (): Promise<Status> => ({ connected: true, version: "v1" }));
+  it("uses only the newest answer when one read supersedes another", async () => {
+    const first = deferred() as unknown as { promise: Promise<Status>; resolve: (value: Status) => void };
+    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>().mockReturnValueOnce(first.promise).mockResolvedValueOnce({ connected: true, version: "v2" });
     mount(load);
     act(() => ask());
+    act(() => ask());
     await flush();
-    await flush();
-    expect(load).toHaveBeenCalledTimes(1);
+    expect(card()).toContain("v2");
+    await act(async () => { first.resolve({ connected: true, version: "v1" }); });
+    expect(card()).toContain("v2");
   });
 });

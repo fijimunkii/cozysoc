@@ -213,6 +213,19 @@ describe("automatic checks controls", () => {
     expect(screen.getByText("Off")).toBeTruthy();
   });
 
+  it("withdraws an open review, and turns nothing on, once the status it was made against comes into doubt", async () => {
+    const c = client();
+    const load = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(off).mockReturnValue(new Promise(() => undefined));
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
+    await read(); await click("Review automatic checks");
+    expect(screen.getByRole("button", { name: "Turn on automatic checks" })).toBeTruthy();
+    // A change made elsewhere ends with an unknown outcome.
+    act(() => automaticDoubt.raise());
+    expect(screen.queryByRole("button", { name: "Turn on automatic checks" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Automatic-check review" })).toBeNull();
+    expect(c.decideAutomatic).not.toHaveBeenCalled();
+  });
+
   it("drops what an action said about the state once the page has refreshed", async () => {
     const c = client();
     const load = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockResolvedValue(on);

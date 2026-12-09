@@ -94,9 +94,14 @@ describe("retained history panel", () => {
   it("explains empty and unenrolled history and both truncation limits", async () => {
     const value = historyFixture(); value.runs = []; value.truncated = true; value.scan_truncated = true;
     render(<GatewayHistoryPanel mode="live" load={async () => value} />); await read();
-    expect(screen.getByText(/No gateway checks are saved for this period/)).toBeTruthy();
+    // The read stopped at its record limit, so an empty list is not "none saved".
+    expect(screen.queryByText(/No gateway checks are saved for this period/)).toBeNull();
     expect(screen.getByRole("note").textContent).toContain("20-run limit");
     expect(screen.getByRole("note").textContent).toContain("record read limit");
+    cleanup();
+    const empty = historyFixture(); empty.runs = [];
+    render(<GatewayHistoryPanel mode="live" load={async () => empty} />); await read();
+    expect(screen.getByText(/No gateway checks are saved for this period/)).toBeTruthy();
     cleanup();
     const unenrolled = historyFixture(); unenrolled.runs = []; unenrolled.enrolled = false;
     render(<GatewayHistoryPanel mode="live" load={async () => unenrolled} />); await read();

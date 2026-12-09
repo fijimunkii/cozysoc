@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { useAutoRead, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
@@ -6,7 +6,7 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { AdGuardStatusPanel } from "./AdGuardStatusPanel";
 import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
-import { RetentionSettingsPanel, retentionDoubt } from "./RetentionSettingsPanel";
+import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import { deletionRecordText } from "../devices/DeviceDeletionPanel";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionStatusLoader } from "../devices/deletion";
@@ -57,7 +57,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
       <section className="product-card tools-storage" aria-labelledby="storage-title">
         <p className="eyebrow">Local data</p>
         <h2 id="storage-title">Storage and retention</h2>
-        {storage ? <StorageFacts storage={storage} /> : <>
+        {storage ? <StorageFacts storage={storage} settingShown={showRetention} /> : <>
           <p role={mode === "live" ? "alert" : undefined}>{storageError ?? "Live storage information is unavailable in this view."}</p>
           {mode === "live" && onRetryStorage ? <button type="button" className="primary-action" onClick={onRetryStorage}>Retry storage read</button> : null}
         </>}
@@ -112,30 +112,26 @@ function DeviceDeletionsCard({ load }: { load: DeviceDeletionStatusLoader }) {
   </section>;
 }
 
-function StorageFacts({ storage }: { storage: StorageOverview }) {
+// `settingShown`: the retention setting is on screen below this, with the
+// standard period and any change being applied. It reads that for itself and
+// withholds it after a change of unknown outcome, so this storage read, which
+// may predate such a change, does not state the same figures a second time.
+function StorageFacts({ storage, settingShown }: { storage: StorageOverview; settingShown: boolean }) {
   const standard = storage.retention.find((item) => item.class === "standard");
-  // The storage read that was on screen when a retention change last ended
-  // with an unknown outcome. It predates that change, so its retention figures
-  // are not shown as current; the read that follows replaces it.
-  const raised = useSyncExternalStore(retentionDoubt.subscribe, retentionDoubt.count);
-  const doubtedRead = useRef<{ raised: number; storage: StorageOverview | null }>({ raised, storage: null });
-  if (doubtedRead.current.raised !== raised) doubtedRead.current = { raised, storage };
-  const retentionInDoubt = doubtedRead.current.storage === storage;
-  const readingAgain = "Being read again";
   return <>
     <dl className="tools-facts">
       <Fact label="Database in use" value={formatBytes(storage.used_bytes)} />
       <Fact label="Database quota" value={`${formatBytes(storage.max_bytes)} · ${quotaLabel(storage.quota_state)}`} />
       <Fact label="Host volume" value={storage.filesystem_supported && storage.filesystem_state !== "unavailable" ? `${formatBytes(storage.filesystem_available_bytes)} available · ${volumeLabel(storage.filesystem_state)}` : "Capacity unavailable"} />
-      {standard ? <Fact label="Device evidence kept for" value={retentionInDoubt ? readingAgain : formatDuration(standard.duration_seconds)} /> : null}
+      {standard && !settingShown ? <Fact label="Device evidence kept for" value={formatDuration(standard.duration_seconds)} /> : null}
       <Fact label="Device deletions" value={deletionSummary(storage.device_deletions)} />
-      <Fact label="Retention change" value={retentionInDoubt ? readingAgain : retentionApplySummary(storage.retention_apply)} />
+      {settingShown ? null : <Fact label="Retention change" value={retentionApplySummary(storage.retention_apply)} />}
     </dl>
     <p className="card-read-line">Read {formatTimestamp(storage.as_of)}.</p>
     <details className="tools-more">
       <summary>Evidence expiry and stored records</summary>
       <h3>Current evidence expiry</h3>
-      <ul className="tool-list">{storage.retention.map((item) => <li key={item.class}><strong>{retentionLabel(item.class)}</strong><span>{retentionInDoubt && item.class === "standard" ? readingAgain : formatDuration(item.duration_seconds)}</span></li>)}</ul>
+      <ul className="tool-list">{storage.retention.filter((item) => !(settingShown && item.class === "standard")).map((item) => <li key={item.class}><strong>{retentionLabel(item.class)}</strong><span>{formatDuration(item.duration_seconds)}</span></li>)}</ul>
       <h3>Stored data inventory</h3>
       <dl className="tools-facts">
         <Fact label="Device Watch evidence records" value={storage.inventory.batch_evidence_records.toLocaleString()} />

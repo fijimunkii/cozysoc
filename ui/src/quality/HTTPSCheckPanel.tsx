@@ -31,7 +31,8 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
   const { state, reading, doubted, reload } = useAutoRead(loadSelections, { doubt: httpsTargetsDoubt });
   const [selected, setSelected] = useState(""), [phase, setPhase] = useState<Phase>({ kind: "idle" }), [invalid, setInvalid] = useState(false);
   const busy = useRef(false), mounted = useRef(true);
-  const items = state.kind === "ready" ? state.data : null;
+  // While the saved list is in doubt nothing from it is shown.
+  const items = state.kind === "ready" && !doubted ? state.data : null;
   const chosen = items?.some((item) => item.selection_id === selected) ? selected : items?.[0]?.selection_id ?? "";
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -77,7 +78,7 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
     <p className="eyebrow">Network checks · run a check</p><h2 id={titleID}>Check a selected HTTPS target</h2>
     <p>Send one HTTPS request to a saved target, after you review and approve it.</p>
     <div aria-busy={reading}>
-      {state.kind === "loading" ? <p role="status">Reading saved HTTPS targets…</p> : null}
+      {state.kind === "loading" || (state.kind === "ready" && doubted) ? <p role="status">Reading saved HTTPS targets…</p> : null}
       {state.kind === "error" ? <>
         <p role="alert">Saved HTTPS targets could not be read, so there is nothing to choose from. No network may be enrolled, or the controller did not answer.</p>
         <button type="button" onClick={reload}>Try again</button>

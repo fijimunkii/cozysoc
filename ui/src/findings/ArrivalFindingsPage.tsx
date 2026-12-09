@@ -32,7 +32,7 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
   load: (signal: AbortSignal) => Promise<ArrivalFindingList>;
   acknowledge: (findingID: string) => Promise<string>;
 }) {
-  const { state, reading, doubted, reload } = useAutoRead(load, { doubt: findingsDoubt });
+  const { state, reading, doubted, reload, answeredRaise } = useAutoRead(load, { doubt: findingsDoubt });
   const unconfirmed = useDoubtPending(findingsDoubt);
   const [rereadAfterDoubt, setRereadAfterDoubt] = useState(false);
   // Reviews the controller confirmed during this visit, by finding. A list
@@ -50,9 +50,9 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
   const busy = pendingID !== null || unconfirmed || doubted || reading;
   useEffect(() => {
     if (!unconfirmed || doubted || state.kind !== "ready") return;
-    findingsDoubt.settle();
-    setRereadAfterDoubt(true);
-  }, [unconfirmed, doubted, state]);
+    findingsDoubt.settle(answeredRaise);
+    if (!findingsDoubt.pending()) setRereadAfterDoubt(true);
+  }, [unconfirmed, doubted, state, answeredRaise]);
 
   // Marks the given findings reviewed, one request each, in order. It stops
   // at the first request whose outcome is not known and leaves the list to be
@@ -62,6 +62,8 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
     if (busy || data === null) return;
     setRereadAfterDoubt(false);
     for (const item of items) {
+      // A review elsewhere may have become uncertain since this run began.
+      if (findingsDoubt.pending()) break;
       setPendingID(item.id);
       try {
         const at = await acknowledge(item.id);

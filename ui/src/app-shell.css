@@ -28,8 +28,9 @@
 .overview-heading-row { padding: 26px 28px 18px; align-items: center; }
 .overview-heading-row h2 { margin: 5px 0 0; font-size: 1.55rem; letter-spacing: -.025em; }
 .recent-device-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid #ebe8df; }
-.recent-device-list li { display: flex; justify-content: space-between; gap: 18px; align-items: center; padding: 14px 28px; border-bottom: 1px solid #ebe8df; color: #5e635a; font-size: .84rem; }
-.recent-device-list li > div:first-child strong { display: block; color: #30342d; }
+.recent-device-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 18px; align-items: center; overflow-wrap: anywhere; padding: 14px 28px; border-bottom: 1px solid #ebe8df; color: #5e635a; font-size: .84rem; }
+.recent-device-list li > div { min-width: 0; }
+.recent-device-list li > div:first-child strong { display: block; color: #30342d; overflow-wrap: anywhere; }
 .recent-device-list li > div:first-child span { display: block; margin-top: 2px; color: #62675e; font-size: .76rem; overflow-wrap: anywhere; }
 .presence-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #c2b78f; }
 .presence-dot--visible { background: #6e9a72; }

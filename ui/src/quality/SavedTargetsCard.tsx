@@ -24,6 +24,9 @@ interface Props<T extends SavedTarget> {
   hint: string;
   limits: ReactNode;
   onChanged?: (() => void) | undefined;
+  // Called when a save or retirement ends with an unknown outcome, for state
+  // elsewhere that the change may have touched.
+  onUnknown?: (() => void) | undefined;
   // Shared with the check card that reads the same saved list.
   doubt?: Doubt | undefined;
 }
@@ -32,13 +35,13 @@ interface Props<T extends SavedTarget> {
 // keeps the form for another one folded away once there is one. The list is a
 // local read that sends nothing, so it is read without a click and again with
 // every refresh of the page.
-export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, title, lede, loadSelections, describe, validate, save, clear, retire, fields, hint, limits, onChanged, doubt }: Props<T>) {
+export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, title, lede, loadSelections, describe, validate, save, clear, retire, fields, hint, limits, onChanged, onUnknown, doubt }: Props<T>) {
   const titleID = useId();
   // A card rendered without a shared doubt keeps one of its own.
   const own = useRef<Doubt | null>(null);
   if (own.current === null) own.current = createDoubt();
   const targetsDoubt = doubt ?? own.current;
-  const { state, reading, doubted, reload, show } = useAutoRead(loadSelections, { doubt: targetsDoubt });
+  const { state, reading, doubted, reload, show, answeredRaise } = useAutoRead(loadSelections, { doubt: targetsDoubt });
   // A save or retirement whose outcome is unknown blocks another until a read
   // that began after it has succeeded. It is kept by the doubt, not by this
   // card, so leaving the page and coming back does not lift it.
@@ -61,9 +64,10 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
 
   useEffect(() => {
     if (!unconfirmed || doubted || state.kind !== "ready") return;
-    targetsDoubt.settle();
+    targetsDoubt.settle(answeredRaise);
+    if (targetsDoubt.pending()) return;
     setNotice({ text: `The outcome of the last change could not be confirmed, so saved ${noun} targets were read again. Check the list above before deciding whether to try again.`, alert: true });
-  }, [state, unconfirmed, doubted, noun, targetsDoubt]);
+  }, [state, unconfirmed, doubted, noun, targetsDoubt, answeredRaise]);
 
   async function run(action: () => Promise<void>) {
     if (busy.current) return;
@@ -79,6 +83,7 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
     // it distrust that copy at once, so a target that may be gone is not left
     // there to review, and an open review of one cannot be approved.
     targetsDoubt.raise();
+    onUnknown?.();
     onChanged?.();
   }
 
