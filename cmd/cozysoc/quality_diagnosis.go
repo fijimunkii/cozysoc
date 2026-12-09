@@ -109,16 +109,41 @@ func diagnosisCycle(c storage.AutomaticCycleRuns) (api.QualityDiagnosisCycle, er
 		return out, nil
 	}
 	var summary map[string]string
-	if json.Unmarshal(c.Cycle.Summary, &summary) != nil || len(summary) != 2 {
+	if json.Unmarshal(c.Cycle.Summary, &summary) != nil {
 		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
 	}
+	// A cycle of an approval with router names (ADR 0013) also records that
+	// layer and its counts. They are not part of the comparison, but they
+	// must be exactly what the scheduler writes, as the browser status checks
+	// them; the gateway and DNS entries keep their old values.
+	_, hasNames := summary[routerNamesLayer]
+	if _, err := projectWebAutomaticNames(summary, hasNames); err != nil && hasNames {
+		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+	}
+	if hasNames && summary[routerNamesLayer] == layerRan && summary["gateway"] != layerRan {
+		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+	}
+	gateway, resolver := 0, 0
 	for layer, value := range summary {
-		switch {
-		case layer != "gateway" && layer != "resolver":
-			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
-		case value != "ran" && value != "skipped" && value != "disabled":
+		switch layer {
+		case "gateway":
+			gateway++
+		case "resolver":
+			resolver++
+		case routerNamesLayer, namesAsked, namesNamed, namesNone, namesNoAnswer:
+			if !hasNames {
+				return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+			}
+			continue
+		default:
 			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
 		}
+		if value != "ran" && value != "skipped" && value != "disabled" {
+			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+		}
+	}
+	if gateway != 1 || resolver != 1 {
+		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
 	}
 	out.Finished, out.Gateway, out.Resolver = true, summary["gateway"], summary["resolver"]
 	return out, nil

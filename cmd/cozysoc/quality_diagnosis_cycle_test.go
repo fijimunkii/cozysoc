@@ -112,6 +112,27 @@ func TestDiagnosisRejectsAMalformedCycle(t *testing.T) {
 			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"healthy","resolver":"ran"}`)
 		},
 		"not an object": func(s *cycleDiagnosisStub) { s.cycle.Cycle.Summary = json.RawMessage(`["ran"]`) },
+		"missing resolver": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","names":"ran"}`)
+		},
+		"bad names result": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"named"}`)
+		},
+		"names ran without counts": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"ran"}`)
+		},
+		"counts without a names result": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names_asked":"1"}`)
+		},
+		"more outcomes than questions": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"ran","names_asked":"1","names_named":"1","names_no_name":"1","names_no_answer":"0"}`)
+		},
+		"names ran after a skipped gateway": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"skipped","resolver":"ran","names":"ran","names_asked":"0","names_named":"0","names_no_name":"0","names_no_answer":"0"}`)
+		},
+		"bad names count": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"ran","names_asked":"12"}`)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, s := cycleFixture(t)
@@ -120,5 +141,21 @@ func TestDiagnosisRejectsAMalformedCycle(t *testing.T) {
 				t.Fatal("accepted a malformed cycle")
 			}
 		})
+	}
+}
+
+// A cycle of an approval with router names (ADR 0013) records that layer and
+// its counts too; the comparison still uses the cycle's gateway and DNS runs.
+func TestDiagnosisComparesACycleThatAlsoAskedForNames(t *testing.T) {
+	for _, summary := range []string{
+		`{"gateway":"ran","resolver":"ran","names":"ran","names_asked":"3","names_named":"2","names_no_name":"1","names_no_answer":"0"}`,
+		`{"gateway":"ran","resolver":"ran","names":"disabled"}`,
+	} {
+		h, s := cycleFixture(t)
+		s.cycle.Cycle.Summary = json.RawMessage(summary)
+		out, err := h.QualityDiagnosis(context.Background())
+		if err != nil || out.Basis != "automatic-cycle" || out.Conclusion != "selected-checks-matched" || out.Cycle == nil || !out.Cycle.Finished {
+			t.Fatalf("%s: %+v %v", summary, out, err)
+		}
 	}
 }
