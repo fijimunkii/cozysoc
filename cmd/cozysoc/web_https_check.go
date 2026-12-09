@@ -67,7 +67,9 @@ var (
 func configureWebHTTPSCheck(h *webHandler, stateDir string) {
 	client := localapi.NewClient(stateDir)
 	h.loadHTTPSSettings = func(ctx context.Context) (api.HTTPSSettingsResult, error) {
-		raw, err := client.Call(ctx, api.MethodHTTPSList)
+		// The native list method takes an empty parameter object and refuses
+		// a request with no parameters at all.
+		raw, err := client.CallWithParams(ctx, api.MethodHTTPSList, struct{}{})
 		if err != nil {
 			return api.HTTPSSettingsResult{}, err
 		}

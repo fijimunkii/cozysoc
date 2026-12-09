@@ -61,7 +61,9 @@ var (
 func configureWebResolverCheck(h *webHandler, stateDir string) {
 	client := localapi.NewClient(stateDir)
 	h.loadResolverSettings = func(ctx context.Context) (api.ResolverSettingsResult, error) {
-		raw, err := client.Call(ctx, api.MethodResolverList)
+		// The native list method takes an empty parameter object and refuses
+		// a request with no parameters at all.
+		raw, err := client.CallWithParams(ctx, api.MethodResolverList, struct{}{})
 		if err != nil {
 			return api.ResolverSettingsResult{}, err
 		}

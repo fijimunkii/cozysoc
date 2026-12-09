@@ -148,6 +148,20 @@ func TestWebProcessResolverHistoryReadsRetainedAuditsWithoutExecution(t *testing
 			t.Fatal("accepted browser selector or consent")
 		}
 	}
+	// The saved-target lists go through the same two processes. The native
+	// list methods take an empty parameter object, which only a real controller
+	// enforces. With nothing saved the lists are empty, not unavailable.
+	for _, path := range []string{"api/network-quality/resolver/selections", "api/network-quality/https/selections"} {
+		response, err = client.Get(root + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := io.ReadAll(io.LimitReader(response.Body, 4097))
+		response.Body.Close()
+		if err != nil || response.StatusCode != 200 || response.Header.Get("Cache-Control") != "no-store" || strings.TrimSpace(string(raw)) != `{"items":[]}` {
+			t.Fatalf("%s: status %d: %s %v", path, response.StatusCode, raw, err)
+		}
+	}
 	coverage := runCLIJSONArgs[map[string]any](t, binary, "device-watch-coverage", "--state-dir", stateDir)
 	if coverage["configured"] != false {
 		t.Fatal("history enabled Device Watch")
