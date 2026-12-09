@@ -186,8 +186,9 @@ side of it. If the controller did not drain, those logs may be incomplete.
 ## Restricted HTTPS TCP peer
 
 The HTTPS lab adds a test-only [libslirp](https://gitlab.freedesktop.org/slirp/libslirp)
-peer, baseline version 4.9.8 (BSD-3-Clause), supplied by Homebrew with pkgconf.
-The baseline moved from 4.9.7 when Homebrew shipped 4.9.8 (2026-12-03); its
+peer, reviewed versions 4.9.7 and 4.9.8 (BSD-3-Clause), supplied by Homebrew with
+pkgconf; runners may have either. 4.9.8 was reviewed when Homebrew shipped it
+(2026-12-03); its
 changes are TCP socket lifecycle fixes (closing a listening socket on connect,
 freeing socket buffers, keep-alive probing for half-closed connections) and a
 code clarity fix, with no API change.
