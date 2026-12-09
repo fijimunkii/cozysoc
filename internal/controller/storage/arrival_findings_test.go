@@ -118,3 +118,40 @@ func TestArrivalAcknowledgementIsIdempotentAndAuditedAtomically(t *testing.T) {
 		t.Fatal(page, err)
 	}
 }
+
+func TestArrivalFindingNamesItsDeviceThroughMerges(t *testing.T) {
+	s, db := batchSQLFixture(t)
+	ctx := context.Background()
+	base := batchRecordFixture().Claims[0].Claim.ObservedAt
+	for _, id := range []string{"device.keep", "device.dup"} {
+		if err := s.CreateDevice(ctx, domain.Device{ID: id, CreatedAt: base}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep := addressRecord(1, "device.keep", 0, "02:00:00:00:00:01", "192.168.50.10")
+	dup := addressRecord(2, "device.dup", time.Minute, "02:00:00:00:00:02", "192.168.50.20")
+	for _, r := range []EvidenceBatchRecord{keep, dup} {
+		if ok, err := batchSQLAppend(t, db, r); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	now := base.Add(5 * time.Minute)
+	s.now = func() time.Time { return now }
+	f := domain.Finding{ID: "finding.dw.arrival.dup", ScopeID: "scope.fixture", DetectorID: "device-watch-arrival", DetectorVersion: "1",
+		Category: "new-device", Severity: "informational", ObservedAt: dup.Claims[0].Claim.ObservedAt, CreatedAt: now,
+		SchemaVersion: 1, Payload: []byte(`{}`), EvidenceObservationIDs: []string{dup.Observation.ID}, Retention: domain.RetentionStandard}
+	if err := s.InsertFinding(ctx, f); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.ListRecentArrivalFindings(ctx, now)
+	if err != nil || len(page.Findings) != 1 || page.Findings[0].DeviceID != "device.dup" {
+		t.Fatalf("before merge: %+v %v", page, err)
+	}
+	if changed, err := s.MergeDevices(ctx, "scope.fixture", "device.dup", "device.keep"); err != nil || !changed {
+		t.Fatal("merge", changed, err)
+	}
+	page, err = s.ListRecentArrivalFindings(ctx, now)
+	if err != nil || len(page.Findings) != 1 || page.Findings[0].DeviceID != "device.keep" {
+		t.Fatalf("after merge the finding must name the device the list shows: %+v %v", page, err)
+	}
+}

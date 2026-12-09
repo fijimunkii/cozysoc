@@ -25,6 +25,11 @@ type ArrivalFinding struct {
 	EvidenceObservationID string
 	EvidenceRetained      bool
 	AcknowledgedAt        *time.Time
+	// DeviceID names the device the finding's evidence belongs to now, as
+	// the device list shows it: the one active device it links to, or the
+	// device that one was merged into. It is empty when that is not a single
+	// device, or when an identity split involves the device.
+	DeviceID string
 }
 
 type ArrivalFindingPage struct {
@@ -116,6 +121,7 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 		page.Findings = page.Findings[:MaxRecentArrivalFindings]
 		page.Truncated = true
 	}
+	corrections := map[string]arrivalCorrections{}
 	for n := range page.Findings {
 		item := &page.Findings[n]
 		var retained int
@@ -127,6 +133,9 @@ func (s *Store) ListRecentArrivalFindings(ctx context.Context, asOf time.Time) (
 			return ArrivalFindingPage{}, fmt.Errorf("read arrival evidence availability: %w", err)
 		}
 		item.EvidenceRetained = retained == 1
+		if item.DeviceID, err = arrivalFindingDevice(ctx, tx, item.ScopeID, item.EvidenceObservationID, corrections); err != nil {
+			return ArrivalFindingPage{}, fmt.Errorf("read arrival finding device: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return ArrivalFindingPage{}, fmt.Errorf("finish arrival finding read: %w", err)
@@ -207,6 +216,56 @@ func (s *Store) AcknowledgeArrivalFinding(ctx context.Context, findingID string)
 const arrivalEvidenceDevicesSQL = `SELECT l.device_id FROM identity_claims c JOIN device_claim_links l ON l.claim_id=c.id WHERE c.source_observation_id=?
  UNION SELECT r.device_id FROM evidence_batch_lookup k JOIN evidence_batches b ON b.id=k.batch_id
  JOIN evidence_batch_identity_routes r ON r.group_id=b.identity_group WHERE k.id=?`
+
+type arrivalCorrections struct {
+	merges deviceMergeMap
+	splits deviceSplitMap
+}
+
+// arrivalFindingDevice returns the device a finding's evidence belongs to as
+// the device list shows it, or "" when that is not one device for certain.
+func arrivalFindingDevice(ctx context.Context, tx *sql.Tx, scopeID, observationID string, cache map[string]arrivalCorrections) (string, error) {
+	key := packedEvidenceKey(observationID, "obs.dw.")
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM devices WHERE retired_at_ns IS NULL AND id IN (`+arrivalEvidenceDevicesSQL+`) ORDER BY id LIMIT 2`, observationID, key)
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return "", err
+	}
+	if len(ids) != 1 {
+		return "", nil
+	}
+	c, ok := cache[scopeID]
+	if !ok {
+		if c.merges, err = loadDeviceMerges(ctx, tx, scopeID); err != nil {
+			return "", err
+		}
+		if c.splits, err = loadDeviceSplits(ctx, tx, scopeID); err != nil {
+			return "", err
+		}
+		cache[scopeID] = c
+	}
+	id := ids[0]
+	// A split may have moved this observation to another device; leave it
+	// unnamed rather than guess.
+	if len(c.splits.bySource[id]) != 0 || len(c.splits.byTarget[id]) != 0 {
+		return "", nil
+	}
+	if target := c.merges.bySource[id]; target != "" {
+		return target, nil
+	}
+	return id, nil
+}
 
 // arrivalEvidenceRetiredOnly reports whether an observation's evidence links to
 // at least one device and every linked device is retired.

@@ -123,7 +123,8 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
     const deletion = deletionClient !== undefined && onChanged !== undefined
       ? { client: deletionClient, onDeleted: (result: DeviceDeleteResult) => finishDeletion(result.outcome, deviceID), onUnknown: () => finishDeletion("unknown", deviceID) }
       : undefined;
-    return <DeviceDetailPanel key={`detail-${returns}`} detail={activeDetailView.detail} onBack={() => setDetailView(null)} deletion={deletion} />;
+    const listedRow = devices.devices.find((device) => device.id === activeDetailView.deviceID);
+    return <DeviceDetailPanel key={`detail-${returns}`} detail={activeDetailView.detail} onBack={() => setDetailView(null)} deletion={deletion} listedName={listedRow ? deviceName(listedRow) : undefined} />;
   }
   if (activeDetailView?.state === "loading") return <section className="product-card empty-product-state"><h2 ref={statusHeading} tabIndex={-1}>Reading device evidence</h2><p>Loading retained observations and identity associations from the local controller.</p></section>;
   if (activeDetailView?.state === "error") return <section className="product-card empty-product-state"><h2 ref={statusHeading} tabIndex={-1}>Device evidence is unavailable</h2><p>{activeDetailView.message}</p><div className="device-detail-error-actions"><button type="button" className="secondary-action" onClick={() => void openDetail(activeDetailView.deviceID)}>Retry evidence</button><button type="button" className="quiet-button" onClick={() => setDetailView(null)}>Back to devices</button></div></section>;
@@ -223,7 +224,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const subtitle = deviceSubtitle(device, hints);
   // What a screen reader hears for this row's controls: the user's name for
   // the device, or the addresses or reference that tell it from the others.
-  const labelName = device.user_label ?? (device.router_name ? `${device.router_name.name}, ${subtitle}` : `device ${subtitle}`);
+  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : `device ${subtitle}`);
   const bytes = new TextEncoder().encode(draft).length;
 
   useEffect(() => {

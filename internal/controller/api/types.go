@@ -215,6 +215,9 @@ type ListedDevice struct {
 	// RouterName is the newest name the approved router reported for the
 	// device, and when (ADR 0013). It is untrusted text from the network.
 	RouterName *DeviceRouterName `json:"router_name,omitempty"`
+	// ThisMac marks the device whose hardware address is this Mac's own on
+	// the enrolled interface.
+	ThisMac bool `json:"this_mac,omitempty"`
 }
 
 // DeviceRouterName is a name the router reported for a device.
@@ -316,6 +319,9 @@ type ArrivalFindingItem struct {
 	EvidenceObservationID string     `json:"evidence_observation_id"`
 	EvidenceRetained      bool       `json:"evidence_retained"`
 	AcknowledgedAt        *time.Time `json:"acknowledged_at,omitempty"`
+	// DeviceID is the device the finding belongs to as the device list shows
+	// it, when that is one device for certain.
+	DeviceID string `json:"device_id,omitempty"`
 }
 
 type ArrivalAcknowledgeParams struct {

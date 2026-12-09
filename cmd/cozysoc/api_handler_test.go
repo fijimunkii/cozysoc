@@ -205,10 +205,14 @@ func TestControllerAPIHandlerListsConfiguredDevicePresence(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler.now = func() time.Time { return now }
+	handler.ownHardware = func(context.Context) string { return "02:00:00:00:00:0a" }
 
 	list, err := handler.Devices(context.Background())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !list.Devices[0].ThisMac || list.Devices[1].ThisMac {
+		t.Fatalf("this Mac's row was not marked by its hardware address: %+v", list.Devices)
 	}
 	if !list.Configured || list.ScopeID != "scope.home" || !list.Truncated || len(list.Devices) != 2 {
 		t.Fatalf("unexpected device list: %+v", list)
