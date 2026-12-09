@@ -130,8 +130,10 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // Raised with every live read that succeeds, so the panels that read for
   // themselves read again with the page.
   const [refreshTick, setRefreshTick] = useState(0);
-  // Raised when the tab comes back while a live view is on screen. Cards that
-  // offer actions are keyed by it and start over; see TabReturns.
+  // Raised when a view that was kept on screen across a return to the tab
+  // goes live again. Cards that offer actions are keyed by it and start over
+  // then, after the fresh read, which is when they used to be put back on
+  // screen; see TabReturns. Until then they are the old cards, inert.
   const [tabReturns, setTabReturns] = useState(0);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
@@ -185,6 +187,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       .then((data) => {
         if (cancelled || load.interrupted) return;
         lastSuccessfulRead.current = Date.now();
+        if (currentView.current.mode === "refreshing") setTabReturns((value) => value + 1);
         setView({ mode: "live", data });
         setRefreshTick((value) => value + 1);
       })
@@ -254,7 +257,6 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       // What the tab showed is no longer known to be current. It stays on
       // screen, marked as refreshing and inert, until the read that replaces
       // it settles: it is never shown as live, and a failed read withholds it.
-      if (mode === "live") setTabReturns((value) => value + 1);
       setView((current) => current.mode === "live"
         ? { mode: "refreshing", data: current.data, lastReadAt: lastSuccessfulRead.current ?? Date.now() }
         : current);
@@ -392,7 +394,7 @@ function ConnectionState({ view, retryLive, useDemo }: { view: DataView; retryLi
   // A live view needs no banner: one quiet line says when it was read. The
   // page refreshes itself every minute; the button is for "right now".
   if (view.mode === "live") return <div className="connection-line" role="status" aria-label="Live controller data"><span className="connection-line-dot" aria-hidden="true" /><span>Live · updated {formatTimestamp(view.data.coverage.as_of)}</span><button type="button" onClick={retryLive}>Refresh</button></div>;
-  if (view.mode === "refreshing") return <div className="connection-line" role="status" aria-label="Refreshing live evidence"><span>Refreshing… last read {formatTimestamp(view.lastReadAt)}</span></div>;
+  if (view.mode === "refreshing") return <div className="connection-line" role="status" aria-label="Refreshing live evidence"><span>Refreshing… last read {formatTimestamp(view.lastReadAt)}</span><button type="button" onClick={retryLive}>Retry</button></div>;
   if (view.mode === "stale") return <div className="connection-banner connection-banner--stale" role="alert" aria-label="Live evidence out of date"><div><strong>Live evidence may be out of date</strong><span>{view.message} Last successful read: {formatTimestamp(view.lastReadAt)}.</span></div><button type="button" onClick={retryLive}>Retry live read</button></div>;
   if (view.mode === "unavailable") return (
     <div className="connection-banner connection-banner--unavailable" role="alert" aria-label="Live monitoring unavailable">

@@ -41,6 +41,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const returns = useContext(TabReturns);
   const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
+  // An evidence view read before the tab was away is not shown after it: the
+  // page goes back to the list, as it does when Devices is opened.
+  const seenReturns = useRef(returns);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const memory = deletionMemory ?? localDeletionMemory;
   const setMemory = setDeletionMemory ?? setLocalDeletionMemory;
@@ -63,6 +66,13 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const detailRequest = useRef(0);
   const previousDetailState = useRef<"loading" | "ready" | "error" | null>(null);
   const activeDetailView = detailView !== null && devices.scope_id !== undefined && detailView.scopeID === devices.scope_id && devices.devices.some((device) => device.id === detailView.deviceID) ? detailView : null;
+
+  useEffect(() => {
+    if (seenReturns.current === returns) return;
+    seenReturns.current = returns;
+    detailRequest.current += 1;
+    setDetailView(null);
+  }, [returns]);
 
   useEffect(() => {
     const state = activeDetailView?.state ?? null;
@@ -146,7 +156,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         {deletionNotice.outcome === "unknown"
           ? <p role="alert">The answer to the confirmed deletion of <code>{deletionNotice.deviceID}</code> was lost or unreadable, so whether it was deleted is unknown. Until the device list is read again it is marked “deletion may be in progress”. Read the deletion status below before trying again.</p>
           : <p role="status">{deletionNotice.outcome === "accepted" ? "Deletion accepted." : "This device already had a deletion in progress."} The controller now hides device <code>{deletionNotice.deviceID}</code> from every view, and it is left out of this list. Its evidence is removed in the background in steps; until that completes, the deletion record keeps its hardware addresses. If Device Watch is on and the device is still on the network, it can come back as a new, unlabeled device.</p>}
-        <DeviceDeletionStatus load={loadDeletions} readOnMount />
+        <DeviceDeletionStatus key={`deletion-status-${returns}`} load={loadDeletions} readOnMount />
         <button type="button" className="quiet-button" onClick={() => { setMemory((current) => ({ ...current, notice: false })); listHeading.current?.focus(); }}>Dismiss</button>
       </section> : null}
       <div className="device-summary-grid" aria-label="Device visibility summary">

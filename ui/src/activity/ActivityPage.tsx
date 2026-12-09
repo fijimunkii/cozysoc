@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+
+import { TabReturns } from "../auto-read";
 import { activityHistoryExportJSON, type DeviceActivityItem, type DeviceActivityList } from "./activity";
 import { isPrivateHardwareAddress } from "../devices/display";
 import { shortTime } from "../quality/ConnectionSummary";
@@ -6,7 +8,8 @@ import "./activity.css";
 
 export function ActivityPage({ activity, mode }: { activity: DeviceActivityList; mode: "live" | "demo" }) {
   const [exportJSON, setExportJSON] = useState<string | null>(null);
-  useEffect(() => setExportJSON(null), [activity, mode]);
+  const returns = useContext(TabReturns);
+  useEffect(() => setExportJSON(null), [activity, mode, returns]);
   const saveExport = () => {
     if (exportJSON === null || mode !== "live") return;
     const url = URL.createObjectURL(new Blob([exportJSON], { type: "application/json" }));

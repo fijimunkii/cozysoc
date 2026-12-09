@@ -192,20 +192,27 @@ describe("App product navigation", () => {
 
       visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange"));
       visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange"));
-      // The automatic-checks card is a new card: it reads again at once and
-      // offers nothing from what it showed before the tab was away.
-      expect(screen.getByRole("heading", { name: "Automatic checks" })).not.toBe(automatic);
-      expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(statusReads);
-      expect(screen.queryByRole("button", { name: "Turn off automatic checks" })).toBeNull();
-      // The history card is the same card, still showing its list, and waits for the page's refresh.
-      expect(screen.getByRole("heading", { name: "Recent gateway checks" })).toBe(history);
-      expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0);
+      // While the page refreshes, every card is the card it was, inert, and
+      // nothing reads: the manual retry is on the status line, outside it.
+      expect(screen.getByRole("heading", { name: "Automatic checks" })).toBe(automatic);
+      expect(automatic.closest(".app-content")!.hasAttribute("inert")).toBe(true);
+      expect(loadAutomaticStatus.mock.calls.length).toBe(statusReads);
       expect(loadGatewayHistory.mock.calls.length).toBe(historyReads);
+      const retry = screen.getByRole("button", { name: "Retry" });
+      expect(retry.closest("[inert]")).toBeNull();
       // Let the page start the read it asked for, then answer it.
       await act(async () => { await Promise.resolve(); });
       await act(async () => { finishRefresh(liveData); });
-      await waitFor(() => expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(historyReads));
+      // Once the fresh read has landed, the automatic-checks card is a new
+      // card that reads for itself and offers nothing from before the tab was
+      // away until that read answers.
+      expect(screen.getByRole("heading", { name: "Automatic checks" })).not.toBe(automatic);
+      expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(statusReads);
+      // The history card is the same card, and reads again with the refresh.
       expect(screen.getByRole("heading", { name: "Recent gateway checks" })).toBe(history);
+      await waitFor(() => expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(historyReads));
+      expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0);
+      await screen.findByRole("button", { name: "Turn off automatic checks" });
     } finally {
       visibility.mockRestore();
     }

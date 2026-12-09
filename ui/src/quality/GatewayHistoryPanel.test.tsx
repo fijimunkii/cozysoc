@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RefreshTick } from "../auto-read";
+import { RefreshTick, TabReturns } from "../auto-read";
 import { GatewayHistoryPanel } from "./GatewayHistoryPanel";
 import { type GatewayHistory, type HistoryEvidence } from "./gateway-history";
 import { historyFixture } from "./history-fixtures.test-helper";
@@ -74,6 +74,18 @@ describe("retained history panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review gateway history JSON" }));
     expect(JSON.parse(screen.getByLabelText("gateway history JSON preview").textContent!)).toEqual({ format: "cozysoc-gateway-history", version: 1, snapshot: second });
     expect(screen.queryByText(/has refreshed since this preview/)).toBeNull();
+  });
+  it("asks for the export to be reviewed again after the tab was away", async () => {
+    const load = async () => historyFixture();
+    const tree = (returns: number) => <TabReturns.Provider value={returns}><GatewayHistoryPanel mode="live" load={load} /></TabReturns.Provider>;
+    const { rerender } = render(tree(0));
+    await read();
+    fireEvent.click(screen.getByRole("button", { name: "Review gateway history JSON" }));
+    expect(screen.getByRole("button", { name: "Save gateway history JSON" })).toBeTruthy();
+    rerender(tree(1));
+    expect(screen.queryByRole("button", { name: "Save gateway history JSON" })).toBeNull();
+    expect(screen.queryByLabelText("gateway history JSON preview")).toBeNull();
+    expect(screen.getByRole("button", { name: "Review gateway history JSON" })).toBeTruthy();
   });
   it("keeps no replies, incomplete, missing and legacy evidence distinct", async () => {
     for (const [evidence, title] of [

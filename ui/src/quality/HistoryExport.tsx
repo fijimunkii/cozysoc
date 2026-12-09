@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+
+import { TabReturns } from "../auto-read";
 
 interface Props<T> {
   data: T;
@@ -14,6 +16,9 @@ export function HistoryExport<T>({ data, label, filename, privacy, serialize }: 
   // The list this preview was made from. The list refreshes by itself, so a
   // preview can outlive it: the file saved is always the preview as reviewed.
   const reviewed = useRef<T | null>(null);
+  // A preview reviewed before the tab was away is reviewed again after it.
+  const returns = useContext(TabReturns);
+  useEffect(() => { setJSON(null); setFailed(false); reviewed.current = null; }, [returns]);
 
   function review() {
     try {
