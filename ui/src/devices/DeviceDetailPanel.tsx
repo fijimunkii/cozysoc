@@ -10,8 +10,10 @@ export interface DeviceDeletionActions {
   onUnknown: () => void;
 }
 
-export function DeviceDetailPanel({ detail, onBack, deletion }: { detail: DeviceDetail; onBack: () => void; deletion?: DeviceDeletionActions | undefined }) {
-  const label = detail.device.user_label ?? "Unnamed device";
+// listedName: the name the device list gives this device (This Mac, or the
+// router's), when the page has the device's list row.
+export function DeviceDetailPanel({ detail, onBack, deletion, listedName }: { detail: DeviceDetail; onBack: () => void; deletion?: DeviceDeletionActions | undefined; listedName?: string | undefined }) {
+  const label = detail.device.user_label ?? listedName ?? "Unnamed device";
   const heading = useRef<HTMLHeadingElement>(null);
   const [exportJSON, setExportJSON] = useState<string | null>(null);
 
