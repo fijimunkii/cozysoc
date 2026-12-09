@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { demoCapabilitiesRaw, demoStatusRaw } from "../src/demo/tools";
 
-test("informational arrivals load on demand and keep source expiry visible", async ({ page }) => {
+test("informational arrivals load when Findings opens and keep source expiry visible", async ({ page }) => {
   let reads = 0;
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -29,7 +29,7 @@ test("informational arrivals load on demand and keep source expiry visible", asy
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   expect(reads).toBe(0);
   await page.getByRole("button", { name: "Findings", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "New network identity observed" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New device", exact: true })).toBeVisible();
   expect(reads).toBe(1);
   await expect(page.getByText(/source observation has expired or is unavailable/i)).toBeVisible();
   await expect(page.getByText(/not security verdicts or desktop notifications/i)).toBeVisible();
@@ -40,7 +40,7 @@ test("informational arrivals load on demand and keep source expiry visible", asy
   const result = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(result.violations).toEqual([]);
   await page.getByRole("button", { name: "Mark as reviewed" }).click();
-  await expect(page.getByText(/this records review only/i)).toBeVisible();
+  await expect(page.getByText(/^Reviewed/)).toBeVisible();
   await page.getByRole("button", { name: "Review activity" }).click();
   await expect(page.getByRole("heading", { name: "What changed on your visible network" })).toBeVisible();
 });

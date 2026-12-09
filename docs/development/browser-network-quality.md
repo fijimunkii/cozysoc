@@ -12,7 +12,7 @@ the tab is visible, or when the user refreshes the page's evidence); the read
 sends no network probe and renews no approval. A failed read offers **Try
 again**, which affects this panel alone. The panel has no timer of its own and
 does not read on focus or resume.
-The primary navigation stays Overview, Devices, Activity, Coverage, and Tools.
+The panel is on the Network page, with the other network-check cards.
 
 The result identifies this controller and the enrolled interface name/index,
 completion time, and limited/unknown confidence. Administrative Up/Down is explicitly a sampled OS

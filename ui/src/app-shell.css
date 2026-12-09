@@ -33,9 +33,6 @@
 .recent-device-list li > div:first-child span { display: block; margin-top: 2px; color: #858a80; font-size: .72rem; }
 .presence-dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: #c2b78f; }
 .presence-dot--visible { background: #6e9a72; }
-.overview-next-step { margin: 20px 28px 26px; padding: 15px 17px; border-radius: 14px; background: #f2f0e8; }
-.overview-next-step span { color: #5e655b; font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; }
-.overview-next-step p { margin: 6px 0 0; color: #4f544b; line-height: 1.55; }
 .overview-empty { padding: 4px 28px 28px; color: #62675e; }
 .empty-product-state { min-width: 0; padding: 28px; overflow-wrap: anywhere; }
 .empty-product-state h2 { margin: 5px 0 10px; font-size: 1.6rem; }

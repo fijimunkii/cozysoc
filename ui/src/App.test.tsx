@@ -10,6 +10,11 @@ import { demoCoverageRaw } from "./demo/coverage";
 import { demoCapabilitiesRaw, demoStatusRaw } from "./demo/tools";
 import { parseNetworkList } from "./setup/setup";
 import { parseToolsSnapshot } from "./tools/tools";
+import type { AutomaticStatus } from "./quality/automatic-checks";
+import { diagnosisFixture } from "./quality/diagnosis-fixtures.test-helper";
+import { historyFixture } from "./quality/history-fixtures.test-helper";
+import { httpsHistoryFixture } from "./quality/https-history-fixtures.test-helper";
+import { resolverHistoryFixture } from "./quality/resolver-history-fixtures.test-helper";
 
 const liveData: AppData = {
   coverage: parseCoverageBundle({ as_of: "2026-09-10T01:00:00Z", reports: [demoCoverageRaw] }),
@@ -776,6 +781,65 @@ describe("App product navigation", () => {
         visibility.mockRestore();
       }
     });
+  });
+
+  it("answers the latest check on Overview, keeps every check card on Network, and reads them all without a click", async () => {
+    const on: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: true, last_cycle_at: "2026-09-12T11:59:59Z", last_cycle: { gateway: "ran", resolver: "ran" } };
+    const loadAutomaticStatus = vi.fn(async () => on);
+    const loadGatewayHistory = vi.fn(async () => historyFixture());
+    const loadResolverHistory = vi.fn(async () => resolverHistoryFixture());
+    const loadHTTPSHistory = vi.fn(async () => httpsHistoryFixture());
+    const loadQualityDiagnosis = vi.fn(async () => diagnosisFixture());
+    const loadLocalQuality = vi.fn(async () => ({ enrolled: false as const, as_of: "2026-09-10T12:00:00Z" }));
+    render(<App loadData={async () => liveData} loadAutomaticStatus={loadAutomaticStatus} loadGatewayHistory={loadGatewayHistory} loadResolverHistory={loadResolverHistory}
+      loadHTTPSHistory={loadHTTPSHistory} loadQualityDiagnosis={loadQualityDiagnosis} loadLocalQuality={loadLocalQuality} loadArrivalFindings={async () => ({ as_of: "2026-09-10T01:00:00Z", items: [], truncated: false })} />);
+    await screen.findByRole("status", { name: "Live controller data" });
+    const summary = screen.getByRole("article", { name: "Network checks" });
+    await waitFor(() => expect(summary.textContent).toContain("Gateway answered"));
+    expect(summary.textContent).toContain("DNS: answer returned");
+    // Overview carries the answer, not the forms and lists behind it.
+    for (const name of ["Automatic checks", "Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks", "Local connection", "Check a selected gateway"]) expect(screen.queryByRole("heading", { name })).toBeNull();
+    expect(loadHTTPSHistory).not.toHaveBeenCalled();
+    expect(loadQualityDiagnosis).not.toHaveBeenCalled();
+    expect(loadLocalQuality).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "View network checks" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "How your connection is checking out" }));
+    for (const name of ["Automatic checks", "Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks", "Local connection", "Check a selected gateway"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
+    expect(loadHTTPSHistory).toHaveBeenCalledTimes(1);
+    expect(loadQualityDiagnosis).toHaveBeenCalledTimes(1);
+    expect(loadLocalQuality).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^(Read|Load) / })).toBeNull();
+    expect(document.body.textContent).not.toContain("no background polling");
+
+    // The page's one refresh reads every card on screen again.
+    const before = { gateway: loadGatewayHistory.mock.calls.length, https: loadHTTPSHistory.mock.calls.length, automatic: loadAutomaticStatus.mock.calls.length };
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => {
+      expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(before.gateway);
+      expect(loadHTTPSHistory.mock.calls.length).toBeGreaterThan(before.https);
+      expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(before.automatic);
+    });
+  });
+
+  it("raises unreviewed new devices on Overview and opens Findings with their addresses", async () => {
+    const activity = parseDeviceActivity({ configured: true, scope_id: "scope.home", since: "2026-09-09T01:00:00Z", as_of: "2026-09-10T01:00:00Z", truncated: false, items: [
+      { id: "obs.new", kind: "first-observed", at: "2026-09-10T00:30:00Z", device_id: "device.one", user_label: "Living Room TV", address_family: "ipv4", address: "192.0.2.44", hardware_address: "00:11:22:33:44:55",
+        source: { observation_id: "obs.new", sensor_id: "sensor.dw", kind: "device-neighbor-seen", source_stream: "device-watch-neighbors", ingested_at: "2026-09-10T00:30:01Z", attribution: "device-watch:arp-cache" } }] });
+    const loadArrivalFindings = vi.fn(async () => ({ as_of: "2026-09-10T01:00:00Z", truncated: false,
+      items: [{ id: "finding.new", scope_id: "scope.home", observed_at: "2026-09-10T00:30:00Z", recorded_at: "2026-09-10T00:30:02Z", evidence_observation_id: "obs.new", evidence_retained: true }] }));
+    render(<App loadData={async () => ({ ...liveData, activity })} loadArrivalFindings={loadArrivalFindings} />);
+    const notice = await screen.findByRole("status", { name: "New devices to review" });
+    expect(notice.textContent).toContain("1 new device to review");
+    // The same activity read names the device on Overview and Devices.
+    expect(screen.getByText("192.0.2.44 · 00:11:22:33:44:55")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "What Cozy SOC has recorded" }));
+    expect(await screen.findByRole("heading", { name: "Living Room TV · 192.0.2.44" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expect(screen.getByText("192.0.2.44 · 00:11:22:33:44:55")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("device.one");
   });
 
   it("keeps core evidence live when only the local sample read fails", async () => {
