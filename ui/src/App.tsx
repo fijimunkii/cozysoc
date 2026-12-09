@@ -114,7 +114,7 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
   devices: { eyebrow: "Devices", title: "What Cozy SOC has actually seen", detail: "Every device this Mac has seen on your network, and when." },
   activity: { eyebrow: "Activity", title: "What changed on your visible network", detail: "New devices and address changes from the last 24 hours. Silence is never turned into a departure." },
   findings: { eyebrow: "Findings", title: "What Cozy SOC has recorded", detail: "Devices seen for the first time. Informational, not a security verdict." },
-  network: { eyebrow: "Network", title: "How your connection is checking out", detail: "Saved results of the checks against your gateway and the DNS and HTTPS targets you chose." },
+  network: { eyebrow: "Network", title: "How your connection is checking out", detail: "Saved results of checks of the addresses and the DNS and HTTPS targets you approved." },
   coverage: { eyebrow: "Coverage", title: "Know what is visible. Know what is not.", detail: "Where Cozy SOC observes from, what that reaches, and what it cannot see." },
   tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "The controller, its stored data, connected services, and what each capability needs." },
 };

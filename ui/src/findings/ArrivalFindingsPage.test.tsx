@@ -3,10 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseDeviceActivity } from "../activity/activity";
 import { RefreshTick } from "../auto-read";
-import { ArrivalFindingsPage } from "./ArrivalFindingsPage";
+import { ArrivalFindingsPage, findingsDoubt } from "./ArrivalFindingsPage";
 import type { ArrivalFindingItem, ArrivalFindingList } from "./arrivals";
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+// A doubt left unsettled by one test must not lock the next one's page.
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); findingsDoubt.settle(); });
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 const finding = (n: number, extra: Partial<ArrivalFindingItem> = {}): ArrivalFindingItem => ({ id: `finding.${n}`, scope_id: "scope.home", observed_at: `2026-09-26T16:0${n}:00Z`, recorded_at: `2026-09-26T16:0${n}:30Z`, evidence_observation_id: `obs.${n}`, evidence_retained: true, ...extra });
 const list = (items: ArrivalFindingItem[], truncated = false): ArrivalFindingList => ({ as_of: "2026-09-26T17:00:00Z", truncated, items });
@@ -94,9 +95,10 @@ describe("arrival findings page", () => {
   it("keeps a confirmed review marked when a list read before it committed arrives afterwards, even if the next review fails", async () => {
     let confirmFirst!: (at: string) => void;
     const acknowledge = vi.fn<(id: string) => Promise<string>>().mockImplementationOnce(() => new Promise((resolve) => { confirmFirst = resolve; })).mockRejectedValueOnce(new Error("lost"));
-    let early!: (value: ArrivalFindingList) => void;
+    let early!: (value: ArrivalFindingList) => void, late!: (value: ArrivalFindingList) => void;
     const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(1), finding(2)]))
-      .mockImplementationOnce(() => new Promise((resolve) => { early = resolve; }));
+      .mockImplementationOnce(() => new Promise((resolve) => { early = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
     const tree = (tick: number) => <RefreshTick.Provider value={tick}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} /></RefreshTick.Provider>;
     const { rerender } = render(tree(0));
     await settle();
@@ -108,9 +110,14 @@ describe("arrival findings page", () => {
     await act(async () => { confirmFirst("2026-09-26T17:05:00Z"); });
     await settle();
     expect(acknowledge).toHaveBeenCalledTimes(2);
-    await act(async () => { early(list([finding(1), finding(2)])); });
-    expect(screen.getAllByText(/^Reviewed/)).toHaveLength(1);
+    // The second review's reply was lost, so the list is in doubt and read
+    // again. The early answer is abandoned; the read after it is from before
+    // the first review committed, and the confirmed review still shows.
     expect(screen.getByRole("alert").textContent).toContain("could not be confirmed");
+    await act(async () => { early(list([finding(1), finding(2)])); });
+    expect(screen.queryByRole("listitem")).toBeNull();
+    await act(async () => { late(list([finding(1), finding(2)])); });
+    expect(screen.getAllByText(/^Reviewed/)).toHaveLength(1);
     expect(screen.getAllByRole("button", { name: /^Mark as reviewed/ })).toHaveLength(1);
   });
 
@@ -141,23 +148,47 @@ describe("arrival findings page", () => {
     expect(screen.getByText(/is not in the activity this page has read/)).toBeTruthy();
   });
 
-  it("stops at the first unconfirmed review, sends nothing more, and reads the list again on request", async () => {
+  it("stops at the first unconfirmed review, sends nothing more, and reads the list again by itself", async () => {
     const acknowledge = vi.fn<(id: string) => Promise<string>>().mockResolvedValueOnce("2026-09-26T17:05:00Z").mockRejectedValueOnce(new Error("private-detail"));
+    let confirming!: (value: ArrivalFindingList) => void;
     const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(1), finding(2), finding(3)]))
-      .mockResolvedValueOnce(list([finding(1, { acknowledged_at: "2026-09-26T17:05:00Z" }), finding(2, { acknowledged_at: "2026-09-26T17:05:01Z" }), finding(3)]));
+      .mockImplementationOnce(() => new Promise((resolve) => { confirming = resolve; }));
     render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
     await settle();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Mark all 3 as reviewed" })));
     expect(acknowledge).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("alert").textContent).toContain("could not be confirmed");
     expect(document.body.textContent).not.toContain("private-detail");
-    for (const button of screen.getAllByRole("button", { name: /^Mark as reviewed/ })) expect((button as HTMLButtonElement).disabled).toBe(true);
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Refresh findings" })));
-    await settle();
+    // The list is in doubt: it is not shown, nothing can be sent, and it is read again.
     expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: /reviewed/i })).toBeNull();
+    expect(screen.queryByRole("listitem")).toBeNull();
+    await act(async () => { confirming(list([finding(1, { acknowledged_at: "2026-09-26T17:05:00Z" }), finding(2, { acknowledged_at: "2026-09-26T17:05:01Z" }), finding(3)])); });
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText(/could not be confirmed, so findings were read again/)).toBeTruthy();
     expect(screen.getAllByText(/^Reviewed/)).toHaveLength(2);
     expect((screen.getByRole("button", { name: /^Mark as reviewed/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(acknowledge).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the lock when the person leaves Findings and comes back before the list has been read again", async () => {
+    const acknowledge = vi.fn<(id: string) => Promise<string>>().mockRejectedValue(new Error("lost"));
+    const stalled = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(1)])).mockRejectedValue(new Error("down"));
+    const first = render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={stalled} acknowledge={acknowledge} />);
+    await settle();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: /^Mark as reviewed/ })));
+    await settle();
+    first.unmount();
+    // Back on the page: its first read fails, so the outcome is still unknown.
+    let answer!: (value: ArrivalFindingList) => void;
+    const load = vi.fn<() => Promise<ArrivalFindingList>>().mockRejectedValueOnce(new Error("down")).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
+    await settle();
+    expect(screen.getAllByRole("alert").map((alert) => alert.textContent).join(" ")).toContain("could not be confirmed");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Retry findings" })));
+    await act(async () => { answer(list([finding(1)])); });
+    expect((screen.getByRole("button", { name: /^Mark as reviewed/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(acknowledge).toHaveBeenCalledTimes(1);
   });
 
   it("reads again with the app's refresh, contains a failed read, and retries it", async () => {

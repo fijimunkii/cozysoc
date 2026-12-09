@@ -4,6 +4,7 @@ import { demoCapabilitiesRaw, demoStatusRaw } from "../demo/tools";
 import { RefreshTick } from "../auto-read";
 import { parseToolsSnapshot } from "./tools";
 import { ToolsPage } from "./ToolsPage";
+import { retentionDoubt } from "./RetentionSettingsPanel";
 import { parseStorageOverview } from "./storage";
 import { parseRetentionApplyResult, parseRetentionPreview, parseRetentionSettings } from "./retention";
 import { retentionApplyFixture, retentionPreviewFixture, retentionSettingsFixture } from "./retention-fixtures.test-helper";
@@ -128,6 +129,27 @@ describe("ToolsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "View activity" }));
     fireEvent.click(screen.getByRole("button", { name: "View coverage" }));
     expect(navigate.mock.calls.map(([page]) => page)).toEqual(["devices", "activity", "coverage"]);
+  });
+
+  it("does not show the retention period as current from a storage read that predates a retention change of unknown outcome", () => {
+    const raw = {
+      as_of: "2026-09-25T12:00:00Z", quota_state: "current", database_bytes: 80 * 1048576, used_bytes: 70 * 1048576, reusable_bytes: 10 * 1048576, max_bytes: 1000 * 1048576,
+      filesystem_state: "full", filesystem_supported: true, filesystem_total_bytes: 1000 * 1048576, filesystem_available_bytes: 500 * 1048576,
+      retention: [{ class: "ephemeral", duration_seconds: 86400 }, { class: "short", duration_seconds: 7 * 86400 }, { class: "standard", duration_seconds: 30 * 86400 }, { class: "audit", duration_seconds: 180 * 86400 }],
+      inventory: { batch_evidence_records: 12, other_observations: 1, identity_claims: 2, coverage_samples: 3, findings: 0, audit_events: 4, saved_check_selections: 1, labeled_devices: 2 },
+      device_deletions: { pending: 0, stuck: 0, stuck_error_classes: [] }, retention_apply: { state: "idle" },
+    };
+    const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
+    const fact = () => screen.getByText("Device evidence kept for").parentElement!.textContent;
+    const { rerender } = render(<ToolsPage tools={tools} storage={parseStorageOverview(raw)} onNavigate={() => undefined} />);
+    expect(fact()).toContain("30 days");
+    act(() => retentionDoubt.raise());
+    expect(fact()).toContain("Being read again");
+    expect(fact()).not.toContain("30 days");
+    // The storage read that follows replaces it.
+    rerender(<ToolsPage tools={tools} storage={parseStorageOverview({ ...raw, retention: raw.retention.map((item) => item.class === "standard" ? { ...item, duration_seconds: 7 * 86400 } : item) })} onNavigate={() => undefined} />);
+    expect(fact()).toContain("7 days");
+    retentionDoubt.settle();
   });
 
   it("explains live database usage and retention without treating volume space as quota", () => {

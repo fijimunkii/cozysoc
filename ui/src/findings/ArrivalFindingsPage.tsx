@@ -1,15 +1,17 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { DeviceActivityItem, DeviceActivityList } from "../activity/activity";
-import { useAutoRead } from "../auto-read";
+import { createDoubt, useAutoRead, useDoubtPending } from "../auto-read";
 import { isPrivateHardwareAddress } from "../devices/display";
 import { shortTime } from "../quality/ConnectionSummary";
 import { acknowledgeArrivalFinding, loadArrivalFindings, type ArrivalFindingItem, type ArrivalFindingList } from "./arrivals";
 import "./arrivals.css";
 
-// What went wrong with a review, if anything. "unknown" means a request may
-// have been recorded: nothing more is sent until the list has been read again.
-type ReviewProblem = null | "unknown";
+// Raised when a review's outcome is unknown: the request may have been
+// recorded. Nothing more is sent until a read that began afterwards has
+// succeeded. It is kept here, not in the page, so leaving Findings while a
+// review is pending and coming back does not lift it.
+export const findingsDoubt = createDoubt();
 
 export function ArrivalFindingsPage({ mode, onNavigate, activity, load = loadArrivalFindings, acknowledge = acknowledgeArrivalFinding }: {
   mode: "live" | "demo";
@@ -30,21 +32,27 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
   load: (signal: AbortSignal) => Promise<ArrivalFindingList>;
   acknowledge: (findingID: string) => Promise<string>;
 }) {
-  const { state, reading, reload } = useAutoRead(load);
+  const { state, reading, doubted, reload } = useAutoRead(load, { doubt: findingsDoubt });
+  const unconfirmed = useDoubtPending(findingsDoubt);
+  const [rereadAfterDoubt, setRereadAfterDoubt] = useState(false);
   // Reviews the controller confirmed during this visit, by finding. A list
   // read before one of them committed can arrive afterwards; the confirmed
   // review still shows.
   const [confirmed, setConfirmed] = useState<ReadonlyMap<string, string>>(new Map());
   const [pendingID, setPendingID] = useState<string | null>(null);
-  const [problem, setProblem] = useState<ReviewProblem>(null);
   // Each first-seen observation in the activity window, by its observation.
   const seen = useMemo(() => new Map((activity?.items ?? []).filter((item) => item.kind === "first-observed").map((item) => [item.source.observation_id, item])), [activity]);
-  const data = useMemo(() => state.kind !== "ready" ? null : { ...state.data, items: state.data.items.map((item) => {
+  const data = useMemo(() => state.kind !== "ready" || doubted ? null : { ...state.data, items: state.data.items.map((item) => {
     const at = item.acknowledged_at ?? confirmed.get(item.id);
     return at === undefined ? item : { ...item, acknowledged_at: at };
-  }) }, [state, confirmed]);
+  }) }, [state, confirmed, doubted]);
   const unreviewed = data?.items.filter((item) => item.acknowledged_at === undefined) ?? [];
-  const busy = pendingID !== null || problem !== null || reading;
+  const busy = pendingID !== null || unconfirmed || doubted || reading;
+  useEffect(() => {
+    if (!unconfirmed || doubted || state.kind !== "ready") return;
+    findingsDoubt.settle();
+    setRereadAfterDoubt(true);
+  }, [unconfirmed, doubted, state]);
 
   // Marks the given findings reviewed, one request each, in order. It stops
   // at the first request whose outcome is not known and leaves the list to be
@@ -52,6 +60,7 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
   // the list is read again, so what stays on screen is the controller's record.
   async function review(items: ArrivalFindingItem[]): Promise<void> {
     if (busy || data === null) return;
+    setRereadAfterDoubt(false);
     for (const item of items) {
       setPendingID(item.id);
       try {
@@ -59,7 +68,7 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
         setConfirmed((current) => new Map(current).set(item.id, at));
       } catch {
         setPendingID(null);
-        setProblem("unknown");
+        findingsDoubt.raise();
         return;
       }
     }
@@ -77,9 +86,10 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
         {unreviewed.length > 1 ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void review(unreviewed)}>{pendingID !== null ? "Saving…" : `Mark all ${unreviewed.length} as reviewed`}</button> : null}
       </header>
       <div aria-busy={reading}>
-        {state.kind === "loading" ? <p role="status">Reading retained findings…</p> : null}
+        {state.kind === "loading" || (state.kind === "ready" && doubted) ? <p role="status">Reading retained findings…</p> : null}
         {state.kind === "error" ? <div role="alert"><h3>Findings are temporarily unavailable</h3><p>Other local evidence remains available.</p><button type="button" className="primary-action" onClick={reload}>Retry findings</button></div> : null}
-        {problem !== null ? <div role="alert"><p>The acknowledgement could not be confirmed. Refresh findings to check its current state before trying again.</p><button type="button" className="secondary-action" onClick={() => { setProblem(null); reload(); }}>Refresh findings</button></div> : null}
+        {unconfirmed ? <p role="alert">The acknowledgement could not be confirmed. Findings are being read again, and nothing more is sent until they have been.</p> : null}
+        {rereadAfterDoubt && !unconfirmed ? <p role="status">The last review could not be confirmed, so findings were read again. Check the list below before trying again.</p> : null}
         {data !== null ? <>
           {data.truncated ? <p role="status">Older arrival findings are outside this bounded view.</p> : null}
           {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> :

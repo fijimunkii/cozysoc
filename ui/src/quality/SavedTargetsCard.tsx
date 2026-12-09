@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { type Doubt, useAutoRead } from "../auto-read";
+import { createDoubt, type Doubt, useAutoRead, useDoubtPending } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
 
@@ -34,30 +34,36 @@ interface Props<T extends SavedTarget> {
 // every refresh of the page.
 export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, title, lede, loadSelections, describe, validate, save, clear, retire, fields, hint, limits, onChanged, doubt }: Props<T>) {
   const titleID = useId();
-  const { state, reading, doubted, reload, distrust, show } = useAutoRead(loadSelections, doubt ? { doubt } : {});
+  // A card rendered without a shared doubt keeps one of its own.
+  const own = useRef<Doubt | null>(null);
+  if (own.current === null) own.current = createDoubt();
+  const targetsDoubt = doubt ?? own.current;
+  const { state, reading, doubted, reload, show } = useAutoRead(loadSelections, { doubt: targetsDoubt });
+  // A save or retirement whose outcome is unknown blocks another until a read
+  // that began after it has succeeded. It is kept by the doubt, not by this
+  // card, so leaving the page and coming back does not lift it.
+  const unconfirmed = useDoubtPending(targetsDoubt);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
   const [working, setWorking] = useState(false);
   const [retireID, setRetireID] = useState<string | null>(null);
   // The user's own choice to open or close the form; null leaves it to the
   // default, which is open only while no target is saved.
   const [formOpen, setFormOpen] = useState<boolean | null>(null);
-  // A save or retirement whose outcome is unknown blocks another until a read
-  // that started after it has succeeded.
-  const [unconfirmed, setUnconfirmed] = useState(false);
   const busy = useRef(false);
   const latest = useRef(state);
   latest.current = state;
 
-  const items = state.kind === "ready" ? state.data : null;
+  // While in doubt the list on screen may be wrong, so it is not shown.
+  const items = state.kind === "ready" && !doubted ? state.data : null;
   const uncertain = unconfirmed || doubted;
   const candidate = retireID === null ? null : items?.find((item) => item.selection_id === retireID) ?? null;
   const open = formOpen ?? (items !== null && items.length === 0);
 
   useEffect(() => {
     if (!unconfirmed || doubted || state.kind !== "ready") return;
-    setUnconfirmed(false);
+    targetsDoubt.settle();
     setNotice({ text: `The outcome of the last change could not be confirmed, so saved ${noun} targets were read again. Check the list above before deciding whether to try again.`, alert: true });
-  }, [state, unconfirmed, doubted, noun]);
+  }, [state, unconfirmed, doubted, noun, targetsDoubt]);
 
   async function run(action: () => Promise<void>) {
     if (busy.current) return;
@@ -67,12 +73,12 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
   // The read that follows is of the list only. This card never sends the
   // change itself a second time.
   function outcomeUnknown(what: string) {
-    setUnconfirmed(true); setRetireID(null);
+    setRetireID(null);
     setNotice({ text: `The ${what} outcome could not be confirmed. Saved ${noun} targets are being read again; check the list before deciding whether to try again. Cozy SOC does not retry it.`, alert: true });
     // The check card holds its own copy of this list. The shared doubt makes
     // it distrust that copy at once, so a target that may be gone is not left
     // there to review, and an open review of one cannot be approved.
-    if (doubt) doubt.raise(); else distrust();
+    targetsDoubt.raise();
     onChanged?.();
   }
 
@@ -116,7 +122,7 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
     <p className="eyebrow">Network checks · saved targets</p><h2 id={titleID}>{title}</h2>
     <p>{lede}</p>
     <div aria-busy={reading}>
-      {state.kind === "loading" ? <p role="status">Reading saved {noun} targets…</p> : null}
+      {state.kind === "loading" || (state.kind === "ready" && doubted) ? <p role="status">Reading saved {noun} targets…</p> : null}
       {state.kind === "error" ? <>
         <p role="alert">Saved {noun} targets could not be read. The local web service gives one answer for every cause: no network may be enrolled, or the controller did not answer.</p>
         <button type="button" className="primary-action" onClick={reload}>Try again</button>

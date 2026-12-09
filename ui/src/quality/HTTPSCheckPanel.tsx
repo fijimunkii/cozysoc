@@ -44,9 +44,11 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
   async function review() {
     if (busy.current || chosen === "") return;
     busy.current = true; setPhase({ kind: "reviewing" });
+    // The saved list may come into doubt while the review is being made.
+    const raisedBefore = httpsTargetsDoubt.count();
     try {
       const next = await client.reviewHTTPS(chosen);
-      if (mounted.current) { setInvalid(Date.now() >= approvalDeadline(next)); setPhase({ kind: "review", review: next }); }
+      if (mounted.current) { setInvalid(Date.now() >= approvalDeadline(next) || httpsTargetsDoubt.count() !== raisedBefore || httpsTargetsDoubt.pending()); setPhase({ kind: "review", review: next }); }
     } catch (error) {
       const reason = checkUnavailable(error, "review");
       if (mounted.current) { setPhase({ kind: "unavailable", reason }); if (reason === "selection-gone") reload(); }

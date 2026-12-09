@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useAutoRead } from "../auto-read";
+import { useContext, useEffect, useState } from "react";
+import { RefreshTick, createDoubt, useAutoRead } from "../auto-read";
 import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticLayer, type AutomaticReason, type AutomaticReview, type AutomaticStatus, type AutomaticStatusLoader } from "./automatic-checks";
 import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
@@ -22,6 +22,8 @@ const layerCopy: Record<AutomaticLayer, string> = { ran: "Completed", skipped: "
 const definite = (error: unknown, codes: string[]): error is SetupRequestError =>
   error instanceof SetupRequestError && (error.notSent || codes.includes(error.code) || (error.status >= 400 && error.status < 500));
 const readAgain = "The status below is read again.";
+// Raised when turning automatic checks on or off ends with an unknown outcome.
+export const automaticDoubt = createDoubt();
 const unknownOutcome = `The result is unknown: automatic checks may or may not have changed. ${readAgain}`;
 const when = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 
@@ -34,7 +36,7 @@ export function AutomaticChecksPanel({ mode, load = loadAutomaticStatusFromWeb, 
 }
 
 function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; control: AutomaticControlClient | undefined }) {
-  const { state, reading, doubted, reload, distrust, show } = useAutoRead(load);
+  const { state, reading, doubted, reload, show } = useAutoRead(load, { doubt: automaticDoubt });
   const [review, setReview] = useState<AutomaticReview | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
@@ -46,8 +48,13 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
   }
   // The status on screen may no longer hold: stop showing it and read again.
   // It is not shown and offers no action until a read that began after this
-  // has settled.
-  const doubt = distrust;
+  // has settled. The doubt is shared by every mount of this card, so one that
+  // appeared after the change was sent distrusts its status too.
+  const doubt = automaticDoubt.raise;
+  // What an action said about the state is true of that moment. The page's
+  // next refresh reads the state itself, and the notice gives way to it.
+  const tick = useContext(RefreshTick);
+  useEffect(() => { setNotice(null); }, [tick]);
   const startReview = () => act(async () => { setReview(await control!.reviewAutomatic()); },
     (error) => setNotice({ text: error instanceof SetupRequestError ? error.message : "The automatic-check review is unavailable.", alert: true }));
   const decide = (approve: boolean) => {

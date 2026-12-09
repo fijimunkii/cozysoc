@@ -4,10 +4,12 @@ import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { ResolverSettingsPanel } from "./ResolverSettingsPanel";
 import { HTTPSSettingsPanel } from "./HTTPSSettingsPanel";
+import { httpsTargetsDoubt, resolverTargetsDoubt } from "./target-doubts";
 import type { ResolverSelection } from "./resolver-check";
 import type { HTTPSSelection } from "./https-check";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+// A doubt left unsettled by one test must not lock the next one's card.
+afterEach(() => { cleanup(); vi.restoreAllMocks(); resolverTargetsDoubt.settle(); httpsTargetsDoubt.settle(); });
 
 const resolver: ResolverSelection = { selection_id: `selection.${"a".repeat(32)}`, settings: {
   endpoint: "192.168.50.53:53", name: "example.invalid.", family: "ipv4", transport: "udp", query_type: "A", expect: "answer", destination_scope: "exact-endpoint",
@@ -126,7 +128,9 @@ describe("browser saved-target settings", () => {
     expect(screen.getByRole("alert").textContent).toContain("Cozy SOC does not retry it");
     expect(screen.queryByText(/private socket path/)).toBeNull();
     expect(saveButton("DNS").disabled).toBe(true);
-    expect((screen.getByRole("button", { name: /Review retirement/ }) as HTMLButtonElement).disabled).toBe(true);
+    // The list that was on screen may be wrong now, so it is not shown.
+    expect(screen.queryByRole("listitem")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Review retirement/ })).toBeNull();
     expect(load).toHaveBeenCalledTimes(2);
     await act(async () => { release([resolver, otherResolver]); });
     expect(saveButton("DNS").disabled).toBe(false);
@@ -136,6 +140,27 @@ describe("browser saved-target settings", () => {
     // The page is asked to read again once, so the check card's own copy of
     // the list does not keep offering a target that may have changed.
     expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays held after the person leaves and comes back, until a list read after the uncertain change succeeds", async () => {
+    const client = { saveResolverSettings: vi.fn(async () => resolver), retireResolverSettings: vi.fn(async () => { throw new Error("lost"); }) };
+    const first = render(<ResolverSettingsPanel client={client} loadSelections={vi.fn<() => Promise<ResolverSelection[]>>().mockResolvedValueOnce([resolver]).mockRejectedValue(new Error("down"))} />);
+    await settle();
+    await press(/Review retirement/);
+    await press("Retire this DNS target");
+    await settle();
+    first.unmount();
+    // Back on the page. Its list read is still in flight, then fails.
+    let fail!: (error: Error) => void, answer!: (value: ResolverSelection[]) => void;
+    const load = vi.fn<() => Promise<ResolverSelection[]>>().mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; })).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<ResolverSettingsPanel client={client} loadSelections={load} />);
+    expect(saveButton("DNS").disabled).toBe(true);
+    await act(async () => { fail(new Error("down")); });
+    expect(saveButton("DNS").disabled).toBe(true);
+    await press("Try again");
+    await act(async () => { answer([]); });
+    expect(saveButton("DNS").disabled).toBe(false);
+    expect(client.retireResolverSettings).toHaveBeenCalledTimes(1);
   });
 
   it("stays held when the read after an uncertain retirement fails, until a read succeeds", async () => {

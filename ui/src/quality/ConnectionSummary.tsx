@@ -83,8 +83,9 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
     headline = "Not in the recent list";
     lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is among the most recent saved checks. Older ones may be saved.`);
   } else if (gateway === undefined) {
-    headline = "No check yet";
-    lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is saved yet. The first one runs about a minute after checks are turned on.`);
+    // The saved list covers the last 24 hours, not everything retained.
+    headline = "No recent check";
+    lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is saved from the last 24 hours.`);
   } else {
     headline = gateway.evidence === "all-replied" ? `${gateway.target} answered`
       : gateway.evidence === "some-replies" ? `${gateway.target} answered some requests`
@@ -97,7 +98,7 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
   if (resolverRuns === null) lines.push("DNS: the saved checks could not be read.");
   else if (resolverRuns !== undefined) {
     const resolver = resolverRuns.runs.find((run) => run.approval === "automatic");
-    if (resolver === undefined) lines.push(resolverRuns.partial ? "DNS: no automatic check is among the most recent saved checks. Older ones may be saved." : "DNS: no automatic check saved yet.");
+    if (resolver === undefined) lines.push(resolverRuns.partial ? "DNS: no automatic check is among the most recent saved checks. Older ones may be saved." : "DNS: no automatic check is saved from the last 24 hours.");
     else {
       const result = resolverCopy[resolver.evidence] ?? "no usable result";
       const expected = resolver.expectation_matched === false ? ", not what you expected" : "";

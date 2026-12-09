@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RefreshTick } from "../auto-read";
-import { AutomaticChecksPanel } from "./AutomaticChecksPanel";
+import { AutomaticChecksPanel, automaticDoubt } from "./AutomaticChecksPanel";
 import type { AutomaticControlClient, AutomaticReview, AutomaticStatus } from "./automatic-checks";
 import { SetupRequestError } from "../setup/setup";
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); automaticDoubt.settle(); });
 // The panel reads by itself when it appears; this lets that read settle.
 async function read() { await act(async () => { await Promise.resolve(); }); }
 async function click(name: string) { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
@@ -192,6 +192,41 @@ describe("automatic checks controls", () => {
       unmount();
     }
   });
+  it("distrusts the status in a card that appeared after a turn-off was sent, when that turn-off's answer is lost", async () => {
+    let fail!: (error: Error) => void;
+    const c = client({ turnOffAutomatic: vi.fn(() => new Promise<never>((_resolve, reject) => { fail = reject; })) });
+    const first = render(<AutomaticChecksPanel mode="live" load={async () => on} control={c} />);
+    await read();
+    fireEvent.click(screen.getByRole("button", { name: "Turn off automatic checks" }));
+    // The person leaves Network and comes back while the turn-off is pending.
+    first.unmount();
+    let answer!: (value: AutomaticStatus) => void;
+    const load = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
+    await read();
+    expect(screen.getByText("On")).toBeTruthy();
+    await act(async () => { fail(new Error("lost")); });
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("On")).toBeNull();
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+    await act(async () => { answer(off); });
+    expect(screen.getByText("Off")).toBeTruthy();
+  });
+
+  it("drops what an action said about the state once the page has refreshed", async () => {
+    const c = client();
+    const load = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockResolvedValue(on);
+    const tree = (tick: number) => <RefreshTick.Provider value={tick}><AutomaticChecksPanel mode="live" load={load} control={c} /></RefreshTick.Provider>;
+    const { rerender } = render(tree(0));
+    await read(); await click("Turn off automatic checks");
+    expect(screen.getByText(/Automatic checks are off/)).toBeTruthy();
+    // Turned back on in Terminal; the refresh reads the state itself.
+    rerender(tree(1));
+    await read();
+    expect(screen.getByText("On")).toBeTruthy();
+    expect(screen.queryByText(/Automatic checks are off/)).toBeNull();
+  });
+
   it("calls a lost turn-off unknown and reads the status again", async () => {
     const c = client({ turnOffAutomatic: vi.fn(async () => { throw new Error("Unable to reach the local Cozy SOC web service."); }) });
     const { load, release } = heldSecondRead(on);

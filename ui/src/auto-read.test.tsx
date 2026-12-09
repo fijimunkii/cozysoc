@@ -135,7 +135,7 @@ describe("useAutoRead", () => {
     expect(text()).toBe("after the change");
   });
 
-  it("ends the doubt when the read after it fails, and when an action's own answer is shown", async () => {
+  it("ends the doubt when the read after it fails, but not when an action's own answer is offered meanwhile", async () => {
     let distrust!: () => void;
     const load = vi.fn<Loader>().mockResolvedValueOnce("first").mockRejectedValueOnce(new Error("gone")).mockReturnValue(new Promise(() => undefined));
     function Card() {
@@ -151,8 +151,22 @@ describe("useAutoRead", () => {
     expect(text()).toBe("error");
     act(() => distrust());
     expect(text()).toContain("(doubted)");
+    // Another action's answer says nothing about the change in doubt: the
+    // read after that change still has to settle.
     act(() => controls.show("from action"));
-    expect(text()).toBe("from action");
+    expect(text()).toContain("(doubted)");
+    expect(text()).not.toContain("from action");
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("never shows a read under a loader other than the one that made it", async () => {
+    const late = deferred();
+    const first: Loader = () => late.promise;
+    const second: Loader = () => new Promise(() => undefined);
+    render(<Host initial={first} />);
+    // The first loader's read settles in the same moment the loader changes.
+    await act(async () => { late.resolve("from the first loader"); controls.setLoad(second); await Promise.resolve(); });
+    expect(text()).toBe("loading (reading)");
   });
 
   it("shares a doubt between cards: raising it puts each in doubt at once and makes each read again", async () => {

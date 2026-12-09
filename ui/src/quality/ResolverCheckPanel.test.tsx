@@ -4,6 +4,7 @@ import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { ResolverCheckPanel } from "./ResolverCheckPanel";
 import { ResolverSettingsPanel } from "./ResolverSettingsPanel";
+import { resolverTargetsDoubt } from "./target-doubts";
 import { parseResolverReview, type ResolverCheckClient, type ResolverSelection } from "./resolver-check";
 
 const start = new Date("2026-09-25T12:00:00Z");
@@ -15,7 +16,7 @@ const review=()=>parseResolverReview({ review_id:"b".repeat(43), ...selection, c
 const completed = { outcome:"failed" as const, run_id:"d".repeat(32), failure_code:"execution_failed" };
 const refusal = (code: string, status: number) => new SetupRequestError(code, "private web message", status);
 beforeEach(()=>{vi.useFakeTimers();vi.setSystemTime(start)});
-afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks()});
+afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks();resolverTargetsDoubt.settle()});
 // The panel reads the saved targets by itself when it appears; this lets that read settle.
 async function settle() { await act(async()=>{ await Promise.resolve(); }); }
 async function press(name: string) { await act(async()=>{fireEvent.click(screen.getByRole("button",{name}))}); }
@@ -25,6 +26,24 @@ async function prepare(client: ResolverCheckClient, onChanged?: () => void) {
   await press("Review one-shot DNS check");
 }
 describe("resolver check consent panel",()=>{
+  it("does not let a review that answers after the saved targets came into doubt be approved",async()=>{
+    let answerReview!: (value: ReturnType<typeof review>) => void;
+    const client={reviewResolver:vi.fn(()=>new Promise<ReturnType<typeof review>>((resolve)=>{answerReview=resolve;})),decideResolver:vi.fn(async()=>completed)};
+    const load=vi.fn<()=>Promise<ResolverSelection[]>>().mockResolvedValueOnce([selection]).mockResolvedValue([]);
+    render(<ResolverCheckPanel mode="live" client={client} loadSelections={load}/>);
+    await settle();
+    fireEvent.click(screen.getByRole("button",{name:"Review one-shot DNS check"}));
+    // A retirement elsewhere ends with an unknown outcome while the review is
+    // being made, and the list read after it no longer has the target.
+    await act(async()=>{resolverTargetsDoubt.raise();await Promise.resolve();});
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async()=>{answerReview(review());});
+    const approve=screen.getByRole("button",{name:"Approve one DNS check"}) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    fireEvent.click(approve);
+    expect(client.decideResolver).not.toHaveBeenCalled();
+    expect(screen.getByText(/the saved targets may have changed\. Approval is disabled/)).toBeTruthy();
+  });
   it("offers nothing from its list, and cannot approve an open review, once a retirement in the targets card ends with an unknown outcome",async()=>{
     const client={reviewResolver:vi.fn(async()=>review()),decideResolver:vi.fn(async()=>completed)};
     let release!: (value: ResolverSelection[]) => void;

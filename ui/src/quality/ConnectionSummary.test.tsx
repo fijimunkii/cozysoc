@@ -66,16 +66,16 @@ describe("connection summary", () => {
     await settle();
     expect(headline()).toBe("192.168.50.1 did not answer");
     expect(card()).not.toContain("192.168.50.44");
-    expect(card()).toContain("DNS: no automatic check saved yet.");
+    expect(card()).toContain("DNS: no automatic check is saved from the last 24 hours.");
     expect(card()).not.toContain("answer returned");
     cleanup();
     // Only checks of other addresses are saved: nothing is said about the approved one.
     const unrelated = historyFixture(); unrelated.runs = [other];
     show(on, { gateway: unrelated });
     await settle();
-    expect(headline()).toBe("No check yet");
-    expect(card()).toContain("No check of 192.168.50.1 is saved yet.");
-    expect(card()).not.toMatch(/answered/);
+    expect(headline()).toBe("No recent check");
+    expect(card()).toContain("No check of 192.168.50.1 is saved from the last 24 hours.");
+    expect(card()).not.toMatch(/answered|saved yet|first one runs/);
   });
 
   it("does not say no check is saved when the bounded list was filled by other checks", async () => {
@@ -115,7 +115,9 @@ describe("connection summary", () => {
     const empty = historyFixture(); empty.runs = [];
     show(on, { gateway: empty });
     await settle();
-    expect(headline()).toBe("No check yet");
+    // The list covers 24 hours: older checks may be retained, so it does not say none exist.
+    expect(headline()).toBe("No recent check");
+    expect(card()).not.toMatch(/saved yet|first one runs/);
     cleanup();
     show({ ...on, resolver_included: true }, { gateway: new Error("private-detail"), resolver: new Error("private-detail") });
     await settle();
@@ -127,7 +129,7 @@ describe("connection summary", () => {
     const noDNS = resolverHistoryFixture(); noDNS.runs = [];
     show({ ...on, resolver_included: true }, { resolver: noDNS });
     await settle();
-    expect(card()).toContain("DNS: no automatic check saved yet.");
+    expect(card()).toContain("DNS: no automatic check is saved from the last 24 hours.");
   });
 
   it("reads no history while checks are off and offers to set them up", async () => {

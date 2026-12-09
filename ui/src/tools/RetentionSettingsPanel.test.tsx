@@ -2,11 +2,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
-import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
+import { RetentionSettingsPanel, retentionDoubt } from "./RetentionSettingsPanel";
 import { parseRetentionApplyResult, parseRetentionPreview, parseRetentionSettings, type RetentionSettingsClient, type RetentionSettings } from "./retention";
 import { retentionApplyFixture, retentionPreviewFixture, retentionSettingsFixture } from "./retention-fixtures.test-helper";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); retentionDoubt.settle(); });
 
 const idle = () => parseRetentionSettings(retentionSettingsFixture());
 function client(overrides: Partial<RetentionSettingsClient> = {}): RetentionSettingsClient {
@@ -233,6 +233,18 @@ describe("retention settings panel", () => {
     expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull();
     await act(async () => { answerConfirming(parseRetentionSettings(retentionSettingsFixture({ standard_seconds: 7 * 86400, saved: true, changed_at: "2026-12-04T10:00:00Z", previous_seconds: 30 * 86400 }))); });
     expect(screen.getByText(/Standard evidence is kept for 7 days/)).toBeTruthy();
+  });
+
+  it("closes a preview made from a setting that has come into doubt, so it cannot be confirmed", async () => {
+    const c = client();
+    await renderPanel(c, vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>().mockResolvedValueOnce(idle()).mockReturnValue(new Promise(() => undefined)));
+    await choose(60);
+    await click("Preview change");
+    expect(screen.getByRole("group", { name: "Retention change preview" })).toBeTruthy();
+    act(() => retentionDoubt.raise());
+    expect(screen.queryByRole("group", { name: "Retention change preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Set standard retention/ })).toBeNull();
+    expect(c.applyRetention).not.toHaveBeenCalled();
   });
 
   it("treats only definite refusals as nothing changed", async () => {

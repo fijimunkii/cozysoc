@@ -95,9 +95,15 @@ describe("AdGuardStatusPanel", () => {
     expect(screen.queryByRole("link")).toBeNull();
     // The same after leaving Tools and coming back.
     unmount();
-    render(<AdGuardStatusPanel mode="live" connection="not-connected" load={load} />);
+    const back = render(<AdGuardStatusPanel mode="live" connection="not-connected" load={load} />);
     expect(screen.queryByText("v0.107.79")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+    // Another service is connected later. Nothing of the first one's answer
+    // is shown for it; it has to be asked.
+    back.rerender(<AdGuardStatusPanel mode="live" connection="connected" load={load} />);
+    expect(screen.queryByText("v0.107.79")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Check .* status$/ })).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
   });
 

@@ -38,7 +38,7 @@ export function OPNsenseStatusPanel({ mode, connection = "unknown", load = loadO
 }
 
 function LiveOPNsenseStatus({ connection, load, collection, webHostname, onCollected }: { connection: ExternalConnection; load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined }) {
-  const { state, reading, ask: reload } = useAskedRead(load, isConnected);
+  const { state, reading, ask: reload } = useAskedRead(load, isConnected, connection !== "not-connected");
   const [review, setReview] = useState<OPNsenseCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<OPNsenseCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");

@@ -23,7 +23,7 @@ const definite = (error: unknown): error is SetupRequestError =>
 // Raised when a retention change ends with an unknown outcome. It is shared by
 // every mount of this card, so a card that appeared after the change was sent
 // distrusts its setting too.
-const retentionDoubt = createDoubt();
+export const retentionDoubt = createDoubt();
 const unknownOutcome = "The result is unknown: the retention setting may or may not have changed. The setting is being read again; check it before trying again.";
 const when = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
@@ -56,6 +56,10 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
   // A change ended with an unknown outcome: no setting read before it is
   // shown or acted on until a read that began after it has settled.
   const withheld = state.kind === "ready" && doubted;
+  // A preview was made from a setting that is now in doubt: it cannot be confirmed.
+  useEffect(() => {
+    if (doubted) { setPreview(null); setAcknowledged(false); }
+  }, [doubted]);
 
   const settings = state.kind === "ready" && !withheld ? state.data : null;
   const currentDays = settings && settings.standard_seconds % 86400 === 0 ? settings.standard_seconds / 86400 : null;

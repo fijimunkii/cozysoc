@@ -15,19 +15,32 @@ export interface Doubt {
   raise: () => void;
   subscribe: (listener: () => void) => () => void;
   count: () => number;
+  // The doubt has been raised and no card has yet settled it. A card settles
+  // it when a read that began after the raise has succeeded, so it outlives
+  // the card that raised it: leaving a page and coming back does not end it.
+  pending: () => boolean;
+  settle: () => void;
 }
 
 export function createDoubt(): Doubt {
-  let raised = 0;
+  let raised = 0, settled = 0;
   const listeners = new Set<() => void>();
+  const tell = () => { for (const listener of [...listeners]) listener(); };
   return {
-    raise: () => { raised += 1; for (const listener of [...listeners]) listener(); },
+    raise: () => { raised += 1; tell(); },
     subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     count: () => raised,
+    pending: () => raised !== settled,
+    settle: () => { if (settled !== raised) { settled = raised; tell(); } },
   };
 }
 
-const noDoubt: Doubt = { raise: () => undefined, subscribe: () => () => undefined, count: () => 0 };
+const noDoubt: Doubt = { raise: () => undefined, subscribe: () => () => undefined, count: () => 0, pending: () => false, settle: () => undefined };
+
+// Whether a doubt is still waiting for a successful read after it.
+export function useDoubtPending(doubt: Doubt): boolean {
+  return useSyncExternalStore(doubt.subscribe, doubt.pending);
+}
 
 export interface AutoReadResult<T> {
   state: AutoRead<T>;
@@ -45,6 +58,9 @@ export interface AutoReadResult<T> {
   distrust: () => void;
   // Show data that an action of the panel's own just returned. A read in
   // flight is abandoned, so an answer from before the action cannot replace it.
+  // While in doubt it changes nothing: one action's answer says nothing about
+  // another change whose outcome is unknown, so the read after that still
+  // has to settle.
   show: (data: T) => void;
 }
 
@@ -62,7 +78,13 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
   const timeoutMS = options.timeoutMS ?? autoReadTimeoutMS;
   const doubt = options.doubt ?? noDoubt;
   const tick = useContext(RefreshTick);
-  const [state, setState] = useState<AutoRead<T>>({ kind: "loading" });
+  // What was read, and by which loader. A read can settle in the same moment
+  // the loader changes; its answer is then never shown under the new one.
+  const [held, setHeld] = useState<{ value: AutoRead<T>; from: unknown }>({ value: { kind: "loading" }, from: load });
+  const state: AutoRead<T> = held.from === load ? held.value : { kind: "loading" };
+  const setState = useCallback((next: AutoRead<T> | ((current: AutoRead<T>) => AutoRead<T>), from: unknown) => {
+    setHeld((current) => ({ value: typeof next === "function" ? next(current.from === from ? current.value : { kind: "loading" }) : next, from }));
+  }, []);
   const [reading, setReading] = useState(true);
   const [doubtedHere, setDoubtedHere] = useState(false);
   const [request, setRequest] = useState(0);
@@ -76,12 +98,12 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
     lastLoad.current = load;
     setReading(true);
     // Data from another loader is never shown under this one.
-    setState((current) => current.kind === "ready" && sameLoader ? current : { kind: "loading" });
+    setState((current) => current.kind === "ready" && sameLoader ? current : { kind: "loading" }, load);
     const finish = (next: AutoRead<T>) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      setState(next);
+      setState(next, load);
       setReading(false);
       // Distrusting abandons the read in flight, so a read that settles
       // began after the doubt and ends it, whatever it found.
@@ -100,7 +122,7 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
     };
     abandon.current = stop;
     return stop;
-  }, [load, tick, request, timeoutMS]);
+  }, [load, tick, request, timeoutMS, setState]);
 
   const reload = useCallback(() => {
     abandon.current();
@@ -113,12 +135,13 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
     setReading(true);
     setRequest((value) => value + 1);
   }, []);
+  const inDoubt = useRef(false);
   const show = useCallback((data: T) => {
+    if (inDoubt.current) return;
     abandon.current();
     setReading(false);
-    setDoubtedHere(false);
-    setState({ kind: "ready", data });
-  }, []);
+    setState({ kind: "ready", data }, lastLoad.current);
+  }, [setState]);
 
   // A doubt raised anywhere is this card's doubt too. It counts from the
   // render that sees it, before the effect below has asked for the new read.
@@ -130,7 +153,9 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
     distrust();
   }, [raised, distrust]);
 
-  return { state, reading, doubted: doubtedHere || answered.current !== raised, reload, distrust, show };
+  const doubted = doubtedHere || answered.current !== raised;
+  inDoubt.current = doubted;
+  return { state, reading, doubted, reload, distrust, show };
 }
 
 // The last answer of each asked-for loader and when it arrived, kept for the
@@ -159,7 +184,11 @@ export interface AskedReadResult<T> {
 // the time it was read, when the card comes back. Only an answer for which
 // `contacted` is true is remembered: one the controller gave without
 // contacting anything must not hide a connection made a moment later.
-export function useAskedRead<T>(load: (signal: AbortSignal) => Promise<T>, contacted: (data: T) => boolean, timeoutMS: number = autoReadTimeoutMS): AskedReadResult<T> {
+//
+// `connected` false means the capability list says there is no connection:
+// a read in flight is abandoned and what was remembered is forgotten, so a
+// service connected later is never shown with the previous one's answer.
+export function useAskedRead<T>(load: (signal: AbortSignal) => Promise<T>, contacted: (data: T) => boolean, connected: boolean = true, timeoutMS: number = autoReadTimeoutMS): AskedReadResult<T> {
   const remembered = (): AskedRead<T> => {
     const kept = askedAnswers.get(load) as { at: number; data: T } | undefined;
     return kept === undefined ? { kind: "idle" } : { kind: "ready", data: kept.data, readAt: kept.at };
@@ -185,6 +214,14 @@ export function useAskedRead<T>(load: (signal: AbortSignal) => Promise<T>, conta
     return () => abandon.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
+
+  useEffect(() => {
+    if (connected) return;
+    abandon.current();
+    askedAnswers.delete(load);
+    setReading(false);
+    setState({ kind: "idle" });
+  }, [connected, load]);
 
   const ask = useCallback(() => {
     abandon.current();

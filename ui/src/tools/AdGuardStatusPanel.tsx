@@ -27,7 +27,7 @@ export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAd
 }
 
 function LiveAdGuardStatus({ connection, load, collection, webHostname }: { connection: ExternalConnection; load: StatusLoader; collection: AdGuardCollectionClient; webHostname: string }) {
-  const { state, reading, ask: reload } = useAskedRead(load, isConnected);
+  const { state, reading, ask: reload } = useAskedRead(load, isConnected, connection !== "not-connected");
   const [review, setReview] = useState<AdGuardCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<AdGuardCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");

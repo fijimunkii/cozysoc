@@ -10,8 +10,8 @@
 .activity-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
 .activity-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .activity-heading h3 { margin: .18rem 0 .2rem; font-size: 1rem; }
-.activity-heading time { color: #74796f; white-space: nowrap; font-size: .85rem; }
-.activity-kind { color: #74796f; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.activity-heading time { color: #62675e; white-space: nowrap; font-size: .85rem; }
+.activity-kind { color: #62675e; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
 .activity-content > p { margin: .35rem 0 0; }
 .activity-meta { color: #6f746a; font-size: .82rem; overflow-wrap: anywhere; }
 .activity-fold { padding: 0; overflow: hidden; }

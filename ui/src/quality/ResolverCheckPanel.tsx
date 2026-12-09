@@ -46,9 +46,11 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
   async function review() {
     if (busy.current || chosen === "") return;
     busy.current = true; setPhase({ kind: "reviewing" });
+    // The saved list may come into doubt while the review is being made.
+    const raisedBefore = resolverTargetsDoubt.count();
     try {
       const next = await client.reviewResolver(chosen);
-      if (mounted.current) { setInvalid(Date.now() >= Date.parse(next.expires_at)); setPhase({ kind: "review", review: next }); }
+      if (mounted.current) { setInvalid(Date.now() >= Date.parse(next.expires_at) || resolverTargetsDoubt.count() !== raisedBefore || resolverTargetsDoubt.pending()); setPhase({ kind: "review", review: next }); }
     } catch (error) {
       const reason = checkUnavailable(error, "review");
       if (mounted.current) { setPhase({ kind: "unavailable", reason }); if (reason === "selection-gone") reload(); }

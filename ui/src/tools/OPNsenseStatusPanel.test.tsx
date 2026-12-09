@@ -74,9 +74,15 @@ describe("OPNsenseStatusPanel", () => {
     expect(screen.queryByRole("link")).toBeNull();
     // The same after leaving Tools and coming back.
     unmount();
-    render(<OPNsenseStatusPanel mode="live" connection="not-connected" load={load} />);
+    const back = render(<OPNsenseStatusPanel mode="live" connection="not-connected" load={load} />);
     expect(screen.queryByText("26.7.4")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+    // Another service is connected later. Nothing of the first one's answer
+    // is shown for it; it has to be asked.
+    back.rerender(<OPNsenseStatusPanel mode="live" connection="connected" load={load} />);
+    expect(screen.queryByText("26.7.4")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Check .* status$/ })).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
   });
 
