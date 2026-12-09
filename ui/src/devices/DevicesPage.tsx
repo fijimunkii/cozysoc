@@ -272,7 +272,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
             </div>
           </form>
         ) : (
-          <><strong>{deviceName(device)}</strong>{namedByRouter(device) ? <span className="device-name-source"> · name from your router</span> : null}<span className="device-subtitle">{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
+          <><strong>{deviceName(device)}</strong><span className="device-subtitle">{namedByRouter(device) ? "Name from your router · " : ""}{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
         )}
         {error ? <div className="device-label-error" role="alert">{error}</div> : null}
       </td>

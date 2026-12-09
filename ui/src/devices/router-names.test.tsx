@@ -18,7 +18,7 @@ describe("router names on device rows", () => {
     }
   });
   it("names a device by its label, then the router's name, and marks the router's", () => {
-    const routerNamed = { user_label: undefined, router_name: { name: "Living-Room", learned_at: "2026-12-09T11:30:00Z" } };
+    const routerNamed = { router_name: { name: "Living-Room", learned_at: "2026-12-09T11:30:00Z" } };
     expect(deviceName(routerNamed)).toBe("Living-Room");
     expect(namedByRouter(routerNamed)).toBe(true);
     expect(deviceName({ ...routerNamed, user_label: "TV" })).toBe("TV");
