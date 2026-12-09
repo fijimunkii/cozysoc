@@ -42,11 +42,13 @@ test("browser lists, saves and retires explicit DNS and HTTPS targets without st
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   await page.getByRole("button", { name: "Network", exact: true }).click();
-  // The saved targets are read without a click. With none saved, each form is already open.
+  // The saved targets are read without a click. Each add form stays folded until asked for.
   const dnsPanel = page.getByRole("region", { name: "DNS check targets", exact: true });
   await expect(dnsPanel.getByText("No DNS target is saved for the enrolled network.")).toBeVisible();
   expect(listReads).toBeGreaterThan(0);
   await expect(page.getByRole("button", { name: /^Load saved/ })).toHaveCount(0);
+  await expect(dnsPanel.getByRole("button", { name: "Save DNS target" })).toBeHidden();
+  await dnsPanel.getByText("Add a DNS check target").click();
   await dnsPanel.getByRole("textbox", { name: "Numeric resolver IP and port 53" }).fill(dns.endpoint);
   await dnsPanel.getByRole("textbox", { name: "Fully qualified query name" }).fill(dns.name);
   await dnsPanel.getByLabel("Address family").selectOption(dns.family);
@@ -63,6 +65,7 @@ test("browser lists, saves and retires explicit DNS and HTTPS targets without st
   await expect(dnsPanel.getByRole("button", { name: "Save DNS target" })).toBeVisible();
   const httpsPanel = page.getByRole("region", { name: "HTTPS check targets", exact: true });
   await expect(httpsPanel.getByText("No HTTPS target is saved for the enrolled network.")).toBeVisible();
+  await httpsPanel.getByText("Add an HTTPS check target").click();
   await httpsPanel.getByRole("textbox", { name: "Numeric server IP and port 443" }).fill(https.endpoint);
   await httpsPanel.getByRole("textbox", { name: "TLS server name and HTTP Host" }).fill(https.server_name);
   await httpsPanel.getByRole("textbox", { name: "Exact path and optional query" }).fill(https.request_target);

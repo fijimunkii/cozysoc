@@ -11,6 +11,13 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstub
 async function read() { await act(async () => { await Promise.resolve(); }); }
 async function press(name: string) { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
 describe("retained history panel", () => {
+  it("keeps a canceled run in view even when its sample answered fully", async () => {
+    const data = historyFixture();
+    data.runs = [{ ...data.runs[0]!, outcome: "canceled" }];
+    render(<GatewayHistoryPanel mode="live" load={vi.fn(async () => data)} />); await read();
+    expect(screen.getByRole("heading", { name: "1 check needs a look" })).toBeTruthy();
+    expect(document.querySelector(".history-summary")!.textContent).toMatch(/^0 of 1 answered all three requests/);
+  });
   it("says who approved each run", async () => {
     const data = historyFixture(); data.runs.push({ ...data.runs[0]!, run_id: "b".repeat(32), approval: "automatic" });
     render(<GatewayHistoryPanel mode="live" load={vi.fn(async () => data)} />); await read();

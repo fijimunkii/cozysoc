@@ -13,3 +13,8 @@
 .quality-diagnosis .primary-action { min-height: 44px; padding: .65rem 1rem; border: 1px solid #4e6651; border-radius: 10px; background: #4e6651; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .quality-diagnosis .primary-action:disabled { opacity: .65; cursor: wait; }
 .quality-diagnosis .primary-action:focus-visible { outline: 3px solid #262923; outline-offset: 3px; }
+
+.history-summary { margin: 0.75rem 0 0; }
+.history-attention-title { margin: 1rem 0 0; font-size: 0.95rem; }
+.history-fold { margin-top: 0.75rem; }
+.history-fold > summary { cursor: pointer; font-weight: 600; }

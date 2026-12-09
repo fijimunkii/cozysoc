@@ -60,7 +60,8 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
   const items = state.kind === "ready" && !doubted ? state.data : null;
   const uncertain = unconfirmed || doubted;
   const candidate = retireID === null ? null : items?.find((item) => item.selection_id === retireID) ?? null;
-  const open = formOpen ?? (items !== null && items.length === 0);
+  // Adding a target is rare: the form stays folded until asked for.
+  const open = formOpen ?? false;
 
   useEffect(() => {
     if (!unconfirmed || doubted || state.kind !== "ready") return;
@@ -100,6 +101,8 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
       if (current === null) reload();
       else show([...current.filter((item) => item.selection_id !== saved.selection_id), saved]);
       clear();
+      // The form folds away once its target is saved.
+      setFormOpen(false);
       setNotice({ text: `${noun} target saved. Saving did not send a ${sends} or approve a check; the ${noun} check card can now review it.`, alert: false });
       onChanged?.();
     } catch (error) {

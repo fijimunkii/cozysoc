@@ -64,13 +64,13 @@ describe("browser saved-target settings", () => {
     expect(client.saveResolverSettings).not.toHaveBeenCalled();
   });
 
-  it("opens the form when no DNS target is saved", async () => {
+  it("keeps the form folded until asked for, even when no DNS target is saved", async () => {
     render(<ResolverSettingsPanel client={resolverClient()} loadSelections={async () => []} />);
     expect(addForm().open).toBe(false);
     await settle();
     expect(screen.getByText("No DNS target is saved for the enrolled network.")).toBeTruthy();
     expect(screen.queryByRole("list")).toBeNull();
-    expect(addForm().open).toBe(true);
+    expect(addForm().open).toBe(false);
   });
 
   it("saves DNS settings without a check and requires a second retirement review", async () => {
@@ -250,6 +250,8 @@ describe("browser saved-target settings", () => {
     expect(screen.getByRole("status").textContent).toBe("Reading saved HTTPS targets…");
     await settle();
     expect(load).toHaveBeenCalledTimes(1);
+    expect(addForm().open).toBe(false);
+    await act(async () => { addForm().open = true; addForm().dispatchEvent(new Event("toggle")); });
     expect(addForm().open).toBe(true);
     fillHTTPS();
     await press("Save HTTPS target");
