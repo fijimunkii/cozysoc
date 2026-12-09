@@ -18,7 +18,7 @@
 .overview-page { display: grid; gap: 18px; }
 .overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
 .overview-card { padding: 22px; border: 1px solid #dedbd1; border-radius: 20px; background: rgba(255,255,252,.9); }
-.overview-card > span { color: #74796f; font-size: .78rem; }
+.overview-card > span { color: #62675e; font-size: .78rem; }
 .overview-card > strong { display: block; margin-top: 6px; color: #2c302a; font-size: 1.42rem; letter-spacing: -.025em; }
 .overview-card { display: flex; flex-direction: column; }
 .overview-card p { margin: .5em 0 0; color: #676c63; font-size: .86rem; line-height: 1.5; overflow-wrap: anywhere; }

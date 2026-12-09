@@ -61,6 +61,25 @@ describe("OPNsenseStatusPanel", () => {
     expect(screen.queryByRole("button", { name: "Review one router neighbor collection" })).toBeNull();
   });
 
+  it("shows nothing remembered about a connection once the capability list says it is gone", async () => {
+    const load = vi.fn().mockResolvedValue(parseOPNsenseStatus({ connected: true, endpoint: "https://192.168.1.1:8443", version: "26.7.4" }));
+    const { rerender, unmount } = render(<OPNsenseStatusPanel mode="live" connection="connected" load={load} />);
+    await check();
+    expect(screen.getByText("26.7.4")).toBeTruthy();
+    // Disconnected in Terminal; the page's refresh brings the new capability list.
+    rerender(<OPNsenseStatusPanel mode="live" connection="not-connected" load={load} />);
+    expect(screen.getByText(/^Not connected\./)).toBeTruthy();
+    expect(screen.queryByText("26.7.4")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    // The same after leaving Tools and coming back.
+    unmount();
+    render(<OPNsenseStatusPanel mode="live" connection="not-connected" load={load} />);
+    expect(screen.queryByText("26.7.4")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("contains a failed read and retries only when asked", async () => {
     const load = vi.fn().mockRejectedValueOnce(new Error("private-secret")).mockResolvedValue(parseOPNsenseStatus({ connected: true, endpoint: "https://192.168.1.1", version: "26.7.4" }));
     render(<OPNsenseStatusPanel mode="live" load={load} />);

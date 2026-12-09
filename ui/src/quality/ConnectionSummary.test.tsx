@@ -34,7 +34,7 @@ describe("connection summary", () => {
     expect(headline()).toBe("Reading…");
     await settle();
     expect(headline()).toBe("192.168.50.1 answered");
-    expect(card()).toContain(`Approved gateway address: 3 of 3 replies · 0.0 ms · ${shortTime("2026-09-12T11:59:56Z")}`);
+    expect(card()).toContain(`Approved gateway address 192.168.50.1: 3 of 3 replies · 0.0 ms · ${shortTime("2026-09-12T11:59:56Z")}`);
     expect(card()).toContain("Runs every 15 minutes on the approved network.");
     expect(card()).not.toContain("DNS");
     expect(loadStatus).toHaveBeenCalledTimes(1);
@@ -76,6 +76,28 @@ describe("connection summary", () => {
     expect(headline()).toBe("No check yet");
     expect(card()).toContain("No check of 192.168.50.1 is saved yet.");
     expect(card()).not.toMatch(/answered/);
+  });
+
+  it("does not say no check is saved when the bounded list was filled by other checks", async () => {
+    const other = { ...historyFixture().runs[0]!, run_id: "c".repeat(32), target: "192.168.50.44" };
+    for (const flag of ["truncated", "scan_truncated"] as const) {
+      const crowded = historyFixture(); crowded.runs = [other]; crowded[flag] = true;
+      const dns = resolverHistoryFixture(); dns[flag] = true;
+      show({ ...on, resolver_included: true }, { gateway: crowded, resolver: dns });
+      await settle();
+      expect(headline()).toBe("Not in the recent list");
+      expect(card()).toContain("No check of 192.168.50.1 is among the most recent saved checks. Older ones may be saved.");
+      expect(card()).toContain("DNS: no automatic check is among the most recent saved checks. Older ones may be saved.");
+      expect(card()).not.toMatch(/saved yet|answered/);
+      cleanup();
+    }
+  });
+
+  it("names the address beside a check that has no usable result", async () => {
+    show(on, { gateway: historyFixture("no-measurement") });
+    await settle();
+    expect(headline()).toBe("Last check has no result");
+    expect(card()).toContain("Approved gateway address 192.168.50.1: ");
   });
 
   it("never words a missing or partial answer as an outage or as health", async () => {

@@ -30,28 +30,33 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
   load: (signal: AbortSignal) => Promise<ArrivalFindingList>;
   acknowledge: (findingID: string) => Promise<string>;
 }) {
-  const { state, reading, reload, update } = useAutoRead(load);
+  const { state, reading, reload } = useAutoRead(load);
+  // Reviews the controller confirmed during this visit, by finding. A list
+  // read before one of them committed can arrive afterwards; the confirmed
+  // review still shows.
+  const [confirmed, setConfirmed] = useState<ReadonlyMap<string, string>>(new Map());
   const [pendingID, setPendingID] = useState<string | null>(null);
   const [problem, setProblem] = useState<ReviewProblem>(null);
   // Each first-seen observation in the activity window, by its observation.
   const seen = useMemo(() => new Map((activity?.items ?? []).filter((item) => item.kind === "first-observed").map((item) => [item.source.observation_id, item])), [activity]);
-  const data = state.kind === "ready" ? state.data : null;
+  const data = useMemo(() => state.kind !== "ready" ? null : { ...state.data, items: state.data.items.map((item) => {
+    const at = item.acknowledged_at ?? confirmed.get(item.id);
+    return at === undefined ? item : { ...item, acknowledged_at: at };
+  }) }, [state, confirmed]);
   const unreviewed = data?.items.filter((item) => item.acknowledged_at === undefined) ?? [];
   const busy = pendingID !== null || problem !== null || reading;
 
-  // Marks the given findings reviewed, one request each, in order. Each
-  // confirmed one is marked in whatever list is on screen by then, which a
-  // refresh may have replaced since the click. It stops at the first request
-  // whose outcome is not known and leaves the list to be read again instead
-  // of guessing which were recorded. When all are confirmed the list is read
-  // again, so what stays on screen is the controller's own record.
+  // Marks the given findings reviewed, one request each, in order. It stops
+  // at the first request whose outcome is not known and leaves the list to be
+  // read again instead of guessing which were recorded. When all are confirmed
+  // the list is read again, so what stays on screen is the controller's record.
   async function review(items: ArrivalFindingItem[]): Promise<void> {
     if (busy || data === null) return;
     for (const item of items) {
       setPendingID(item.id);
       try {
         const at = await acknowledge(item.id);
-        update((current) => ({ ...current, items: current.items.map((entry) => entry.id === item.id ? { ...entry, acknowledged_at: at } : entry) }));
+        setConfirmed((current) => new Map(current).set(item.id, at));
       } catch {
         setPendingID(null);
         setProblem("unknown");

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { type AutoRead, useAutoRead } from "../auto-read";
+import { type Doubt, useAutoRead } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
 
@@ -24,15 +24,17 @@ interface Props<T extends SavedTarget> {
   hint: string;
   limits: ReactNode;
   onChanged?: (() => void) | undefined;
+  // Shared with the check card that reads the same saved list.
+  doubt?: Doubt | undefined;
 }
 
 // SavedTargetsCard lists the check targets saved for the enrolled network and
 // keeps the form for another one folded away once there is one. The list is a
 // local read that sends nothing, so it is read without a click and again with
 // every refresh of the page.
-export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, title, lede, loadSelections, describe, validate, save, clear, retire, fields, hint, limits, onChanged }: Props<T>) {
+export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, title, lede, loadSelections, describe, validate, save, clear, retire, fields, hint, limits, onChanged, doubt }: Props<T>) {
   const titleID = useId();
-  const { state, reading, reload, show } = useAutoRead(loadSelections);
+  const { state, reading, doubted, reload, distrust, show } = useAutoRead(loadSelections, doubt ? { doubt } : {});
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
   const [working, setWorking] = useState(false);
   const [retireID, setRetireID] = useState<string | null>(null);
@@ -40,22 +42,22 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
   // default, which is open only while no target is saved.
   const [formOpen, setFormOpen] = useState<boolean | null>(null);
   // A save or retirement whose outcome is unknown blocks another until a read
-  // that started after it has succeeded. This is the list as it stood then.
-  const [unconfirmed, setUnconfirmed] = useState<AutoRead<T[]> | null>(null);
+  // that started after it has succeeded.
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const busy = useRef(false);
   const latest = useRef(state);
   latest.current = state;
 
   const items = state.kind === "ready" ? state.data : null;
-  const uncertain = unconfirmed !== null;
+  const uncertain = unconfirmed || doubted;
   const candidate = retireID === null ? null : items?.find((item) => item.selection_id === retireID) ?? null;
   const open = formOpen ?? (items !== null && items.length === 0);
 
   useEffect(() => {
-    if (unconfirmed === null || state === unconfirmed || state.kind !== "ready") return;
-    setUnconfirmed(null);
+    if (!unconfirmed || doubted || state.kind !== "ready") return;
+    setUnconfirmed(false);
     setNotice({ text: `The outcome of the last change could not be confirmed, so saved ${noun} targets were read again. Check the list above before deciding whether to try again.`, alert: true });
-  }, [state, unconfirmed, noun]);
+  }, [state, unconfirmed, doubted, noun]);
 
   async function run(action: () => Promise<void>) {
     if (busy.current) return;
@@ -65,11 +67,12 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
   // The read that follows is of the list only. This card never sends the
   // change itself a second time.
   function outcomeUnknown(what: string) {
-    setUnconfirmed(latest.current); setRetireID(null);
+    setUnconfirmed(true); setRetireID(null);
     setNotice({ text: `The ${what} outcome could not be confirmed. Saved ${noun} targets are being read again; check the list before deciding whether to try again. Cozy SOC does not retry it.`, alert: true });
-    reload();
-    // The check card holds its own copy of this list. It reads again with the
-    // page, so a target that may be gone is not left there to review.
+    // The check card holds its own copy of this list. The shared doubt makes
+    // it distrust that copy at once, so a target that may be gone is not left
+    // there to review, and an open review of one cannot be approved.
+    if (doubt) doubt.raise(); else distrust();
     onChanged?.();
   }
 

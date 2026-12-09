@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { ResolverCheckPanel } from "./ResolverCheckPanel";
+import { ResolverSettingsPanel } from "./ResolverSettingsPanel";
 import { parseResolverReview, type ResolverCheckClient, type ResolverSelection } from "./resolver-check";
 
 const start = new Date("2026-09-25T12:00:00Z");
@@ -24,6 +25,30 @@ async function prepare(client: ResolverCheckClient, onChanged?: () => void) {
   await press("Review one-shot DNS check");
 }
 describe("resolver check consent panel",()=>{
+  it("offers nothing from its list, and cannot approve an open review, once a retirement in the targets card ends with an unknown outcome",async()=>{
+    const client={reviewResolver:vi.fn(async()=>review()),decideResolver:vi.fn(async()=>completed)};
+    let release!: (value: ResolverSelection[]) => void;
+    const load=vi.fn<()=>Promise<ResolverSelection[]>>().mockResolvedValueOnce([selection]).mockImplementationOnce(()=>new Promise((resolve)=>{release=resolve;}));
+    const settings={saveResolverSettings:vi.fn(async()=>selection),retireResolverSettings:vi.fn(async()=>{throw new Error("lost");})};
+    render(<><ResolverSettingsPanel client={settings} loadSelections={async()=>[selection]}/><ResolverCheckPanel mode="live" client={client} loadSelections={load}/></>);
+    await settle();
+    await press("Review one-shot DNS check");
+    const approve=()=>screen.getByRole("button",{name:"Approve one DNS check"}) as HTMLButtonElement;
+    expect(approve().disabled).toBe(false);
+    await act(async()=>{fireEvent.click(screen.getByRole("button",{name:/Review retirement/}))});
+    await act(async()=>{fireEvent.click(screen.getByRole("button",{name:"Retire this DNS target"}))});
+    // The check card distrusts its own copy at once and reads it again.
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(approve().disabled).toBe(true);
+    fireEvent.click(approve());
+    expect(client.decideResolver).not.toHaveBeenCalled();
+    expect(screen.getByText(/the saved targets may have changed\. Approval is disabled/)).toBeTruthy();
+    // The read after it finds the target gone. The stale review stays unapprovable.
+    await act(async()=>{release([]);});
+    expect(approve().disabled).toBe(true);
+    expect(client.decideResolver).not.toHaveBeenCalled();
+  });
+
   it("reads the saved targets by itself once and creates no review until asked",async()=>{
     const client={reviewResolver:vi.fn(async()=>review()),decideResolver:vi.fn(async()=>completed)};
     const load=vi.fn(async()=>[selection, second]);

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { httpsTargetsDoubt } from "./target-doubts";
 import { useAutoRead } from "../auto-read";
 import { SetupRequestError, loadHTTPSSelectionsFromWeb } from "../setup/setup";
 import { type CheckUnavailable, CheckUnavailableNotice, checkUnavailable } from "./check-unavailable";
@@ -27,7 +28,7 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
   const selectID = useId();
   // Reading the saved targets reads local settings and sends no request, so it
   // needs no click. A review, and the approval after it, still do.
-  const { state, reading, reload } = useAutoRead(loadSelections);
+  const { state, reading, doubted, reload } = useAutoRead(loadSelections, { doubt: httpsTargetsDoubt });
   const [selected, setSelected] = useState(""), [phase, setPhase] = useState<Phase>({ kind: "idle" }), [invalid, setInvalid] = useState(false);
   const busy = useRef(false), mounted = useRef(true);
   const items = state.kind === "ready" ? state.data : null;
@@ -53,7 +54,7 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
   }
   async function decide(approve: boolean) {
     if (phase.kind !== "review" || busy.current) return;
-    if (approve && (invalid || Date.now() >= approvalDeadline(phase.review))) { setInvalid(true); return; }
+    if (approve && (invalid || doubted || Date.now() >= approvalDeadline(phase.review))) { setInvalid(true); return; }
     const id = phase.review.review_id; busy.current = true; setPhase({ kind: "running" });
     try {
       const result = await client.decideHTTPS(id, approve);
@@ -66,7 +67,10 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
       else { setPhase({ kind: "unknown" }); onChanged?.(); }
     } finally { busy.current = false; }
   }
-  const locked = busy.current || phase.kind === "review";
+  // The saved list may have changed under an unconfirmed save or retirement:
+  // nothing is offered from it, and a review already open cannot be approved.
+  useEffect(() => { if (doubted) setInvalid(true); }, [doubted]);
+  const locked = busy.current || phase.kind === "review" || doubted;
   return <section className="product-card local-quality gateway-check" aria-labelledby={titleID}>
     <p className="eyebrow">Network checks · run a check</p><h2 id={titleID}>Check a selected HTTPS target</h2>
     <p>Send one HTTPS request to a saved target, after you review and approve it.</p>
@@ -104,8 +108,8 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
       <p><strong>Exact HTTP request bytes (escaped, including CRLF):</strong></p><pre className="https-check-request"><code>{JSON.stringify(phase.review.request_bytes)}</code></pre>
       <p><strong>Privacy and data-use limits:</strong></p><ul>{phase.review.privacy.map((note) => <li key={note}>{note}</li>)}</ul>
       <p>The destination can observe this check; TLS and transport byte limits are not a billing estimate. This one sample does not enable ongoing monitoring.</p>
-      {invalid ? <p role="alert">This review or its route evidence expired, or the page lost focus. Approval is disabled. Decline it before starting a fresh review.</p> : null}
-      <button type="button" className="primary-action" disabled={invalid} onClick={() => { void decide(true); }}>Approve one HTTPS check</button>{" "}
+      {invalid ? <p role="alert">This review is no longer current: it or its route evidence expired, the page lost focus, or the saved targets may have changed. Approval is disabled. Decline it before starting a fresh review.</p> : null}
+      <button type="button" className="primary-action" disabled={invalid || doubted} onClick={() => { void decide(true); }}>Approve one HTTPS check</button>{" "}
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}

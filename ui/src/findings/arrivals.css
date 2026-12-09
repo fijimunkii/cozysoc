@@ -10,7 +10,7 @@
 .arrival-findings-list h3 { margin: 0 0 .3rem; font-size: 1rem; }
 .arrival-findings-list p { margin: 0; color: #5e635a; font-size: .9rem; line-height: 1.5; }
 .arrival-finding-note { margin-top: .3rem !important; color: #62675e !important; font-size: .84rem !important; }
-.arrival-finding-reviewed { color: #5d6a5c !important; white-space: nowrap; }
+.arrival-finding-reviewed { color: #5d6a5c !important; overflow-wrap: anywhere; }
 .arrival-finding-reference { margin-top: .4rem; color: #62675e; font-size: .82rem; }
 .arrival-finding-reference summary { cursor: pointer; }
 .arrival-finding-reference summary:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { type AutoRead, useAutoRead } from "../auto-read";
+import { useEffect, useState } from "react";
+import { useAutoRead } from "../auto-read";
 import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticLayer, type AutomaticReason, type AutomaticReview, type AutomaticStatus, type AutomaticStatusLoader } from "./automatic-checks";
 import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
@@ -34,24 +34,20 @@ export function AutomaticChecksPanel({ mode, load = loadAutomaticStatusFromWeb, 
 }
 
 function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; control: AutomaticControlClient | undefined }) {
-  const { state, reading, reload, show } = useAutoRead(load);
+  const { state, reading, doubted, reload, distrust, show } = useAutoRead(load);
   const [review, setReview] = useState<AutomaticReview | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
-  // The read that an action's outcome has put in doubt. It is not shown and
-  // offers no action. The read that replaces it, whatever it finds, ends the
-  // doubt: every read that settles is a new value.
-  const [doubted, setDoubted] = useState<AutoRead<AutomaticStatus> | null>(null);
-  const latest = useRef(state);
-  latest.current = state;
-  useEffect(() => { setReview(null); setNotice(null); setDoubted(null); }, [load]);
+  useEffect(() => { setReview(null); setNotice(null); }, [load]);
   async function act(run: () => Promise<void>, onError: (error: unknown) => void) {
     if (busy || control === undefined) return;
     setBusy(true); setNotice(null);
     try { await run(); } catch (error) { onError(error); } finally { setBusy(false); }
   }
   // The status on screen may no longer hold: stop showing it and read again.
-  const doubt = () => { setDoubted(latest.current); reload(); };
+  // It is not shown and offers no action until a read that began after this
+  // has settled.
+  const doubt = distrust;
   const startReview = () => act(async () => { setReview(await control!.reviewAutomatic()); },
     (error) => setNotice({ text: error instanceof SetupRequestError ? error.message : "The automatic-check review is unavailable.", alert: true }));
   const decide = (approve: boolean) => {
@@ -81,7 +77,7 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
     else if (error instanceof SetupRequestError && error.code === "stop_incomplete") { doubt(); setNotice({ text: `${error.message} ${readAgain}`, alert: true }); }
     else { doubt(); setNotice({ text: unknownOutcome, alert: true }); }
   });
-  const inDoubt = doubted !== null && doubted === state;
+  const inDoubt = doubted;
   const status = state.kind === "ready" && !inDoubt ? state.data : null;
   return <section className="product-card gateway-history" aria-labelledby="automatic-checks-title">
     <p className="eyebrow">Network checks · automatic</p><h2 id="automatic-checks-title">Automatic checks</h2>

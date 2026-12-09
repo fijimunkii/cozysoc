@@ -9,8 +9,8 @@ interface Summary {
   status: AutomaticStatus;
   // The saved runs, newest first. undefined: not read, because nothing is
   // scheduled that would save one. null: the read failed.
-  gateway?: HistoryRun[] | null;
-  resolver?: ResolverHistoryRun[] | null;
+  gateway?: { runs: HistoryRun[]; partial: boolean } | null;
+  resolver?: { runs: ResolverHistoryRun[]; partial: boolean } | null;
 }
 
 const resolverCopy: Partial<Record<ResolverEvidence, string>> = {
@@ -45,8 +45,8 @@ function LiveSummary({ loadStatus, loadGateway, loadResolver, onOpen }: { loadSt
     const status = await loadStatus(signal);
     if (status.state === "off") return { status };
     const [gateway, resolver] = await Promise.all([
-      loadGateway(signal).then((history) => history.runs, () => null),
-      status.resolver_included ? loadResolver(signal).then((history) => history.runs, () => null) : undefined,
+      loadGateway(signal).then((history) => ({ runs: history.runs, partial: history.truncated || history.scan_truncated }), () => null),
+      status.resolver_included ? loadResolver(signal).then((history) => ({ runs: history.runs, partial: history.truncated || history.scan_truncated }), () => null) : undefined,
     ]);
     return resolver === undefined ? { status, gateway } : { status, gateway, resolver };
   }, [loadStatus, loadGateway, loadResolver]);
@@ -72,11 +72,16 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
   const lines: string[] = [];
   // The saved list holds every gateway check, including one-off checks of
   // other addresses; only the approved address's own runs answer this card.
-  const gateway = gatewayRuns?.find((run) => run.target === status.gateway);
+  const gateway = gatewayRuns?.runs.find((run) => run.target === status.gateway);
   let headline: string;
   if (gatewayRuns === null || gatewayRuns === undefined) {
     headline = "Result unavailable";
     lines.push("The saved gateway checks could not be read.");
+  } else if (gateway === undefined && gatewayRuns.partial) {
+    // The saved list is bounded. Other checks can fill it, so a check of the
+    // approved address may be saved and simply not be among those read.
+    headline = "Not in the recent list";
+    lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is among the most recent saved checks. Older ones may be saved.`);
   } else if (gateway === undefined) {
     headline = "No check yet";
     lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is saved yet. The first one runs about a minute after checks are turned on.`);
@@ -87,12 +92,12 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
       : "Last check has no result";
     const m = gateway.measurement;
     const counted = m?.complete ? `${m.replies} of ${m.accepted_requests} replies${m.mean_rtt_ns !== undefined ? ` · ${(m.mean_rtt_ns / 1_000_000).toFixed(1)} ms` : ""} · ` : "";
-    lines.push(`Approved gateway address: ${counted}${shortTime(m?.started_at ?? gateway.last_audit_at)}`);
+    lines.push(`Approved gateway address ${gateway.target}: ${counted}${shortTime(m?.started_at ?? gateway.last_audit_at)}`);
   }
   if (resolverRuns === null) lines.push("DNS: the saved checks could not be read.");
   else if (resolverRuns !== undefined) {
-    const resolver = resolverRuns.find((run) => run.approval === "automatic");
-    if (resolver === undefined) lines.push("DNS: no automatic check saved yet.");
+    const resolver = resolverRuns.runs.find((run) => run.approval === "automatic");
+    if (resolver === undefined) lines.push(resolverRuns.partial ? "DNS: no automatic check is among the most recent saved checks. Older ones may be saved." : "DNS: no automatic check saved yet.");
     else {
       const result = resolverCopy[resolver.evidence] ?? "no usable result";
       const expected = resolver.expectation_matched === false ? ", not what you expected" : "";

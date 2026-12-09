@@ -82,6 +82,25 @@ describe("AdGuardStatusPanel", () => {
     expect(screen.getByText(/^Checked/)).toBeTruthy();
   });
 
+  it("shows nothing remembered about a connection once the capability list says it is gone", async () => {
+    const load = vi.fn().mockResolvedValue(connected());
+    const { rerender, unmount } = render(<AdGuardStatusPanel mode="live" connection="connected" load={load} />);
+    await check();
+    expect(screen.getByText("v0.107.79")).toBeTruthy();
+    // Disconnected in Terminal; the page's refresh brings the new capability list.
+    rerender(<AdGuardStatusPanel mode="live" connection="not-connected" load={load} />);
+    expect(screen.getByText(/^Not connected\./)).toBeTruthy();
+    expect(screen.queryByText("v0.107.79")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+    // The same after leaving Tools and coming back.
+    unmount();
+    render(<AdGuardStatusPanel mode="live" connection="not-connected" load={load} />);
+    expect(screen.queryByText("v0.107.79")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("contains a failed read and retries only when asked", async () => {
     const load = vi.fn().mockRejectedValueOnce(new Error("private-secret")).mockResolvedValue(connected());
     render(<AdGuardStatusPanel mode="live" load={load} />);

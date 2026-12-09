@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RefreshTick, useAutoRead, useAskedRead } from "./auto-read";
+import { RefreshTick, createDoubt, useAutoRead, useAskedRead } from "./auto-read";
 
 type Loader = (signal: AbortSignal) => Promise<string>;
 let controls: { reload: () => void; show: (data: string) => void; setTick: (value: number) => void; setLoad: (load: Loader) => void };
@@ -111,28 +111,77 @@ describe("useAutoRead", () => {
     expect(seen[seen.length - 1]).toBe("newest");
   });
 
-  it("changes the data shown without touching a read in flight, and changes nothing when none is shown", async () => {
-    let change!: (fn: (data: string) => string) => void;
-    const next = deferred();
-    const load = vi.fn<Loader>().mockResolvedValueOnce("first").mockReturnValueOnce(next.promise).mockRejectedValueOnce(new Error("gone"));
-    function Editor() {
-      const { state, reload, update } = useAutoRead(load);
-      controls.reload = reload; change = update;
-      return <p data-testid="probe">{state.kind === "ready" ? state.data : state.kind}</p>;
+  it("is in doubt from the moment it is distrusted until a read that began afterwards settles", async () => {
+    let distrust!: () => void;
+    const before = deferred(), after = deferred();
+    const load = vi.fn<Loader>().mockResolvedValueOnce("first").mockReturnValueOnce(before.promise).mockReturnValueOnce(after.promise);
+    const seen: string[] = [];
+    function Card() {
+      const { state, doubted, reload, distrust: d } = useAutoRead(load);
+      controls.reload = reload; distrust = d;
+      seen.push(`${state.kind === "ready" ? state.data : state.kind}${doubted ? "?" : ""}`);
+      return <p data-testid="probe">{state.kind === "ready" ? state.data : state.kind}{doubted ? " (doubted)" : ""}</p>;
     }
-    render(<Editor />);
+    render(<Card />);
     await flush();
+    expect(text()).toBe("first");
+    // A read is in flight when a change ends with an unknown outcome, and it
+    // answers in the same moment. Its answer is from before the change.
     act(() => controls.reload());
-    act(() => change((data) => `${data}+marked`));
-    expect(text()).toBe("first+marked");
-    // The read in flight still has the last word.
-    await act(async () => { next.resolve("second"); });
-    expect(text()).toBe("second");
-    act(() => controls.reload());
+    await act(async () => { before.resolve("before the change"); distrust(); await Promise.resolve(); await Promise.resolve(); });
+    expect(text()).toContain("(doubted)");
+    expect(seen.some((entry) => entry === "before the change")).toBe(false);
+    await act(async () => { after.resolve("after the change"); });
+    expect(text()).toBe("after the change");
+  });
+
+  it("ends the doubt when the read after it fails, and when an action's own answer is shown", async () => {
+    let distrust!: () => void;
+    const load = vi.fn<Loader>().mockResolvedValueOnce("first").mockRejectedValueOnce(new Error("gone")).mockReturnValue(new Promise(() => undefined));
+    function Card() {
+      const { state, doubted, distrust: d, show } = useAutoRead(load);
+      distrust = d; controls.show = show;
+      return <p data-testid="probe">{state.kind === "ready" ? state.data : state.kind}{doubted ? " (doubted)" : ""}</p>;
+    }
+    render(<Card />);
+    await flush();
+    act(() => distrust());
+    expect(text()).toBe("first (doubted)");
     await flush();
     expect(text()).toBe("error");
-    act(() => change((data) => `${data}+marked`));
-    expect(text()).toBe("error");
+    act(() => distrust());
+    expect(text()).toContain("(doubted)");
+    act(() => controls.show("from action"));
+    expect(text()).toBe("from action");
+  });
+
+  it("shares a doubt between cards: raising it puts each in doubt at once and makes each read again", async () => {
+    const doubt = createDoubt();
+    const answers = { a: [deferred(), deferred()], b: [deferred(), deferred()] };
+    const loads = { a: vi.fn<Loader>().mockReturnValueOnce(answers.a[0]!.promise).mockReturnValueOnce(answers.a[1]!.promise), b: vi.fn<Loader>().mockReturnValueOnce(answers.b[0]!.promise).mockReturnValueOnce(answers.b[1]!.promise) };
+    function Card({ name }: { name: "a" | "b" }) {
+      const { state, doubted } = useAutoRead(loads[name], { doubt });
+      return <p data-testid={name}>{state.kind === "ready" ? state.data : state.kind}{doubted ? " (doubted)" : ""}</p>;
+    }
+    const shown = (name: string) => screen.getByTestId(name).textContent;
+    render(<><Card name="a" /><Card name="b" /></>);
+    await act(async () => { answers.a[0]!.resolve("a1"); answers.b[0]!.resolve("b1"); });
+    expect([shown("a"), shown("b")]).toEqual(["a1", "b1"]);
+    act(() => doubt.raise());
+    expect([shown("a"), shown("b")]).toEqual(["a1 (doubted)", "b1 (doubted)"]);
+    expect(loads.a).toHaveBeenCalledTimes(2);
+    expect(loads.b).toHaveBeenCalledTimes(2);
+    await act(async () => { answers.a[1]!.resolve("a2"); });
+    expect([shown("a"), shown("b")]).toEqual(["a2", "b1 (doubted)"]);
+    await act(async () => { answers.b[1]!.resolve("b2"); });
+    expect(shown("b")).toBe("b2");
+    // A card that appears after the doubt was raised reads afresh and is not in doubt.
+    const late = vi.fn<Loader>().mockResolvedValue("late");
+    function Late() { const { state, doubted } = useAutoRead(late, { doubt }); return <p data-testid="late">{state.kind === "ready" ? state.data : state.kind}{doubted ? " (doubted)" : ""}</p>; }
+    render(<Late />);
+    await flush();
+    expect(shown("late")).toBe("late");
+    expect(late).toHaveBeenCalledTimes(1);
   });
 
   it("never shows one loader's data under another", async () => {

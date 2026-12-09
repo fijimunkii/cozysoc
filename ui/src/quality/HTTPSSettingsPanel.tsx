@@ -2,6 +2,7 @@ import { useState } from "react";
 import { loadHTTPSSelectionsFromWeb, type HTTPSSettingsClient } from "../setup/setup";
 import type { HTTPSSelection, HTTPSSettings } from "./https-check";
 import { SavedTargetsCard } from "./SavedTargetsCard";
+import { httpsTargetsDoubt } from "./target-doubts";
 
 type Draft = { endpoint: string; server_name: string; request_target: string; family: string; method: string; expected_status: string; destination_policy: string };
 const empty: Draft = { endpoint: "", server_name: "", request_target: "", family: "", method: "", expected_status: "", destination_policy: "" };
@@ -29,7 +30,7 @@ export function HTTPSSettingsPanel({ client, loadSelections = loadHTTPSSelection
   return <SavedTargetsCard
     noun="HTTPS" article="an" sends="request" title="HTTPS check targets"
     lede="The exact endpoint, TLS identity and request an HTTPS check may use. Saving one sends nothing."
-    loadSelections={loadSelections} describe={describe} onChanged={onChanged}
+    loadSelections={loadSelections} describe={describe} onChanged={onChanged} doubt={httpsTargetsDoubt}
     validate={validate} save={save} clear={() => setDraft(empty)}
     retire={(id) => client.retireHTTPSSettings(id)}
     hint="Use a path without credentials or household secrets: the destination can observe a later check."

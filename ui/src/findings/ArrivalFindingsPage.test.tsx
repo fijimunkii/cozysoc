@@ -91,6 +91,29 @@ describe("arrival findings page", () => {
     expect(screen.getAllByRole("button", { name: /^Mark as reviewed/ })).toHaveLength(1);
   });
 
+  it("keeps a confirmed review marked when a list read before it committed arrives afterwards, even if the next review fails", async () => {
+    let confirmFirst!: (at: string) => void;
+    const acknowledge = vi.fn<(id: string) => Promise<string>>().mockImplementationOnce(() => new Promise((resolve) => { confirmFirst = resolve; })).mockRejectedValueOnce(new Error("lost"));
+    let early!: (value: ArrivalFindingList) => void;
+    const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(1), finding(2)]))
+      .mockImplementationOnce(() => new Promise((resolve) => { early = resolve; }));
+    const tree = (tick: number) => <RefreshTick.Provider value={tick}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} /></RefreshTick.Provider>;
+    const { rerender } = render(tree(0));
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Mark all 2 as reviewed" }));
+    // A refresh starts reading while the first review is pending; its answer
+    // will be from before either review.
+    rerender(tree(1));
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => { confirmFirst("2026-09-26T17:05:00Z"); });
+    await settle();
+    expect(acknowledge).toHaveBeenCalledTimes(2);
+    await act(async () => { early(list([finding(1), finding(2)])); });
+    expect(screen.getAllByText(/^Reviewed/)).toHaveLength(1);
+    expect(screen.getByRole("alert").textContent).toContain("could not be confirmed");
+    expect(screen.getAllByRole("button", { name: /^Mark as reviewed/ })).toHaveLength(1);
+  });
+
   it("does not put an old list back over a failed refresh when a review is confirmed", async () => {
     let release!: (at: string) => void;
     const acknowledge = vi.fn(() => new Promise<string>((resolve) => { release = resolve; }));

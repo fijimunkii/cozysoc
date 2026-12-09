@@ -209,6 +209,32 @@ describe("retention settings panel", () => {
     expect(screen.getByRole("button", { name: "Preview change" })).toBeTruthy();
   });
 
+  it("withholds the setting in a card that appeared after a change was sent, when that change's answer is lost", async () => {
+    let failApply!: (error: Error) => void, answerConfirming!: (value: RetentionSettings) => void;
+    const c = client({ applyRetention: vi.fn(() => new Promise<never>((_resolve, reject) => { failApply = reject; })) });
+    const onChanged = vi.fn();
+    const first = render(<RetentionSettingsPanel client={c} load={async () => idle()} onChanged={onChanged} />);
+    await act(async () => { await Promise.resolve(); });
+    await choose(7);
+    await click("Preview change");
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: /expire and cannot be brought back/ })));
+    await click("Set standard retention to 7 days");
+    // The person leaves Tools and comes back while the change is pending.
+    first.unmount();
+    const load = vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>().mockResolvedValueOnce(idle())
+      .mockImplementationOnce(() => new Promise<RetentionSettings>((resolve) => { answerConfirming = resolve; }));
+    await act(async () => { render(<RetentionSettingsPanel client={c} load={load} />); });
+    expect(screen.getByText(/Standard evidence is kept for 30 days/)).toBeTruthy();
+    // The answer is lost. The card on screen never sent the change, but must not offer one.
+    await act(async () => { failApply(new TypeError("network")); });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Standard evidence is kept for/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull();
+    await act(async () => { answerConfirming(parseRetentionSettings(retentionSettingsFixture({ standard_seconds: 7 * 86400, saved: true, changed_at: "2026-12-04T10:00:00Z", previous_seconds: 30 * 86400 }))); });
+    expect(screen.getByText(/Standard evidence is kept for 7 days/)).toBeTruthy();
+  });
+
   it("treats only definite refusals as nothing changed", async () => {
     const refusal = new SetupRequestError("review_changed", "the retention setting or a change being applied changed since the preview; nothing was changed. Preview the change again", 409);
     const c = client({ applyRetention: vi.fn(async () => { throw refusal; }) });

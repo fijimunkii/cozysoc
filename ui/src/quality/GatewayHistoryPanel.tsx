@@ -28,7 +28,7 @@ function LiveHistoryPanel({ load }: { load: GatewayHistoryLoader }) {
   const { state, reading, reload } = useAutoRead(load);
   return <section className="product-card gateway-history" aria-labelledby="gateway-history-title">
     <p className="eyebrow">Network checks · history</p><h2 id="gateway-history-title">Recent gateway checks</h2>
-    <p>Saved results of the checks sent to your gateway, newest first.</p>
+    <p>Saved results of ICMP checks of private addresses on your network, newest first.</p>
     <div aria-busy={reading}>
       {state.kind === "loading" ? <p role="status">Reading saved gateway checks…</p> : null}
       {state.kind === "error" ? <>

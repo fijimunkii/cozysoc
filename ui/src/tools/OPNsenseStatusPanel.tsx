@@ -68,12 +68,15 @@ function LiveOPNsenseStatus({ connection, load, collection, webHostname, onColle
     }
   };
 
+  // A connection removed since the last check: whatever was remembered about
+  // it is not shown, and nothing can be asked of a service that is not there.
+  if (connection === "not-connected") return <div><p>Not connected. Connect a router you own with <code>cozysoc opnsense-connect</code> in Terminal.</p></div>;
   return <div aria-busy={reading}>
     {/* Whether a connection is set up comes from the capability list the page
         already has, so "not connected" needs no request at all. A status read
         makes the controller ask the router, so it happens only on a click. */}
-    {connection === "not-connected" && state.kind === "idle" ? <p>Not connected. Connect a router you own with <code>cozysoc opnsense-connect</code> in Terminal.</p> : null}
-    {connection !== "not-connected" && state.kind === "idle" ? <>
+    
+    {state.kind === "idle" ? <>
       <p>{connection === "connected" ? "Connected. " : ""}Cozy SOC asks the router for its status only when you check.</p>
       <button type="button" className="secondary-action" onClick={reload}>Check OPNsense status</button>
     </> : null}

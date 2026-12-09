@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useAutoRead } from "../auto-read";
+import { createDoubt, useAutoRead } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { formatRetentionSeconds, type FixedRetentionClass, type RetentionPreview, type RetentionSettingsClient, type RetentionSettingsLoader } from "./retention";
 import type { StorageRetentionApply } from "./storage";
@@ -20,6 +20,10 @@ const errorClassLabel = { "corrupt-evidence": "corrupt evidence", "work-budget":
 const definiteCodes = ["review_expired", "review_changed", "invalid_duration", "unavailable"];
 const definite = (error: unknown): error is SetupRequestError =>
   error instanceof SetupRequestError && (definiteCodes.includes(error.code) || (error.status >= 400 && error.status < 500));
+// Raised when a retention change ends with an unknown outcome. It is shared by
+// every mount of this card, so a card that appeared after the change was sent
+// distrusts its setting too.
+const retentionDoubt = createDoubt();
 const unknownOutcome = "The result is unknown: the retention setting may or may not have changed. The setting is being read again; check it before trying again.";
 const when = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
@@ -34,7 +38,7 @@ export interface RetentionSettingsPanelProps {
 export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSettingsPanelProps) {
   // The setting is read when the card appears and again with each refresh of
   // the page, so a change being applied shows its progress without a click.
-  const { state, reading, reload, show } = useAutoRead(load);
+  const { state, reading, doubted, reload, show } = useAutoRead(load, { doubt: retentionDoubt });
   // The person's own choice. Until they make one, the current setting is the
   // one selected, so a refresh never moves a choice they are reviewing.
   const [picked, setPicked] = useState<number | null>(null);
@@ -42,13 +46,6 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
-  // A change ended with an unknown outcome, so no setting read before it may
-  // be shown or acted on. Asking for the read that follows abandons any read
-  // already in flight, so the next read to settle began after the change.
-  const [distrusted, setDistrusted] = useState(false);
-  useEffect(() => {
-    if (distrusted && !reading) setDistrusted(false);
-  }, [distrusted, reading]);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -56,7 +53,9 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
     return () => { mounted.current = false; };
   }, []);
 
-  const withheld = state.kind === "ready" && distrusted;
+  // A change ended with an unknown outcome: no setting read before it is
+  // shown or acted on until a read that began after it has settled.
+  const withheld = state.kind === "ready" && doubted;
 
   const settings = state.kind === "ready" && !withheld ? state.data : null;
   const currentDays = settings && settings.standard_seconds % 86400 === 0 ? settings.standard_seconds / 86400 : null;
@@ -92,17 +91,17 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
       setNotice({ text: applyResultText(result.outcome, result.standard_seconds, result.previous_seconds, result.shortened, result.replaced, result.clamping), alert: false });
       onChanged?.();
     } catch (error) {
+      // The change may have committed. This is raised whether or not this card
+      // is still on screen: the person may have left Tools and come back, and
+      // the card there now must not offer a change from the setting it read.
+      if (!definite(error)) { retentionDoubt.raise(); onChanged?.(); }
       if (!mounted.current) return;
       if (definite(error)) {
         setNotice({ text: /nothing was changed/i.test(error.message) ? error.message : `${error.message} Nothing was changed.`, alert: true });
         if (error.code === "review_changed" || error.code === "review_expired") readAgain();
       } else {
-        // The change may have committed: show no setting that may no longer
-        // hold, and read it again.
         setNotice({ text: unknownOutcome, alert: true });
-        setDistrusted(true);
-        readAgain();
-        onChanged?.();
+        setPicked(null);
       }
     } finally {
       if (mounted.current) setBusy(false);
