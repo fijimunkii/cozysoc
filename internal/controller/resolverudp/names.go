@@ -51,9 +51,11 @@ type NameLookup struct {
 // NameAnswer is what one lookup learned. Sent reports whether a send was
 // attempted; it is not proof of delivery.
 type NameAnswer struct {
-	Sent    bool
-	Outcome resolverwire.PTROutcome
-	Label   string
+	Sent bool
+	// Accepted reports that the kernel accepted the datagram for sending.
+	Accepted bool
+	Outcome  resolverwire.PTROutcome
+	Label    string
 }
 
 // NameSender sends at most one reverse lookup at a time.
@@ -140,7 +142,7 @@ func (s *NameSender) Lookup(ctx context.Context, l NameLookup) (answer NameAnswe
 	}
 	sentAt := s.now()
 	attempted, sendErr := conn.send(ctx, packet)
-	answer.Sent = attempted
+	answer.Sent, answer.Accepted = attempted, attempted && sendErr == nil
 	if sendErr != nil {
 		return answer, safeError(sendErr)
 	}
@@ -149,12 +151,12 @@ func (s *NameSender) Lookup(ctx context.Context, l NameLookup) (answer NameAnswe
 	}
 	finish := func(outcome resolverwire.PTROutcome, label string) (NameAnswer, error) {
 		if e := guard(); e != nil {
-			return NameAnswer{Sent: true}, e
+			return NameAnswer{Sent: true, Accepted: true}, e
 		}
 		if e := conn.verify(ctx); e != nil {
-			return NameAnswer{Sent: true}, safeError(e)
+			return NameAnswer{Sent: true, Accepted: true}, safeError(e)
 		}
-		return NameAnswer{Sent: true, Outcome: outcome, Label: label}, nil
+		return NameAnswer{Sent: true, Accepted: true, Outcome: outcome, Label: label}, nil
 	}
 	received, reads := 0, 0
 	for {

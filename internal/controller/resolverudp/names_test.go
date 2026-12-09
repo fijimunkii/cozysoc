@@ -172,7 +172,7 @@ func TestNameLookupReportsSendFailure(t *testing.T) {
 	s, f, _, _, l := nameFixture(t)
 	f.sendErr = errors.New("no route")
 	got, err := s.Lookup(nameCtx(t), l)
-	if err == nil || !got.Sent || got.Outcome != resolverwire.PTRNoAnswer {
+	if err == nil || !got.Sent || got.Accepted || got.Outcome != resolverwire.PTRNoAnswer {
 		t.Fatalf("got %+v %v", got, err)
 	}
 }

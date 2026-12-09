@@ -103,9 +103,10 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 			asked++
 		}
 		if err != nil {
-			// A question that left still counts toward the daily interval,
-			// though its answer, if any, does not.
-			if answer.Sent {
+			// A question the kernel accepted still counts toward the daily
+			// interval, though its answer, if any, does not. One it refused
+			// did not leave and is asked again at a later cycle.
+			if answer.Accepted {
 				noAnswer++
 				_ = n.Record(context.WithoutCancel(ctx), storage.RouterNameLookup{ScopeID: auth.ScopeID, DeviceID: pair.DeviceID, Address: pair.Address, Outcome: storage.RouterNameNoAnswer})
 			}

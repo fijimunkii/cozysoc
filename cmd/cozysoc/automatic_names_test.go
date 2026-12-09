@@ -35,6 +35,8 @@ type fakeNames struct {
 	recorded  []storage.RouterNameLookup
 	now       time.Time
 	deleted   map[string]bool
+	// sendRefused makes a failing lookup one whose send the kernel refused.
+	sendRefused bool
 }
 
 func (f *fakeNames) deps() *routerNameDeps {
@@ -67,7 +69,7 @@ func (f *fakeNames) deps() *routerNameDeps {
 				return resolverudp.NameAnswer{}, err
 			}
 			if f.lookupErr != nil {
-				return resolverudp.NameAnswer{Sent: true}, f.lookupErr
+				return resolverudp.NameAnswer{Sent: true, Accepted: !f.sendRefused}, f.lookupErr
 			}
 			if a, ok := f.answers[l.Address]; ok {
 				return a, nil
@@ -170,10 +172,17 @@ func TestAutomaticNamesWaitForTheGatewayAndStopAtTheFirstFault(t *testing.T) {
 		len(n.recorded) != 1 || n.recorded[0].Outcome != storage.RouterNameNoAnswer {
 		t.Fatalf("summary %v, asked %d, recorded %d", summary, len(n.asked), len(n.recorded))
 	}
-	n.lookupErr = nil
+	// A send the kernel refused is not recorded: the device is asked again.
+	n.sendRefused, n.recorded = true, nil
+	n.times = map[storage.RouterNamePair]time.Time{}
+	f.runDue()
+	if len(n.recorded) != 0 {
+		t.Fatalf("a refused send was recorded: %+v", n.recorded)
+	}
+	n.lookupErr, n.sendRefused = nil, false
 	n.sourceErr = errors.New("route changed")
 	f.runDue()
-	if got := string(f.store.cycles[2].Summary); got != `{"gateway":"ran","names":"skipped","resolver":"not-included"}` {
+	if got := string(f.store.cycles[3].Summary); got != `{"gateway":"ran","names":"skipped","resolver":"not-included"}` {
 		t.Fatalf("summary without a source = %s", got)
 	}
 }
