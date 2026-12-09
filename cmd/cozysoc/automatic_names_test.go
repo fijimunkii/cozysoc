@@ -79,9 +79,10 @@ func namesFixture(t *testing.T) (*automaticFixture, *fakeNames) {
 	f := newAutomaticFixture(t)
 	n := &fakeNames{source: netip.MustParseAddr("192.168.1.218"), scope: "scope.home", now: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
 		devices: []routerNameDevice{
-			{ID: "device.tv", Addresses: []string{"192.168.1.161", "fe80::1"}},
-			{ID: "device.phone", Addresses: []string{"fe80::2", "192.168.1.207"}},
-			{ID: "device.self", Addresses: []string{"192.168.1.218"}},
+			{ID: "device.tv", Addresses: []string{"192.168.1.161", "fe80::1"}, Visible: true},
+			{ID: "device.phone", Addresses: []string{"fe80::2", "192.168.1.207"}, Visible: true},
+			{ID: "device.self", Addresses: []string{"192.168.1.218"}, Visible: true},
+			{ID: "device.away", Addresses: []string{"192.168.1.99"}},
 		},
 		answers: map[netip.Addr]resolverudp.NameAnswer{
 			netip.MustParseAddr("192.168.1.161"): {Sent: true, Outcome: resolverwire.PTRName, Label: "Living-Room"},
@@ -190,18 +191,25 @@ func TestRouterNameCandidates(t *testing.T) {
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 	prefixes := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}
 	source := netip.MustParseAddr("192.168.1.218")
+	seen := now.Add(-time.Minute)
+	v := func(id string, addresses ...string) routerNameDevice {
+		return routerNameDevice{ID: id, Addresses: addresses, Visible: true, LastSeen: seen}
+	}
 	devices := []routerNameDevice{
-		{ID: "a", Addresses: []string{"192.168.1.10"}},
-		{ID: "b", Addresses: []string{"192.168.1.11"}},
-		{ID: "c", Addresses: []string{"192.168.1.12"}},
-		{ID: "d", Addresses: []string{"192.168.2.13"}},               // outside the prefixes
-		{ID: "e", Addresses: []string{"192.168.1.255"}},              // broadcast
-		{ID: "f", Addresses: []string{"192.168.1.0"}},                // network
-		{ID: "g", Addresses: []string{"192.168.1.218"}},              // this Mac
-		{ID: "h", Addresses: []string{"fe80::1"}},                    // no IPv4
-		{ID: "i", Addresses: []string{"192.168.2.9", "192.168.1.9"}}, // newest IPv4 is outside: not asked about an older one
-		{ID: "j", Addresses: []string{"192.168.1.10"}},               // same address as a: asked once
-		{ID: "k", Addresses: []string{"192.168.1.14"}},
+		v("a", "192.168.1.10"),
+		v("b", "192.168.1.11"),
+		v("c", "192.168.1.12"),
+		v("d", "192.168.2.13"),               // outside the prefixes
+		v("e", "192.168.1.255"),              // broadcast
+		v("f", "192.168.1.0"),                // network
+		v("g", "192.168.1.218"),              // this Mac
+		v("h", "fe80::1"),                    // no IPv4
+		v("i", "192.168.2.9", "192.168.1.9"), // newest IPv4 is outside: not asked about an older one
+		{ID: "j", Addresses: []string{"192.168.1.10"}, Visible: true, LastSeen: seen.Add(-time.Hour)}, // same address as a, seen earlier
+		v("k", "192.168.1.14"),
+		{ID: "l", Addresses: []string{"192.168.1.15"}, LastSeen: seen}, // not visible now
+		{ID: "m", Addresses: []string{"192.168.1.16"}, Visible: true, LastSeen: seen.Add(-time.Hour)},
+		v("n", "192.168.1.16"), // seen more recently than m at the same address
 	}
 	pair := func(id, a string) storage.RouterNamePair {
 		return storage.RouterNamePair{DeviceID: id, Address: netip.MustParseAddr(a)}
@@ -213,7 +221,7 @@ func TestRouterNameCandidates(t *testing.T) {
 		pair("k", "192.168.1.14"): now.Add(-25 * time.Hour), // due, oldest
 	}
 	got := routerNameCandidates(devices, times, prefixes, source, now, 8)
-	want := []storage.RouterNamePair{pair("c", "192.168.1.12"), pair("k", "192.168.1.14")}
+	want := []storage.RouterNamePair{pair("c", "192.168.1.12"), pair("n", "192.168.1.16"), pair("k", "192.168.1.14")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}

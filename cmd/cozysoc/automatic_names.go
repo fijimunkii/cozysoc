@@ -93,10 +93,13 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 	summary[namesNoAnswer] = strconv.Itoa(noAnswer)
 }
 
-// routerNameCandidates picks the pairs a cycle asks about: each listed
-// device's newest IPv4 address, if it is inside the enrolled IPv4 prefixes,
-// is not a prefix's network or broadcast address, and is not this Mac's own
-// address; and only pairs not asked within the lookup interval. Pairs never
+// routerNameCandidates picks the pairs a cycle asks about: the newest IPv4
+// address of each device visible now, if it is inside the enrolled IPv4
+// prefixes, is not a prefix's network or broadcast address, and is not this
+// Mac's own address; and only pairs not asked within the lookup interval. A
+// device not seen recently is not asked about: the router may have given its
+// old address to another device. When two visible devices list the same
+// address, only the one seen most recently is asked about it. Pairs never
 // asked come first, in list order, then the oldest. A pair whose last ask is
 // later than now, after a clock step, is due.
 func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNamePair]time.Time, prefixes []netip.Prefix, source netip.Addr, now time.Time, limit int) []storage.RouterNamePair {
@@ -106,13 +109,22 @@ func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNa
 		order int
 	}
 	var picked []due
-	seen := map[netip.Addr]bool{}
+	// The device seen most recently holds each address.
+	holder := map[netip.Addr]int{}
 	for i, d := range devices {
 		address, ok := newestIPv4(d.Addresses)
-		if !ok || address == source || seen[address] || !hostInPrefixes(address, prefixes) {
+		if !ok || !d.Visible {
 			continue
 		}
-		seen[address] = true
+		if j, taken := holder[address]; !taken || d.LastSeen.After(devices[j].LastSeen) {
+			holder[address] = i
+		}
+	}
+	for i, d := range devices {
+		address, ok := newestIPv4(d.Addresses)
+		if !ok || !d.Visible || holder[address] != i || address == source || !hostInPrefixes(address, prefixes) {
+			continue
+		}
 		pair := storage.RouterNamePair{DeviceID: d.ID, Address: address}
 		asked, known := times[pair]
 		if known && !asked.After(now) && now.Sub(asked) < storage.RouterNameLookupInterval {
@@ -219,7 +231,7 @@ func (h *controllerAPIHandler) routerNameDeps(store automaticStore) *routerNameD
 			}
 			out := make([]routerNameDevice, 0, len(list.Devices))
 			for _, d := range list.Devices {
-				out = append(out, routerNameDevice{ID: d.ID, Addresses: d.IPAddresses})
+				out = append(out, routerNameDevice{ID: d.ID, Addresses: d.IPAddresses, Visible: d.State == "visible", LastSeen: d.LastSeen})
 			}
 			return list.ScopeID, out, nil
 		},

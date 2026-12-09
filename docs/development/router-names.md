@@ -35,9 +35,10 @@ After the gateway check ran (and after the DNS check, if included):
 
 1. The controller inspects the route to the router, without sending
    anything, for the enrolled interface's current address.
-2. It reads the device list and picks each device's newest IPv4 address if
-   that address is a host address of an enrolled IPv4 prefix and not this
-   Mac's own. A device and address asked within the last 24 hours is left
+2. It reads the device list and picks the newest IPv4 address of each device
+   visible now, if that address is a host address of an enrolled IPv4 prefix
+   and not this Mac's own. A device not seen recently is not asked about, and
+   an address two visible devices list goes to the one seen most recently. A device and address asked within the last 24 hours is left
    out. Pairs never asked come first, then the oldest; at most eight.
 3. For each pair, if the cycle's 30-second deadline leaves three seconds, it
    sends one PTR question for `d.c.b.a.in-addr.arpa.` from the enrolled

@@ -89,10 +89,12 @@ counts: the cycle deadline, the attachment digest, and an on-link route to the
 router on both the unscoped and the interface-scoped route. Any failure ends
 the layer; nothing is retried.
 
-**Which addresses.** The IPv4 addresses the device list carries for devices
-in the enrolled scope, inside the enrolled IPv4 prefixes, excluding the
-network and broadcast addresses and the Mac's own address. Each device is
-asked about its newest IPv4 address. A device and address pair is asked again
+**Which addresses.** The newest IPv4 address the device list carries for
+each device in the enrolled scope that is visible now, if it is inside the
+enrolled IPv4 prefixes and is not a network or broadcast address or the
+Mac's own address. A device not seen recently is not asked about: the router
+may have given its old address to another device. When two visible devices
+list the same address, only the one seen most recently is asked about it. A device and address pair is asked again
 only 24 hours after its last answer of any kind, measured on the wall clock;
 pairs never asked come first, then the oldest. A clock step can move a
 lookup earlier or later; the per-cycle limit still holds.

@@ -128,10 +128,13 @@ type routerNameDeps struct {
 	Now     func() time.Time
 }
 
-// routerNameDevice is a listed device and its IP addresses, newest first.
+// routerNameDevice is a listed device, its IP addresses, newest first, and
+// whether it is visible now and when it was last seen.
 type routerNameDevice struct {
 	ID        string
 	Addresses []string
+	Visible   bool
+	LastSeen  time.Time
 }
 
 // AutomaticReview is a disclosure the user approves with its token.
