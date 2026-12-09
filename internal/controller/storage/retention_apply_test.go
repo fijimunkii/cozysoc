@@ -43,13 +43,13 @@ func TestRetentionSettingsMigrationFromSchema9(t *testing.T) {
 	}
 	// Turn the database back into schema 9: no settings table and the exact
 	// v9 guard, which refuses every expiry change, and no later tables.
-	for _, statement := range []string{
+	for _, statement := range append(schema11Statements(t),
 		`DROP TABLE check_opt_ins`,
 		`DROP TABLE retention_settings`,
 		`DROP TRIGGER automatic_check_cycle_update_guard`,
 		v9CycleGuard(t),
 		`PRAGMA user_version=9`,
-	} {
+	) {
 		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}

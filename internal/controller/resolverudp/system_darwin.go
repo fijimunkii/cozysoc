@@ -44,26 +44,40 @@ type option struct {
 }
 type darwinSocket struct {
 	fd      int
-	r       resolverrun.Request
+	b       binding
 	port    uint16
 	options []option
 	data    [513]byte
 	control [maxControlBytes]byte
 }
 
+// requestBinding describes the socket a reviewed resolver check binds.
+func requestBinding(r resolverrun.Request) binding {
+	d := r.Selection.Plan.Disclosure()
+	return binding{source: d.Binding.Source, index: d.Binding.Observer.InterfaceIndex, endpoint: d.Configuration.Endpoint,
+		current: func() bool { return r.Selection.Plan.Current(time.Now()) },
+		allow: func(packet []byte) bool {
+			q, e := resolverwire.NewQuery(d.Configuration.Endpoint, d.Configuration.Name, d.Configuration.Selection.QueryType, binary.BigEndian.Uint16(packet))
+			return e == nil && bytes.Equal(q.Bytes(), packet) && len(packet) == d.Budget.MaxRequestBytes
+		}}
+}
+
 func openSystem(ctx context.Context, r resolverrun.Request, port uint16) (socket, error) {
+	return openBound(ctx, requestBinding(r), port)
+}
+
+func openBound(ctx context.Context, b binding, port uint16) (socket, error) {
 	if e := contextError(ctx); e != nil {
 		return nil, e
 	}
-	if !r.Selection.Plan.Current(time.Now()) || port < 49152 {
+	if b.current == nil || b.allow == nil || !b.source.IsValid() || b.index <= 0 || !b.current() || port < 49152 {
 		return nil, ErrBinding
 	}
 	if unix.SizeofCmsghdr != 12 || unix.SizeofInet6Pktinfo != 20 {
 		return nil, ErrUnsupported
 	}
-	d := r.Selection.Plan.Disclosure()
 	family := unix.AF_INET
-	if d.Binding.Source.Is6() {
+	if b.source.Is6() {
 		family = unix.AF_INET6
 	}
 	syscall.ForkLock.RLock()
@@ -75,16 +89,16 @@ func openSystem(ctx context.Context, r resolverrun.Request, port uint16) (socket
 	if e != nil {
 		return nil, socketError(e)
 	}
-	s := &darwinSocket{fd: fd, r: r, port: port}
+	s := &darwinSocket{fd: fd, b: b, port: port}
 	fail := func(e error) (socket, error) { _ = s.close(); return nil, socketError(e) }
 	if e := unix.SetNonblock(fd, true); e != nil {
 		return fail(e)
 	}
 	s.options = []option{{unix.SOL_SOCKET, unix.SO_REUSEADDR, 0, false}, {unix.SOL_SOCKET, unix.SO_REUSEPORT, 0, false}, {unix.SOL_SOCKET, unix.SO_BROADCAST, 0, false}, {unix.SOL_SOCKET, unix.SO_DONTROUTE, 0, false}}
 	if family == unix.AF_INET {
-		s.options = append(s.options, option{unix.IPPROTO_IP, unix.IP_BOUND_IF, d.Binding.Observer.InterfaceIndex, false}, option{unix.IPPROTO_IP, unix.IP_RECVDSTADDR, 1, true}, option{unix.IPPROTO_IP, unix.IP_RECVIF, 1, true})
+		s.options = append(s.options, option{unix.IPPROTO_IP, unix.IP_BOUND_IF, b.index, false}, option{unix.IPPROTO_IP, unix.IP_RECVDSTADDR, 1, true}, option{unix.IPPROTO_IP, unix.IP_RECVIF, 1, true})
 	} else {
-		s.options = append(s.options, option{unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, d.Binding.Observer.InterfaceIndex, false}, option{unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1, true}, option{unix.IPPROTO_IPV6, unix.IPV6_RECVPKTINFO, 1, true})
+		s.options = append(s.options, option{unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF, b.index, false}, option{unix.IPPROTO_IPV6, unix.IPV6_V6ONLY, 1, true}, option{unix.IPPROTO_IPV6, unix.IPV6_RECVPKTINFO, 1, true})
 	}
 	for _, o := range s.options {
 		if e := unix.SetsockoptInt(fd, o.level, o.name, o.value); e != nil {
@@ -96,7 +110,7 @@ func openSystem(ctx context.Context, r resolverrun.Request, port uint16) (socket
 			return fail(e)
 		}
 	}
-	if e := unix.Bind(fd, sockaddr(netip.AddrPortFrom(d.Binding.Source, port))); e != nil {
+	if e := unix.Bind(fd, sockaddr(netip.AddrPortFrom(b.source, port))); e != nil {
 		return fail(e)
 	}
 	if e := s.verify(ctx); e != nil {
@@ -129,12 +143,11 @@ func (s *darwinSocket) verify(ctx context.Context) error {
 	if s.fd < 0 {
 		return ErrUnavailable
 	}
-	d := s.r.Selection.Plan.Disclosure()
 	local, e := unix.Getsockname(s.fd)
 	if e != nil {
 		return socketError(e)
 	}
-	if address(local) != netip.AddrPortFrom(d.Binding.Source, s.port) {
+	if address(local) != netip.AddrPortFrom(s.b.source, s.port) {
 		return ErrBinding
 	}
 	if value, e := unix.GetsockoptInt(s.fd, unix.SOL_SOCKET, unix.SO_TYPE); e != nil || value != unix.SOCK_DGRAM {
@@ -161,22 +174,20 @@ func (s *darwinSocket) send(ctx context.Context, packet []byte) (bool, error) {
 	if len(packet) < 12 {
 		return false, ErrBinding
 	}
-	d := s.r.Selection.Plan.Disclosure()
-	q, e := resolverwire.NewQuery(d.Configuration.Endpoint, d.Configuration.Name, d.Configuration.Selection.QueryType, binary.BigEndian.Uint16(packet))
-	if e != nil || !bytes.Equal(q.Bytes(), packet) || len(packet) != d.Budget.MaxRequestBytes {
+	if !s.b.allow(packet) {
 		return false, ErrBinding
 	}
 	if e := s.verify(ctx); e != nil {
 		return false, e
 	}
-	if !s.r.Selection.Plan.Current(time.Now()) {
+	if !s.b.current() {
 		return false, context.DeadlineExceeded
 	}
 	if e := contextError(ctx); e != nil {
 		return false, e
 	}
 	// One syscall, numeric pinned endpoint; no connect, resolver call or retry.
-	if e := unix.Sendto(s.fd, packet, unix.MSG_DONTWAIT, sockaddr(d.Configuration.Endpoint)); e != nil {
+	if e := unix.Sendto(s.fd, packet, unix.MSG_DONTWAIT, sockaddr(s.b.endpoint)); e != nil {
 		return true, socketError(e)
 	}
 	return true, nil
@@ -195,7 +206,7 @@ func (s *darwinSocket) receive(ctx context.Context) (datagram, error) {
 	if n < 0 || n > len(s.data) || cn < 0 || cn > len(s.control) {
 		return datagram{}, ErrUnavailable
 	}
-	local, index, ok := parseControl(s.control[:cn], s.r.Selection.Plan.Disclosure().Binding.Source.Is6())
+	local, index, ok := parseControl(s.control[:cn], s.b.source.Is6())
 	d := datagram{data: s.data[:n], peer: address(peer), truncated: flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0}
 	if ok {
 		d.local = local

@@ -42,6 +42,18 @@ type datagram struct {
 	index     int
 	truncated bool
 }
+
+// binding is what a socket is bound to and may send: its source address and
+// interface, the one numeric endpoint, whether its approval is still current,
+// and which exact packets it may send.
+type binding struct {
+	source   netip.Addr
+	index    int
+	endpoint netip.AddrPort
+	current  func() bool
+	allow    func([]byte) bool
+}
+
 type socket interface {
 	verify(context.Context) error
 	send(context.Context, []byte) (bool, error) // bool means a send syscall was attempted.

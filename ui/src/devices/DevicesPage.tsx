@@ -9,7 +9,7 @@ import { DeviceDeletionStatus } from "./DeviceDeletionPanel";
 import type { DeviceDeleteResult, DeviceDeletionClient, DeviceDeletionStatusLoader } from "./deletion";
 import type { DeviceDetail } from "./detail";
 import { SetupRequestError, validateDeviceLabelInput } from "../setup/setup";
-import { deviceName, deviceSubtitle, type AddressHints } from "./display";
+import { deviceName, namedByRouter, deviceSubtitle, type AddressHints } from "./display";
 import { shortTime } from "../quality/ConnectionSummary";
 import { RefreshTick, TabReturns } from "../auto-read";
 import "./devices.css";
@@ -37,7 +37,7 @@ function readBefore(devices: DeviceList, outcome: DeviceDeletionOutcome): boolea
   return Date.parse(devices.as_of) <= outcome.at;
 }
 
-export function DevicesPage({ devices: listed, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail, deletionClient, loadDeletions, deletionMemory, setDeletionMemory, addressHints }: { devices: DeviceList; addressHints?: AddressHints; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail>; deletionClient?: DeviceDeletionClient; loadDeletions?: DeviceDeletionStatusLoader; deletionMemory?: DeviceDeletionMemory; setDeletionMemory?: Dispatch<SetStateAction<DeviceDeletionMemory>> }) {
+export function DevicesPage({ devices: listed, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail, deletionClient, loadDeletions, deletionMemory, setDeletionMemory, addressHints }: { devices: DeviceList; addressHints?: AddressHints; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage" | "network") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail>; deletionClient?: DeviceDeletionClient; loadDeletions?: DeviceDeletionStatusLoader; deletionMemory?: DeviceDeletionMemory; setDeletionMemory?: Dispatch<SetStateAction<DeviceDeletionMemory>> }) {
   // A label being edited, an open correction or deletion review, and the
   // correction lists start over when the tab comes back; the list stays.
   const returns = useContext(TabReturns);
@@ -169,6 +169,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         </header>
 
         {devices.truncated ? <div className="inline-notice" role="status">This is a bounded subset of the known device list.</div> : null}
+        {onNavigate && devices.devices.length > 0 && devices.devices.every((device) => device.user_label === undefined && device.router_name === undefined) ? <p className="quiet-note">
+          No device has a name yet. Your router usually knows them: <button type="button" className="quiet-button" onClick={() => onNavigate("network")}>ask it from Automatic checks</button>, or name a device yourself.
+        </p> : null}
 
         {devices.devices.length === 0 ? (
           <div className="empty-list-state">
@@ -220,7 +223,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const subtitle = deviceSubtitle(device, hints);
   // What a screen reader hears for this row's controls: the user's name for
   // the device, or the addresses or reference that tell it from the others.
-  const labelName = device.user_label ?? `device ${subtitle}`;
+  const labelName = device.user_label ?? (device.router_name ? `${device.router_name.name}, ${subtitle}` : `device ${subtitle}`);
   const bytes = new TextEncoder().encode(draft).length;
 
   useEffect(() => {
@@ -269,7 +272,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
             </div>
           </form>
         ) : (
-          <><strong>{deviceName(device)}</strong><span className="device-subtitle">{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
+          <><strong>{deviceName(device)}</strong><span className="device-subtitle">{namedByRouter(device) ? "Name from your router · " : ""}{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
         )}
         {error ? <div className="device-label-error" role="alert">{error}</div> : null}
       </td>

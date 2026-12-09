@@ -67,7 +67,7 @@ describe("automatic-check status browser contract", () => {
 });
 
 describe("automatic-check approval contract", () => {
-  const review: AutomaticReview = { review_id: "r".repeat(43), expires_at: "2026-12-03T22:00:00Z", gateway: "192.168.1.1", interface_name: "en0", prefixes: ["192.168.1.0/24", "fe80::/64"], interval_minutes: 15 };
+  const review: AutomaticReview = { review_id: "r".repeat(43), expires_at: "2026-12-03T22:00:00Z", gateway: "192.168.1.1", interface_name: "en0", prefixes: ["192.168.1.0/24", "fe80::/64"], interval_minutes: 15, router_names: false, replaces: false };
   it("accepts a review and both decisions", () => {
     expect(parseAutomaticReview(structuredClone(review))).toEqual(review);
     expect(parseAutomaticDecision({ outcome: "declined" })).toEqual({ outcome: "declined" });

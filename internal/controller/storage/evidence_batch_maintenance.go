@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 )
 
 // EvidenceBatchRetentionResult counts committed expiry across both formats.
@@ -60,6 +62,16 @@ func (s *Store) pruneEvidenceBatchExpired(ctx context.Context, now time.Time, ma
 	rows, total, err := pruneLegacyExpired(ctx, tx, now, maxRows)
 	if err != nil {
 		return nil, err
+	}
+	if standard, ok := s.limits.policy.duration(domain.RetentionStandard); ok {
+		names, err := pruneRouterNames(ctx, tx, now, standard, maxRows)
+		if err != nil {
+			return nil, err
+		}
+		for table, count := range names {
+			rows[table] += count
+			total += count
+		}
 	}
 	batch, err := pruneEvidenceBatches(ctx, tx, now, maxBatches)
 	if err != nil {

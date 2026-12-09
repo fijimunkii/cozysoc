@@ -12,18 +12,22 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
+	"github.com/fijimunkii/cozysoc/internal/controller/checkbinding"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/networkquality"
+	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
 // The browser reviews, approves and turns off automatic checks (ADR 0008 §2)
 // through the same native methods as `cozysoc automatic-checks`. The
 // controller's review token stays in this process; the browser holds only a
-// random review ID that one decision consumes. Browser approval covers the
-// gateway check only; a DNS check is added with the command.
+// random review ID that one decision consumes. A browser review covers the
+// gateway check and, if asked, router names (ADR 0013). A DNS check is added
+// with the command; while checks are on, a browser review replaces them and
+// keeps the DNS check they include.
 
-type automaticReviewLoader func(context.Context) (api.AutomaticReview, error)
+type automaticReviewLoader func(context.Context, api.AutomaticReviewParams) (api.AutomaticReview, error)
 type automaticDecider func(context.Context, string) (api.AutomaticStatus, error)
 
 type webAutomaticReviewState struct {
@@ -40,6 +44,18 @@ type webAutomaticReview struct {
 	InterfaceName   string    `json:"interface_name"`
 	Prefixes        []string  `json:"prefixes"`
 	IntervalMinutes int       `json:"interval_minutes"`
+	// Resolver is the DNS check a replacing review keeps.
+	Resolver    *webAutomaticResolver `json:"resolver,omitempty"`
+	RouterNames bool                  `json:"router_names"`
+	Replaces    bool                  `json:"replaces"`
+}
+
+type webAutomaticResolver struct {
+	Endpoint                string `json:"endpoint"`
+	Name                    string `json:"name"`
+	QueryType               string `json:"query_type"`
+	OutsideEnrolledPrefixes bool   `json:"outside_enrolled_prefixes"`
+	MayForwardUpstream      bool   `json:"may_forward_upstream"`
 }
 
 type webAutomaticDecision struct {
@@ -51,8 +67,8 @@ var automaticTokenPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func configureWebAutomaticControl(h *webHandler, stateDir string) {
 	client := localapi.NewClient(stateDir)
-	h.loadAutomaticReview = func(ctx context.Context) (api.AutomaticReview, error) {
-		raw, err := client.CallWithParams(ctx, api.MethodAutomaticReview, api.AutomaticReviewParams{})
+	h.loadAutomaticReview = func(ctx context.Context, params api.AutomaticReviewParams) (api.AutomaticReview, error) {
+		raw, err := client.CallWithParams(ctx, api.MethodAutomaticReview, params)
 		if err != nil {
 			return api.AutomaticReview{}, err
 		}
@@ -81,12 +97,41 @@ func configureWebAutomaticControl(h *webHandler, stateDir string) {
 	h.revokeAutomatic = status(api.MethodAutomaticRevoke, struct{}{})
 }
 
-// projectWebAutomaticReview accepts only a gateway-only review the controller
-// could have issued: a private gateway inside the enrolled prefixes, the fixed
-// interval and an expiry no later than the review lifetime.
-func projectWebAutomaticReview(r api.AutomaticReview, now time.Time) (webAutomaticReview, error) {
+// projectWebAutomaticReview accepts only a review the controller could have
+// issued for what was asked: a private gateway inside the enrolled prefixes,
+// the fixed interval, an expiry no later than the review lifetime, router
+// names exactly as asked, and a DNS check only in a replacing review, which
+// keeps the one of the authorization it replaces. A DNS check's disclosure
+// must match its endpoint: outside the enrolled prefixes exactly when its
+// endpoint is, and always forwardable upstream.
+func projectWebAutomaticReview(r api.AutomaticReview, asked api.AutomaticReviewParams, now time.Time) (webAutomaticReview, error) {
 	invalid := errors.New("invalid automatic-check review")
-	if r.SchemaVersion != 1 || !automaticTokenPattern.MatchString(r.Token) || r.ScopeID == "" || r.Resolver != nil ||
+	if r.RouterNames != asked.RouterNames || r.Replaces != asked.Replace || asked.ResolverSelectionID != "" || (r.Resolver != nil && !r.Replaces) ||
+		(r.Resolver != nil && !localapi.ValidResolverSelectionID(r.Resolver.SelectionID)) {
+		return webAutomaticReview{}, invalid
+	}
+	var resolver *webAutomaticResolver
+	if r.Resolver != nil {
+		endpoint, err := netip.ParseAddrPort(r.Resolver.Endpoint)
+		if err != nil || !endpoint.Addr().Is4() || endpoint.String() != r.Resolver.Endpoint || !checkbinding.EligibleHost(endpoint.Addr()) {
+			return webAutomaticReview{}, invalid
+		}
+		if _, err := resolverwire.NewQuery(endpoint, r.Resolver.Name, networkquality.DNSQueryType(r.Resolver.QueryType), 0); err != nil || !r.Resolver.MayForwardUpstream {
+			return webAutomaticReview{}, invalid
+		}
+		inside := false
+		for _, raw := range r.Prefixes {
+			if prefix, err := netip.ParsePrefix(raw); err == nil && prefix.Contains(endpoint.Addr()) {
+				inside = true
+			}
+		}
+		if r.Resolver.OutsideEnrolledPrefixes == inside {
+			return webAutomaticReview{}, invalid
+		}
+		resolver = &webAutomaticResolver{Endpoint: r.Resolver.Endpoint, Name: r.Resolver.Name, QueryType: r.Resolver.QueryType,
+			OutsideEnrolledPrefixes: r.Resolver.OutsideEnrolledPrefixes, MayForwardUpstream: r.Resolver.MayForwardUpstream}
+	}
+	if r.SchemaVersion != 1 || !automaticTokenPattern.MatchString(r.Token) || r.ScopeID == "" ||
 		r.IntervalSeconds != int(storage.AutomaticCheckInterval/time.Second) || !qualityWebInterfacePattern.MatchString(r.InterfaceName) ||
 		!r.ExpiresAt.After(now) || r.ExpiresAt.After(now.Add(automaticReviewLifetime+time.Second)) ||
 		networkquality.ValidateGatewayPreviewTarget(r.Gateway) != nil || len(r.Prefixes) == 0 || len(r.Prefixes) > 32 {
@@ -105,7 +150,8 @@ func projectWebAutomaticReview(r api.AutomaticReview, now time.Time) (webAutomat
 		return webAutomaticReview{}, invalid
 	}
 	return webAutomaticReview{ExpiresAt: r.ExpiresAt.UTC(), Gateway: r.Gateway, InterfaceName: r.InterfaceName,
-		Prefixes: slices.Clone(r.Prefixes), IntervalMinutes: r.IntervalSeconds / 60}, nil
+		Prefixes: slices.Clone(r.Prefixes), IntervalMinutes: r.IntervalSeconds / 60,
+		Resolver: resolver, RouterNames: r.RouterNames, Replaces: r.Replaces}, nil
 }
 
 func automaticErrorCode(err error) string {
@@ -121,7 +167,9 @@ func (h *webHandler) handleAutomaticReview(w http.ResponseWriter, r *http.Reques
 	if !h.authorizeMutation(w, r) {
 		return
 	}
-	var input struct{}
+	var input struct {
+		RouterNames *bool `json:"router_names,omitempty"`
+	}
 	if !decodeWebCheckBody(w, r, &input, "automatic-check") {
 		return
 	}
@@ -138,11 +186,25 @@ func (h *webHandler) handleAutomaticReview(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), webRequestTimeout)
 	defer cancel()
-	review, err := h.loadAutomaticReview(ctx)
+	params := api.AutomaticReviewParams{RouterNames: input.RouterNames != nil && *input.RouterNames}
+	// While an authorization is active, the review replaces it; the
+	// controller keeps the DNS check of the one it replaces, read with it.
+	// The status is read here, never taken from the browser.
+	if input.RouterNames != nil && h.loadAutomaticStatus != nil {
+		current, err := h.loadAutomaticStatus(ctx)
+		if err != nil {
+			writeWebError(w, http.StatusServiceUnavailable, "unavailable", "automatic-check review is unavailable")
+			return
+		}
+		params.Replace = current.AuthorizationID != ""
+	}
+	review, err := h.loadAutomaticReview(ctx, params)
 	if err != nil || ctx.Err() != nil {
 		switch automaticErrorCode(err) {
 		case localapi.AutomaticNotAttached:
 			writeWebError(w, http.StatusPreconditionFailed, "not_attached", "this Mac is not attached to the enrolled network through a router macOS identifies")
+		case localapi.AutomaticNotOn:
+			writeWebError(w, http.StatusConflict, "not_on", "automatic checks are not on; review again")
 		case localapi.AutomaticAlreadyOn:
 			writeWebError(w, http.StatusConflict, "already_on", "automatic checks are already on; turn them off first")
 		case localapi.AutomaticUnsupported:
@@ -152,7 +214,7 @@ func (h *webHandler) handleAutomaticReview(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	preview, err := projectWebAutomaticReview(review, time.Now())
+	preview, err := projectWebAutomaticReview(review, params, time.Now())
 	if err != nil {
 		writeWebError(w, http.StatusServiceUnavailable, "unavailable", "automatic-check review is unavailable")
 		return

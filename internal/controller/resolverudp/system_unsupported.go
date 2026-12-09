@@ -12,3 +12,5 @@ func platform() (func(context.Context, resolverrun.Request) (resolverrun.Selecti
 		return resolverrun.Selection{}, ErrUnsupported
 	}, func(context.Context, resolverrun.Request, uint16) (socket, error) { return nil, ErrUnsupported }
 }
+
+func openBound(context.Context, binding, uint16) (socket, error) { return nil, ErrUnsupported }

@@ -55,7 +55,7 @@ func (s *Server) automaticChecks(ctx context.Context, conn net.Conn, request api
 	fields := map[string]any{}
 	switch request.Method {
 	case api.MethodAutomaticReview:
-		fields = map[string]any{"resolver_selection_id": &review.ResolverSelectionID}
+		fields = map[string]any{"resolver_selection_id": &review.ResolverSelectionID, "router_names": &review.RouterNames, "replace": &review.Replace}
 	case api.MethodAutomaticConfirm:
 		fields = map[string]any{"token": &confirm.Token}
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+
+	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 )
 
 // CanonicalEvidenceView serves Device Watch evidence from both retained storage
@@ -38,7 +40,24 @@ func withCanonicalEvidenceSnapshot[T any](ctx context.Context, view *CanonicalEv
 
 func (v *CanonicalEvidenceView) ListDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery) (DeviceEvidencePage, error) {
 	return withCanonicalEvidenceSnapshot(ctx, v, func(snapshot *MixedIdentitySnapshot) (DeviceEvidencePage, error) {
-		return snapshot.ListDeviceEvidence(ctx, query)
+		page, err := snapshot.ListDeviceEvidence(ctx, query)
+		if err != nil || len(page.Devices) == 0 {
+			return page, err
+		}
+		// Router names (ADR 0013) come from their own table in the same
+		// snapshot; a name older than the standard retention is never read.
+		standard, ok := v.limits.policy.duration(domain.RetentionStandard)
+		if !ok {
+			return DeviceEvidencePage{}, fmt.Errorf("standard retention is unavailable")
+		}
+		asOf := query.AsOf
+		if asOf.IsZero() {
+			asOf = v.now().UTC()
+		}
+		if err := attachRouterNames(ctx, snapshot.legacy.tx, query.ScopeID, asOf.Add(-standard), asOf, page.Devices); err != nil {
+			return DeviceEvidencePage{}, err
+		}
+		return page, nil
 	})
 }
 

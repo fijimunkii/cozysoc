@@ -33,14 +33,23 @@ type automaticControlFake struct {
 	revokes    int
 	revokeErr  error
 	status     api.AutomaticStatus
+	current    *api.AutomaticStatus
+	asked      []api.AutomaticReviewParams
 }
 
 func automaticControlHandler(t *testing.T, fake *automaticControlFake) *webHandler {
 	t.Helper()
 	h := newMutationTestHandler(t)
-	h.loadAutomaticReview = func(ctx context.Context) (api.AutomaticReview, error) {
+	h.loadAutomaticReview = func(ctx context.Context, params api.AutomaticReviewParams) (api.AutomaticReview, error) {
 		fake.reviews++
+		fake.asked = append(fake.asked, params)
 		return fake.review, fake.reviewErr
+	}
+	h.loadAutomaticStatus = func(context.Context) (api.AutomaticStatus, error) {
+		if fake.current != nil {
+			return *fake.current, nil
+		}
+		return api.AutomaticStatus{SchemaVersion: 1, State: "off"}, nil
 	}
 	h.confirmAutomatic = func(ctx context.Context, token string) (api.AutomaticStatus, error) {
 		fake.confirmed = append(fake.confirmed, token)
@@ -154,7 +163,7 @@ func TestWebAutomaticReviewRejectsWhatTheControllerCouldNotIssue(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := nativeAutomaticReview()
 			edit(&r)
-			if _, err := projectWebAutomaticReview(r, time.Now()); err == nil {
+			if _, err := projectWebAutomaticReview(r, api.AutomaticReviewParams{}, time.Now()); err == nil {
 				t.Fatal("accepted an invalid review")
 			}
 			h := automaticControlHandler(t, &automaticControlFake{review: r})

@@ -146,7 +146,7 @@ func TestCheckOptInsMigrationFromSchema10(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, statement := range []string{`DROP TABLE check_opt_ins`, `PRAGMA user_version=10`} {
+	for _, statement := range append(schema11Statements(t), `DROP TABLE check_opt_ins`, `PRAGMA user_version=10`) {
 		if _, err := s.conn.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +159,7 @@ func TestCheckOptInsMigrationFromSchema10(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if version, err := s.SchemaVersion(ctx); err != nil || version != 11 || schemaVersion != 11 {
+	if version, err := s.SchemaVersion(ctx); err != nil || version != schemaVersion || schemaVersion != 12 {
 		t.Fatal(version, err)
 	}
 	for name, row := range optInStates(t, s) {

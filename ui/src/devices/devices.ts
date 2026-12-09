@@ -27,7 +27,13 @@ export interface DevicePresence {
   // address evidence or the controller predates these fields.
   ip_addresses?: string[];
   hardware_addresses?: string[];
+  // The newest name the router reported for the device (ADR 0013): one host
+  // label, untrusted, never a user label. Only the device list carries it.
+  router_name?: { name: string; learned_at: string };
 }
+
+// One host label, as the controller keeps a router name.
+const routerNamePattern = /^[A-Za-z0-9_-]{1,63}$/;
 
 export interface DeviceList {
   configured: boolean;
@@ -125,7 +131,15 @@ function parsePresence(input: unknown, listAddresses: boolean): DevicePresence {
   if (label !== undefined) device.user_label = label;
   if (ipAddresses !== undefined) device.ip_addresses = ipAddresses;
   if (hardwareAddresses !== undefined) device.hardware_addresses = hardwareAddresses;
+  if (listAddresses && value.router_name !== undefined) device.router_name = routerNameValue(value.router_name, `device ${id} router_name`);
   return device;
+}
+
+function routerNameValue(input: unknown, field: string): { name: string; learned_at: string } {
+  const value = objectValue(input, field);
+  if (Object.keys(value).some((key) => key !== "name" && key !== "learned_at") || typeof value.name !== "string" ||
+    !routerNamePattern.test(value.name) || value.name.toLowerCase() === "localhost") throw new DeviceLoadError(`${field} is invalid`);
+  return { name: value.name, learned_at: timestampValue(value.learned_at, `${field} learned_at`) };
 }
 
 // An absent field is a device without that kind of address evidence, or an

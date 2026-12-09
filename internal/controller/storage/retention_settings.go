@@ -578,6 +578,15 @@ func (s *Store) ApplyRetentionChange(ctx context.Context, class domain.Retention
 	if err != nil {
 		return RetentionChange{}, wrapWrite("save retention setting", err)
 	}
+	// Router names (ADR 0013) are a small table, one row per device and
+	// address: a shortening lowers their expiry in this same transaction, so
+	// a later increase cannot bring a clamped name back.
+	if change.Clamping {
+		if _, err := tx.ExecContext(ctx, `UPDATE device_router_names SET expires_at_ns = observed_at_ns + ?
+			WHERE expires_at_ns > observed_at_ns + ?`, int64(duration), int64(duration)); err != nil {
+			return RetentionChange{}, wrapWrite("clamp router names", err)
+		}
+	}
 	appliesTo := "new-records"
 	if change.Clamping {
 		appliesTo = "stored-and-new-records"

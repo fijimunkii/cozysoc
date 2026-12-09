@@ -310,8 +310,11 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
         throw new SetupRequestError("invalid_response", "The deletion answer was unreadable.");
       }
     },
-    async reviewAutomatic() {
-      return parseAutomaticReview(await mutate("/api/network-quality/automatic/review", {}));
+    async reviewAutomatic(routerNames?: boolean) {
+      const review = parseAutomaticReview(await mutate("/api/network-quality/automatic/review", routerNames === undefined ? {} : { router_names: routerNames }));
+      // A review that does not cover what was asked is never shown.
+      if (review.router_names !== (routerNames === true)) throw new SetupRequestError("invalid_response", "The automatic-check review did not match the request. Nothing changed.");
+      return review;
     },
     async decideAutomatic(reviewID: string, approve: boolean) {
       if (!automaticReviewIDPattern.test(reviewID)) throw new SetupRequestError("invalid_request", "Automatic-check review is invalid or expired.");

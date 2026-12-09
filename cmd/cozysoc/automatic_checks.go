@@ -26,6 +26,8 @@ import (
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverplan"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverrun"
+	"github.com/fijimunkii/cozysoc/internal/controller/resolverudp"
+	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -80,9 +82,11 @@ type automaticStore interface {
 	RevokeAutomaticAuthorization(context.Context, string) error
 	ActiveAutomaticAuthorization(context.Context) (storage.AutomaticAuthorization, bool, error)
 	AutomaticAuthorizationByID(context.Context, string) (storage.AutomaticAuthorization, bool, error)
+	ReplaceAutomaticAuthorization(context.Context, string, storage.AutomaticAuthorization) (storage.AutomaticAuthorization, error)
 	StartAutomaticCycle(context.Context, storage.AutomaticCycle) (storage.AutomaticCycle, error)
 	FinishAutomaticCycle(context.Context, string, json.RawMessage) error
 	LatestAutomaticCycle(context.Context, string, string) (storage.AutomaticCycle, bool, error)
+	LatestScopeAutomaticCycle(context.Context, string) (storage.AutomaticCycle, bool, error)
 }
 
 // automaticDeps is everything outside the scheduler. The controller provides
@@ -107,6 +111,38 @@ type automaticDeps struct {
 	Boot     func() (string, bool)
 	StateDir string
 	Random   func([]byte) error
+	// Names is the router-names layer's access to the network and storage
+	// (ADR 0013); nil means the layer is unavailable.
+	Names *routerNameDeps
+}
+
+// routerNameDeps is everything the router-names layer uses.
+type routerNameDeps struct {
+	// Source returns the enrolled interface's address for a route to the
+	// router, from route inspection. It sends nothing.
+	Source func(context.Context, nq.GatewayPlanBinding, netip.Addr) (netip.Addr, error)
+	// Devices returns the device list for the scope.
+	Devices func(context.Context) (scopeID string, devices []routerNameDevice, err error)
+	Times   func(context.Context, string) (map[storage.RouterNamePair]time.Time, error)
+	Record  func(context.Context, storage.RouterNameLookup) error
+	Lookup  func(context.Context, resolverudp.NameLookup) (resolverudp.NameAnswer, error)
+	// Usable reports whether a device can still be asked about: it exists, is
+	// not retired and has no deletion record. It is checked before each
+	// question.
+	Usable func(context.Context, string, string) (bool, error)
+	Now    func() time.Time
+}
+
+// routerNameDevice is a listed device and its IP addresses, newest first,
+// each with when it was last observed.
+type routerNameDevice struct {
+	ID        string
+	Addresses []routerNameAddress
+}
+
+type routerNameAddress struct {
+	Address string
+	SeenAt  time.Time
 }
 
 // AutomaticReview is a disclosure the user approves with its token.
@@ -118,6 +154,10 @@ type AutomaticReview struct {
 	Prefixes  []string
 	Gateway   netip.Addr
 	Resolver  *resolverplan.Disclosure
+	// RouterNames reports that the review includes router names; Replaces
+	// that confirming it replaces the active authorization.
+	RouterNames bool
+	Replaces    bool
 }
 
 // AutomaticStatus describes the schedule; it is not network coverage.
@@ -128,6 +168,7 @@ type AutomaticStatus struct {
 	ScopeID         string
 	Gateway         string
 	ResolverID      string
+	RouterNames     bool
 	LastCycleAt     time.Time
 	LastCycle       map[string]string
 }
@@ -142,6 +183,8 @@ type pendingAutomaticReview struct {
 	scopeID     string
 	gateway     netip.Addr
 	resolverID  string
+	names       bool
+	replaces    string // the authorization a confirmation replaces, if any
 }
 
 type automaticChecks struct {
@@ -202,15 +245,41 @@ func resolverFingerprintOf(p resolverplan.Plan) resolverFingerprint {
 		Configuration: d.Configuration, OutsideEnrolledPrefixes: d.OutsideEnrolledPrefixes, MayForwardUpstream: d.MayForwardUpstream, Budget: d.Budget}
 }
 
+// Router names (ADR 0013): what the layer may send, as the user reviewed it.
+const (
+	routerNamesProfile  = "router-names-v1"
+	routerNamesPerCycle = 8
+	routerNamesLayer    = "names"
+)
+
+type namesFingerprint struct {
+	Profile         string
+	PerCycle        int
+	PairInterval    time.Duration
+	ExchangeTimeout time.Duration
+	MaxReplyBytes   int
+}
+
+func routerNamesFingerprint(included bool) *namesFingerprint {
+	if !included {
+		return nil
+	}
+	return &namesFingerprint{Profile: routerNamesProfile, PerCycle: routerNamesPerCycle, PairInterval: storage.RouterNameLookupInterval,
+		ExchangeTimeout: resolverudp.NameExchangeTimeout, MaxReplyBytes: resolverwire.MaxReplyBytes}
+}
+
 // fingerprint digests every stable field the user reviewed (ADR 0008 §2).
-// Sources and timestamps are excluded; they may change between cycles.
-func fingerprint(g gatewayFingerprint, r *resolverFingerprint) ([32]byte, error) {
+// Sources and timestamps are excluded; they may change between cycles. The
+// router-names part is omitted when not included, so an authorization
+// approved without it keeps the fingerprint it was approved with.
+func fingerprint(g gatewayFingerprint, r *resolverFingerprint, n *namesFingerprint) ([32]byte, error) {
 	raw, err := json.Marshal(struct {
 		Version  int
 		Gateway  gatewayFingerprint
 		Resolver *resolverFingerprint
 		Interval time.Duration
-	}{1, g, r, storage.AutomaticCheckInterval})
+		Names    *namesFingerprint `json:",omitempty"`
+	}{1, g, r, storage.AutomaticCheckInterval, n})
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -278,6 +347,10 @@ func (a *automaticChecks) guard(auth storage.AutomaticAuthorization, iface attac
 		if err != nil {
 			return err
 		}
+		// The reads above can span a sleep; the deadline holds after them too.
+		if now, ok := a.deps.Elapsed(); !ok || now >= deadline {
+			return errors.New("automatic cycle deadline passed")
+		}
 		for _, hop := range []checkroute.Hop{unscoped, scoped} {
 			if hop.InterfaceName != iface.Name || hop.InterfaceIndex != iface.Index {
 				return checkroute.ErrMismatch
@@ -315,14 +388,29 @@ func insidePrefixes(a netip.Addr, prefixes []netip.Prefix) bool {
 
 // Review prepares a disclosure for approval. It sends nothing and reserves no
 // coordinator ticket.
-func (a *automaticChecks) Review(ctx context.Context, resolverID string) (AutomaticReview, error) {
+// With replace, the review may be confirmed while checks are on, and
+// confirming it replaces the active authorization (ADR 0013 §1).
+func (a *automaticChecks) Review(ctx context.Context, resolverID string, names, replace bool) (AutomaticReview, error) {
 	if a == nil || a.deps.Store == nil {
 		return AutomaticReview{}, errAutomaticUnavailable
 	}
-	if _, ok, err := a.deps.Store.ActiveAutomaticAuthorization(ctx); err != nil {
+	if names && a.deps.Names == nil {
+		return AutomaticReview{}, errAutomaticUnavailable
+	}
+	replaces := ""
+	if active, ok, err := a.deps.Store.ActiveAutomaticAuthorization(ctx); err != nil {
 		return AutomaticReview{}, err
-	} else if ok {
+	} else if ok && !replace {
 		return AutomaticReview{}, errAutomaticActive
+	} else if ok {
+		// A replacement keeps the DNS check of the authorization it replaces,
+		// read here with it; the caller names none.
+		if resolverID != "" {
+			return AutomaticReview{}, errAutomaticUnavailable
+		}
+		replaces, resolverID = active.ID, active.ResolverSelectionID
+	} else if replace {
+		return AutomaticReview{}, errAutomaticNotActive
 	}
 	b, _, e, err := a.current(ctx)
 	if err != nil {
@@ -347,7 +435,7 @@ func (a *automaticChecks) Review(ctx context.Context, resolverID string) (Automa
 		f := resolverFingerprintOf(rplan)
 		rf, rd = &f, &d
 	}
-	fp, err := fingerprint(g, rf)
+	fp, err := fingerprint(g, rf, routerNamesFingerprint(names))
 	if err != nil {
 		return AutomaticReview{}, err
 	}
@@ -360,7 +448,7 @@ func (a *automaticChecks) Review(ctx context.Context, resolverID string) (Automa
 		return AutomaticReview{}, errAutomaticUnavailable
 	}
 	p := pendingAutomaticReview{token: token, expires: now + automaticReviewLifetime, fingerprint: fp, key: key,
-		scopeID: b.ScopeID, gateway: e.Router, resolverID: resolverID}
+		scopeID: b.ScopeID, gateway: e.Router, resolverID: resolverID, names: names, replaces: replaces}
 	p.digest = e.Digest(key[:])
 	a.mu.Lock()
 	p.stops = a.stops
@@ -370,7 +458,8 @@ func (a *automaticChecks) Review(ctx context.Context, resolverID string) (Automa
 	}
 	a.mu.Unlock()
 	return AutomaticReview{Token: hex.EncodeToString(token[:]), ExpiresAt: time.Now().Add(automaticReviewLifetime).UTC(),
-		ScopeID: b.ScopeID, Interface: b.InterfaceName, Prefixes: slices.Clone(b.Prefixes), Gateway: e.Router, Resolver: rd}, nil
+		ScopeID: b.ScopeID, Interface: b.InterfaceName, Prefixes: slices.Clone(b.Prefixes), Gateway: e.Router, Resolver: rd,
+		RouterNames: names, Replaces: replaces != ""}, nil
 }
 
 // Confirm commits the reviewed authorization if nothing reviewed has changed.
@@ -420,20 +509,71 @@ func (a *automaticChecks) Confirm(ctx context.Context, token string) (AutomaticS
 		f := resolverFingerprintOf(rplan)
 		rf = &f
 	}
-	fp, err := fingerprint(gatewayFingerprintOf(gplan), rf)
+	fp, err := fingerprint(gatewayFingerprintOf(gplan), rf, routerNamesFingerprint(p.names))
 	if err != nil || fp != p.fingerprint {
 		return AutomaticStatus{}, errAutomaticChanged
 	}
-	// The insert also checks, in the same statement, that no authorization is
-	// active and that the scope and selection are still active.
-	auth, err := a.deps.Store.CreateAutomaticAuthorization(ctx, storage.AutomaticAuthorization{
+	next := storage.AutomaticAuthorization{
 		ScopeID: p.scopeID, ResolverSelectionID: p.resolverID, Gateway: p.gateway, AttachmentKey: p.key,
-		AttachmentDigest: p.digest, Fingerprint: p.fingerprint, Interval: storage.AutomaticCheckInterval})
-	if err != nil {
-		return AutomaticStatus{}, err
+		AttachmentDigest: p.digest, Fingerprint: p.fingerprint, Interval: storage.AutomaticCheckInterval, RouterNames: p.names}
+	var auth storage.AutomaticAuthorization
+	if p.replaces == "" {
+		// The insert also checks, in the same statement, that no
+		// authorization is active and that the scope and selection are
+		// still active.
+		auth, err = a.deps.Store.CreateAutomaticAuthorization(ctx, next)
+		if err != nil {
+			return AutomaticStatus{}, err
+		}
+	} else {
+		if auth, err = a.replaceLocked(ctx, p.replaces, next); err != nil {
+			return AutomaticStatus{}, err
+		}
+		// A replacement keeps the schedule: its first cycle is due when the
+		// replaced one's next was, 15 minutes after the last (ADR 0008 §4).
+		a.stopped, a.paused = false, ""
+		return a.statusLocked(auth, true), nil
 	}
 	a.stopped, a.paused, a.haveDue = false, "", false
 	return a.statusLocked(auth, true), nil
+}
+
+// replaceLocked stops the replaced authorization's runs, then revokes it and
+// commits next in one transaction (ADR 0013 §1). It is called with a.mu held
+// and returns with it held; admission stays closed while it waits for a run
+// to drain.
+func (a *automaticChecks) replaceLocked(ctx context.Context, replaced string, next storage.AutomaticAuthorization) (storage.AutomaticAuthorization, error) {
+	active, ok, err := a.deps.Store.ActiveAutomaticAuthorization(ctx)
+	if err != nil {
+		return storage.AutomaticAuthorization{}, err
+	}
+	// A turn-off that has not finished saving its revocation stays in force
+	// until it is retried; a replacement never restarts checks over it.
+	if !ok || active.ID != replaced || a.stopped || a.markedStopped(ctx, active) {
+		return storage.AutomaticAuthorization{}, errAutomaticChanged
+	}
+	done := a.stopLocked()
+	if done != nil {
+		stops := a.stops
+		a.retiring++
+		a.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		a.mu.Lock()
+		a.retiring--
+		// A turn-off or retirement that began while the run drained wins:
+		// it invalidated this review, so nothing is committed.
+		if ctx.Err() != nil || a.stops != stops || a.stopped || a.retiring > 0 {
+			return storage.AutomaticAuthorization{}, errAutomaticChanged
+		}
+	}
+	auth, err := a.deps.Store.ReplaceAutomaticAuthorization(ctx, replaced, next)
+	if errors.Is(err, storage.ErrAutomaticAuthorizationInactive) {
+		return storage.AutomaticAuthorization{}, errAutomaticChanged
+	}
+	return auth, err
 }
 
 // --- Stop and revoke -------------------------------------------------------
@@ -592,7 +732,7 @@ func (a *automaticChecks) statusLocked(auth storage.AutomaticAuthorization, ok b
 		return AutomaticStatus{State: "off"}
 	}
 	s := AutomaticStatus{State: "on", AuthorizationID: auth.ID, ScopeID: auth.ScopeID, Gateway: auth.Gateway.String(),
-		ResolverID: auth.ResolverSelectionID}
+		ResolverID: auth.ResolverSelectionID, RouterNames: auth.RouterNames}
 	// A cycle of an earlier authorization says nothing about this one.
 	if a.lastAuth == auth.ID {
 		s.LastCycleAt, s.LastCycle = a.lastAt, maps(a.last)
@@ -681,7 +821,9 @@ func (a *automaticChecks) tick(ctx context.Context) {
 // keep their own startup quiet minute.
 func (a *automaticChecks) firstDue(ctx context.Context, auth storage.AutomaticAuthorization, now time.Duration) time.Duration {
 	quiet := now + gatewayrun.RunInterval
-	last, ok, err := a.deps.Store.LatestAutomaticCycle(ctx, auth.ScopeID, auth.ID)
+	// Any authorization's last cycle on the scope counts, so a replacement's
+	// first cycle after a restart keeps the replaced one's spacing.
+	last, ok, err := a.deps.Store.LatestScopeAutomaticCycle(ctx, auth.ScopeID)
 	if err != nil {
 		return now + storage.AutomaticCheckInterval
 	}
@@ -724,6 +866,8 @@ func (a *automaticChecks) cycle(ctx context.Context, auth storage.AutomaticAutho
 		a.setPaused("storage-unavailable")
 		return
 	}
+	// A summary names the router-names layer only when the authorization
+	// includes it, so a summary without router names keeps its shape.
 	summary := map[string]string{"gateway": layerSkipped, "resolver": layerNotIncl}
 	cycleCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -733,6 +877,14 @@ func (a *automaticChecks) cycle(ctx context.Context, auth storage.AutomaticAutho
 		summary["resolver"] = a.runResolver(cycleCtx, auth, iface, record.ID, deadline)
 	} else if auth.ResolverSelectionID != "" {
 		summary["resolver"] = layerSkipped
+	}
+	// Router names follow the gateway check and the DNS check, if included
+	// (ADR 0013 §2): a cycle whose earlier layers did not run asks nothing.
+	if auth.RouterNames {
+		summary[routerNamesLayer] = layerSkipped
+		if summary["gateway"] == layerRan {
+			a.runNames(cycleCtx, auth, b, iface, deadline, summary)
+		}
 	}
 	raw, _ := json.Marshal(summary)
 	_ = a.deps.Store.FinishAutomaticCycle(context.WithoutCancel(ctx), record.ID, raw)
@@ -846,7 +998,7 @@ func (a *automaticChecks) matchesFingerprint(ctx context.Context, auth storage.A
 		f := resolverFingerprintOf(plan)
 		rf = &f
 	}
-	fp, err := fingerprint(g, rf)
+	fp, err := fingerprint(g, rf, routerNamesFingerprint(auth.RouterNames))
 	return err == nil && fp == auth.Fingerprint
 }
 
@@ -855,7 +1007,7 @@ func (a *automaticChecks) matchesResolverFingerprint(ctx context.Context, auth s
 	if err != nil {
 		return false
 	}
-	fp, err := fingerprint(gatewayFingerprintOf(plan), &r)
+	fp, err := fingerprint(gatewayFingerprintOf(plan), &r, routerNamesFingerprint(auth.RouterNames))
 	return err == nil && fp == auth.Fingerprint
 }
 
@@ -900,6 +1052,7 @@ func (h *controllerAPIHandler) startAutomaticChecks(ctx context.Context, stateDi
 		Elapsed:  core.HostElapsed,
 		Boot:     bootSession,
 		StateDir: stateDir,
+		Names:    h.routerNameDeps(store),
 	})
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})

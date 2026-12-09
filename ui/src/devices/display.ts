@@ -9,8 +9,15 @@ export type AddressHints = ReadonlyMap<string, AddressHint>;
 // How a device is named where the user has not named it. The stored
 // identifier is a long hash that identifies nothing to a person, so it is
 // shown only shortened, as a reference.
-export function deviceName(device: Pick<DevicePresence, "user_label">): string {
-  return device.user_label ?? "Unnamed device";
+// A label the user set comes first, then the name the router reported
+// (ADR 0013), which is the router's word, not a verified identity.
+export function deviceName(device: Pick<DevicePresence, "user_label" | "router_name">): string {
+  return device.user_label ?? device.router_name?.name ?? "Unnamed device";
+}
+
+// Whether the shown name is the router's: such a name is marked as one.
+export function namedByRouter(device: Pick<DevicePresence, "user_label" | "router_name">): boolean {
+  return device.user_label === undefined && device.router_name !== undefined;
 }
 
 type Addressed = Pick<DevicePresence, "id" | "ip_addresses" | "hardware_addresses">;
@@ -48,9 +55,12 @@ export function deviceSubtitle(device: Addressed, hints?: AddressHints): string 
 // How a device is named in a list to choose from. Two records can share an
 // address and a hardware address, which is exactly when someone is choosing
 // between them, so the short reference is always part of the option.
-export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label">, hints?: AddressHints): string {
+export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label" | "router_name">, hints?: AddressHints): string {
   const addresses = addressText(shownAddresses(device, hints), false);
-  return `${deviceName(device)}${addresses === undefined ? "" : ` · ${addresses}`} · Ref ${shortDeviceRef(device.id)}`;
+  // A name from the router is the router's word: an identity correction
+  // chosen by it says whose name it is.
+  const name = namedByRouter(device) ? `${deviceName(device)} (name from router)` : deviceName(device);
+  return `${name}${addresses === undefined ? "" : ` · ${addresses}`} · Ref ${shortDeviceRef(device.id)}`;
 }
 
 // The last eight characters of the identifier: enough to tell two unnamed

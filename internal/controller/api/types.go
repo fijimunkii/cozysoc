@@ -212,6 +212,15 @@ type ListedDevice struct {
 	DevicePresence
 	IPAddresses       []string `json:"ip_addresses,omitempty"`
 	HardwareAddresses []string `json:"hardware_addresses,omitempty"`
+	// RouterName is the newest name the approved router reported for the
+	// device, and when (ADR 0013). It is untrusted text from the network.
+	RouterName *DeviceRouterName `json:"router_name,omitempty"`
+}
+
+// DeviceRouterName is a name the router reported for a device.
+type DeviceRouterName struct {
+	Name      string    `json:"name"`
+	LearnedAt time.Time `json:"learned_at"`
 }
 
 type DeviceList struct {
