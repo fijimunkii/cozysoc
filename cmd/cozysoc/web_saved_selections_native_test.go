@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -18,7 +19,13 @@ func TestWebSavedSelectionsReadTheRealNativeMethods(t *testing.T) {
 	h, _, _ := httpsReviewHandler(t)
 	resolverID := saveResolver(t, h)
 	httpsID := saveHTTPS(t, h)
-	dir := t.TempDir()
+	// t.TempDir carries the test's name, which with the default macOS temporary
+	// directory makes the socket path longer than a Unix socket address allows.
+	dir, err := os.MkdirTemp("", "cz-sel-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	server, err := localapi.NewServer(dir, h, nil)
 	if err != nil {
 		t.Fatal(err)
