@@ -75,7 +75,6 @@ function LiveOPNsenseStatus({ connection, load, collection, webHostname, onColle
     {/* Whether a connection is set up comes from the capability list the page
         already has, so "not connected" needs no request at all. A status read
         makes the controller ask the router, so it happens only on a click. */}
-    
     {state.kind === "idle" ? <>
       <p>{connection === "connected" ? "Connected. " : ""}Cozy SOC asks the router for its status only when you check.</p>
       <button type="button" className="secondary-action" onClick={reload}>Check OPNsense status</button>

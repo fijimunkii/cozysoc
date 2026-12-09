@@ -56,7 +56,6 @@ function LiveAdGuardStatus({ connection, load, collection, webHostname }: { conn
     {/* Whether a connection is set up comes from the capability list the page
         already has, so "not connected" needs no request at all. A status read
         makes the controller ask the AdGuard Home instance, so it happens only on a click. */}
-    
     {state.kind === "idle" ? <>
       <p>{connection === "connected" ? "Connected. " : ""}Cozy SOC asks the AdGuard Home instance for its status only when you check.</p>
       <button type="button" className="secondary-action" onClick={reload}>Check AdGuard Home status</button>
