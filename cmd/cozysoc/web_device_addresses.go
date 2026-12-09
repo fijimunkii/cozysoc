@@ -13,26 +13,30 @@ var webHardwareAddressPattern = regexp.MustCompile(`^[0-9a-f]{2}(?::[0-9a-f]{2})
 // webDeviceAddressesValid checks the addresses on every device-list row before
 // the browser sees them. The controller's answer is untrusted here: a row may
 // carry at most api.MaxDeviceListAddresses of each kind, each one a canonical
-// unzoned IP address or a canonical hardware address, none repeated. Anything
-// else is an answer this build does not understand, and the read fails.
+// unzoned IP address or a canonical hardware address, none repeated within its
+// array. (The same text can be both: eight hexadecimal octets are an EUI-64
+// and an IPv6 address.) Anything else is an answer this build does not
+// understand, and the read fails. An empty or null array is the same as an
+// absent one and is not forwarded.
 func webDeviceAddressesValid(devices []api.DevicePresence) bool {
 	for _, device := range devices {
 		if len(device.IPAddresses) > api.MaxDeviceListAddresses || len(device.HardwareAddresses) > api.MaxDeviceListAddresses {
 			return false
 		}
-		seen := make(map[string]bool, len(device.IPAddresses)+len(device.HardwareAddresses))
+		seenIP := make(map[string]bool, len(device.IPAddresses))
 		for _, value := range device.IPAddresses {
 			address, err := netip.ParseAddr(value)
-			if err != nil || address.Zone() != "" || address.String() != value || seen[value] {
+			if err != nil || address.Zone() != "" || address.String() != value || seenIP[value] {
 				return false
 			}
-			seen[value] = true
+			seenIP[value] = true
 		}
+		seenHardware := make(map[string]bool, len(device.HardwareAddresses))
 		for _, value := range device.HardwareAddresses {
-			if !webHardwareAddressPattern.MatchString(value) || seen[value] {
+			if !webHardwareAddressPattern.MatchString(value) || seenHardware[value] {
 				return false
 			}
-			seen[value] = true
+			seenHardware[value] = true
 		}
 	}
 	return true

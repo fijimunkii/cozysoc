@@ -132,19 +132,51 @@ function optionalAddresses(input: unknown, field: string, valid: (text: string) 
   return [...(input as string[])];
 }
 
-// Lowercase IPv4 or IPv6 text without a zone, a port, brackets, or leading
-// zeros. An IPv4 tail is accepted only in the IPv4-mapped form ::ffff:a.b.c.d.
+// Canonical IPv4 or IPv6 text without a zone, a port or brackets: the one
+// spelling the controller uses for an address, so two spellings of one address
+// cannot both appear. IPv6 is lowercase with no leading zeros, "::" in place of
+// the first longest run of two or more zero groups, and the dotted tail only
+// for an IPv4-mapped address (::ffff:a.b.c.d).
 function isListedIPAddress(text: string): boolean {
   if (text.length === 0 || text.length > maxIPAddressLength) return false;
   if (!text.includes(":")) return ipv4Pattern.test(text);
-  const mapped = "::ffff:";
-  if (text.includes(".")) return text.startsWith(mapped) && ipv4Pattern.test(text.slice(mapped.length));
+  const groups = ipv6Groups(text);
+  return groups !== undefined && canonicalIPv6(groups) === text;
+}
+
+const mappedIPv4Prefix = "::ffff:";
+
+function ipv6Groups(text: string): number[] | undefined {
+  if (text.includes(".")) {
+    if (!text.startsWith(mappedIPv4Prefix) || !ipv4Pattern.test(text.slice(mappedIPv4Prefix.length))) return undefined;
+    const octets = text.slice(mappedIPv4Prefix.length).split(".").map(Number);
+    return [0, 0, 0, 0, 0, 0xffff, octets[0]! * 256 + octets[1]!, octets[2]! * 256 + octets[3]!];
+  }
   // At most one "::", which stands for one or more zero groups.
   const halves = text.split("::");
-  if (halves.length > 2) return false;
-  const groups = halves.flatMap((part) => part === "" ? [] : part.split(":"));
-  if (!groups.every((group) => ipv6GroupPattern.test(group))) return false;
-  return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
+  if (halves.length > 2) return undefined;
+  const parts = halves.map((half) => half === "" ? [] : half.split(":"));
+  if (!parts.flat().every((group) => ipv6GroupPattern.test(group))) return undefined;
+  const left = parts[0]!.map((group) => Number.parseInt(group, 16));
+  const right = (parts[1] ?? []).map((group) => Number.parseInt(group, 16));
+  if (halves.length === 1) return left.length === 8 ? left : undefined;
+  if (left.length + right.length > 7) return undefined;
+  return [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
+}
+
+function canonicalIPv6(groups: number[]): string {
+  if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+    return `${mappedIPv4Prefix}${groups[6]! >> 8}.${groups[6]! & 255}.${groups[7]! >> 8}.${groups[7]! & 255}`;
+  }
+  let start = -1;
+  let length = 0;
+  for (let i = 0; i < 8; i++) {
+    let j = i;
+    while (j < 8 && groups[j] === 0) j++;
+    if (j - i >= 2 && j - i > length) { start = i; length = j - i; }
+  }
+  const hex = (part: number[]) => part.map((group) => group.toString(16)).join(":");
+  return start < 0 ? hex(groups) : `${hex(groups.slice(0, start))}::${hex(groups.slice(start + length))}`;
 }
 
 function objectValue(input: unknown, field: string): Record<string, unknown> {

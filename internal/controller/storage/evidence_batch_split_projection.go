@@ -124,14 +124,34 @@ func (s *MixedIdentitySnapshot) getCorrectedDeviceEvidenceDetail(ctx context.Con
 	return result.page(q.Limit), nil
 }
 
+func correctedSummaryFromDetail(detail DeviceEvidenceDetail) DeviceEvidenceSummary {
+	return detail.Summary
+}
+
 // A device changed by a split has links that moved to or from it, so its
 // addresses cannot come from the routes of its own batches. Its row carries
-// the addresses of the corrected evidence a detail read returns: the newest
-// MaxDeviceDetailEvidence items.
-func correctedSummaryFromDetail(detail DeviceEvidenceDetail) DeviceEvidenceSummary {
-	summary := detail.Summary
-	summary.Addresses = deviceAddressesFromEvidence(detail.Evidence)
-	return summary
+// the addresses of the corrected evidence a full detail read returns: the
+// newest MaxDeviceDetailEvidence items. That read is separate from the one
+// that forms the row, so the row's times and the page never depend on it; if
+// it runs out of its batch budget the row keeps the addresses of the newest
+// evidence it was formed from.
+func (s *MixedIdentitySnapshot) splitDeviceAddresses(ctx context.Context, q DeviceEvidenceQuery, id string, newest DeviceEvidenceDetail, read *deviceListRead) ([]DeviceAddress, error) {
+	if read == nil {
+		return nil, nil
+	}
+	if addresses, done := read.split[id]; done {
+		return addresses, nil
+	}
+	full, err := s.getCorrectedDeviceEvidenceDetail(ctx, DeviceEvidenceDetailQuery{ScopeID: q.ScopeID, DeviceID: id, AsOf: q.AsOf, Limit: MaxDeviceDetailEvidence})
+	if errors.Is(err, ErrEvidenceBatchQueryLimit) || errors.Is(err, ErrDeviceEvidenceNotFound) {
+		full, err = newest, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	addresses := deviceAddressesFromEvidence(full.Evidence)
+	read.split[id] = addresses
+	return addresses, nil
 }
 
 func sortCorrectedSummaries(items []DeviceEvidenceSummary) {
@@ -158,14 +178,18 @@ func (s *MixedIdentitySnapshot) listCorrectedDeviceEvidence(ctx context.Context,
 		if id <= q.AfterID {
 			return nil
 		}
-		detail, err := s.getCorrectedDeviceEvidenceDetail(ctx, DeviceEvidenceDetailQuery{ScopeID: q.ScopeID, DeviceID: id, AsOf: q.AsOf, Limit: MaxDeviceDetailEvidence})
+		detail, err := s.getCorrectedDeviceEvidenceDetail(ctx, DeviceEvidenceDetailQuery{ScopeID: q.ScopeID, DeviceID: id, AsOf: q.AsOf, Limit: 1})
 		if errors.Is(err, ErrDeviceEvidenceNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		byID[id] = correctedSummaryFromDetail(detail)
+		summary := correctedSummaryFromDetail(detail)
+		if summary.Addresses, err = s.splitDeviceAddresses(ctx, q, id, detail, read); err != nil {
+			return err
+		}
+		byID[id] = summary
 		return nil
 	}
 	for targetID := range splits.byTarget {

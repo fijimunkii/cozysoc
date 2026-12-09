@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -163,21 +164,24 @@ func deviceAddressesFromEvidence(evidence []DeviceIdentityEvidence) []DeviceAddr
 
 // The same claims a device's evidence detail selects: unexpired, observed no
 // later than the read time, through a link that had started by then, for a
-// device that is not retired. The newest per class are ranked in SQL so a
-// device with a long address history cannot inflate the read.
-const legacyDeviceAddressSQL = `WITH latest AS (
+// device that is not retired. A zoned IPv6 value is never listed, so it is left
+// out before ranking and cannot take a listed address's place. The newest per
+// class are ranked in SQL so a device with a long address history cannot
+// inflate the read. The fragment follows a CTE named page with a column id,
+// and looks only at those devices.
+const legacyDeviceAddressCTEs = `latest AS (
 	SELECT l.device_id AS device_id, c.kind AS kind, c.value AS value, MAX(c.observed_at_ns) AS at_ns
-	FROM device_claim_links l
+	FROM page
+	JOIN devices d ON d.id = page.id AND d.retired_at_ns IS NULL
+	JOIN device_claim_links l ON l.device_id = d.id
 	JOIN identity_claims c ON c.id = l.claim_id
-	JOIN devices d ON d.id = l.device_id
-	WHERE l.device_id >= ? AND l.device_id <= ?
-	  AND c.scope_id = ?
+	WHERE c.scope_id = ?
 	  AND c.kind IN ('ipv4', 'ipv6', 'mac')
 	  AND length(c.value) <= 64
+	  AND instr(c.value, '%') = 0
 	  AND c.observed_at_ns <= ?
 	  AND c.expires_at_ns > ?
 	  AND l.valid_from_ns <= ?
-	  AND d.retired_at_ns IS NULL
 	GROUP BY l.device_id, c.kind, c.value
 ), ranked AS (
 	SELECT device_id, kind, value, at_ns,
@@ -186,13 +190,30 @@ const legacyDeviceAddressSQL = `WITH latest AS (
 			ORDER BY at_ns DESC, kind ASC, value ASC
 		) AS position
 	FROM latest
-)
+)`
+
+const legacyDeviceAddressSQL = `WITH page AS (SELECT value AS id FROM json_each(?)), ` + legacyDeviceAddressCTEs + `
 SELECT device_id, kind, value, at_ns FROM ranked WHERE position <= ?`
 
-// loadLegacyDeviceAddresses reads the addresses of the devices whose IDs lie
-// in [firstID, lastID] from the legacy claim tables in one query.
-func loadLegacyDeviceAddresses(ctx context.Context, reader identityQueryReader, now time.Time, scopeID string, asOf time.Time, firstID, lastID string) (map[string]deviceAddressTimes, error) {
-	rows, err := reader.QueryContext(ctx, legacyDeviceAddressSQL, firstID, lastID, scopeID, unixNanos(asOf), unixNanos(now), unixNanos(asOf), MaxDeviceListAddresses)
+func legacyDeviceAddressArgs(scopeID string, asOf, now time.Time) []any {
+	return []any{scopeID, unixNanos(asOf), unixNanos(now), unixNanos(asOf)}
+}
+
+// deviceIDsJSON encodes validated device IDs as one bound parameter, so a read
+// looks at exactly those devices and at nothing between them.
+func deviceIDsJSON(ids []string) (string, error) {
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
+	}
+	return string(encoded), nil
+}
+
+// loadLegacyDeviceAddresses reads the addresses of exactly the given devices
+// from the legacy claim tables in one query.
+func loadLegacyDeviceAddresses(ctx context.Context, reader identityQueryReader, now time.Time, scopeID string, asOf time.Time, ids string) (map[string]deviceAddressTimes, error) {
+	args := append([]any{ids}, legacyDeviceAddressArgs(scopeID, asOf, now)...)
+	rows, err := reader.QueryContext(ctx, legacyDeviceAddressSQL, append(args, MaxDeviceListAddresses)...)
 	if err != nil {
 		return nil, fmt.Errorf("list device addresses: %w", err)
 	}
@@ -219,21 +240,6 @@ func loadLegacyDeviceAddresses(ctx context.Context, reader identityQueryReader, 
 	return result, nil
 }
 
-// addLegacyDeviceAddresses fills a page read only from the legacy tables.
-func addLegacyDeviceAddresses(ctx context.Context, reader identityQueryReader, now time.Time, q DeviceEvidenceQuery, devices []DeviceEvidenceSummary) error {
-	if len(devices) == 0 {
-		return nil
-	}
-	addresses, err := loadLegacyDeviceAddresses(ctx, reader, now, q.ScopeID, q.AsOf, devices[0].Device.ID, devices[len(devices)-1].Device.ID)
-	if err != nil {
-		return err
-	}
-	for i := range devices {
-		devices[i].Addresses = addresses[devices[i].Device.ID].list()
-	}
-	return nil
-}
-
 // deviceListRead is the working state of one device-list read. It is never
 // shared between reads: a later read must see what the store holds then.
 type deviceListRead struct {
@@ -244,6 +250,8 @@ type deviceListRead struct {
 	confirmed map[string]map[int64]deviceAddressTimes
 	// Per device, the finished address list of its original evidence.
 	addresses map[string][]DeviceAddress
+	// Per device changed by a split, the address list of its corrected evidence.
+	split map[string][]DeviceAddress
 }
 
 func newDeviceListRead() *deviceListRead {
@@ -251,6 +259,7 @@ func newDeviceListRead() *deviceListRead {
 		budget:    deviceAddressBatchBudget,
 		confirmed: map[string]map[int64]deviceAddressTimes{},
 		addresses: map[string][]DeviceAddress{},
+		split:     map[string][]DeviceAddress{},
 	}
 }
 
@@ -306,9 +315,11 @@ type deviceAddressGroup struct {
 // Each identity group routes one fixed set of claim values to devices, and its
 // newest selected batch bounds how recent any of its claims can be. The routes
 // say where to look; only decoded claims are accepted as addresses.
-const batchDeviceAddressRouteSQL = `WITH routed AS (
-	SELECT DISTINCT device_id, group_id FROM evidence_batch_identity_routes INDEXED BY evidence_batch_identity_device
-	WHERE device_id >= ? AND device_id <= ?
+const batchDeviceAddressRouteSQL = `WITH page AS (SELECT value AS id FROM json_each(?)), routed AS (
+	SELECT DISTINCT r.device_id AS device_id, r.group_id AS group_id
+	FROM page
+	JOIN devices d ON d.id = page.id AND d.retired_at_ns IS NULL
+	CROSS JOIN evidence_batch_identity_routes r INDEXED BY evidence_batch_identity_device ON r.device_id = d.id
 ), bounds AS (
 	SELECT routed.device_id AS device_id, routed.group_id AS group_id, MAX(b.last_claim_ns) AS bound_ns
 	FROM routed
@@ -337,11 +348,13 @@ const batchDeviceAddressBatchSQL = `SELECT b.id,b.source_id,b.identity_group,b.e
  FROM evidence_batches b JOIN evidence_batch_sources s ON s.id=b.source_id
  WHERE b.id=? AND s.scope_id=?`
 
-// loadBatchDeviceAddressGroups returns, per device with an ID in [firstID,
-// lastID], its groups newest bound first. complete is false when the route
-// limit cut the answer short: the last device may then be missing groups.
-func loadBatchDeviceAddressGroups(ctx context.Context, tx *sql.Tx, now time.Time, q DeviceEvidenceQuery, firstID, lastID string) (groups map[string][]*deviceAddressGroup, last string, complete bool, err error) {
-	rows, err := tx.QueryContext(ctx, batchDeviceAddressRouteSQL, firstID, lastID, q.ScopeID, q.AsOf.UnixNano(), now.UnixNano(), deviceAddressRouteLimit+1)
+// loadBatchDeviceAddressGroups returns, for exactly the given devices, each
+// one's groups in the order to read them. The work is that of the batches
+// routed to those devices, as it is for the list's own last-seen scan.
+// complete is false when the route limit cut the answer short: the last device
+// returned may then be missing groups, and later ones are absent.
+func loadBatchDeviceAddressGroups(ctx context.Context, tx *sql.Tx, now time.Time, q DeviceEvidenceQuery, ids string) (groups map[string][]*deviceAddressGroup, last string, complete bool, err error) {
+	rows, err := tx.QueryContext(ctx, batchDeviceAddressRouteSQL, ids, q.ScopeID, q.AsOf.UnixNano(), now.UnixNano(), deviceAddressRouteLimit+1)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -500,29 +513,30 @@ func confirmBatchDeviceAddressGroup(ctx context.Context, tx *sql.Tx, now time.Ti
 }
 
 // addOriginalDeviceAddresses fills the addresses of devices sorted by ID from
-// both retained representations, before identity corrections. A corrupt batch
+// both retained representations, before identity corrections. It reads only
+// the given devices' evidence, in the caller's snapshot. A corrupt batch
 // fails the read like any other list evidence; an exhausted budget does not,
 // because a row's addresses are a bounded label and never a complete record.
 func (s *MixedIdentitySnapshot) addOriginalDeviceAddresses(ctx context.Context, q DeviceEvidenceQuery, devices []DeviceEvidenceSummary, read *deviceListRead) error {
 	if read == nil {
 		return nil
 	}
-	firstID, lastID := "", ""
+	var pending []string
 	for _, summary := range devices {
-		if _, done := read.addresses[summary.Device.ID]; done {
-			continue
+		if _, done := read.addresses[summary.Device.ID]; !done {
+			pending = append(pending, summary.Device.ID)
 		}
-		if firstID == "" {
-			firstID = summary.Device.ID
-		}
-		lastID = summary.Device.ID
 	}
-	if firstID != "" {
-		legacy, err := loadLegacyDeviceAddresses(ctx, s.legacy.tx, s.legacy.now, q.ScopeID, q.AsOf, firstID, lastID)
+	if len(pending) != 0 {
+		ids, err := deviceIDsJSON(pending)
 		if err != nil {
 			return err
 		}
-		groups, lastRouted, complete, err := loadBatchDeviceAddressGroups(ctx, s.legacy.tx, s.legacy.now, q, firstID, lastID)
+		legacy, err := loadLegacyDeviceAddresses(ctx, s.legacy.tx, s.legacy.now, q.ScopeID, q.AsOf, ids)
+		if err != nil {
+			return err
+		}
+		groups, lastRouted, complete, err := loadBatchDeviceAddressGroups(ctx, s.legacy.tx, s.legacy.now, q, ids)
 		if err != nil {
 			return err
 		}

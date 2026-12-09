@@ -486,3 +486,165 @@ func TestLegacyStoreDeviceListCarriesAddresses(t *testing.T) {
 		t.Fatalf("got %v want %v", got, want)
 	}
 }
+
+func TestZonedAddressNeverTakesAListedAddressPlace(t *testing.T) {
+	legacy, _ := batchSQLFixture(t)
+	mixed, db := batchSQLFixture(t)
+	ctx := context.Background()
+	base := batchRecordFixture().Claims[0].Claim.ObservedAt
+	for _, s := range []*Store{legacy, mixed} {
+		if err := s.CreateDevice(ctx, domain.Device{ID: "device.fixture", CreatedAt: base}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const hardware = "02:00:00:00:00:01"
+	var records []EvidenceBatchRecord
+	for i := 1; i <= 4; i++ {
+		records = append(records, addressRecord(i, "device.fixture", time.Duration(i)*time.Minute, hardware, fmt.Sprintf("192.168.50.%d", i)))
+	}
+	// Newer than all four, but a zone names an interface of the observing
+	// host: the value stays in the evidence detail and off the row.
+	records = append(records, addressRecord(5, "device.fixture", 5*time.Minute, hardware, "fe80::1%en0"))
+	for _, record := range records {
+		storeLegacyDetailRecord(t, legacy, record)
+		if ok, err := batchSQLAppend(t, db, record); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	now := base.Add(10 * time.Minute)
+	legacy.now = func() time.Time { return now }
+	q := DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now}
+	want, werr := legacy.ListDeviceEvidence(ctx, q)
+	got, gerr := readMixedDevices(t, db, now, q)
+	if werr != nil || gerr != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("mixed=%+v (%v) legacy=%+v (%v)", got, gerr, want, werr)
+	}
+	if addresses, expected := deviceAddresses(t, got, "device.fixture"), []string{
+		"mac " + hardware, "ipv4 192.168.50.4", "ipv4 192.168.50.3", "ipv4 192.168.50.2", "ipv4 192.168.50.1",
+	}; !reflect.DeepEqual(addresses, expected) {
+		t.Fatalf("got %v want %v", addresses, expected)
+	}
+}
+
+func TestDeviceListAddressesReadOnlyTheListedDevicesEvidence(t *testing.T) {
+	s, db := batchSQLFixture(t)
+	ctx := context.Background()
+	base := batchRecordFixture().Claims[0].Claim.ObservedAt
+	seedScopeAndSensor(t, s, "scope.other", "sensor.other", base)
+	for _, id := range []string{"device.a", "device.m", "device.n", "device.z"} {
+		if err := s.CreateDevice(ctx, domain.Device{ID: id, CreatedAt: base}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Between the two listed devices: one whose deletion was accepted and one
+	// that belongs to another network. Each holds a batch that no longer
+	// verifies, so a read that looked at it would fail.
+	elsewhere := addressRecord(3, "device.n", 0, "02:00:00:00:00:03", "192.168.50.3")
+	elsewhere.Observation.ScopeID, elsewhere.Observation.SensorID = "scope.other", "sensor.other"
+	for j := range elsewhere.Claims {
+		elsewhere.Claims[j].Claim.ScopeID, elsewhere.Claims[j].Claim.SourceSensorID = "scope.other", "sensor.other"
+	}
+	for _, record := range []EvidenceBatchRecord{
+		addressRecord(1, "device.a", 0, "02:00:00:00:00:01", "192.168.50.1"),
+		addressRecord(2, "device.m", 0, "02:00:00:00:00:02", "192.168.50.2"),
+		elsewhere,
+		addressRecord(4, "device.z", 0, "02:00:00:00:00:04", "192.168.50.4"),
+	} {
+		if ok, err := batchSQLAppend(t, db, record); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	now := base.Add(time.Minute)
+	if _, err := db.ExecContext(ctx, `UPDATE devices SET retired_at_ns=? WHERE id='device.m'`, now.UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE evidence_batches SET last_claim_ns=last_claim_ns+1 WHERE identity_group IN (SELECT group_id FROM evidence_batch_identity_routes WHERE device_id IN ('device.m','device.n'))`); err != nil {
+		t.Fatal(err)
+	}
+	page, err := readMixedDevices(t, db, now, DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now})
+	if err != nil || len(page.Devices) != 2 {
+		t.Fatal("the address read looked at evidence of a device that is not listed", page, err)
+	}
+	if got, want := deviceAddresses(t, page, "device.a"), []string{"ipv4 192.168.50.1", "mac 02:00:00:00:00:01"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("device.a got %v want %v", got, want)
+	}
+	if got, want := deviceAddresses(t, page, "device.z"), []string{"ipv4 192.168.50.4", "mac 02:00:00:00:00:04"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("device.z got %v want %v", got, want)
+	}
+	// The route read is asked for exact devices: it returns nothing for a
+	// device between them, and nothing for a retired device even when asked.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	query := DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now}
+	for ids, want := range map[string]int{`["device.a","device.z"]`: 2, `["device.a","device.m","device.n","device.z"]`: 2, `["device.m"]`: 0, `[]`: 0} {
+		groups, _, complete, err := loadBatchDeviceAddressGroups(ctx, tx, now, query, ids)
+		if err != nil || !complete || len(groups) != want || groups["device.m"] != nil || groups["device.n"] != nil {
+			t.Fatalf("route read for %s: %v complete=%v err=%v", ids, groups, complete, err)
+		}
+	}
+}
+
+func TestSplitDeviceAddressReadNeverChangesOrFailsItsRow(t *testing.T) {
+	s, db := batchSQLFixture(t)
+	ctx := context.Background()
+	base := batchRecordFixture().Claims[0].Claim.ObservedAt
+	// Created after its oldest retained evidence was observed.
+	if err := s.CreateDevice(ctx, domain.Device{ID: "device.source", CreatedAt: base.Add(3 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	const hardware = "02:00:00:00:00:01"
+	moved := addressRecord(1, "device.source", time.Minute, "02:00:00:00:00:02", "192.168.50.40")
+	for _, record := range []EvidenceBatchRecord{
+		moved,
+		addressRecord(2, "device.source", 4*time.Minute, hardware, "192.168.50.50"),
+		addressRecord(3, "device.source", 5*time.Minute, hardware, "192.168.50.51"),
+	} {
+		if ok, err := batchSQLAppend(t, db, record); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	now := base.Add(6 * time.Minute)
+	s.now = func() time.Time { return now }
+	target, changed, err := s.SplitDeviceObservation(ctx, "scope.fixture", "device.source", moved.Observation.ID, "")
+	if err != nil || !changed || target == "" {
+		t.Fatal("split", target, changed, err)
+	}
+	// Evidence between the moved observation and the newest, in more batches
+	// of one instant than a detail read may decode: the row can be formed from
+	// the newest evidence, but a full detail page cannot.
+	const tied = splitProjectionBatchBudget + 8
+	for i := 0; i < tied; i++ {
+		if ok, err := batchSQLAppend(t, db, addressRecord(10+i, "device.source", 2*time.Minute, hardware, fmt.Sprintf("10.9.%d.%d", i>>8, i&255))); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	if _, err := readMixedDetail(t, db, now, DeviceEvidenceDetailQuery{ScopeID: "scope.fixture", DeviceID: "device.source", AsOf: now}); !errors.Is(err, ErrEvidenceBatchQueryLimit) {
+		t.Fatal("the fixture no longer exhausts a full detail read", err)
+	}
+	row, err := readMixedDetail(t, db, now, DeviceEvidenceDetailQuery{ScopeID: "scope.fixture", DeviceID: "device.source", AsOf: now, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := readMixedDevices(t, db, now, DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now})
+	if err != nil || len(page.Devices) != 2 {
+		t.Fatal("reading a split device's addresses failed or shortened the list", page, err)
+	}
+	for _, device := range page.Devices {
+		if device.Device.ID != "device.source" {
+			continue
+		}
+		if !device.FirstSeen.Equal(row.Summary.FirstSeen) || !device.LastSeen.Equal(row.Summary.LastSeen) || !device.LastSeen.Equal(base.Add(5*time.Minute)) {
+			t.Fatalf("the address read changed the row: %+v, formed from %+v", device, row.Summary)
+		}
+	}
+	// The row keeps the addresses of the newest evidence it was formed from.
+	if got := deviceAddresses(t, page, "device.source"); len(got) != 1 || (got[0] != "ipv4 192.168.50.51" && got[0] != "mac "+hardware) {
+		t.Fatalf("device.source got %v", got)
+	}
+	if got, want := deviceAddresses(t, page, target), []string{"ipv4 192.168.50.40", "mac 02:00:00:00:00:02"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("split target got %v want %v", got, want)
+	}
+}
