@@ -1,4 +1,4 @@
-.devices-page { display: grid; gap: 18px; }
+.devices-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .device-summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .summary-tile { padding: 18px 20px; border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.82); }
 .summary-tile span { display: block; color: #6c7166; font-size: .82rem; }
@@ -10,7 +10,9 @@
 .as-of-label { flex: none; color: #74796f; font-size: .78rem; white-space: nowrap; }
 .inline-notice { margin: 0 28px 16px; padding: 10px 12px; border-radius: 10px; background: #f3eee0; color: #5b5545; font-size: .85rem; }
 /* The wrapper is focusable so keyboard users can scroll the table sideways on narrow screens. */
-.device-table-wrap { overflow-x: auto; }
+/* It is also the containing block for the hidden header text, which would
+   otherwise widen the page from where it sits in the scrolled table. */
+.device-table-wrap { position: relative; overflow-x: auto; }
 .device-table-wrap:focus-visible { outline: 3px solid rgba(72, 91, 65, 0.25); outline-offset: 2px; }
 .device-table { width: 100%; border-collapse: collapse; }
 .device-table th, .device-table td { padding: 15px 28px; border-top: 1px solid #ebe8df; text-align: left; vertical-align: middle; }
@@ -32,7 +34,7 @@
   .device-table th, .device-table td { padding-left: 18px; padding-right: 18px; }
 }
 
-.device-label-actions { min-width: 150px; }
+.device-label-actions { min-width: 210px; }
 .device-label-actions .quiet-button { display: block; width: 100%; margin-bottom: 6px; text-align: left; }
 .device-label-clear-review { min-width: 230px; max-width: 340px; }
 .device-label-clear-review p { margin: 0 0 10px; line-height: 1.45; }
@@ -134,8 +136,8 @@
 
 .device-subtitle { display: block; margin-top: 3px; color: #6f746a; font-size: .78rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .device-label-actions > .quiet-button { display: inline-block; width: auto; margin: 0 14px 0 0; padding: 6px 0; white-space: nowrap; }
-.device-fixes { border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.6); }
+.device-fixes { min-width: 0; border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.6); }
 .device-fixes > summary { padding: 16px 22px; color: #4e6651; font-weight: 700; font-size: .9rem; cursor: pointer; }
 .device-fixes > summary:focus-visible { outline: 3px solid #262923; outline-offset: -3px; border-radius: 18px; }
-.device-fixes[open] { display: grid; gap: 18px; padding-bottom: 18px; }
-.device-fixes[open] > .product-card { margin: 0 18px; }
+.device-fixes[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding-bottom: 18px; }
+.device-fixes[open] > .product-card { min-width: 0; margin: 0 18px; }

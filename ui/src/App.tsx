@@ -262,6 +262,10 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // device list, so rows can show an address where there is no name.
   const hints = useMemo(() => addressHints(activeData?.activity), [activeData?.activity]);
   const copy = pageCopy[page];
+  // The gateway the automatic checks were approved for is the address a
+  // person would otherwise type into the one-off check. It only fills the
+  // field; a check still needs its own review and approval.
+  const suggestGateway = useCallback(async (signal: AbortSignal) => (await loadAutomaticStatus(signal)).gateway, [loadAutomaticStatus]);
 
   return (
     <RefreshTick.Provider value={refreshTick}>
@@ -314,19 +318,20 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             <AutomaticChecksPanel key={`automatic-${view.mode}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
             <QualityDiagnosisPanel key={`diagnosis-${view.mode}`} mode={quality} load={loadQualityDiagnosis} />
             <LocalConnectionPanel key={view.mode} mode={quality} load={loadLocalQuality} />
+            <h2 className="page-group">Run a check now</h2>
+            <GatewayCheckPanel key={`gateway-check-${view.mode}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
+            <ResolverCheckPanel key={`resolver-check-${view.mode}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
+            <HTTPSCheckPanel key={`https-check-${view.mode}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
+            {view.mode === "live" ? <>
+              <h2 className="page-group">Saved check targets</h2>
+              <ResolverSettingsPanel client={liveResolverSettingsClient} onChanged={retryLive} />
+              <HTTPSSettingsPanel client={liveHTTPSSettingsClient} onChanged={retryLive} />
+            </> : null}
+            {/* The saved lists are long, so they come last. */}
             <h2 className="page-group">History</h2>
             <GatewayHistoryPanel key={`history-${view.mode}`} mode={quality} load={loadGatewayHistory} />
             <ResolverHistoryPanel key={`resolver-history-${view.mode}`} mode={quality} load={loadResolverHistory} />
             <HTTPSHistoryPanel key={`https-history-${view.mode}`} mode={quality} load={loadHTTPSHistory} />
-            <h2 className="page-group">Run a check now</h2>
-            <GatewayCheckPanel key={`gateway-check-${view.mode}`} mode={quality} client={liveGatewayCheckClient} />
-            <ResolverCheckPanel key={`resolver-check-${view.mode}`} mode={quality} client={liveResolverCheckClient} />
-            <HTTPSCheckPanel key={`https-check-${view.mode}`} mode={quality} client={liveHTTPSCheckClient} />
-            {view.mode === "live" ? <>
-              <h2 className="page-group">Saved check targets</h2>
-              <ResolverSettingsPanel client={liveResolverSettingsClient} />
-              <HTTPSSettingsPanel client={liveHTTPSSettingsClient} />
-            </> : null}
           </>
         ) : null}
         {activeData && page === "devices" ? (

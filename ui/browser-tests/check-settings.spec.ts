@@ -41,6 +41,7 @@ test("browser lists, saves and retires explicit DNS and HTTPS targets without st
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
+  await page.getByRole("button", { name: "Network", exact: true }).click();
   // The saved targets are read without a click. With none saved, each form is already open.
   const dnsPanel = page.getByRole("region", { name: "DNS check targets", exact: true });
   await expect(dnsPanel.getByText("No DNS target is saved for the enrolled network.")).toBeVisible();

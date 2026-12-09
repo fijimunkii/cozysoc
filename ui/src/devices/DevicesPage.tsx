@@ -147,7 +147,6 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
       <div className="product-card device-list-card">
         <header className="section-header">
           <div>
-            <p className="eyebrow">Devices</p>
             <h2 id="devices-title" ref={listHeading} tabIndex={-1}>Devices on your network</h2>
             <p>A device that has not been seen recently is not treated as offline: this Mac may simply not have heard from it.</p>
           </div>

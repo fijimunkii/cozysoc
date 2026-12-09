@@ -29,8 +29,9 @@ test("live activity history exports only the reviewed bounded window", async ({ 
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await expect(page.getByRole("heading", { name: "Positive device activity" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Changes in the last 24 hours" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Save reviewed JSON" })).toHaveCount(0);
+  await page.getByText("Save this activity window as a file").click();
   await page.getByRole("button", { name: "Review JSON before saving" }).click();
   const preview = page.getByLabel("Activity history export preview");
   await expect(preview).toContainText('"format": "cozysoc-device-activity"');

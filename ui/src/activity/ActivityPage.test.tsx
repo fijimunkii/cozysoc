@@ -27,8 +27,11 @@ describe("ActivityPage", () => {
     expect(screen.queryByText(/departed|left|offline/i)).toBeNull();
   });
   it("names a device by its label, marks a private hardware address, and never shows the stored identifier", () => {
-    const unnamed = { ...activity, items: activity.items.map((item, index) => index === 2 ? { ...item, user_label: undefined, hardware_address: "48:e1:e9:b8:8c:ac" } : item) };
-    delete unnamed.items[2]!.user_label;
+    const unnamed = { ...activity, items: activity.items.map((item, index) => {
+      if (index !== 2) return item;
+      const { user_label: _label, ...rest } = item;
+      return { ...rest, hardware_address: "48:e1:e9:b8:8c:ac" };
+    }) };
     render(<ActivityPage activity={unnamed} mode="live" />);
     expect(screen.getByRole("heading", { name: "Unnamed device" })).toBeTruthy();
     expect(screen.getAllByText(/\(private address\)/)).toHaveLength(2);
