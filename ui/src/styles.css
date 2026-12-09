@@ -231,9 +231,23 @@ select {
   color: #62685e;
 }
 
+.scope-group li {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr) auto;
+  align-items: baseline;
+}
+
 .scope-group li strong {
   overflow-wrap: anywhere;
+}
+
+.scope-group .scope-status {
+  font-size: 0.78rem;
   text-align: right;
+}
+
+.scope-group .scope-status--verified {
+  color: #2f6b3a;
 }
 
 .empty-copy {

@@ -39,7 +39,7 @@ export function CoveragePanel({ report }: CoveragePanelProps) {
       ) : (
         <div className="observation-points">
           {report.observation_points.map((point) => (
-            <ObservationPointCard key={point.id} point={point} />
+            <ObservationPointCard key={point.id} point={point} repeatsReport={report.observation_points.length === 1 && point.state === report.state} />
           ))}
           {report.observation_points.length > 1 ? <NextStep text={report.next_step} label="Overall next step" ariaLabel="Overall next step" /> : null}
         </div>
@@ -48,7 +48,8 @@ export function CoveragePanel({ report }: CoveragePanelProps) {
   );
 }
 
-function ObservationPointCard({ point }: { point: CoverageObservationPoint }) {
+// A single point in the report's own state would only repeat its description.
+function ObservationPointCard({ point, repeatsReport = false }: { point: CoverageObservationPoint; repeatsReport?: boolean }) {
   const state = coverageStatePresentation(point.state);
   const domID = useId();
 
@@ -62,16 +63,8 @@ function ObservationPointCard({ point }: { point: CoverageObservationPoint }) {
         <span className={`status-pill status-pill--${point.state}`}>{state.label}</span>
       </header>
 
-      <p className="observation-summary">{state.description}</p>
-      <div className="scope-grid">
-        <ScopeGroup title="Configured scope" dimensions={point.scope.configured} empty="No configured scope dimensions were reported." />
-        <ScopeGroup title="Verified now" dimensions={point.scope.verified} empty="Nothing in the configured scope is currently verified." />
-        <ScopeGroup
-          title="Expected, not verified"
-          dimensions={point.scope.expected_unverified}
-          empty="No configured dimensions are currently marked unverified."
-        />
-      </div>
+      {repeatsReport ? null : <p className="observation-summary">{state.description}</p>}
+      <ScopeList point={point} />
 
       <div className="evidence-strip">
         <p>{coverageEvidencePresentation(point)}</p>
@@ -143,25 +136,33 @@ function ObservationPointCard({ point }: { point: CoverageObservationPoint }) {
   );
 }
 
-function ScopeGroup({ title, dimensions, empty }: { title: string; dimensions: CoverageDimension[]; empty: string }) {
+// What the observation point covers, once each: every configured item with
+// whether current evidence verifies it now. An item reported only as
+// verified or only as expected is listed too.
+function ScopeList({ point }: { point: CoverageObservationPoint }) {
+  const key = (dimension: CoverageDimension) => `${dimension.kind}:${dimension.value}`;
+  const verified = new Set(point.scope.verified.map(key));
+  const unverified = new Set(point.scope.expected_unverified.map(key));
+  const all = new Map<string, CoverageDimension>();
+  for (const dimension of [...point.scope.configured, ...point.scope.verified, ...point.scope.expected_unverified]) all.set(key(dimension), dimension);
+  if (all.size === 0) return <p className="empty-copy">No covered scope was reported.</p>;
   return (
-    <div className="scope-group" role="group" aria-label={title}>
-      <h4>{title}</h4>
-      {dimensions.length === 0 ? (
-        <p className="empty-copy">{empty}</p>
-      ) : (
-        <ul>
-          {dimensions.map((dimension) => {
-            const item = coverageDimensionPresentation(dimension);
-            return (
-              <li key={`${dimension.kind}:${dimension.value}`}>
-                <span>{item.label}</span>
-                <strong>{item.value}</strong>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    <div className="scope-group" role="group" aria-label="What it covers">
+      <h4>What it covers</h4>
+      <ul>
+        {[...all.values()].map((dimension) => {
+          const item = coverageDimensionPresentation(dimension);
+          const id = key(dimension);
+          const status = verified.has(id) && !unverified.has(id) ? "Verified now" : unverified.has(id) ? "Expected, not verified" : "Not verified now";
+          return (
+            <li key={id}>
+              <span>{item.label}</span>
+              <strong>{item.value}</strong>
+              <span className={`scope-status scope-status--${verified.has(id) && !unverified.has(id) ? "verified" : "unverified"}`}>{status}</span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

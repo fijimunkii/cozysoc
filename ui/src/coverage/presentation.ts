@@ -78,7 +78,10 @@ export function coverageEvidencePresentation(point: CoverageObservationPoint): s
 }
 
 function humanizeDimensionValue(dimension: CoverageDimension): string {
-  if (dimension.kind === "address-family") return dimension.value.toUpperCase();
+  // A scope identifier means nothing to a person; it names the network
+  // Device Watch was authorized for.
+  if (dimension.kind === "network") return dimension.value.startsWith("scope.") ? "Your enrolled network" : dimension.value;
+  if (dimension.kind === "address-family") return dimension.value === "ipv4" ? "IPv4" : dimension.value === "ipv6" ? "IPv6" : dimension.value.toUpperCase();
   if (dimension.kind === "wireless-band") return dimension.value.replace("-ghz", " GHz");
   return dimension.value;
 }
@@ -101,10 +104,10 @@ function formatDuration(milliseconds: number): string {
   return `${milliseconds} ms`;
 }
 
+// Times are shown in the viewer's own time zone, like every other page.
 function formatTimestamp(value: string): string {
-  return new Intl.DateTimeFormat("en", {
+  return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
-    timeZone: "UTC",
   }).format(new Date(value));
 }

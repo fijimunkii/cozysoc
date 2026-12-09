@@ -24,8 +24,13 @@ describe("CoveragePanel", () => {
     render(<CoveragePanel report={report} />);
 
     expect(screen.getByRole("status", { name: "Coverage status: Needs attention" })).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Verified now" })).getByText("IPV4")).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Expected, not verified" })).getByText("IPV6")).toBeTruthy();
+    // One list, each item once, with whether current evidence verifies it.
+    const covers = screen.getByRole("group", { name: "What it covers" });
+    expect(within(covers).getByText("IPv4").closest("li")!.textContent).toContain("Verified now");
+    expect(within(covers).getByText("IPv6").closest("li")!.textContent).toContain("Expected, not verified");
+    expect(within(covers).getAllByText("IPv4")).toHaveLength(1);
+    expect(covers.textContent).toContain("Your enrolled network");
+    expect(covers.textContent).not.toContain("scope.");
     expect(screen.getByText("Device Watch does not observe other devices' traffic")).toBeTruthy();
     expect(screen.getByLabelText("Recommended next step")).toBeTruthy();
   });
@@ -57,10 +62,9 @@ describe("CoveragePanel", () => {
     render(<CoveragePanel report={parseCoverageReport(raw)} />);
 
     expect(screen.getByRole("status", { name: "Coverage status: Active, with limits" })).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Configured scope" })).queryByText("IPV6")).toBeNull();
-    expect(within(screen.getByRole("group", { name: "Expected, not verified" })).queryByText("IPV6")).toBeNull();
+    expect(within(screen.getByRole("group", { name: "What it covers" })).queryByText("IPv6")).toBeNull();
     expect(screen.getByText("IPv6 neighbor evidence is not applicable to this enrolled network")).toBeTruthy();
-    expect(screen.getByText("Affects: IPV6")).toBeTruthy();
+    expect(screen.getByText("Affects: IPv6")).toBeTruthy();
     expect(screen.getByText("Restricted broadcast or multicast can hide devices")).toBeTruthy();
     expect(screen.queryByText("ndp-cache")).toBeNull();
     expect(screen.getByText("Technical source status").closest("details")?.open).toBe(false);

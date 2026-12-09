@@ -75,8 +75,8 @@ export const demoCoverageRaw: unknown = {
           directions: ["ingress", "egress", "east-west"],
         },
       ],
-      next_step: "Use Traffic Watch rather than Device Watch when packet or flow visibility is required.",
+      next_step: "Packet and flow visibility needs Traffic Watch, which is not available yet; Device Watch does not show traffic.",
     },
   ],
-  next_step: "Use Traffic Watch rather than Device Watch when packet or flow visibility is required.",
+  next_step: "Packet and flow visibility needs Traffic Watch, which is not available yet; Device Watch does not show traffic.",
 };
