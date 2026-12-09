@@ -108,6 +108,7 @@ func decodeRouterNamesSetting(raw []byte) (api.RouterNamesSetting, error) {
 		return invalid()
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
 	if t, err := d.Token(); err != nil || t != json.Delim('{') {
 		return invalid()
 	}
@@ -126,7 +127,7 @@ func decodeRouterNamesSetting(raw []byte) (api.RouterNamesSetting, error) {
 		}
 		switch key {
 		case "schema_version":
-			if n, ok := v.(float64); !ok || n != 1 {
+			if n, ok := v.(json.Number); !ok || n.String() != "1" {
 				return invalid()
 			}
 			out.SchemaVersion = 1

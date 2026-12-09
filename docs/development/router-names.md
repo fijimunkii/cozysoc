@@ -97,6 +97,9 @@ reader sees them.
 
 ## Not yet covered
 
+- As for every automatic check, a question already past its last check when
+  device names are turned off can still be sent; no later one starts.
+
 - A review of new automatic checks reads the device-names setting when it is
   made; turning the setting on in another tab before approving does not add
   names to that approval, and Settings then offers its review.

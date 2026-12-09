@@ -209,6 +209,8 @@ type automaticChecks struct {
 	// namesOff is set as soon as device names are being turned off, before
 	// the choice is saved, so a question about to leave sees it at once.
 	namesOff atomic.Bool
+	// namesMu serializes device-names setting changes with namesOff.
+	namesMu sync.Mutex
 }
 
 func newAutomaticChecks(deps automaticDeps) *automaticChecks {

@@ -160,15 +160,26 @@ func (h *controllerAPIHandler) SetRouterNamesSetting(ctx context.Context, p api.
 		return api.RouterNamesSetting{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "device names are unavailable"}
 	}
 	// Off takes effect in the running scheduler before it is saved, so no
-	// question leaves after the answer; it stays in effect if the save fails.
-	if !p.Enabled && h.automatic != nil {
-		h.automatic.namesOff.Store(true)
+	// question starts after the answer. Changes are serialized, and the flag
+	// ends matching what was saved: a failed save leaves the stored choice,
+	// and the flag follows it.
+	if h.automatic != nil {
+		h.automatic.namesMu.Lock()
+		defer h.automatic.namesMu.Unlock()
+		if !p.Enabled {
+			h.automatic.namesOff.Store(true)
+		}
 	}
 	if err := store.SetRouterNamesEnabled(ctx, p.Enabled); err != nil {
+		if h.automatic != nil {
+			if enabled, readErr := store.RouterNamesEnabled(ctx); readErr == nil {
+				h.automatic.namesOff.Store(!enabled)
+			}
+		}
 		return api.RouterNamesSetting{}, localapi.PublicError{Message: "the device-names setting could not be saved"}
 	}
-	if p.Enabled && h.automatic != nil {
-		h.automatic.namesOff.Store(false)
+	if h.automatic != nil {
+		h.automatic.namesOff.Store(!p.Enabled)
 	}
 	return h.RouterNamesSetting(ctx)
 }
