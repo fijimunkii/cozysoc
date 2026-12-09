@@ -103,6 +103,12 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 			asked++
 		}
 		if err != nil {
+			// A question that left still counts toward the daily interval,
+			// though its answer, if any, does not.
+			if answer.Sent {
+				noAnswer++
+				_ = n.Record(context.WithoutCancel(ctx), storage.RouterNameLookup{ScopeID: auth.ScopeID, DeviceID: pair.DeviceID, Address: pair.Address, Outcome: storage.RouterNameNoAnswer})
+			}
 			completed = false
 			break
 		}
@@ -191,9 +197,10 @@ func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNa
 		if known && !asked.After(now) && now.Sub(asked) < storage.RouterNameLookupInterval {
 			continue
 		}
-		if known && asked.After(now) {
-			asked = time.Time{} // a future time says nothing about when it was asked
-		}
+		// Every due pair is ordered by list position: a future time says
+		// nothing about when it was asked, and one more than a day old is
+		// as due as a pair never asked.
+		asked = time.Time{}
 		picked = append(picked, due{pair: pair, asked: asked, order: i})
 	}
 	sort.SliceStable(picked, func(i, j int) bool {

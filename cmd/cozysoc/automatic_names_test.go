@@ -164,7 +164,10 @@ func TestAutomaticNamesWaitForTheGatewayAndStopAtTheFirstFault(t *testing.T) {
 	f.runDue()
 	var summary map[string]string
 	_ = json.Unmarshal(f.store.cycles[1].Summary, &summary)
-	if summary["names"] != layerSkipped || summary["names_asked"] != "1" || len(n.asked) != 1 || len(n.recorded) != 0 {
+	// The question that left is recorded as unanswered, so it is not asked
+	// again within the day.
+	if summary["names"] != layerSkipped || summary["names_asked"] != "1" || summary["names_no_answer"] != "1" || len(n.asked) != 1 ||
+		len(n.recorded) != 1 || n.recorded[0].Outcome != storage.RouterNameNoAnswer {
 		t.Fatalf("summary %v, asked %d, recorded %d", summary, len(n.asked), len(n.recorded))
 	}
 	n.lookupErr = nil
@@ -241,7 +244,7 @@ func TestRouterNameCandidates(t *testing.T) {
 		pair("k", "192.168.1.14"): now.Add(-25 * time.Hour), // due, oldest
 	}
 	got := routerNameCandidates(devices, times, prefixes, source, now, 8)
-	want := []storage.RouterNamePair{pair("c", "192.168.1.12"), pair("n", "192.168.1.16"), pair("q", "192.168.1.18"), pair("k", "192.168.1.14")}
+	want := []storage.RouterNamePair{pair("c", "192.168.1.12"), pair("k", "192.168.1.14"), pair("n", "192.168.1.16"), pair("q", "192.168.1.18")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}

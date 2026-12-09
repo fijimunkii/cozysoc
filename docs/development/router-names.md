@@ -52,7 +52,9 @@ After the gateway check ran (and after the DNS check, if included):
    counts, together with a check that the device has not been deleted
    meanwhile, and the socket checks the suspend-aware deadline once more just
    before it sends. A guard or transport failure ends the layer.
-4. It records when the pair was asked and, for a name, the name.
+4. It records when the pair was asked and, for a name, the name. A question
+   that was sent but whose answer the guard did not accept is recorded as
+   unanswered.
 
 An answer must match the question exactly. NXDOMAIN, or no PTR record, is
 **no name**; any other RCODE, a truncated, ambiguous or aliased reply, or no
@@ -90,6 +92,8 @@ reader sees them.
 - The retention preview does not count router names a shortening expires.
 - If storing a lookup's result fails, its asked time is not kept either, so
   the next cycle asks about that device again.
+- A replacement that commits while a due cycle is starting under the replaced
+  approval makes that cycle fail; the next one runs an interval later.
 - A sighting can pass three minutes, or another device can be seen at the
   address, during the checks just before a question.
 
