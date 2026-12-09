@@ -5,6 +5,8 @@ const sections = [
   { button: "Overview", heading: "Your home at a glance" },
   { button: "Devices", heading: "What Cozy SOC has actually seen" },
   { button: "Activity", heading: "What changed on your visible network" },
+  { button: "Findings", heading: "What Cozy SOC has recorded" },
+  { button: "Network", heading: "How your connection is checking out" },
   { button: "Coverage", heading: "Know what is visible. Know what is not." },
   { button: "Tools", heading: "What Cozy SOC can run" },
 ] as const;

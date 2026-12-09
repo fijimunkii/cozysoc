@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { demoCapabilitiesRaw, demoStatusRaw } from "../src/demo/tools";
 import { diagnosticFixture } from "../src/tools/diagnostics-fixtures.test-helper";
 
-test("live diagnostics load only on request, stay redacted, and reflow", async ({ page }) => {
+test("live diagnostics load only on request while the other cards read by themselves, stay redacted, and reflow", async ({ page }) => {
   let previewReads = 0;
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -16,6 +16,10 @@ test("live diagnostics load only on request, stay redacted, and reflow", async (
       case "/api/devices": return reply({ configured: false, as_of: new Date().toISOString(), devices: [], truncated: false });
       case "/api/status": return reply(demoStatusRaw);
       case "/api/capabilities": return reply(demoCapabilitiesRaw);
+      case "/api/devices/deletions": return reply({ deletions: [], truncated: false });
+      case "/api/adguard/status": return reply({ connected: false });
+      case "/api/opnsense/status": return reply({ connected: false });
+      case "/api/opnsense/neighbors": return reply({ scope_enrolled: false, as_of: new Date().toISOString(), reports: [], truncated: false });
       case "/api/diagnostics/preview":
         previewReads++;
         return reply({ ...diagnosticFixture, raw_error: "private /Users/name/token=abc" });
@@ -30,6 +34,17 @@ test("live diagnostics load only on request, stay redacted, and reflow", async (
   await expect(page.getByText("Local macOS ARP and IPv6 neighbor caches for the enrolled network interface.")).toBeVisible();
   await expect(page.getByText("Packet payloads and browsing history.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Diagnostic preview" })).toBeVisible();
+  // The cards that only read stored state or a saved connection have answered without a click.
+  await expect(page.getByText("No device deletions are pending, stuck or recently completed.")).toBeVisible();
+  // The external services are asked nothing until the person checks.
+  await expect(page.getByRole("button", { name: "Check AdGuard Home status" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check OPNsense status" })).toBeVisible();
+  await expect(page.getByText("No network scope is enrolled for router reports.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Read / })).toHaveCount(0);
+  // Secondary capability detail is one disclosure away.
+  await expect(page.getByText("Candidate; release validation is still pending.").first()).toBeHidden();
+  await page.getByText("Platform support, resources and permissions").first().click();
+  await expect(page.getByText("Candidate; release validation is still pending.").first()).toBeVisible();
   expect(previewReads).toBe(0);
   await page.getByRole("button", { name: "Preview diagnostics" }).click();
   await expect(page.getByRole("button", { name: "Save preview as JSON" })).toBeVisible();

@@ -60,7 +60,7 @@ test("live outage and stale refresh recover without substituting demo evidence",
   await page.getByRole("button", { name: "Coverage", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No coverage reports yet" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Refresh evidence" }).press("Enter");
+  await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
   await expect(page.getByRole("alert", { name: "Live evidence out of date" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Waiting for fresh evidence" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "No coverage reports yet" })).toHaveCount(0);

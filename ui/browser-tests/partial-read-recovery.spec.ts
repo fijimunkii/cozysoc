@@ -49,7 +49,9 @@ test("partial Activity and storage failures announce gaps and recover with a fre
   await expect(page.getByRole("button", { name: "Retry activity" })).toBeVisible();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Storage and retention" })).toBeVisible();
-  await expect(page.getByRole("alert")).toContainText("Storage information is temporarily unavailable.");
+  // The cards that read for themselves fail their own reads against this
+  // mock, each with its own alert, so the storage one is found by its text.
+  await expect(page.getByRole("alert").filter({ hasText: "Storage information is temporarily unavailable." })).toBeVisible();
   const a11y = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(a11y.violations).toEqual([]);
   const widths = await page.evaluate(() => ({ viewport: innerWidth, content: document.documentElement.scrollWidth }));
@@ -62,7 +64,7 @@ test("partial Activity and storage failures announce gaps and recover with a fre
   await expect(page.getByRole("heading", { name: "Device activity is not configured" })).toBeVisible();
   expect(activityReads).toBe(2);
   await page.getByRole("button", { name: "Tools", exact: true }).click();
-  await page.getByRole("button", { name: "Refresh evidence" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Tool information is temporarily unavailable" })).toBeVisible();
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Retry tools" }).press("Enter");

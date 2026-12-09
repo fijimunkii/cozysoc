@@ -1,5 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RefreshTick } from "../auto-read";
+import { SetupRequestError } from "../setup/setup";
 import { GatewayCheckPanel } from "./GatewayCheckPanel";
 import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClient } from "./gateway-check";
 
@@ -14,10 +16,14 @@ const blocked = () => parseGatewayCheckResult({ outcome: "blocked", run_id: "b".
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(start); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-async function prepare(client: GatewayCheckClient) {
-  render(<GatewayCheckPanel mode="live" client={client} />);
-  fireEvent.change(screen.getByLabelText("Selected gateway address"), { target: { value: "192.168.50.1" } });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Review one-shot check" })); });
+const refusal = (code: string, status: number) => new SetupRequestError(code, "private web message", status);
+const target = () => screen.getByLabelText("Selected gateway address") as HTMLInputElement;
+async function settle() { await act(async () => { await Promise.resolve(); }); }
+async function press(name: string) { await act(async () => { fireEvent.click(screen.getByRole("button", { name })); }); }
+async function prepare(client: GatewayCheckClient, onChanged?: () => void) {
+  render(<GatewayCheckPanel mode="live" client={client} {...(onChanged ? { onChanged } : {})} />);
+  fireEvent.change(target(), { target: { value: "192.168.50.1" } });
+  await press("Review one-shot check");
 }
 
 describe("gateway check consent panel", () => {
@@ -53,8 +59,109 @@ describe("gateway check consent panel", () => {
     expect(client.decideGateway).toHaveBeenCalledTimes(1);
   });
 
-  it("never exposes an approval control in synthetic demo", () => {
-    render(<GatewayCheckPanel mode="demo" client={{ reviewGateway: async () => review(), decideGateway: async () => blocked() }} />);
+  it("reports an approved check's outcome to the page, and not a declined or refused one", async () => {
+    const onChanged = vi.fn();
+    await prepare({ reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => blocked()) }, onChanged);
+    expect(onChanged).not.toHaveBeenCalled();
+    await press("Approve one check to 192.168.50.1");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    cleanup(); onChanged.mockClear();
+    await prepare({ reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => parseGatewayCheckResult({ outcome: "declined" })) }, onChanged);
+    await press("Decline check");
+    expect(screen.getByText("Check declined. No active check was approved.")).toBeTruthy();
+    expect(onChanged).not.toHaveBeenCalled();
+    cleanup();
+    await prepare({ reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => { throw new Error("lost"); }) }, onChanged);
+    await press("Approve one check to 192.168.50.1");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps its limits in one place and sends nothing until a review is asked for", async () => {
+    const client = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => blocked()) };
+    render(<GatewayCheckPanel mode="live" client={client} />);
+    await settle();
+    expect(screen.getByText(/Missing replies alone do not prove a gateway, DNS, internet or security failure/)).toBeTruthy();
+    expect(screen.getByText("cozysoc controller checks set gateway on")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await press("Review one-shot check");
+    expect(client.reviewGateway).not.toHaveBeenCalled();
+  });
+
+  it("names each reason a review is refused, without the web service's own text", async () => {
+    for (const [code, status, text] of [
+      ["not_enrolled", 404, "No home network is enrolled"],
+      ["route_unavailable", 412, "route and source could not be verified"],
+      ["review_pending", 409, "An earlier review is still pending"],
+      ["invalid_target", 400, "one numeric private IPv4 address inside the enrolled network"],
+      ["check_unavailable", 503, "A review is unavailable right now"],
+      ["web_session_required", 401, "browser session expired"],
+    ] as const) {
+      const client = { reviewGateway: vi.fn(async () => { throw refusal(code, status); }), decideGateway: vi.fn() };
+      await prepare(client);
+      expect(screen.getByRole("alert").textContent).toContain(text);
+      expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
+      expect(screen.queryByText(/private web message/)).toBeNull();
+      expect(client.decideGateway).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("names each reason an approved review did not run, including checks that may be turned off", async () => {
+    for (const [code, status, text] of [
+      ["check_unavailable", 503, "Gateway checks may be turned off for this controller"],
+      ["cooldown", 409, "less than a minute ago"],
+      ["review_expired", 409, "expired or changed before the decision reached the controller"],
+      ["precondition_failed", 412, "no longer valid"],
+    ] as const) {
+      const client = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => { throw refusal(code, status); }) };
+      const onChanged = vi.fn();
+      await prepare(client, onChanged);
+      await press("Approve one check to 192.168.50.1");
+      expect(screen.getByRole("alert").textContent).toContain(text);
+      expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
+      if (code === "check_unavailable") expect(screen.getByRole("alert").textContent).toContain("cozysoc controller checks set gateway on");
+      expect(client.decideGateway).toHaveBeenCalledTimes(1);
+      expect(onChanged).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it("fills in a suggested address by itself, never reviews it unasked, and leaves a typed address alone", async () => {
+    const client = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => blocked()) };
+    const suggest = vi.fn<(signal: AbortSignal) => Promise<string | undefined>>().mockResolvedValueOnce("192.168.50.1").mockResolvedValue("192.168.50.254");
+    const panel = (tick: number) => <RefreshTick.Provider value={tick}><GatewayCheckPanel mode="live" client={client} suggestTarget={suggest} /></RefreshTick.Provider>;
+    const { rerender } = render(panel(0));
+    expect(target().value).toBe("");
+    await settle();
+    expect(suggest).toHaveBeenCalledTimes(1);
+    expect(target().value).toBe("192.168.50.1");
+    expect(screen.getByText(/Filled in with the gateway your automatic checks use/)).toBeTruthy();
+    expect(client.reviewGateway).not.toHaveBeenCalled();
+    rerender(panel(1)); await settle();
+    expect(target().value).toBe("192.168.50.254");
+    fireEvent.change(target(), { target: { value: "192.168.50.7" } });
+    expect(screen.queryByText(/Filled in with the gateway/)).toBeNull();
+    rerender(panel(2)); await settle();
+    expect(target().value).toBe("192.168.50.7");
+    await press("Review one-shot check");
+    expect(client.reviewGateway).toHaveBeenCalledExactlyOnceWith("192.168.50.7");
+  });
+
+  it("offers no address when none is suggested, the suggestion fails or it is not a dotted IPv4 address", async () => {
+    for (const suggest of [async () => undefined, async () => { throw new Error("down"); }, async () => "fe80::1"]) {
+      render(<GatewayCheckPanel mode="live" client={{ reviewGateway: vi.fn(), decideGateway: vi.fn() }} suggestTarget={suggest} />);
+      await settle();
+      expect(target().value).toBe("");
+      expect(screen.queryByText(/Filled in with the gateway/)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("never exposes an approval control in synthetic demo, and reads nothing in it", () => {
+    const suggest = vi.fn(async () => "192.168.50.1");
+    render(<GatewayCheckPanel mode="demo" client={{ reviewGateway: async () => review(), decideGateway: async () => blocked() }} suggestTarget={suggest} />);
     expect(screen.queryByRole("button")).toBeNull();
+    expect(suggest).not.toHaveBeenCalled();
   });
 });

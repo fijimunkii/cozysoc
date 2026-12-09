@@ -18,6 +18,10 @@ test("the standard retention setting previews, needs confirmation, reports an un
       case "/api/devices": return reply({ configured: false, as_of: asOf, devices: [], truncated: false });
       case "/api/status": return reply(demoStatusRaw);
       case "/api/capabilities": return reply(demoCapabilitiesRaw);
+      case "/api/devices/deletions": return reply({ deletions: [], truncated: false });
+      case "/api/adguard/status": return reply({ connected: false });
+      case "/api/opnsense/status": return reply({ connected: false });
+      case "/api/opnsense/neighbors": return reply({ scope_enrolled: false, as_of: new Date().toISOString(), reports: [], truncated: false });
       case "/api/storage": return reply({
         as_of: asOf, quota_state: "current", database_bytes: 1048576, used_bytes: 1048576, reusable_bytes: 0, max_bytes: 1073741824,
         filesystem_state: "current", filesystem_supported: true, filesystem_total_bytes: 1073741824, filesystem_available_bytes: 536870912,
@@ -47,6 +51,11 @@ test("the standard retention setting previews, needs confirmation, reports an un
   await page.getByRole("button", { name: "Tools", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Standard retention setting" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "30 days (current) (default)" })).toBeChecked();
+  await expect(page.getByRole("button", { name: /Refresh retention setting|Read deletion status/ })).toHaveCount(0);
+  // The period is stated once, by the setting, which withholds it when in doubt.
+  await expect(page.getByText(/Standard evidence is kept for 30 days/)).toBeVisible();
+  await expect(page.getByText("Device evidence kept for")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Stored data inventory" })).toBeHidden();
   await page.getByRole("radio", { name: "7 days" }).check();
   await page.getByRole("button", { name: "Preview change" }).click();
   const preview = page.getByRole("group", { name: "Retention change preview" });

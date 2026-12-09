@@ -62,7 +62,7 @@ test("device evidence failure, retry, details, and Back preserve focus and acces
   await page.getByText("Technical provenance", { exact: true }).first().click();
   await checkPage(page);
   await page.getByRole("button", { name: "Back to devices" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Visible network identities" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Devices on your network" })).toBeFocused();
 });
 
 test("device detail and expanded provenance reflow at 320 pixels with 200% text", async ({ page }) => {

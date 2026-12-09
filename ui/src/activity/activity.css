@@ -1,7 +1,7 @@
 .activity-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
-.activity-explainer { position: relative; }
-.activity-explainer .as-of-label { display: inline-block; max-width: 100%; margin-top: .75rem; white-space: normal; overflow-wrap: anywhere; }
 .activity-list-card { padding: 0; overflow: hidden; }
+/* The read time wraps: at large text it is wider than a narrow card. */
+.activity-list-card .as-of-label { white-space: normal; overflow-wrap: anywhere; }
 .activity-list { list-style: none; margin: 0; padding: 0; }
 .activity-item { display: grid; grid-template-columns: .8rem minmax(0, 1fr); gap: .8rem; padding: 1.15rem 1.25rem; border-top: 1px solid #ebe8df; }
 .activity-item:first-child { border-top: 0; }
@@ -10,16 +10,20 @@
 .activity-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: flex-start; }
 .activity-heading > div { min-width: 0; overflow-wrap: anywhere; }
 .activity-heading h3 { margin: .18rem 0 .2rem; font-size: 1rem; }
-.activity-heading time { color: #74796f; white-space: nowrap; font-size: .85rem; }
-.activity-kind { color: #74796f; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
-.activity-content > p { margin: .7rem 0; }
-.activity-facts { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; margin: 0; }
-.activity-facts div { display: flex; min-width: 0; flex-wrap: wrap; gap: .4rem; align-items: baseline; overflow-wrap: anywhere; }
-.activity-facts dt { color: #777c72; font-size: .82rem; }
-.activity-facts dd { margin: 0; font-size: .86rem; }
-.activity-export { padding: 24px 28px; }
-.activity-export h3 { margin: 0; }
+.activity-heading time { color: #62675e; white-space: nowrap; font-size: .85rem; }
+.activity-kind { color: #62675e; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+/* Addresses are long unbreakable tokens: they wrap inside the card. */
+.activity-content > p { margin: .35rem 0 0; overflow-wrap: anywhere; }
+.activity-content code { overflow-wrap: anywhere; }
+.activity-meta { color: #6f746a; font-size: .82rem; overflow-wrap: anywhere; }
+.activity-fold { padding: 0; overflow: hidden; }
+.activity-fold > summary { padding: 18px 24px; color: #4e6651; font-weight: 700; font-size: .92rem; cursor: pointer; }
+.activity-fold > summary:focus-visible { outline: 3px solid #262923; outline-offset: -3px; border-radius: 22px; }
+.activity-fold[open] > summary { border-bottom: 1px solid #ebe8df; }
+.activity-export[open] { padding-bottom: 20px; }
+.activity-export > :not(summary) { margin-left: 24px; margin-right: 24px; }
 .activity-export p { max-width: 760px; line-height: 1.6; color: #62675e; }
 .activity-export-preview { max-height: 24rem; max-width: 100%; padding: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; background: #f4f2ea; }
 .activity-export-preview:focus-visible { outline: 3px solid rgba(72, 91, 65, 0.25); outline-offset: 2px; }
-@media (max-width: 720px) { .activity-heading { display: block; } .activity-heading time { display: block; margin-top: .45rem; } .activity-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: .4rem; } }
+@media (max-width: 720px) { .activity-heading { display: block; } .activity-heading time { display: block; margin-top: .45rem; white-space: normal; overflow-wrap: anywhere; } }
+.activity-fold-note { margin: 0; padding: 14px 24px 0; color: #62675e; font-size: .88rem; line-height: 1.5; }

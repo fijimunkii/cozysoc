@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
-import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
+import { RetentionSettingsPanel, retentionDoubt } from "./RetentionSettingsPanel";
 import { parseRetentionApplyResult, parseRetentionPreview, parseRetentionSettings, type RetentionSettingsClient, type RetentionSettings } from "./retention";
 import { retentionApplyFixture, retentionPreviewFixture, retentionSettingsFixture } from "./retention-fixtures.test-helper";
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); retentionDoubt.settle(); });
 
 const idle = () => parseRetentionSettings(retentionSettingsFixture());
 function client(overrides: Partial<RetentionSettingsClient> = {}): RetentionSettingsClient {
@@ -95,17 +96,58 @@ describe("retention settings panel", () => {
         apply: { state: "stuck", phase: "sweep", attempts: 3, error_class: "corrupt-evidence", next_attempt_at: "2026-12-04T10:08:00Z" } })))
       .mockResolvedValueOnce(parseRetentionSettings(retentionSettingsFixture({ apply: { unavailable: true } })));
     const c = client();
-    await renderPanel(c, load);
+    // The card follows the page's refresh, so progress shows without a click.
+    const at = (tick: number) => <RefreshTick.Provider value={tick}><RetentionSettingsPanel client={c} load={load} /></RefreshTick.Provider>;
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(at(0)); });
+    expect(load).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Applying…")).toBeTruthy();
     expect(screen.getByText(/previously 30 days/)).toBeTruthy();
     expect(screen.getByRole("radio", { name: "7 days (current)" })).toHaveProperty("checked", true);
-    await click("Refresh retention setting");
+    expect(screen.queryByRole("button", { name: /refresh|read/i })).toBeNull();
+    await act(async () => { view.rerender(at(1)); });
     const stuck = screen.getByRole("alert");
     expect(stuck.textContent).toContain("Stopped, not complete");
     expect(stuck.textContent).toContain("corrupt evidence");
     expect(stuck.querySelector('time[datetime="2026-12-04T10:08:00Z"]')).toBeTruthy();
-    await click("Refresh retention setting");
+    await act(async () => { view.rerender(at(2)); });
     expect(screen.getByText("Whether a change is being applied is unavailable.")).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the person's choice and an open preview across the page's refresh", async () => {
+    let resolveSecond: (value: RetentionSettings) => void = () => undefined;
+    const load = vi.fn()
+      .mockResolvedValueOnce(idle())
+      .mockImplementationOnce(() => new Promise<RetentionSettings>((resolve) => { resolveSecond = resolve; }))
+      .mockResolvedValue(idle());
+    const c = client();
+    const at = (tick: number) => <RefreshTick.Provider value={tick}><RetentionSettingsPanel client={c} load={load} /></RefreshTick.Provider>;
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(at(0)); });
+    await choose(14);
+    await act(async () => { view.rerender(at(1)); });
+    // The setting stays on screen while the refresh is read, and the choice is kept.
+    expect(screen.getByText(/Standard evidence is kept for 30 days/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /^14 days/ })).toHaveProperty("checked", true);
+    await act(async () => { resolveSecond(idle()); });
+    expect(screen.getByRole("radio", { name: /^14 days/ })).toHaveProperty("checked", true);
+    await click("Preview change");
+    await act(async () => { view.rerender(at(2)); });
+    expect(screen.getByRole("group", { name: "Retention change preview" }).textContent).toContain("30 days → 14 days (shorter)");
+    expect(c.previewRetention).toHaveBeenCalledTimes(1);
+    expect(c.applyRetention).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("selects the new current setting after a change", async () => {
+    const c = client();
+    await renderPanel(c);
+    await choose(90);
+    await click("Preview change");
+    await click("Set standard retention to 90 days");
+    expect(screen.getByRole("radio", { name: /^90 days \(current\)/ })).toHaveProperty("checked", true);
+    expect(screen.getByRole("button", { name: "Preview change" })).toHaveProperty("disabled", true);
   });
 
   it("says a preview of a change being applied replaces it", async () => {
@@ -136,6 +178,86 @@ describe("retention settings panel", () => {
     expect(screen.getByText(/stored standard records not yet reached are being brought within the new duration/)).toBeTruthy();
     expect(screen.getByText(/Stored records are being brought within the setting/)).toBeTruthy();
     expect(screen.queryByText(/A shorter setting is being applied/)).toBeNull();
+  });
+
+  it("offers no change from a setting a refresh brought back while a change of unknown outcome was pending", async () => {
+    let failApply!: (error: Error) => void, answerConfirming!: (value: RetentionSettings) => void;
+    const c = client({ applyRetention: vi.fn(() => new Promise<never>((_resolve, reject) => { failApply = reject; })) });
+    const load = vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>()
+      .mockResolvedValueOnce(idle()).mockResolvedValueOnce(idle())
+      .mockImplementationOnce(() => new Promise<RetentionSettings>((resolve) => { answerConfirming = resolve; }));
+    const at = (tick: number) => <RefreshTick.Provider value={tick}><RetentionSettingsPanel client={c} load={load} /></RefreshTick.Provider>;
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(at(0)); });
+    await choose(7);
+    await click("Preview change");
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: /expire and cannot be brought back/ })));
+    await click("Set standard retention to 7 days");
+    // The page refreshes while the change is pending and reads 30 days again.
+    await act(async () => { view.rerender(at(1)); });
+    expect(load).toHaveBeenCalledTimes(2);
+    // The answer to the change is lost: it may or may not have been applied.
+    await act(async () => { failApply(new TypeError("network")); });
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("status").textContent).toContain("Reading the retention setting");
+    expect(screen.queryByText(/Standard evidence is kept for/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    // Only the read made after the lost answer brings a setting back.
+    await act(async () => { answerConfirming(parseRetentionSettings(retentionSettingsFixture({ standard_seconds: 7 * 86400, saved: true, changed_at: "2026-12-04T10:00:00Z", previous_seconds: 30 * 86400 }))); });
+    expect(screen.getByText(/Standard evidence is kept for 7 days/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Preview change" })).toBeTruthy();
+  });
+
+  it("withholds the setting in a card that appeared after a change was sent, when that change's answer is lost", async () => {
+    let failApply!: (error: Error) => void, answerConfirming!: (value: RetentionSettings) => void;
+    const c = client({ applyRetention: vi.fn(() => new Promise<never>((_resolve, reject) => { failApply = reject; })) });
+    const onChanged = vi.fn();
+    const first = render(<RetentionSettingsPanel client={c} load={async () => idle()} onChanged={onChanged} />);
+    await act(async () => { await Promise.resolve(); });
+    await choose(7);
+    await click("Preview change");
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: /expire and cannot be brought back/ })));
+    await click("Set standard retention to 7 days");
+    // The person leaves Tools and comes back while the change is pending.
+    first.unmount();
+    const load = vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>().mockResolvedValueOnce(idle())
+      .mockImplementationOnce(() => new Promise<RetentionSettings>((resolve) => { answerConfirming = resolve; }));
+    await act(async () => { render(<RetentionSettingsPanel client={c} load={load} />); });
+    expect(screen.getByText(/Standard evidence is kept for 30 days/)).toBeTruthy();
+    // The answer is lost. The card on screen never sent the change, but must not offer one.
+    await act(async () => { failApply(new TypeError("network")); });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/Standard evidence is kept for/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull();
+    await act(async () => { answerConfirming(parseRetentionSettings(retentionSettingsFixture({ standard_seconds: 7 * 86400, saved: true, changed_at: "2026-12-04T10:00:00Z", previous_seconds: 30 * 86400 }))); });
+    expect(screen.getByText(/Standard evidence is kept for 7 days/)).toBeTruthy();
+  });
+
+  it("closes a preview made from a setting that has come into doubt, so it cannot be confirmed", async () => {
+    const c = client();
+    await renderPanel(c, vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>().mockResolvedValueOnce(idle()).mockReturnValue(new Promise(() => undefined)));
+    await choose(60);
+    await click("Preview change");
+    expect(screen.getByRole("group", { name: "Retention change preview" })).toBeTruthy();
+    act(() => retentionDoubt.raise());
+    expect(screen.queryByRole("group", { name: "Retention change preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Set standard retention/ })).toBeNull();
+    expect(c.applyRetention).not.toHaveBeenCalled();
+  });
+
+  it("does not open a preview that answers after the setting came into doubt", async () => {
+    let answerPreview!: (value: ReturnType<typeof parseRetentionPreview>) => void;
+    const c = client({ previewRetention: vi.fn(() => new Promise<ReturnType<typeof parseRetentionPreview>>((resolve) => { answerPreview = resolve; })) });
+    await renderPanel(c, vi.fn<(signal: AbortSignal) => Promise<RetentionSettings>>().mockResolvedValueOnce(idle()).mockReturnValue(new Promise(() => undefined)));
+    await choose(60);
+    fireEvent.click(screen.getByRole("button", { name: "Preview change" }));
+    act(() => retentionDoubt.raise());
+    await act(async () => { answerPreview(parseRetentionPreview(retentionPreviewFixture(60), 60)); });
+    expect(screen.queryByRole("group", { name: "Retention change preview" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Set standard retention/ })).toBeNull();
+    expect(c.applyRetention).not.toHaveBeenCalled();
   });
 
   it("treats only definite refusals as nothing changed", async () => {
@@ -185,7 +307,8 @@ describe("retention settings panel", () => {
     const c = client({ previewRetention: vi.fn(async () => { throw new SetupRequestError("invalid_response", "/Users/someone"); }) });
     await renderPanel(c, load);
     expect(screen.getByRole("alert").textContent).not.toContain("someone");
-    await click("Retry retention read");
+    expect(screen.queryByRole("radio")).toBeNull();
+    await click("Try again");
     await choose(7);
     await click("Preview change");
     expect(screen.getByRole("alert").textContent).toBe("The retention preview is unavailable. Nothing was changed.");

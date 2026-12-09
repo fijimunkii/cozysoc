@@ -10,6 +10,11 @@ import { demoCoverageRaw } from "./demo/coverage";
 import { demoCapabilitiesRaw, demoStatusRaw } from "./demo/tools";
 import { parseNetworkList } from "./setup/setup";
 import { parseToolsSnapshot } from "./tools/tools";
+import type { AutomaticStatus } from "./quality/automatic-checks";
+import { diagnosisFixture } from "./quality/diagnosis-fixtures.test-helper";
+import { historyFixture } from "./quality/history-fixtures.test-helper";
+import { httpsHistoryFixture } from "./quality/https-history-fixtures.test-helper";
+import { resolverHistoryFixture } from "./quality/resolver-history-fixtures.test-helper";
 
 const liveData: AppData = {
   coverage: parseCoverageBundle({ as_of: "2026-09-10T01:00:00Z", reports: [demoCoverageRaw] }),
@@ -40,7 +45,7 @@ describe("App product navigation", () => {
     render(<App loadData={loadData} />);
     await screen.findByRole("status", { name: "Live controller data" });
     expect(screen.getByText("Unavailable", { selector: "strong" })).toBeTruthy();
-    expect(screen.getByText(/Current presence is unknown; coverage is shown separately/)).toBeTruthy();
+    expect(screen.getByText(/The device read failed, so current presence is unknown/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Device status is unavailable" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pause Device Watch" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
@@ -105,10 +110,10 @@ describe("App product navigation", () => {
     expect(heading.textContent).toBe("What Cozy SOC has actually seen");
     expect(document.activeElement).toBe(heading);
 
-    const refresh = screen.getByRole("button", { name: "Refresh evidence" });
+    const refresh = screen.getByRole("button", { name: "Refresh" });
     refresh.focus();
     fireEvent.click(refresh);
-    expect(await screen.findByText("device.two")).toBeTruthy();
+    expect(await screen.findByText("Ref vice.two")).toBeTruthy();
     expect(loadData).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(refresh);
   });
@@ -134,7 +139,7 @@ describe("App product navigation", () => {
       await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(loadData).toHaveBeenCalledTimes(2);
       expect(screen.getByRole("heading", { name: "What Cozy SOC has actually seen" })).toBeTruthy();
-      expect(screen.getByText("device.two")).toBeTruthy();
+      expect(screen.getByText("Ref vice.two")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -149,7 +154,7 @@ describe("App product navigation", () => {
     render(<App loadData={loadData} />);
     await screen.findByRole("status", { name: "Live controller data" });
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(screen.getByText("Living Room TV")).toBeTruthy();
     await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
     await act(async () => { rejectRefresh(new Error("private controller diagnostic")); });
@@ -197,9 +202,9 @@ describe("App product navigation", () => {
     render(<App loadData={async () => liveData} />);
     expect(await screen.findByRole("status", { name: "Live controller data" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your home at a glance" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Device Watch is reporting current evidence" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
     expect(screen.getByText("Unsigned developer build")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Review coverage evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review coverage" }));
     expect(screen.getByRole("heading", { name: "Know what is visible. Know what is not." })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(screen.getByText("1 visible now")).toBeTruthy();
@@ -212,7 +217,7 @@ describe("App product navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Activity" }));
     expect(screen.getByRole("heading", { name: "What changed on your visible network" })).toBeTruthy();
-    expect(screen.getByText("Observed recently")).toBeTruthy();
+    expect(screen.getByText("Other recent sightings (1)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Coverage" }));
     expect(screen.getByRole("heading", { name: "Know what is visible. Know what is not." })).toBeTruthy();
@@ -313,7 +318,7 @@ describe("App product navigation", () => {
         expect(pauseStatus()).toEqual([]);
       }
       fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
       await act(async () => { rejectRefresh(new Error("offline")); });
       // A stale view hides the pause with the rest of the live evidence.
@@ -372,7 +377,7 @@ describe("App product navigation", () => {
       expect(status.textContent).toBe("");
       expect(screen.getByRole("region", { name: title })).toBeTruthy();
 
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByRole("alert", { name: "Live evidence out of date" });
       // Stale: the pause is withheld, and the region stays, silent.
       expect(screen.queryByRole("region", { name: title })).toBeNull();
@@ -396,14 +401,14 @@ describe("App product navigation", () => {
 
       // The refresh keeps the page mounted, so the message lands in the status
       // region that was already there and is announced without moving focus.
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(status.textContent).toMatch(failedRead));
       expect(onlyPauseStatus()).toBe(status);
       expect(screen.queryByRole("region", { name: title })).toBeNull();
       expect(screen.getByText("1 visible now")).toBeTruthy();
 
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByRole("region", { name: title });
       expect(onlyPauseStatus()).toBe(status);
       expect(status.textContent).toBe("");
@@ -421,9 +426,9 @@ describe("App product navigation", () => {
 
       // The second refresh starts while the first is still waiting, as it does
       // when the first one's pause read is inside its grace.
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByRole("region", { name: title });
       expect(loadData).toHaveBeenCalledTimes(3);
 
@@ -475,7 +480,7 @@ describe("App product navigation", () => {
 
         // A refresh has read a pause record with no gap in it and is still
         // waiting on another read when the computer sleeps.
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
         awayAndBack(visibility);
         expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
@@ -510,7 +515,7 @@ describe("App product navigation", () => {
         const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
         render(<App loadData={loadData} />);
         await screen.findByRole("status", { name: "Live controller data" });
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
 
         // The page returns and the read in flight answers before anything
@@ -541,7 +546,7 @@ describe("App product navigation", () => {
         const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load).mockImplementationOnce(last.load);
         render(<App loadData={loadData} />);
         await screen.findByRole("status", { name: "Live controller data" });
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
 
         for (let i = 0; i < 6; i++) {
@@ -599,7 +604,7 @@ describe("App product navigation", () => {
         const loadData = vi.fn().mockResolvedValueOnce(liveData).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
         render(<App loadData={loadData} />);
         await screen.findByRole("status", { name: "Live controller data" });
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
         hide(visibility);
         await act(async () => { earlier.finish(paused); });
@@ -778,11 +783,70 @@ describe("App product navigation", () => {
     });
   });
 
-  it("keeps core evidence live when only a requested local sample fails", async () => {
+  it("answers the latest check on Overview, keeps every check card on Network, and reads them all without a click", async () => {
+    const on: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: true, last_cycle_at: "2026-09-12T11:59:59Z", last_cycle: { gateway: "ran", resolver: "ran" } };
+    const loadAutomaticStatus = vi.fn(async () => on);
+    const loadGatewayHistory = vi.fn(async () => historyFixture());
+    const loadResolverHistory = vi.fn(async () => { const history = resolverHistoryFixture(); history.runs[0]!.approval = "automatic"; return history; });
+    const loadHTTPSHistory = vi.fn(async () => httpsHistoryFixture());
+    const loadQualityDiagnosis = vi.fn(async () => diagnosisFixture());
+    const loadLocalQuality = vi.fn(async () => ({ enrolled: false as const, as_of: "2026-09-10T12:00:00Z" }));
+    render(<App loadData={async () => liveData} loadAutomaticStatus={loadAutomaticStatus} loadGatewayHistory={loadGatewayHistory} loadResolverHistory={loadResolverHistory}
+      loadHTTPSHistory={loadHTTPSHistory} loadQualityDiagnosis={loadQualityDiagnosis} loadLocalQuality={loadLocalQuality} loadArrivalFindings={async () => ({ as_of: "2026-09-10T01:00:00Z", items: [], truncated: false })} />);
+    await screen.findByRole("status", { name: "Live controller data" });
+    const summary = screen.getByRole("article", { name: "Network checks" });
+    await waitFor(() => expect(summary.textContent).toContain("192.168.50.1 answered"));
+    expect(summary.textContent).toContain("DNS: answer returned");
+    // Overview carries the answer, not the forms and lists behind it.
+    for (const name of ["Automatic checks", "Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks", "Local connection", "Check a selected gateway"]) expect(screen.queryByRole("heading", { name })).toBeNull();
+    expect(loadHTTPSHistory).not.toHaveBeenCalled();
+    expect(loadQualityDiagnosis).not.toHaveBeenCalled();
+    expect(loadLocalQuality).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "View network checks" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "How your connection is checking out" }));
+    for (const name of ["Automatic checks", "Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks", "Local connection", "Check a selected gateway"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
+    expect(loadHTTPSHistory).toHaveBeenCalledTimes(1);
+    expect(loadQualityDiagnosis).toHaveBeenCalledTimes(1);
+    expect(loadLocalQuality).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /^(Read|Load) / })).toBeNull();
+    expect(document.body.textContent).not.toContain("no background polling");
+
+    // The page's one refresh reads every card on screen again.
+    const before = { gateway: loadGatewayHistory.mock.calls.length, https: loadHTTPSHistory.mock.calls.length, automatic: loadAutomaticStatus.mock.calls.length };
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => {
+      expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(before.gateway);
+      expect(loadHTTPSHistory.mock.calls.length).toBeGreaterThan(before.https);
+      expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(before.automatic);
+    });
+  });
+
+  it("raises unreviewed new devices on Overview and opens Findings with their addresses", async () => {
+    const activity = parseDeviceActivity({ configured: true, scope_id: "scope.home", since: "2026-09-09T01:00:00Z", as_of: "2026-09-10T01:00:00Z", truncated: false, items: [
+      { id: "obs.new", kind: "first-observed", at: "2026-09-10T00:30:00Z", device_id: "device.one", user_label: "Living Room TV", address_family: "ipv4", address: "192.0.2.44", hardware_address: "00:11:22:33:44:55",
+        source: { observation_id: "obs.new", sensor_id: "sensor.dw", kind: "device-neighbor-seen", source_stream: "device-watch-neighbors", ingested_at: "2026-09-10T00:30:01Z", attribution: "device-watch:arp-cache" } }] });
+    const loadArrivalFindings = vi.fn(async () => ({ as_of: "2026-09-10T01:00:00Z", truncated: false,
+      items: [{ id: "finding.new", scope_id: "scope.home", observed_at: "2026-09-10T00:30:00Z", recorded_at: "2026-09-10T00:30:02Z", evidence_observation_id: "obs.new", evidence_retained: true }] }));
+    render(<App loadData={async () => ({ ...liveData, activity })} loadArrivalFindings={loadArrivalFindings} />);
+    const notice = await screen.findByRole("status", { name: "New devices to review" });
+    expect(notice.textContent).toContain("1 new device to review");
+    // The same activity read names the device on Overview and Devices.
+    expect(screen.getByText("192.0.2.44 · 00:11:22:33:44:55")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "What Cozy SOC has recorded" }));
+    expect(await screen.findByRole("heading", { name: "Living Room TV · 192.0.2.44" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expect(screen.getByText("192.0.2.44 · 00:11:22:33:44:55")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("device.one");
+  });
+
+  it("keeps core evidence live when only the local sample read fails", async () => {
     render(<App loadData={async () => liveData} loadLocalQuality={async () => { throw new Error("private-source-error"); }} />);
     await screen.findByRole("status", { name: "Live controller data" });
-    fireEvent.click(screen.getByRole("button", { name: "Read local interface" }));
-    expect(await screen.findByText(/Local sample unavailable/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
+    expect(await screen.findByText(/The local interface could not be read/)).toBeTruthy();
     expect(screen.queryByText(/private-source-error/)).toBeNull();
     expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
@@ -796,8 +860,8 @@ describe("App product navigation", () => {
     render(<App loadData={async () => { throw new Error("offline"); }} loadLocalQuality={async () => { reads++; return { enrolled: false, as_of: "2026-09-10T12:00:00Z" }; }} />);
     await screen.findByRole("alert", { name: "Live monitoring unavailable" });
     fireEvent.click(screen.getByRole("button", { name: "Use synthetic demo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
     expect(screen.getByText(/Synthetic demo: no local interface sample/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Read local interface" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("status", { name: "Synthetic demo data" })).toBeTruthy();
     expect(reads).toBe(0);

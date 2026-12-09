@@ -11,7 +11,7 @@ export interface DeviceDeletionActions {
 }
 
 export function DeviceDetailPanel({ detail, onBack, deletion }: { detail: DeviceDetail; onBack: () => void; deletion?: DeviceDeletionActions | undefined }) {
-  const label = detail.device.user_label ?? "Unlabeled device";
+  const label = detail.device.user_label ?? "Unnamed device";
   const heading = useRef<HTMLHeadingElement>(null);
   const [exportJSON, setExportJSON] = useState<string | null>(null);
 

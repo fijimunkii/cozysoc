@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useAutoRead } from "../auto-read";
 import { loadResolverHistoryFromWeb, type ResolverHistory, type ResolverHistoryLoader, type ResolverHistoryRun, type ResolverEvidence, type ResolverOutcome } from "./resolver-history";
 import { HistoryExport } from "./HistoryExport";
 import { resolverHistoryExportJSON } from "./history-export";
 import "./local-quality.css";
 import "./gateway-history.css";
-type View = { kind: "idle" | "loading" | "error" } | { kind: "history"; data: ResolverHistory };
 const titles: Record<ResolverEvidence, string> = {
   unknown: "No usable measurement", "not-measured": "Not measured", incomplete: "Incomplete exchange", timeout: "No matched reply before timeout",
   "transport-failure": "Transport failure", answer: "Answer returned", nxdomain: "Name does not exist (NXDOMAIN)", "no-data": "No data of this type (NODATA)",
@@ -15,68 +14,39 @@ const titles: Record<ResolverEvidence, string> = {
 const outcomeCopy: Record<ResolverOutcome, string> = { unknown: "Unknown", completed: "Completed", blocked: "Blocked before execution", canceled: "Canceled", failed: "Failed", indeterminate: "Indeterminate" };
 export function ResolverHistoryPanel({ mode, load = loadResolverHistoryFromWeb }: { mode: "live" | "demo"; load?: ResolverHistoryLoader }) {
   if (mode === "demo") return <section className="product-card gateway-history" aria-labelledby="resolver-history-title">
-    <p className="eyebrow">Network quality · historical evidence</p><h2 id="resolver-history-title">Recent DNS checks</h2>
+    <p className="eyebrow">Network checks · history</p><h2 id="resolver-history-title">Recent DNS checks</h2>
     <p>Synthetic demo: retained resolver history is not loaded. Return to live data to read this controller's stored checks.</p>
   </section>;
   return <LiveHistoryPanel load={load} />;
 }
 
 function LiveHistoryPanel({ load }: { load: ResolverHistoryLoader }) {
-  const [view, setView] = useState<View>({ kind: "idle" });
-  const request = useRef<AbortController | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    setView({ kind: "idle" });
-    return () => {
-      request.current?.abort(); request.current = null;
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
-    };
-  }, [load]);
-  async function readHistory() {
-    if (request.current !== null) return;
-    const controller = new AbortController(); request.current = controller;
-    setView({ kind: "loading" });
-    timer.current = setTimeout(() => {
-      if (request.current !== controller) return;
-      controller.abort(); request.current = null; timer.current = null;
-      setView({ kind: "error" });
-    }, 6000);
-    try {
-      const data = await load(controller.signal);
-      if (!controller.signal.aborted && request.current === controller) setView({ kind: "history", data });
-    } catch {
-      if (!controller.signal.aborted && request.current === controller) setView({ kind: "error" });
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = null;
-      }
-    }
-  }
+  const { state, reading, reload } = useAutoRead(load);
   return <section className="product-card gateway-history" aria-labelledby="resolver-history-title">
-    <p className="eyebrow">Network quality · historical evidence</p><h2 id="resolver-history-title">Recent DNS checks</h2>
-    <p>Read earlier DNS checks saved by this controller. This sends no probes and does not renew approval to run a check.</p>
-    <div aria-busy={view.kind === "loading"}>
-      {view.kind === "idle" ? <p>History has not been read yet. There is no background polling.</p> : null}
-      {view.kind === "loading" ? <p role="status">Reading retained resolver history…</p> : null}
-      {view.kind === "error" ? <p role="alert">Resolver history is unavailable. Retry this read; if the browser session expired, reopen the authenticated local Cozy SOC URL. Other evidence views remain available.</p> : null}
-      {view.kind === "history" ? <HistoryDetails data={view.data} /> : null}
+    <p className="eyebrow">Network checks · history</p><h2 id="resolver-history-title">Recent DNS checks</h2>
+    <p>Saved results of the DNS checks sent to your saved resolver, newest first.</p>
+    <div aria-busy={reading}>
+      {state.kind === "loading" ? <p role="status">Reading saved DNS checks…</p> : null}
+      {state.kind === "error" ? <>
+        <p role="alert">Saved DNS checks could not be read. If the browser session expired, reopen Cozy SOC from the menu bar.</p>
+        <button type="button" className="primary-action" onClick={reload}>Try again</button>
+      </> : null}
+      {state.kind === "ready" ? <HistoryDetails data={state.data} /> : null}
     </div>
-    <button type="button" className="primary-action" disabled={view.kind === "loading"} onClick={() => { void readHistory(); }}>
-      {view.kind === "error" ? "Retry DNS history read" : view.kind === "history" ? "Refresh DNS history list" : "Read DNS history"}
-    </button>
-    <p className="gateway-history-limits">These records describe one selected resolver and question at the original sample time. A DNS error reply is a response, not packet loss. A timeout or one resolver failure does not prove an internet outage, current DNS health, security, or monitoring coverage. Creating a check requires the experimental controller opt-in and a separate one-shot approval, unless automatic checks are on under their own standing approval (<code>cozysoc automatic-checks</code>).</p>
+    <details className="card-limits">
+      <summary>What this shows and what it does not</summary>
+      <p>These records describe one selected resolver and question at the original sample time. A DNS error reply is a response, not packet loss. A timeout or one resolver failure does not prove an internet outage, current DNS health, security, or monitoring coverage.</p>
+      <p>This list reads stored results. It never repeats a check and does not renew approval to run one: a new check needs the experimental controller opt-in and its own one-shot approval, unless automatic checks are on under their own standing approval (<code>cozysoc automatic-checks</code>).</p>
+      <p>Expired or missing records are not reconstructed. Older retained runs can be inspected with their run reference using the native history command; a reference grants no execution authority.</p>
+    </details>
   </section>;
 }
 function HistoryDetails({ data }: { data: ResolverHistory }) {
   return <>
-    <p role="status">Historical records only · list read at <HistoryTime value={data.as_of} />.</p>
-    <p>List window: <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} />. Up to 20 recent checks are shown. Refreshing reads stored evidence; it never repeats a check.</p>
-    {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 ? <p>No retained DNS checks were found in this bounded window. This does not prove no traffic was sent or that the network is healthy.</p> : null}
-    {data.truncated || data.scan_truncated ? <p role="note" className="gateway-history-warning">The history list is incomplete: {data.truncated ? "the 20-run limit was reached. " : ""}{data.scan_truncated ? "the record read limit was reached. " : ""}More retained checks may exist.</p> : null}
-    <p>Expired or missing records are not reconstructed. Older retained runs can be inspected with their run reference using the native history command; a reference grants no execution authority.</p>
+    <p role="status" className="card-read-line">Saved results from <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} /> · up to 20 shown.</p>
+    {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 && !data.scan_truncated ? <p>No DNS checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
+    {data.scan_truncated ? <p role="note" className="gateway-history-warning">This list may be missing checks: the record read limit was reached{data.truncated ? ", and so was the 20-run limit" : ""}. More retained checks may exist.</p>
+      : data.truncated ? <p role="note" className="card-read-line">Only the 20 most recent are listed: the 20-run limit was reached. More retained checks may exist.</p> : null}
     {data.runs.length > 0 ? <ul className="gateway-history-list">{data.runs.map((run) => <li key={run.run_id}><RunDetails run={run} /></li>)}</ul> : null}
     <HistoryExport data={data} label="DNS" filename="cozysoc-dns-history.json" serialize={resolverHistoryExportJSON} privacy="The file includes interface and saved selection references. Private query names, resolver addresses and raw answers are not in this browser snapshot." />
   </>;
@@ -84,7 +54,7 @@ function HistoryDetails({ data }: { data: ResolverHistory }) {
 function RunDetails({ run }: { run: ResolverHistoryRun }) {
   const m = run.measurement, title = run.terminal_retained ? titles[run.evidence] : "Outcome unknown";
   return <details>
-    <summary><strong>{run.selection.query_type} · {title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} />{run.approval === "automatic" ? " · Automatic" : ""}</span></summary>
+    <summary><strong>{run.selection.query_type} · {title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} />{summaryResult(run)}{run.approval === "automatic" ? " · Automatic" : ""}</span></summary>
     {!run.terminal_retained ? <p>No final record is retained. This may reflect interruption, an in-flight check, or retention. Missing records do not prove nothing was sent and do not authorize a retry.</p> : !m ? <p>A final execution record is retained without a usable DNS measurement.</p> : null}
     {run.evidence === "timeout" ? <p>The request was accepted, but no matching reply arrived before the bounded timeout. Filtering, resolver behavior, or the path may explain it; this alone cannot establish an internet outage.</p> : null}
     {m?.exchange === "response-received" ? <p>The selected resolver sent a matching DNS reply during this sample. A negative or error reply is still a response; it does not measure packet loss or prove answer correctness.</p> : null}
@@ -114,6 +84,14 @@ function RunDetails({ run }: { run: ResolverHistoryRun }) {
     <p><strong>Next step:</strong> Compare evidence from the same time and review the original query expectation and resolver policy. A differing reply alone does not prove a broken resolver. Any new check needs a separate one-shot review and approval in the browser or native command.</p>
     <p>References identify the original saved selection. Private query names, resolver addresses, and raw answers are not loaded here. The historical interface may differ from the controller's current network.</p>
   </details>;
+}
+// The measured result for the summary line, only where a matching reply was
+// received: whether it met the recorded expectation and how long it took.
+function summaryResult(run: ResolverHistoryRun): string {
+  const m = run.measurement;
+  if (!run.terminal_retained || m?.exchange !== "response-received") return "";
+  const expectation = run.expectation_matched === undefined ? "" : run.expectation_matched ? " · as expected" : " · not the expected reply";
+  return `${expectation}${m.response_time_ns === undefined ? "" : ` · ${(m.response_time_ns / 1000000).toFixed(1)} ms`}`;
 }
 function HistoryTime({ value }: { value: string }) {
   return <time dateTime={value}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value))}</time>;

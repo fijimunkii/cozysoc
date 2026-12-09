@@ -37,6 +37,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   const previousRead = useRef(data);
   const previousStage = useRef(stage);
   const focusAfterMutation = useRef(false);
+  const disableOpenedVerified = useRef(false);
 
   useEffect(() => {
     if (previousRead.current === data) return;
@@ -231,27 +232,59 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   const coverage = report === undefined ? undefined : coverageStatePresentation(report.state);
   const verified = report?.state === "active-limited";
   const awaitingEvidence = report === undefined || report.state === "unverified";
+  // Once coverage is verified there is nothing left to set up: the panel is
+  // one line saying what is being watched, with the way to pause it.
+  // Coverage can become verified, or stop being, while the disable review is
+  // open. The review keeps the layout it was opened in, so its controls are
+  // the same elements and keyboard focus stays where it is.
+  const compact = confirmingDisable ? disableOpenedVerified.current : verified;
+  if (compact) {
+    return (
+      <section className="product-card setup-panel setup-panel--complete setup-strip" aria-labelledby="setup-title">
+        <div className="setup-strip-row">
+          <div>
+            {/* Coverage can stop being verified while the review is open. The
+                layout stays; what it says follows the coverage. */}
+            <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? `Watching ${enrolled.interface.interface_name}` : `Device Watch is on for ${enrolled.interface.interface_name}`}</h2>
+            <p>{verified
+              ? `${enrolled.interface.prefixes.join(", ")} · Device Watch is on and sees only what this Mac can see on this network.`
+              : `${enrolled.interface.prefixes.join(", ")} · Current coverage is not verified: ${coverage?.label ?? "no report yet"}. Coverage has the details.`}</p>
+          </div>
+          {confirmingDisable ? null : <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => { disableOpenedVerified.current = verified; setConfirmingDisable(true); }}>Pause Device Watch</button>}
+        </div>
+        {error ? <SetupErrorView error={error} onDismiss={() => setError(null)} /> : null}
+        {confirmingDisable ? (
+          <div className="setup-confirmation setup-confirmation--inline">
+            <h3 ref={disableReviewHeading} tabIndex={-1}>Disable Device Watch?</h3>
+            <p>This stops Device Watch monitoring intent but keeps the network authorization so you can enable it again later.</p>
+            <div className="setup-actions">
+              <button type="button" className="secondary-action" disabled={pending !== null} onClick={() => setConfirmingDisable(false)}>Back</button>
+              <button type="button" className="danger-action" disabled={pending !== null} onClick={() => void run("disable", () => client.disableDeviceWatch(), setPending, setError, onMutationChanged)}>
+                {pending === "disable" ? "Disabling…" : "Disable Device Watch"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
   return (
-    <section className={`product-card setup-panel${verified ? " setup-panel--complete" : ""}`} aria-labelledby="setup-title">
+    <section className="product-card setup-panel" aria-labelledby="setup-title">
       <header className="setup-header">
         <div>
           <p className="eyebrow">Device Watch</p>
-          <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? "Device Watch is reporting current evidence" : awaitingEvidence ? "Verify Device Watch coverage" : "Device Watch coverage needs review"}</h2>
-          <p>{enrolled.interface.interface_name} is authorized and Device Watch is enabled. {verified
-            ? "Current passive neighbor evidence supports limited local visibility, not complete network or traffic monitoring."
-            : "Enabled intent does not establish current visibility; check the reported evidence and gaps before relying on it."}</p>
+          <h2 ref={heading} id="setup-title" tabIndex={-1}>{awaitingEvidence ? "Verify Device Watch coverage" : "Device Watch coverage needs review"}</h2>
+          <p>{enrolled.interface.interface_name} is authorized and Device Watch is enabled. Enabled intent does not establish current visibility; check the reported evidence and gaps before relying on it.</p>
         </div>
-        <span className="setup-step">{verified ? "Setup complete" : awaitingEvidence ? "Step 3 of 3" : "Coverage needs review"}</span>
+        <span className="setup-step">{awaitingEvidence ? "Step 3 of 3" : "Coverage needs review"}</span>
       </header>
       <div className="setup-body">
         <NetworkDetail network={enrolled.interface} />
         <div className="setup-verification" aria-live="polite">
-          <strong>{verified ? "Current limited coverage verified" : awaitingEvidence ? "Waiting for current coverage evidence" : `Current coverage: ${coverage?.label ?? "No report yet"}`}</strong>
-          <p>{verified
-            ? "Review the Coverage view for the observation point, evidence time, and known gaps."
-            : report?.next_step ?? "Refresh local evidence after the first passive collection, then review Coverage for scope and gaps."}</p>
+          <strong>{awaitingEvidence ? "Waiting for current coverage evidence" : `Current coverage: ${coverage?.label ?? "No report yet"}`}</strong>
+          <p>{report?.next_step ?? "The first passive collection usually arrives within a minute or two. This page refreshes by itself; Coverage shows the scope and gaps."}</p>
           <div className="setup-actions">
-            {!verified ? <button type="button" className="secondary-action" onClick={onChanged}>Refresh evidence</button> : null}
+            <button type="button" className="secondary-action" onClick={onChanged}>Refresh evidence</button>
             <button type="button" className="secondary-action" onClick={onReviewCoverage}>Review coverage evidence</button>
           </div>
         </div>
@@ -269,7 +302,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           </div>
         ) : (
           <div className="setup-actions setup-actions--end">
-            <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => setConfirmingDisable(true)}>Pause Device Watch</button>
+            <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => { disableOpenedVerified.current = verified; setConfirmingDisable(true); }}>Pause Device Watch</button>
           </div>
         )}
       </div>

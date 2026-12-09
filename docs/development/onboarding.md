@@ -52,7 +52,7 @@ The Overview setup card represents these states explicitly:
 - **Review authorization** — the selected interface/prefix scope is shown again before mutation.
 - **Network authorized / Device Watch off** — authorization succeeded but monitoring has not started.
 - **Awaiting coverage evidence** — Device Watch is enabled but a current coverage report is absent or unverified; setup remains at step three with a read-only refresh and a link to Coverage.
-- **Current limited coverage** — Device Watch reports `active-limited`; setup shows completion while explicitly describing passive neighbor-cache limits and linking to Coverage for evidence time and gaps.
+- **Current limited coverage** — Device Watch reports `active-limited`; setup shrinks to one line naming the watched interface and its prefixes, stating that Device Watch sees only what this Mac can see on that network, with **Pause Device Watch**. Overview's Coverage card links to the evidence time and gaps.
 - **Coverage needs review** — degraded, stale, disconnected, unavailable, or permission-required coverage never appears complete; the report's next step and Coverage view guide recovery.
 - **Setup paused** — session-only “Not now” state with an explicit Resume action.
 - **Disable confirmation** — pausing monitoring requires a second confirmation and explicitly says network authorization remains.

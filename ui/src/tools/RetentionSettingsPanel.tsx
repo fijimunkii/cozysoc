@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createDoubt, useAutoRead } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
-import { formatRetentionSeconds, type FixedRetentionClass, type RetentionPreview, type RetentionSettings, type RetentionSettingsClient, type RetentionSettingsLoader } from "./retention";
+import { formatRetentionSeconds, type FixedRetentionClass, type RetentionPreview, type RetentionSettingsClient, type RetentionSettingsLoader } from "./retention";
 import type { StorageRetentionApply } from "./storage";
 
 // ADR 0011 section 1: why the other classes stay fixed in this version.
@@ -19,11 +20,13 @@ const errorClassLabel = { "corrupt-evidence": "corrupt evidence", "work-budget":
 const definiteCodes = ["review_expired", "review_changed", "invalid_duration", "unavailable"];
 const definite = (error: unknown): error is SetupRequestError =>
   error instanceof SetupRequestError && (definiteCodes.includes(error.code) || (error.status >= 400 && error.status < 500));
+// Raised when a retention change ends with an unknown outcome. It is shared by
+// every mount of this card, so a card that appeared after the change was sent
+// distrusts its setting too.
+export const retentionDoubt = createDoubt();
 const unknownOutcome = "The result is unknown: the retention setting may or may not have changed. The setting is being read again; check it before trying again.";
 const when = (value: string) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
 const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 })} MiB`;
-
-type View = { kind: "loading" | "error" } | { kind: "ready"; data: RetentionSettings };
 
 export interface RetentionSettingsPanelProps {
   client: RetentionSettingsClient;
@@ -33,47 +36,46 @@ export interface RetentionSettingsPanelProps {
 }
 
 export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSettingsPanelProps) {
-  const [view, setView] = useState<View>({ kind: "loading" });
-  const [selected, setSelected] = useState<number | null>(null);
+  // The setting is read when the card appears and again with each refresh of
+  // the page, so a change being applied shows its progress without a click.
+  const { state, reading, doubted, reload, show } = useAutoRead(load, { doubt: retentionDoubt });
+  // The person's own choice. Until they make one, the current setting is the
+  // one selected, so a refresh never moves a choice they are reviewing.
+  const [picked, setPicked] = useState<number | null>(null);
   const [preview, setPreview] = useState<Exclude<RetentionPreview, { direction: "same" }> | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
-  const request = useRef<AbortController | null>(null);
   const mounted = useRef(true);
-
-  const read = useCallback(async () => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setView({ kind: "loading" });
-    try {
-      const data = await load(controller.signal);
-      if (request.current !== controller) return;
-      setView({ kind: "ready", data });
-      setSelected(data.standard_seconds % 86400 === 0 && data.preset_days.includes(data.standard_seconds / 86400) ? data.standard_seconds / 86400 : null);
-    } catch {
-      if (request.current === controller && !controller.signal.aborted) setView({ kind: "error" });
-    } finally {
-      if (request.current === controller) request.current = null;
-    }
-  }, [load]);
 
   useEffect(() => {
     mounted.current = true;
-    void read();
-    return () => { mounted.current = false; request.current?.abort(); request.current = null; };
-  }, [read]);
+    return () => { mounted.current = false; };
+  }, []);
 
-  const settings = view.kind === "ready" ? view.data : null;
+  // A change ended with an unknown outcome: no setting read before it is
+  // shown or acted on until a read that began after it has settled.
+  const withheld = state.kind === "ready" && doubted;
+  // A preview was made from a setting that is now in doubt: it cannot be confirmed.
+  useEffect(() => {
+    if (doubted) { setPreview(null); setAcknowledged(false); }
+  }, [doubted]);
+
+  const settings = state.kind === "ready" && !withheld ? state.data : null;
   const currentDays = settings && settings.standard_seconds % 86400 === 0 ? settings.standard_seconds / 86400 : null;
+  const selected = picked ?? (settings && currentDays !== null && settings.preset_days.includes(currentDays) ? currentDays : null);
+  // Read again and go back to the current setting as the selection.
+  const readAgain = () => { setPicked(null); reload(); };
 
   async function startPreview() {
     if (busy || selected === null) return;
     setBusy(true); setNotice(null); setPreview(null); setAcknowledged(false);
+    const raisedBefore = retentionDoubt.count();
     try {
       const result = await client.previewRetention(selected);
       if (!mounted.current) return;
+      // The setting came into doubt while the preview was being made.
+      if (retentionDoubt.count() !== raisedBefore) return;
       if (result.direction === "same") setNotice({ text: `Standard retention is already ${formatRetentionSeconds(result.current_seconds)}. Nothing to change.`, alert: false });
       else setPreview(result);
     } catch (error) {
@@ -91,20 +93,22 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
     try {
       const result = await client.applyRetention(pending.review_id, pending.target_days);
       if (!mounted.current) return;
-      setView({ kind: "ready", data: result.settings });
+      show(result.settings);
+      setPicked(null);
       setNotice({ text: applyResultText(result.outcome, result.standard_seconds, result.previous_seconds, result.shortened, result.replaced, result.clamping), alert: false });
       onChanged?.();
     } catch (error) {
+      // The change may have committed. This is raised whether or not this card
+      // is still on screen: the person may have left Tools and come back, and
+      // the card there now must not offer a change from the setting it read.
+      if (!definite(error)) { retentionDoubt.raise(); onChanged?.(); }
       if (!mounted.current) return;
       if (definite(error)) {
         setNotice({ text: /nothing was changed/i.test(error.message) ? error.message : `${error.message} Nothing was changed.`, alert: true });
-        if (error.code === "review_changed" || error.code === "review_expired") void read();
+        if (error.code === "review_changed" || error.code === "review_expired") readAgain();
       } else {
-        // The change may have committed: show no setting that may no longer
-        // hold, and read it again.
         setNotice({ text: unknownOutcome, alert: true });
-        void read();
-        onChanged?.();
+        setPicked(null);
       }
     } finally {
       if (mounted.current) setBusy(false);
@@ -113,21 +117,21 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
 
   return <section className="retention-setting" aria-labelledby="retention-setting-title">
     <h3 id="retention-setting-title">Standard retention setting</h3>
-    <p>Standard retention covers Device Watch neighbor observations, IP and hardware-address identity claims, arrival findings, and automatic-check runs and cycles. Shortening it applies to records already stored. Lengthening it applies only to records written afterwards. {clampedNote}</p>
-    <div aria-busy={view.kind === "loading"}>
-      {view.kind === "loading" ? <p role="status">Reading the retention setting…</p> : null}
-      {view.kind === "error" ? <p role="alert">The retention setting is unavailable. Retry the read; if the browser session expired, reopen the authenticated local Cozy SOC URL.</p> : null}
+    <div aria-busy={reading}>
+      {state.kind === "loading" || withheld ? <p role="status">Reading the retention setting…</p> : null}
+      {state.kind === "error" ? <>
+        <p role="alert">The retention setting could not be read. If the browser session expired, reopen Cozy SOC from the menu bar.</p>
+        <button type="button" disabled={busy} onClick={() => { setNotice(null); readAgain(); }}>Try again</button>
+      </> : null}
       {settings ? <>
         <p><strong>Standard evidence is kept for {formatRetentionSeconds(settings.standard_seconds)}</strong>{settings.saved
           ? settings.changed_at ? <>, set <time dateTime={settings.changed_at}>{when(settings.changed_at)}</time>{settings.previous_seconds ? `; previously ${formatRetentionSeconds(settings.previous_seconds)}` : ""}.</> : "."
           : ` (the default).`}</p>
         <ApplyState apply={settings.apply} />
-        <h4>Fixed in this version</h4>
-        <ul className="tool-list">{settings.fixed.map((item) => <li key={item.class}><strong>{fixedLabel[item.class]} · {formatRetentionSeconds(item.duration_seconds)}</strong><span>{fixedReason[item.class]}</span></li>)}</ul>
         <fieldset className="retention-presets" disabled={busy || preview !== null}>
           <legend>Keep standard evidence for</legend>
           {settings.preset_days.map((days) => <label key={days}>
-            <input type="radio" name="standard-retention" value={days} checked={selected === days} onChange={() => { setSelected(days); setNotice(null); }} />
+            <input type="radio" name="standard-retention" value={days} checked={selected === days} onChange={() => { setPicked(days); setNotice(null); }} />
             {` ${days} days${days === currentDays ? " (current)" : ""}${days === settings.default_days ? " (default)" : ""}`}
           </label>)}
         </fieldset>
@@ -135,13 +139,20 @@ export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSet
       </> : null}
       {preview ? <PreviewDetails preview={preview} acknowledged={acknowledged} onAcknowledge={setAcknowledged} /> : null}
       {preview ? <div className="retention-actions">
-        <button type="button" className="primary-action" disabled={busy || (needsAcknowledgement(preview) && !acknowledged)} onClick={() => { void confirm(); }}>Set standard retention to {preview.target_days} days</button>{" "}
+        <button type="button" className="primary-action" disabled={busy || doubted || (needsAcknowledgement(preview) && !acknowledged)} onClick={() => { void confirm(); }}>Set standard retention to {preview.target_days} days</button>{" "}
         <button type="button" disabled={busy} onClick={() => { setPreview(null); setAcknowledged(false); setNotice({ text: "Cancelled. Nothing was changed.", alert: false }); }}>Cancel</button>
       </div> : null}
       {notice ? <p role={notice.alert ? "alert" : "status"}>{notice.text}</p> : null}
     </div>
-    {view.kind !== "loading" ? <button type="button" disabled={busy} onClick={() => { setNotice(null); void read(); }}>{view.kind === "error" ? "Retry retention read" : "Refresh retention setting"}</button> : null}
-    <p className="retention-hint">You can also use <code>cozysoc storage retention</code> in Terminal.</p>
+    <details className="card-limits">
+      <summary>How retention works, and what stays fixed</summary>
+      <p>Standard retention covers Device Watch neighbor observations, IP and hardware-address identity claims, arrival findings, and automatic-check runs and cycles. Shortening it applies to records already stored. Lengthening it applies only to records written afterwards. {clampedNote}</p>
+      {settings ? <>
+        <h4>Fixed in this version</h4>
+        <ul className="tool-list">{settings.fixed.map((item) => <li key={item.class}><strong>{fixedLabel[item.class]} · {formatRetentionSeconds(item.duration_seconds)}</strong><span>{fixedReason[item.class]}</span></li>)}</ul>
+      </> : null}
+      <p className="retention-hint">You can also use <code>cozysoc storage retention</code> in Terminal.</p>
+    </details>
   </section>;
 }
 
@@ -169,7 +180,7 @@ function PreviewDetails({ preview, acknowledged, onAcknowledge }: { preview: Exc
       <p>Longer retention uses more of the database: {mib(preview.database.used_bytes)} used of the {mib(preview.database.max_bytes)} limit ({{ current: "within quota", pressure: "approaching quota", "at-quota": "at quota" }[preview.database.quota_state]}).</p>
     </>}
     {preview.replaces_applying && preview.direction === "shorter" ? <p>An earlier change is still being applied to stored records. This change replaces it, and the clamp starts again with the new duration.</p> : null}
-    <p>{clampedNote} Only the standard class changes; the classes above stay fixed.</p>
+    <p>{clampedNote} Only the standard class changes; the other classes stay fixed.</p>
     {needsAcknowledgement(preview) ? <label className="retention-acknowledge">
       <input type="checkbox" checked={acknowledged} onChange={(event) => onAcknowledge(event.currentTarget.checked)} />
       {" "}I understand that stored records past {target} expire and cannot be brought back.

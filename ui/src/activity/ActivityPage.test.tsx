@@ -13,13 +13,43 @@ const activity = parseDeviceActivity({
 });
 
 describe("ActivityPage", () => {
-  it("separates first observations, address changes, and latest positive evidence", () => {
-    render(<ActivityPage activity={activity} mode="live" />);
-    expect(screen.getByText("First observed")).toBeTruthy();
-    expect(screen.getByText("Address changed")).toBeTruthy();
-    expect(screen.getByText("Observed recently")).toBeTruthy();
-    expect(screen.getByText(/changed from 192.168.1.10 to 192.168.1.20/)).toBeTruthy();
+  it("leads with what changed and folds each device's latest sighting away", () => {
+    const { container } = render(<ActivityPage activity={activity} mode="live" />);
+    const changes = container.querySelector(".activity-list-card")!;
+    expect(changes.textContent).toContain("First seen");
+    expect(changes.textContent).toContain("Address changed");
+    expect(changes.textContent).not.toContain("Last seen at");
+    expect(screen.getByText(/IPv4 address changed from 192.168.1.10 to 192.168.1.20/)).toBeTruthy();
+    expect(screen.getByText("Seen for the first time, at 192.168.1.10.")).toBeTruthy();
+    const fold = screen.getByText("Other recent sightings (1)").closest("details")!;
+    expect(fold.open).toBe(false);
+    expect(fold.textContent).toContain("Last seen at 192.168.1.20.");
+    // The fold does not claim to hold every device's latest sighting.
+    expect(fold.textContent).toContain("where that sighting is not already listed above as a change");
     expect(screen.queryByText(/departed|left|offline/i)).toBeNull();
+  });
+  it("names a device by its label, marks a private hardware address, and never shows the stored identifier", () => {
+    const unnamed = { ...activity, items: activity.items.map((item, index) => {
+      if (index !== 2) return item;
+      const { user_label: _label, ...rest } = item;
+      return { ...rest, hardware_address: "48:e1:e9:b8:8c:ac" };
+    }) };
+    render(<ActivityPage activity={unnamed} mode="live" />);
+    expect(screen.getByRole("heading", { name: "Unnamed device" })).toBeTruthy();
+    expect(screen.getAllByText(/\(private address\)/)).toHaveLength(2);
+    expect(document.body.textContent).not.toContain("device.one");
+  });
+  it("says so when devices were seen but nothing changed", () => {
+    render(<ActivityPage activity={{ ...activity, items: [activity.items[0]!] }} mode="live" />);
+    expect(screen.getByText("No new devices or address changes")).toBeTruthy();
+    expect(screen.getByText("Other recent sightings (1)")).toBeTruthy();
+    expect(screen.queryByText("No positive device activity in this window")).toBeNull();
+  });
+  it("does not say nothing changed when the window was cut to its newest items", () => {
+    render(<ActivityPage activity={{ ...activity, items: [activity.items[0]!], truncated: true }} mode="live" />);
+    expect(screen.getByText("No new devices or address changes among the items shown")).toBeTruthy();
+    expect(screen.getByText(/An earlier change in the window may not be among them/)).toBeTruthy();
+    expect(screen.queryByText("No new devices or address changes")).toBeNull();
   });
   it("explains quiet activity without claiming safety", () => {
     render(<ActivityPage activity={{ ...activity, items: [] }} mode="live" />);

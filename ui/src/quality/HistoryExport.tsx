@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 interface Props<T> {
   data: T;
@@ -11,10 +11,14 @@ interface Props<T> {
 export function HistoryExport<T>({ data, label, filename, privacy, serialize }: Props<T>) {
   const [json, setJSON] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // The list this preview was made from. The list refreshes by itself, so a
+  // preview can outlive it: the file saved is always the preview as reviewed.
+  const reviewed = useRef<T | null>(null);
 
   function review() {
     try {
       setJSON(serialize(data));
+      reviewed.current = data;
       setFailed(false);
     } catch {
       setJSON(null);
@@ -32,14 +36,15 @@ export function HistoryExport<T>({ data, label, filename, privacy, serialize }: 
     window.setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  return <div className="quality-history-export">
-    <h3>Save this {label} history snapshot</h3>
+  return <details className="quality-history-export">
+    <summary>Save this {label} history as a file</summary>
     <p>{privacy} This file contains only the records in this bounded read, with its original window and truncation flags. It is not a complete history or backup. Review the exact JSON before saving it locally; Cozy SOC neither rereads the controller nor uploads it.</p>
     <button type="button" onClick={review}>Review {label} history JSON</button>
-    {failed ? <p role="alert">This history snapshot cannot be exported. Refresh the history list and try again.</p> : null}
+    {failed ? <p role="alert">This history snapshot cannot be exported. Try again after the list refreshes.</p> : null}
     {json !== null ? <>
+      {reviewed.current !== data ? <p role="note">The list above has refreshed since this preview was made. Saving saves the preview exactly as shown here; review again to use the newer list.</p> : null}
       <pre tabIndex={0} aria-label={`${label} history JSON preview`}>{json}</pre>
       <button type="button" onClick={save}>Save {label} history JSON</button>
     </> : null}
-  </div>;
+  </details>;
 }

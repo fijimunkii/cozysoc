@@ -7,17 +7,20 @@ candidate targets the exact 26.7.4 API shape. A native, foreground-only
 `opnsense-disconnect` disables local intent before removing the protected
 credential. `opnsense-collect ENROLLED_SCOPE_ID` permits one separately approved
 ARP/NDP read; the authenticated local browser offers its own one-use review
-and approval for the same bounded collector. The Tools page can request a
-fresh status-only read and open a
+and approval for the same bounded collector. The Tools page makes a fresh
+status-only read only when the person asks, with **Check OPNsense status** or
+**Check again**, never when the page opens or refreshes, and can open a
 validated credential-free link to the router's own admin page. The link is
-withheld when the router shares the Cozy SOC web session's host. There is no
-browser connection setup or background polling,
+withheld when the router shares the Cozy SOC web session's host. The status
+read does not follow the page's one-minute refresh, so the router is not
+polled. There is no browser connection setup,
 network-changing operation, or supported-router claim. An owned 26.7.4 lab
 must verify response schema, TLS enrollment, effective privileges, failures,
 and recovery before the adapter can be listed as supported.
 
-The Tools page can also read the newest 100 retained neighbor observations for
-the active enrolled scope. This local, authenticated read makes the captured
+The Tools page also reads the newest 100 retained neighbor observations for
+the active enrolled scope: when the page is opened, with each refresh of the
+page, and after an approved collection answers. This local, authenticated read makes the captured
 address, MAC, interface, address family, time and evidence ID inspectable; it
 does not send another router request. A truncated view says so. The rows stay
 separate from Device Watch identity and presence and expire under the ephemeral

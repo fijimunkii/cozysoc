@@ -12,7 +12,7 @@ enablement do not turn checks on, and each run still needs its own approval or
 the standing approval of automatic checks. HTTPS and resolver checks remain on
 their separate native paths.
 
-The live Overview presents a target field and **Review one-shot check**. A
+The live Network page presents a target field and **Review one-shot check**. A
 successful review performs the read-only `network-quality.gateway-plan` call,
 including fresh interface and route/source inspection, and returns the target,
 source, interface/index, enrolled prefixes, fixed ICMP request limits and a

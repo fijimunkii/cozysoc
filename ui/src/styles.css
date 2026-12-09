@@ -438,3 +438,15 @@ select {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* One collapsed place per card for what its evidence does and does not show. */
+.card-limits { margin-top: 1rem; border-top: 1px solid #ebe8df; padding-top: .75rem; color: #62675e; font-size: .88rem; }
+.card-limits summary { cursor: pointer; color: #4e6651; font-weight: 600; }
+.card-limits summary:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }
+.card-limits p { line-height: 1.6; }
+.card-read-line { color: #6c7166; font-size: .85rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+/* A button inside a card that names no style of its own is a secondary action. */
+.product-card button:not([class]) { min-height: 36px; padding: 8px 14px; border: 1px solid #d2cfc5; border-radius: 10px; background: #fffef9; color: #4d524a; font-size: .84rem; font-weight: 700; cursor: pointer; }
+.product-card button:not([class]):disabled { cursor: not-allowed; opacity: .55; }
+.product-card button:not([class]):focus-visible { outline: 3px solid #262923; outline-offset: 2px; }
