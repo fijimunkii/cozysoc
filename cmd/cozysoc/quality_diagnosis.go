@@ -109,16 +109,38 @@ func diagnosisCycle(c storage.AutomaticCycleRuns) (api.QualityDiagnosisCycle, er
 		return out, nil
 	}
 	var summary map[string]string
-	if json.Unmarshal(c.Cycle.Summary, &summary) != nil || len(summary) != 2 {
+	if json.Unmarshal(c.Cycle.Summary, &summary) != nil {
 		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
 	}
+	// A cycle of an approval with router names (ADR 0013) also records that
+	// layer and its counts; they are not part of the comparison, but they must
+	// still be well formed.
+	gateway, resolver := 0, 0
 	for layer, value := range summary {
-		switch {
-		case layer != "gateway" && layer != "resolver":
-			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
-		case value != "ran" && value != "skipped" && value != "disabled":
+		switch layer {
+		case "gateway":
+			gateway++
+		case "resolver":
+			resolver++
+		case routerNamesLayer:
+			if value != layerRan && value != layerSkipped && value != layerDisabled {
+				return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+			}
+			continue
+		case namesAsked, namesNamed, namesNone, namesNoAnswer:
+			if len(value) != 1 || value[0] < '0' || value[0] > byte('0'+routerNamesPerCycle) {
+				return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+			}
+			continue
+		default:
 			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
 		}
+		if value != "ran" && value != "skipped" && value != "disabled" {
+			return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
+		}
+	}
+	if gateway != 1 || resolver != 1 {
+		return api.QualityDiagnosisCycle{}, storage.ErrQualityHistory
 	}
 	out.Finished, out.Gateway, out.Resolver = true, summary["gateway"], summary["resolver"]
 	return out, nil
