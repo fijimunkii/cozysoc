@@ -2,6 +2,7 @@ import type { DeviceActivityList } from "../activity/activity";
 import type { DevicePresence } from "./devices";
 
 // The addresses a device was last seen with, taken from the activity window.
+// Used only for a device the controller lists no addresses for.
 export interface AddressHint { address: string; hardware_address: string }
 export type AddressHints = ReadonlyMap<string, AddressHint>;
 
@@ -12,21 +13,44 @@ export function deviceName(device: Pick<DevicePresence, "user_label">): string {
   return device.user_label ?? "Unnamed device";
 }
 
-// What tells one device from another on a row: the addresses it was last seen
-// with, when the activity window has them, otherwise a short reference.
-export function deviceSubtitle(device: Pick<DevicePresence, "id">, hints?: AddressHints): string {
+type Addressed = Pick<DevicePresence, "id" | "ip_addresses" | "hardware_addresses">;
+
+// The one address and one hardware address a row shows for a device. The
+// controller lists a device's own addresses, newest first: the newest IPv4
+// one is shown if it has any, because that is the one a person recognizes
+// from a router page, otherwise the newest IPv6 one. A controller that does
+// not list addresses leaves the activity window as the only source, and a
+// device with neither has none.
+function shownAddresses(device: Addressed, hints?: AddressHints): { address?: string; hardware?: string } {
+  const listed = device.ip_addresses ?? [];
+  const address = listed.find((ip) => !ip.includes(":")) ?? listed[0];
+  const hardware = device.hardware_addresses?.[0];
+  if (address !== undefined || hardware !== undefined) {
+    return { ...(address === undefined ? {} : { address }), ...(hardware === undefined ? {} : { hardware }) };
+  }
   const hint = hints?.get(device.id);
-  if (hint === undefined) return `Ref ${shortDeviceRef(device.id)}`;
-  return `${hint.address} · ${hint.hardware_address}${isPrivateHardwareAddress(hint.hardware_address) ? " (private address)" : ""}`;
+  return hint === undefined ? {} : { address: hint.address, hardware: hint.hardware_address };
+}
+
+function addressText({ address, hardware }: { address?: string; hardware?: string }, markPrivate: boolean): string | undefined {
+  const parts: string[] = [];
+  if (address !== undefined) parts.push(address);
+  if (hardware !== undefined) parts.push(`${hardware}${markPrivate && isPrivateHardwareAddress(hardware) ? " (private address)" : ""}`);
+  return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
+// What tells one device from another on a row: the addresses it was last seen
+// with, otherwise a short reference.
+export function deviceSubtitle(device: Addressed, hints?: AddressHints): string {
+  return addressText(shownAddresses(device, hints), true) ?? `Ref ${shortDeviceRef(device.id)}`;
 }
 
 // How a device is named in a list to choose from. Two records can share an
 // address and a hardware address, which is exactly when someone is choosing
 // between them, so the short reference is always part of the option.
-export function deviceOptionLabel(device: Pick<DevicePresence, "id" | "user_label">, hints?: AddressHints): string {
-  const hint = hints?.get(device.id);
-  const addresses = hint === undefined ? "" : ` · ${hint.address} · ${hint.hardware_address}`;
-  return `${deviceName(device)}${addresses} · Ref ${shortDeviceRef(device.id)}`;
+export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label">, hints?: AddressHints): string {
+  const addresses = addressText(shownAddresses(device, hints), false);
+  return `${deviceName(device)}${addresses === undefined ? "" : ` · ${addresses}`} · Ref ${shortDeviceRef(device.id)}`;
 }
 
 // The last eight characters of the identifier: enough to tell two unnamed
