@@ -23,7 +23,7 @@ export function HistoryRuns<T extends { run_id: string }>({ runs, usual, millis,
     <p className="history-summary">
       <strong>{usualCount === runs.length ? `All ${runs.length} ${usualLabel}` : `${usualCount} of ${runs.length} ${usualLabel}`}</strong>
       {median === undefined ? null : <> · median {median.toFixed(1)} ms</>}
-      {" · newest "}<time dateTime={startedAt(newest)}>{new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(startedAt(newest)))}</time>
+      {" · newest "}<time dateTime={startedAt(newest)}>{new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(startedAt(newest)))}</time>
     </p>
     {unusual.length > 0 ? <>
       <h3 className="history-attention-title">{unusual.length === 1 ? `1 ${kind} needs a look` : `${unusual.length} ${kind}s need a look`}</h3>
