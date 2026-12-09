@@ -17,6 +17,9 @@ type DeviceEvidenceSummary struct {
 	Device    domain.Device `json:"device"`
 	FirstSeen time.Time     `json:"first_seen"`
 	LastSeen  time.Time     `json:"last_seen"`
+	// Addresses is filled only by the device list: at most
+	// MaxDeviceListAddresses IP and as many hardware addresses, newest first.
+	Addresses []DeviceAddress `json:"addresses,omitempty"`
 }
 
 type DeviceEvidenceQuery struct {
@@ -263,8 +266,13 @@ func (s *Store) ListDeviceEvidence(ctx context.Context, query DeviceEvidenceQuer
 	if err != nil {
 		return DeviceEvidencePage{}, err
 	}
-	return deviceEvidencePage(devices, q.Limit), nil
+	page := deviceEvidencePage(devices, q.Limit)
+	if err := addLegacyDeviceAddresses(ctx, s.conn, now, q, page.Devices); err != nil {
+		return DeviceEvidencePage{}, err
+	}
+	return page, nil
 }
+
 func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, now time.Time, query DeviceEvidenceQuery) ([]DeviceEvidenceSummary, error) {
 	args := []any{query.ScopeID, unixNanos(query.AsOf), unixNanos(now)}
 	cursor := ""

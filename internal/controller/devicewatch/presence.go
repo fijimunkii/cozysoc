@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -23,6 +24,12 @@ type DevicePresence struct {
 	FirstSeen time.Time     `json:"first_seen"`
 	LastSeen  time.Time     `json:"last_seen"`
 	State     PresenceState `json:"state"`
+	// The addresses the device's retained identity evidence carries, most
+	// recently observed first and at most storage.MaxDeviceListAddresses of
+	// each. They say where the device was seen, not where it is now: State
+	// and LastSeen carry that. Only the device list fills them.
+	IPAddresses       []string `json:"ip_addresses,omitempty"`
+	HardwareAddresses []string `json:"hardware_addresses,omitempty"`
 }
 
 type PresencePage struct {
@@ -73,11 +80,24 @@ func PresenceFromEvidence(summary storage.DeviceEvidenceSummary, asOf time.Time)
 	if age >= 0 && age <= presenceFreshWindow {
 		state = PresenceVisible
 	}
-	return DevicePresence{
+	presence := DevicePresence{
 		ID:        summary.Device.ID,
 		UserLabel: summary.Device.UserLabel,
 		FirstSeen: summary.FirstSeen,
 		LastSeen:  summary.LastSeen,
 		State:     state,
 	}
+	for _, address := range summary.Addresses {
+		switch address.Kind {
+		case domain.ClaimIPv4, domain.ClaimIPv6:
+			if len(presence.IPAddresses) < storage.MaxDeviceListAddresses {
+				presence.IPAddresses = append(presence.IPAddresses, address.Value)
+			}
+		case domain.ClaimMAC:
+			if len(presence.HardwareAddresses) < storage.MaxDeviceListAddresses {
+				presence.HardwareAddresses = append(presence.HardwareAddresses, address.Value)
+			}
+		}
+	}
+	return presence
 }

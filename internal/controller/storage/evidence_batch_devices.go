@@ -17,11 +17,14 @@ const evidenceBatchDeviceListMaxCandidates = 1024
 // ListDeviceEvidence combines retained legacy/batch summaries in the caller's
 // snapshot. It preserves device-ID pagination and derives last-seen from original
 // claims, never a routing bound or an inferred continuous presence interval.
+//
+// Each row also carries a bounded set of the device's addresses: see
+// MaxDeviceListAddresses and addOriginalDeviceAddresses.
 func (s *MixedIdentitySnapshot) ListDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery) (DeviceEvidencePage, error) {
-	return s.listCorrectedDeviceEvidence(ctx, query)
+	return s.listCorrectedDeviceEvidence(ctx, query, newDeviceListRead())
 }
 
-func (s *MixedIdentitySnapshot) listOriginalDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery) (DeviceEvidencePage, error) {
+func (s *MixedIdentitySnapshot) listOriginalDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery, read *deviceListRead) (DeviceEvidencePage, error) {
 	if s == nil || s.legacy == nil {
 		return DeviceEvidencePage{}, ErrEvidenceBatchData
 	}
@@ -37,7 +40,7 @@ func (s *MixedIdentitySnapshot) listOriginalDeviceEvidence(ctx context.Context, 
 	if len(legacy) > q.Limit {
 		throughID = legacy[q.Limit].Device.ID
 	}
-	batch, err := listBatchDeviceEvidence(ctx, s.legacy.tx, s.legacy.now, q, throughID)
+	batch, err := listBatchDeviceCandidates(ctx, s.legacy.tx, s.legacy.now, q, throughID, false, read)
 	if err != nil {
 		return DeviceEvidencePage{}, err
 	}
@@ -52,7 +55,11 @@ func (s *MixedIdentitySnapshot) listOriginalDeviceEvidence(ctx context.Context, 
 		devices = append(devices, item)
 	}
 	sort.Slice(devices, func(i, j int) bool { return devices[i].Device.ID < devices[j].Device.ID })
-	return deviceEvidencePage(devices, q.Limit), nil
+	page := deviceEvidencePage(devices, q.Limit)
+	if err := s.addOriginalDeviceAddresses(ctx, q, page.Devices, read); err != nil {
+		return DeviceEvidencePage{}, err
+	}
+	return page, nil
 }
 
 // Keep devices before routes and batches in the SQLite join order. Otherwise
@@ -73,13 +80,11 @@ const batchDeviceListCandidateSQL = `SELECT d.id,d.user_label,d.created_at_ns,d.
  AND (?='' OR d.id<=?)
  ORDER BY d.id,b.last_claim_ns DESC,b.id DESC LIMIT 1`
 
-func listBatchDeviceEvidence(ctx context.Context, tx *sql.Tx, now time.Time, q DeviceEvidenceQuery, throughID string) ([]DeviceEvidenceSummary, error) {
-	return listBatchDeviceCandidates(ctx, tx, now, q, throughID, false)
-}
-
 // requireValidity selects scope membership, whose legacy contract includes both
 // claim and link presence intervals. History summaries deliberately omit them.
-func listBatchDeviceCandidates(ctx context.Context, tx *sql.Tx, now time.Time, q DeviceEvidenceQuery, throughID string, requireValidity bool) ([]DeviceEvidenceSummary, error) {
+// A device-list read passes its working state so the addresses in each batch
+// decoded here are not decoded again; scope membership passes none.
+func listBatchDeviceCandidates(ctx context.Context, tx *sql.Tx, now time.Time, q DeviceEvidenceQuery, throughID string, requireValidity bool, read *deviceListRead) ([]DeviceEvidenceSummary, error) {
 	devices := make([]DeviceEvidenceSummary, 0, q.Limit+1)
 	cursorDevice := q.AfterID
 	var cursorTime, cursorBatch int64
@@ -111,6 +116,9 @@ func listBatchDeviceCandidates(ctx context.Context, tx *sql.Tx, now time.Time, q
 			device.RetiredAt = &at
 		}
 		if err := domain.ValidateDevice(device); err != nil {
+			return nil, err
+		}
+		if err := read.noteBatch(device.ID, candidate.ID, records, q.AsOf, now); err != nil {
 			return nil, err
 		}
 		latest := DeviceEvidenceSummary{Device: device, FirstSeen: device.CreatedAt}

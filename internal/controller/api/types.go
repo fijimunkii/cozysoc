@@ -189,12 +189,23 @@ type CapabilityList struct {
 	Capabilities         []capability.Instance `json:"capabilities"`
 }
 
+// MaxDeviceListAddresses bounds ip_addresses and hardware_addresses on one
+// device-list row.
+const MaxDeviceListAddresses = 4
+
 type DevicePresence struct {
 	ID        string    `json:"id"`
 	UserLabel string    `json:"user_label,omitempty"`
 	FirstSeen time.Time `json:"first_seen"`
 	LastSeen  time.Time `json:"last_seen"`
 	State     string    `json:"state"`
+	// Present only in the device list, and only for a device whose retained
+	// identity evidence carries an address: at most MaxDeviceListAddresses of
+	// each, most recently observed first. IP addresses are canonical IPv4 or
+	// IPv6 text without a zone; hardware addresses are lowercase with colons.
+	// They are a short label for the row, not the device's address history.
+	IPAddresses       []string `json:"ip_addresses,omitempty"`
+	HardwareAddresses []string `json:"hardware_addresses,omitempty"`
 }
 
 type DeviceList struct {

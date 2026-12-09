@@ -33,7 +33,7 @@ func (s *MixedIdentitySnapshot) listOriginalDevicesForScope(ctx context.Context,
 	if len(legacy) > q.Limit {
 		through = legacy[q.Limit].ID
 	}
-	batch, err := listBatchDeviceCandidates(ctx, s.legacy.tx, now, DeviceEvidenceQuery{ScopeID: q.ScopeID, AsOf: q.AsOf, AfterID: q.AfterID, Limit: q.Limit}, through, true)
+	batch, err := listBatchDeviceCandidates(ctx, s.legacy.tx, now, DeviceEvidenceQuery{ScopeID: q.ScopeID, AsOf: q.AsOf, AfterID: q.AfterID, Limit: q.Limit}, through, true, nil)
 	if err != nil {
 		return DevicePage{}, err
 	}

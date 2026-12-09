@@ -306,11 +306,13 @@ func (h *controllerAPIHandler) Devices(ctx context.Context) (api.DeviceList, err
 	result.Devices = make([]api.DevicePresence, 0, len(presence.Devices))
 	for _, device := range presence.Devices {
 		result.Devices = append(result.Devices, api.DevicePresence{
-			ID:        device.ID,
-			UserLabel: device.UserLabel,
-			FirstSeen: device.FirstSeen,
-			LastSeen:  device.LastSeen,
-			State:     string(device.State),
+			ID:                device.ID,
+			UserLabel:         device.UserLabel,
+			FirstSeen:         device.FirstSeen,
+			LastSeen:          device.LastSeen,
+			State:             string(device.State),
+			IPAddresses:       device.IPAddresses,
+			HardwareAddresses: device.HardwareAddresses,
 		})
 	}
 	return result, nil

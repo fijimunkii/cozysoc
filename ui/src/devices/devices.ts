@@ -4,6 +4,12 @@ const maxDevices = 4096;
 const maxIdentifierLength = 128;
 const maxLabelLength = 160;
 const maxTimestampLength = 64;
+// The controller lists at most this many addresses of each kind on a row.
+export const maxDeviceListAddresses = 4;
+const maxIPAddressLength = 45;
+const ipv4Pattern = /^(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+const ipv6GroupPattern = /^(?:0|[1-9a-f][0-9a-f]{0,3})$/;
+const hardwareAddressPattern = /^[0-9a-f]{2}(?::[0-9a-f]{2}){5,19}$/;
 const controlCharacters = /[\u0000-\u001f\u007f]/;
 const identifierPattern = /^[a-z][a-z0-9._:-]{0,127}$/;
 
@@ -15,6 +21,12 @@ export interface DevicePresence {
   first_seen: string;
   last_seen: string;
   state: DevicePresenceState;
+  // Addresses the device's retained identity evidence carries, most recently
+  // observed first and at most maxDeviceListAddresses of each. They say where
+  // the device was seen, not where it is now. Absent when the device has no
+  // address evidence or the controller predates these fields.
+  ip_addresses?: string[];
+  hardware_addresses?: string[];
 }
 
 export interface DeviceList {
@@ -96,9 +108,43 @@ export function parseDevicePresence(input: unknown): DevicePresence {
   if (Date.parse(firstSeen) > Date.parse(lastSeen)) throw new DeviceLoadError(`device ${id} first_seen is after last_seen`);
   if (value.state !== "visible" && value.state !== "uncertain") throw new DeviceLoadError(`device ${id} has an invalid presence state`);
   const label = optionalText(value.user_label, `device ${id} user_label`, maxLabelLength);
+  const ipAddresses = optionalAddresses(value.ip_addresses, `device ${id} ip_addresses`, isListedIPAddress);
+  const hardwareAddresses = optionalAddresses(value.hardware_addresses, `device ${id} hardware_addresses`, (text) => hardwareAddressPattern.test(text));
   const device: DevicePresence = { id, first_seen: firstSeen, last_seen: lastSeen, state: value.state };
   if (label !== undefined) device.user_label = label;
+  if (ipAddresses !== undefined) device.ip_addresses = ipAddresses;
+  if (hardwareAddresses !== undefined) device.hardware_addresses = hardwareAddresses;
   return device;
+}
+
+// An absent field is a device without that kind of address evidence, or an
+// answer from a controller that predates the field. A present one must be the
+// exact bounded shape the controller documents: anything else is rejected,
+// never trimmed or repaired.
+function optionalAddresses(input: unknown, field: string, valid: (text: string) => boolean): string[] | undefined {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || input.length === 0 || input.length > maxDeviceListAddresses) throw new DeviceLoadError(`${field} is invalid`);
+  const seen = new Set<string>();
+  for (const item of input) {
+    if (typeof item !== "string" || !valid(item) || seen.has(item)) throw new DeviceLoadError(`${field} is invalid`);
+    seen.add(item);
+  }
+  return [...(input as string[])];
+}
+
+// Lowercase IPv4 or IPv6 text without a zone, a port, brackets, or leading
+// zeros. An IPv4 tail is accepted only in the IPv4-mapped form ::ffff:a.b.c.d.
+function isListedIPAddress(text: string): boolean {
+  if (text.length === 0 || text.length > maxIPAddressLength) return false;
+  if (!text.includes(":")) return ipv4Pattern.test(text);
+  const mapped = "::ffff:";
+  if (text.includes(".")) return text.startsWith(mapped) && ipv4Pattern.test(text.slice(mapped.length));
+  // At most one "::", which stands for one or more zero groups.
+  const halves = text.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((part) => part === "" ? [] : part.split(":"));
+  if (!groups.every((group) => ipv6GroupPattern.test(group))) return false;
+  return halves.length === 2 ? groups.length <= 7 : groups.length === 8;
 }
 
 function objectValue(input: unknown, field: string): Record<string, unknown> {
