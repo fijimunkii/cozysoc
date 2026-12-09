@@ -10,6 +10,7 @@ import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
 import { DevicesPage, emptyDeviceDeletionMemory, type DeviceDeletionMemory } from "./devices/DevicesPage";
 import { loadDeviceDetailFromWeb } from "./devices/detail";
+import { addressHints } from "./devices/display";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionClient, type DeviceDeletionStatusLoader } from "./devices/deletion";
 import { parseDeviceList } from "./devices/devices";
 import { demoCoverageRaw } from "./demo/coverage";
@@ -257,6 +258,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   };
   const activeData = view.mode === "live" || view.mode === "demo" ? view.data : undefined;
   const quality = view.mode === "live" ? "live" : "demo";
+  // The addresses each device was last seen with, from the same read as the
+  // device list, so rows can show an address where there is no name.
+  const hints = useMemo(() => addressHints(activeData?.activity), [activeData?.activity]);
   const copy = pageCopy[page];
 
   return (
@@ -298,7 +302,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "overview" ? (
           <>
             {view.mode === "live" ? <SetupPanel data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
-            <OverviewPage data={activeData} mode={quality} onNavigate={setPage} loadFindings={loadFindings}
+            <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={setPage} loadFindings={loadFindings}
               connection={<ConnectionSummary key={`summary-${view.mode}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
           </>
         ) : null}
@@ -329,8 +333,8 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : view.mode === "live"
-            ? <DevicesPage devices={activeData.devices} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
-            : <DevicesPage devices={activeData.devices} />
+            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
+            : <DevicesPage devices={activeData.devices} addressHints={hints} />
         ) : null}
         {activeData && page === "activity" ? (
           activeData.activity === null

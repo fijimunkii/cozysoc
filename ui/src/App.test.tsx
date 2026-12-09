@@ -108,7 +108,7 @@ describe("App product navigation", () => {
     const refresh = screen.getByRole("button", { name: "Refresh" });
     refresh.focus();
     fireEvent.click(refresh);
-    expect(await screen.findByText("device.two")).toBeTruthy();
+    expect(await screen.findByText("Ref vice.two")).toBeTruthy();
     expect(loadData).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(refresh);
   });
@@ -134,7 +134,7 @@ describe("App product navigation", () => {
       await act(async () => { vi.advanceTimersByTime(60_000); });
       expect(loadData).toHaveBeenCalledTimes(2);
       expect(screen.getByRole("heading", { name: "What Cozy SOC has actually seen" })).toBeTruthy();
-      expect(screen.getByText("device.two")).toBeTruthy();
+      expect(screen.getByText("Ref vice.two")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

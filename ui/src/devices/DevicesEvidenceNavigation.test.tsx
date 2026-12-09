@@ -13,14 +13,14 @@ describe("Devices evidence navigation", () => {
     const loadDetail = vi.fn(async () => detail);
     render(<DevicesPage devices={devices} loadDetail={loadDetail} />);
     expect(loadDetail).not.toHaveBeenCalled();
-    const open = screen.getByRole("button", { name: "View evidence" });
+    const open = screen.getByRole("button", { name: /^View evidence/ });
     open.focus();
     fireEvent.click(open);
     const detailHeading = await screen.findByRole("heading", { name: "Speaker" });
     await waitFor(() => expect(document.activeElement).toBe(detailHeading));
     expect(loadDetail).toHaveBeenCalledWith("device.one");
     fireEvent.click(screen.getByRole("button", { name: "Back to devices" }));
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Visible network identities" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
   });
 
   it("keeps focus in the evidence view through loading, failure, and retry", async () => {
@@ -29,7 +29,7 @@ describe("Devices evidence navigation", () => {
       .mockImplementationOnce(() => new Promise<typeof detail>((_resolve, reject) => { rejectRead = reject; }))
       .mockResolvedValue(detail);
     render(<DevicesPage devices={devices} loadDetail={loadDetail} />);
-    fireEvent.click(screen.getByRole("button", { name: "View evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading device evidence" }));
     await act(async () => { rejectRead(new Error("offline")); });
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Device evidence is unavailable" }));
@@ -37,50 +37,50 @@ describe("Devices evidence navigation", () => {
     const detailHeading = await screen.findByRole("heading", { name: "Speaker" });
     await waitFor(() => expect(document.activeElement).toBe(detailHeading));
     fireEvent.click(screen.getByRole("button", { name: "Back to devices" }));
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Visible network identities" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
   });
 
   it("keeps read-only/demo rows from exposing live evidence fetch controls", () => {
     render(<DevicesPage devices={devices} />);
-    expect(screen.queryByRole("button", { name: "View evidence" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^View evidence/ })).toBeNull();
   });
 
   it("closes old evidence when a refreshed device list changes scope", async () => {
     const { rerender } = render(<DevicesPage devices={devices} loadDetail={async () => detail} />);
-    fireEvent.click(screen.getByRole("button", { name: "View evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
     await screen.findByRole("heading", { name: "Speaker" });
     rerender(<DevicesPage devices={otherScope} loadDetail={async () => detail} />);
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Visible network identities" })).toBe(document.activeElement);
+    expect(screen.getByRole("heading", { name: "Devices on your network" })).toBe(document.activeElement);
     expect(screen.getByText("New scope device")).toBeTruthy();
   });
 
   it("closes detail when its device leaves the retained list", async () => {
     const { rerender } = render(<DevicesPage devices={devices} loadDetail={async () => detail} />);
-    fireEvent.click(screen.getByRole("button", { name: "View evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
     await screen.findByRole("heading", { name: "Speaker" });
     const empty = parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T13:01:00Z", truncated: false, devices: [] });
     rerender(<DevicesPage devices={empty} loadDetail={async () => detail} />);
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Visible network identities" })).toBe(document.activeElement);
+    expect(screen.getByRole("heading", { name: "Devices on your network" })).toBe(document.activeElement);
   });
 
   it("ignores an in-flight detail read after scope changes", async () => {
     let finishRead: (value: typeof detail) => void = () => undefined;
     const loadDetail = vi.fn(() => new Promise<typeof detail>((resolve) => { finishRead = resolve; }));
     const { rerender } = render(<DevicesPage devices={devices} loadDetail={loadDetail} />);
-    fireEvent.click(screen.getByRole("button", { name: "View evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
     expect(screen.getByRole("heading", { name: "Reading device evidence" })).toBeTruthy();
     rerender(<DevicesPage devices={otherScope} loadDetail={loadDetail} />);
     await act(async () => { finishRead(detail); });
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Visible network identities" })).toBe(document.activeElement);
+    expect(screen.getByRole("heading", { name: "Devices on your network" })).toBe(document.activeElement);
   });
 
   it("rejects detail from a scope different from the current list", async () => {
     const wrongScope = { ...detail, scope_id: "scope.other" };
     render(<DevicesPage devices={devices} loadDetail={async () => wrongScope} />);
-    fireEvent.click(screen.getByRole("button", { name: "View evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
     expect((await screen.findByText(/different network scope/)).textContent).toContain("Refresh the device list");
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
   });

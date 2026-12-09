@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { AppData } from "./app-data";
 import { useAutoRead } from "./auto-read";
 import { coverageStatePresentation } from "./coverage/presentation";
-import { deviceName, deviceSubtitle } from "./devices/display";
+import { deviceName, deviceSubtitle, type AddressHints } from "./devices/display";
 import { loadArrivalFindings, type ArrivalFindingList } from "./findings/arrivals";
 import { shortTime } from "./quality/ConnectionSummary";
 
@@ -14,8 +14,9 @@ const recentDeviceCount = 6;
 // network, what the last checks found, and what Cozy SOC can and cannot see.
 // `connection` is the network-check card; the app passes it in because it
 // reads for itself.
-export function OverviewPage({ data, mode, connection, onNavigate, loadFindings = loadArrivalFindings }: {
+export function OverviewPage({ data, mode, connection, hints, onNavigate, loadFindings = loadArrivalFindings }: {
   data: AppData;
+  hints?: AddressHints;
   mode: "live" | "demo";
   connection: ReactNode;
   onNavigate: (page: Destination) => void;
@@ -77,7 +78,7 @@ export function OverviewPage({ data, mode, connection, onNavigate, loadFindings 
           <ul className="recent-device-list">
             {recent.map((device) => (
               <li key={device.id}>
-                <div><strong>{deviceName(device)}</strong><span>{deviceSubtitle(device)}</span></div>
+                <div><strong>{deviceName(device)}</strong><span>{deviceSubtitle(device, hints)}</span></div>
                 <div><span className={`presence-dot presence-dot--${device.state}`} aria-hidden="true" />{device.state === "visible" ? "Visible now" : `Last seen ${shortTime(device.last_seen)}`}</div>
               </li>
             ))}
