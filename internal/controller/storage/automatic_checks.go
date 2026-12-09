@@ -113,10 +113,13 @@ func (s *Store) createAutomaticAuthorization(ctx context.Context, a AutomaticAut
 	if a.RouterNames {
 		names = 1
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	// Its own connection: on the store's connection, another caller's
+	// statement, such as a revocation, would run inside this transaction.
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return AutomaticAuthorization{}, ErrAutomaticAuthorization
 	}
+	defer endWrite()
 	defer tx.Rollback()
 	if replaced != "" {
 		result, err := tx.ExecContext(ctx, `UPDATE automatic_check_authorizations

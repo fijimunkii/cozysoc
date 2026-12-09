@@ -82,6 +82,7 @@ func TestWebAutomaticReviewWithNamesReplacesAndKeepsTheDNSCheck(t *testing.T) {
 		{SelectionID: review.Resolver.SelectionID, Endpoint: "8.8.8.8:53", Name: "example.com.", QueryType: "A", MayForwardUpstream: true},
 		{SelectionID: review.Resolver.SelectionID, Endpoint: "192.168.1.1:53", Name: "example.com.", QueryType: "A", OutsideEnrolledPrefixes: true, MayForwardUpstream: true},
 		{SelectionID: review.Resolver.SelectionID, Endpoint: "192.168.1.1:53", Name: "example.com.", QueryType: "A"},
+		{SelectionID: review.Resolver.SelectionID, Endpoint: "127.0.0.1:53", Name: "example.com.", QueryType: "A", OutsideEnrolledPrefixes: true, MayForwardUpstream: true},
 	} {
 		r := review
 		r.Resolver = &bad

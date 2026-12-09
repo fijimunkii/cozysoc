@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"sort"
@@ -68,7 +69,23 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 			break
 		}
 		lookupCtx, cancel := context.WithTimeout(runCtx, resolverudp.NameOperationTimeout)
-		answer, err := n.Lookup(lookupCtx, resolverudp.NameLookup{Source: source, Interface: iface.Index, Router: auth.Gateway, Address: pair.Address, Guard: guard})
+		deviceID := pair.DeviceID
+		// The guard also confirms, before the question leaves and before its
+		// answer counts, that the device has not been deleted meanwhile.
+		pairGuard := func(ctx context.Context) error {
+			if err := guard(ctx); err != nil {
+				return err
+			}
+			if usable, err := n.Usable(ctx, auth.ScopeID, deviceID); err != nil || !usable {
+				return errors.New("device is no longer available")
+			}
+			if now, ok := a.deps.Elapsed(); !ok || now >= deadline {
+				return errors.New("automatic cycle deadline passed")
+			}
+			return nil
+		}
+		current := func() bool { now, ok := a.deps.Elapsed(); return ok && now < deadline }
+		answer, err := n.Lookup(lookupCtx, resolverudp.NameLookup{Source: source, Interface: iface.Index, Router: auth.Gateway, Address: pair.Address, Guard: pairGuard, Current: current})
 		cancel()
 		release()
 		if answer.Sent {
@@ -106,7 +123,8 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 
 // routerNameAddressFresh is how recently a device must have been seen at an
 // address for the router's answer about it to be the device's.
-const routerNameAddressFresh = 10 * time.Minute
+// It matches the device list's "visible now".
+const routerNameAddressFresh = 3 * time.Minute
 
 // routerNameCandidates picks the pairs a cycle asks about: each device's
 // newest IPv4 address, if the device was seen at that address within
@@ -132,14 +150,19 @@ func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNa
 	holder := map[netip.Addr]held{}
 	newest := make([]routerNameAddress, len(devices))
 	for i, d := range devices {
-		a, ok := newestIPv4(d.Addresses)
-		if !ok {
-			continue
+		if a, ok := newestIPv4(d.Addresses); ok {
+			newest[i] = a
 		}
-		newest[i] = a
-		address := netip.MustParseAddr(a.Address)
-		if h, taken := holder[address]; !taken || a.SeenAt.After(h.at) {
-			holder[address] = held{index: i, at: a.SeenAt}
+		// Every IPv4 sighting counts toward who holds an address, not only
+		// each device's newest.
+		for _, a := range d.Addresses {
+			parsed, err := netip.ParseAddr(a.Address)
+			if err != nil || !parsed.Is4() {
+				continue
+			}
+			if h, taken := holder[parsed]; !taken || a.SeenAt.After(h.at) {
+				holder[parsed] = held{index: i, at: a.SeenAt}
+			}
 		}
 	}
 	for i, d := range devices {

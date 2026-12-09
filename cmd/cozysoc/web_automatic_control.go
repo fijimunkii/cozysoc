@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
+	"github.com/fijimunkii/cozysoc/internal/controller/checkbinding"
 	"github.com/fijimunkii/cozysoc/internal/controller/localapi"
 	"github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
@@ -112,7 +113,7 @@ func projectWebAutomaticReview(r api.AutomaticReview, asked api.AutomaticReviewP
 	var resolver *webAutomaticResolver
 	if r.Resolver != nil {
 		endpoint, err := netip.ParseAddrPort(r.Resolver.Endpoint)
-		if err != nil || !endpoint.Addr().Is4() || endpoint.String() != r.Resolver.Endpoint {
+		if err != nil || !endpoint.Addr().Is4() || endpoint.String() != r.Resolver.Endpoint || !checkbinding.EligibleHost(endpoint.Addr()) {
 			return webAutomaticReview{}, invalid
 		}
 		if _, err := resolverwire.NewQuery(endpoint, r.Resolver.Name, networkquality.DNSQueryType(r.Resolver.QueryType), 0); err != nil || !r.Resolver.MayForwardUpstream {

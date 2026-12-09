@@ -241,3 +241,27 @@ func TestMatchPTRCompressionAroundTheTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchPTRRejectsAMalformedRecordElsewhere(t *testing.T) {
+	q := ptrQuery(t)
+	m := ptrReply(q, ptrRR(q.name, "tv."))
+	m.Authorities = []dnsmessage.Resource{rr("in-addr.arpa.", &dnsmessage.NSResource{NS: name("ns.example.")})}
+	good := pack(t, m)
+	if outcome, _, err := q.MatchPTR(router, good); err != nil || outcome != PTRName {
+		t.Fatalf("valid reply with an authority record: %v %v", outcome, err)
+	}
+	// Replace the NS target with a chain of labels that expands past 255
+	// bytes, framed exactly.
+	target := []byte{}
+	for i := 0; i < 5; i++ {
+		target = append(target, 60)
+		target = append(target, []byte(strings.Repeat("y", 60))...)
+	}
+	target = append(target, 0)
+	at := len(good) - len("ns.example.") - 1
+	bad := append(append([]byte(nil), good[:at]...), target...)
+	binary.BigEndian.PutUint16(bad[at-2:], uint16(len(target)))
+	if _, _, err := q.MatchPTR(router, bad); err == nil {
+		t.Fatal("a reply with an over-long authority name supplied a name")
+	}
+}

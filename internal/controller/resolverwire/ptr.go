@@ -101,6 +101,12 @@ func (q PTRQuery) MatchPTR(peer netip.AddrPort, packet []byte) (PTROutcome, stri
 	if _, err = framedLabels(packet, total, true); err != nil {
 		return invalid()
 	}
+	// dnsmessage expands and bounds every name in every section, as the A/AAAA
+	// check's parser does; a reply with any malformed record names nothing.
+	var whole dnsmessage.Message
+	if whole.Unpack(packet) != nil {
+		return invalid()
+	}
 	offset := questionEnd + 4
 	ptrs, aliased, target := 0, false, -1
 	for i := 0; i < total; i++ {

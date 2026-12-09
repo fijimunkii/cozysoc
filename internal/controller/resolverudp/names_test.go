@@ -30,7 +30,7 @@ func nameFixture(t *testing.T) (*NameSender, *fakeSocket, *binding, *time.Time, 
 			f.port = port
 			return f, nil
 		}}
-	l := NameLookup{Source: nameSource, Interface: 7, Router: nameRouter, Address: nameDevice, Guard: func(context.Context) error { return nil }}
+	l := NameLookup{Source: nameSource, Interface: 7, Router: nameRouter, Address: nameDevice, Guard: func(context.Context) error { return nil }, Current: func() bool { return true }}
 	return s, f, &bound, &now, l
 }
 
@@ -78,7 +78,7 @@ func TestNameLookupLearnsALabel(t *testing.T) {
 	if guards != 3 || f.sends != 1 || f.closes != 1 || f.verifies < 2 {
 		t.Fatalf("guards %d sends %d closes %d verifies %d", guards, f.sends, f.closes, f.verifies)
 	}
-	if bound.source != nameSource || bound.index != 7 || bound.endpoint != netip.AddrPortFrom(nameRouter, 53) || !bound.allow(f.packet) || bound.allow(append(f.packet, 0)) {
+	if bound.source != nameSource || bound.index != 7 || bound.endpoint != netip.AddrPortFrom(nameRouter, 53) || !bound.allow(f.packet) || bound.allow(append(f.packet, 0)) || !bound.current() {
 		t.Fatalf("socket bound to %+v", bound)
 	}
 	if f.port < 49152 {
@@ -149,10 +149,11 @@ func TestNameLookupRefusesBadRequests(t *testing.T) {
 	s, f, _, _, l := nameFixture(t)
 	bad := []NameLookup{
 		{Source: nameSource, Interface: 7, Router: nameRouter, Address: nameDevice},
-		{Source: nameSource, Interface: 0, Router: nameRouter, Address: nameDevice, Guard: l.Guard},
-		{Source: nameSource, Interface: 7, Router: nameRouter, Address: nameSource, Guard: l.Guard},
-		{Source: nameSource, Interface: 7, Router: netip.MustParseAddr("fe80::1"), Address: nameDevice, Guard: l.Guard},
-		{Source: nameSource, Interface: 7, Router: nameRouter, Address: netip.MustParseAddr("224.0.0.1"), Guard: l.Guard},
+		{Source: nameSource, Interface: 7, Router: nameRouter, Address: nameDevice, Guard: l.Guard},
+		{Source: nameSource, Interface: 0, Router: nameRouter, Address: nameDevice, Guard: l.Guard, Current: l.Current},
+		{Source: nameSource, Interface: 7, Router: nameRouter, Address: nameSource, Guard: l.Guard, Current: l.Current},
+		{Source: nameSource, Interface: 7, Router: netip.MustParseAddr("fe80::1"), Address: nameDevice, Guard: l.Guard, Current: l.Current},
+		{Source: nameSource, Interface: 7, Router: nameRouter, Address: netip.MustParseAddr("224.0.0.1"), Guard: l.Guard, Current: l.Current},
 	}
 	for i, b := range bad {
 		if _, err := s.Lookup(nameCtx(t), b); !errors.Is(err, ErrBinding) {
@@ -173,5 +174,18 @@ func TestNameLookupReportsSendFailure(t *testing.T) {
 	got, err := s.Lookup(nameCtx(t), l)
 	if err == nil || !got.Sent || got.Outcome != resolverwire.PTRNoAnswer {
 		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+func TestNameLookupSocketRefusesASendPastTheSuspendAwareDeadline(t *testing.T) {
+	s, _, bound, _, l := nameFixture(t)
+	past := false
+	l.Current = func() bool { return !past }
+	if _, err := s.Lookup(nameCtx(t), l); err != nil {
+		t.Fatal(err)
+	}
+	past = true
+	if bound.current() {
+		t.Fatal("the socket would still send after the cycle deadline")
 	}
 }

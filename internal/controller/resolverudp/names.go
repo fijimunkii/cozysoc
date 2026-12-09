@@ -42,6 +42,10 @@ type NameLookup struct {
 	// Guard is the cycle's ADR 0008 guard. It runs before the question is
 	// sent and again before any outcome counts.
 	Guard func(context.Context) error
+	// Current reports, on the suspend-aware clock, whether the cycle's
+	// deadline is still ahead. The socket checks it immediately before its
+	// send, after any sleep during the guard or socket checks.
+	Current func() bool
 }
 
 // NameAnswer is what one lookup learned. Sent reports whether a send was
@@ -70,7 +74,7 @@ func validLookup(l NameLookup) bool {
 	usable := func(a netip.Addr) bool {
 		return a.Is4() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLoopback() && a != netip.AddrFrom4([4]byte{255, 255, 255, 255})
 	}
-	return usable(l.Source) && usable(l.Router) && usable(l.Address) && l.Interface > 0 && l.Guard != nil &&
+	return usable(l.Source) && usable(l.Router) && usable(l.Address) && l.Interface > 0 && l.Guard != nil && l.Current != nil &&
 		l.Address != l.Source && l.Router != l.Source
 }
 
@@ -115,7 +119,7 @@ func (s *NameSender) Lookup(ctx context.Context, l NameLookup) (answer NameAnswe
 		return answer, e
 	}
 	conn, e := s.open(ctx, binding{source: l.Source, index: l.Interface, endpoint: query.Endpoint(),
-		current: func() bool { return time.Now().Before(deadline) },
+		current: func() bool { return time.Now().Before(deadline) && l.Current() },
 		allow:   func(b []byte) bool { return bytes.Equal(b, packet) }}, port)
 	if e != nil {
 		return answer, safeError(e)

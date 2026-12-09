@@ -224,6 +224,12 @@ func TestRouterNameCandidates(t *testing.T) {
 		// Seen just now, but over IPv6: its IPv4 address is stale.
 		{ID: "o", Addresses: append(at(now, "fe80::9"), at(now.Add(-time.Hour), "192.168.1.15")...)},
 		v("n", "192.168.1.16"), // seen more recently than m at the same address
+		// q was seen at .17 and later at .18; p was seen at .17 before q, so q
+		// holds .17 and p is not asked about it.
+		{ID: "p", Addresses: at(seen.Add(-2*time.Minute), "192.168.1.17")},
+		{ID: "q", Addresses: append(at(seen, "192.168.1.18"), at(seen.Add(-time.Minute), "192.168.1.17")...)},
+		// r's address is four minutes old: no longer visible now.
+		{ID: "r", Addresses: at(now.Add(-4*time.Minute), "192.168.1.19")},
 	}
 	pair := func(id, a string) storage.RouterNamePair {
 		return storage.RouterNamePair{DeviceID: id, Address: netip.MustParseAddr(a)}
@@ -235,7 +241,7 @@ func TestRouterNameCandidates(t *testing.T) {
 		pair("k", "192.168.1.14"): now.Add(-25 * time.Hour), // due, oldest
 	}
 	got := routerNameCandidates(devices, times, prefixes, source, now, 8)
-	want := []storage.RouterNamePair{pair("c", "192.168.1.12"), pair("n", "192.168.1.16"), pair("k", "192.168.1.14")}
+	want := []storage.RouterNamePair{pair("c", "192.168.1.12"), pair("n", "192.168.1.16"), pair("q", "192.168.1.18"), pair("k", "192.168.1.14")}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
@@ -439,5 +445,34 @@ func TestGuardRechecksTheDeadlineAfterItsReads(t *testing.T) {
 	f.checks.deps.Attachment = sleepyAttachment{fakeAttachment: f.attach, elapsed: f.elapsed, by: 2 * time.Second}
 	if err := f.checks.guard(a, iface, autoRouter, true, deadline)(context.Background()); err == nil {
 		t.Fatal("the guard passed after a sleep carried it past the deadline")
+	}
+}
+
+func TestReplacementNeverRestartsChecksOverAnUnfinishedTurnOff(t *testing.T) {
+	ctx := context.Background()
+	f, _ := namesFixture(t)
+	f.approve(t, "")
+	r, err := f.checks.Review(ctx, "", true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store.revokeErr = errors.New("database is locked")
+	if err := f.checks.Revoke(ctx); !errors.Is(err, errAutomaticStopped) {
+		t.Fatalf("revoke: %v", err)
+	}
+	f.store.revokeErr = nil
+	// The stop also invalidated the review; a fresh one must not succeed either.
+	if _, err := f.checks.Confirm(ctx, r.Token); err == nil {
+		t.Fatal("a replacement restarted checks over an unfinished turn-off")
+	}
+	r, err = f.checks.Review(ctx, "", true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticChanged) {
+		t.Fatalf("a fresh replacement restarted checks over an unfinished turn-off: %v", err)
+	}
+	if s := f.checks.Status(ctx); s.State != "stopped" {
+		t.Fatalf("status = %+v", s)
 	}
 }

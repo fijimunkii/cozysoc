@@ -311,3 +311,29 @@ func TestRouterNamesKeepTheExpiryTheyWereWrittenWith(t *testing.T) {
 		t.Fatal("a name older than the current retention was read")
 	}
 }
+
+func TestRetentionShorteningClampsRouterNamesForGood(t *testing.T) {
+	s, at, now := routerNameFixture(t)
+	ctx := context.Background()
+	month, week := 30*24*time.Hour, 7*24*time.Hour
+	if err := s.RecordRouterNameLookup(ctx, lookup("device.tv", "192.168.50.10", RouterNameFound, "TV")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyRetentionChange(ctx, domain.RetentionStandard, week); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApplyRetentionChange(ctx, domain.RetentionStandard, month); err != nil {
+		t.Fatal(err)
+	}
+	var expires, observed int64
+	if err := s.conn.QueryRowContext(ctx, `SELECT expires_at_ns, observed_at_ns FROM device_router_names`).Scan(&expires, &observed); err != nil {
+		t.Fatal(err)
+	}
+	if expires != observed+int64(week) {
+		t.Fatalf("expiry %v after the observation, want one week", time.Duration(expires-observed))
+	}
+	at(now.Add(week + time.Hour))
+	if got := routerNameOf(t, s, now.Add(week+time.Hour), "device.tv"); got != nil {
+		t.Fatalf("a clamped name came back after the retention was raised: %+v", got)
+	}
+}

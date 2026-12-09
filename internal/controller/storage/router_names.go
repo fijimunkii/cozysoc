@@ -90,10 +90,14 @@ func (s *Store) RecordRouterNameLookup(ctx context.Context, l RouterNameLookup) 
 	if err != nil || expires <= now.UnixNano() {
 		return ErrRouterNameLookup
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	// Its own connection: on the store's connection, another caller's
+	// statement, such as a revocation, would run inside this transaction and
+	// be rolled back with it.
+	endWrite, tx, err := s.beginWrite(ctx)
 	if err != nil {
 		return wrapWrite("begin router name lookup", err)
 	}
+	defer endWrite()
 	defer tx.Rollback()
 	usable, err := routerNameDeviceUsable(ctx, tx, l.ScopeID, l.DeviceID)
 	if err != nil {

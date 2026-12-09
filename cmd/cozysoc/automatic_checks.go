@@ -542,7 +542,9 @@ func (a *automaticChecks) replaceLocked(ctx context.Context, replaced string, ne
 	if err != nil {
 		return storage.AutomaticAuthorization{}, err
 	}
-	if !ok || active.ID != replaced {
+	// A turn-off that has not finished saving its revocation stays in force
+	// until it is retried; a replacement never restarts checks over it.
+	if !ok || active.ID != replaced || a.stopped {
 		return storage.AutomaticAuthorization{}, errAutomaticChanged
 	}
 	done := a.stopLocked()

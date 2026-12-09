@@ -176,8 +176,10 @@ reader ever sees them:
   that exists, is not retired and has no deletion record, on an unretired
   scope.
 - The retention sweep deletes names older than the standard retention and
-  lookup rows older than 24 hours. Reads already exclude older names, so a
-  shortened retention needs no clamp phase for them. They are not part of a
+  lookup rows older than 24 hours. Each name keeps the standard-retention
+  expiry it was written with; a read needs both that and the current
+  retention, and a shortening lowers every stored name's expiry in the
+  transaction that saves it, so a later increase does not bring it back. They are not part of a
   settings backup.
 
 ## Retention, database quota, and host-volume capacity
