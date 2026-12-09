@@ -118,6 +118,18 @@ func TestDiagnosisRejectsAMalformedCycle(t *testing.T) {
 		"bad names result": func(s *cycleDiagnosisStub) {
 			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"named"}`)
 		},
+		"names ran without counts": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"ran"}`)
+		},
+		"counts without a names result": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names_asked":"1"}`)
+		},
+		"more outcomes than questions": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"ran","names_asked":"1","names_named":"1","names_no_name":"1","names_no_answer":"0"}`)
+		},
+		"names ran after a skipped gateway": func(s *cycleDiagnosisStub) {
+			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"skipped","resolver":"ran","names":"ran","names_asked":"0","names_named":"0","names_no_name":"0","names_no_answer":"0"}`)
+		},
 		"bad names count": func(s *cycleDiagnosisStub) {
 			s.cycle.Cycle.Summary = json.RawMessage(`{"gateway":"ran","resolver":"ran","names":"ran","names_asked":"12"}`)
 		},
