@@ -32,9 +32,12 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   // The retention control first appears with the storage overview. Once shown
   // it stays, so a failed overview re-read after a change does not take its
   // result or unknown-outcome notice with it.
-  const [retentionShown, setRetentionShown] = useState(false);
+  // That holds within one return to the tab: after the tab was away the
+  // storage overview has to be read successfully again first.
+  const [retentionShownAt, setRetentionShownAt] = useState<number | null>(null);
+  const retentionShown = retentionShownAt === returns;
   const showRetention = mode === "live" && retentionClient !== undefined && loadRetention !== undefined && (storage != null || retentionShown);
-  if (showRetention && !retentionShown) setRetentionShown(true);
+  if (showRetention && !retentionShown) setRetentionShownAt(returns);
   // Raised when an approved router collection answers, so the saved router
   // reports below are read again without waiting for the page's refresh.
   const [routerCollections, setRouterCollections] = useState(0);

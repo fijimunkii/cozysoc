@@ -230,6 +230,35 @@ describe("ToolsPage", () => {
     expect(screen.getByText("70 MiB")).toBeTruthy();
   });
 
+  it("keeps the retention setting through a failed storage re-read, but not across a return to the tab", async () => {
+    const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
+    const storage = parseStorageOverview({
+      as_of: "2026-09-25T12:00:00Z", quota_state: "current", database_bytes: 1048576, used_bytes: 1048576, reusable_bytes: 0, max_bytes: 100 * 1048576,
+      filesystem_state: "current", filesystem_supported: true, filesystem_total_bytes: 1000 * 1048576, filesystem_available_bytes: 500 * 1048576,
+      retention: [{ class: "ephemeral", duration_seconds: 86400 }, { class: "short", duration_seconds: 7 * 86400 },
+        { class: "standard", duration_seconds: 30 * 86400 }, { class: "audit", duration_seconds: 180 * 86400 }],
+      inventory: { batch_evidence_records: 0, other_observations: 0, identity_claims: 0, coverage_samples: 0, findings: 0, audit_events: 0, saved_check_selections: 0, labeled_devices: 0 },
+      device_deletions: { pending: 0, stuck: 0, stuck_error_classes: [] }, retention_apply: { state: "idle" },
+    });
+    const load = async () => parseRetentionSettings(retentionSettingsFixture());
+    const client = { previewRetention: vi.fn(), applyRetention: vi.fn() };
+    const page = (returns: number, read: typeof storage | null) => <TabReturns.Provider value={returns}>
+      <ToolsPage tools={tools} storage={read} storageError="Storage information is temporarily unavailable." mode="live" retentionClient={client} loadRetention={load} loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />
+    </TabReturns.Provider>;
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(page(0, storage)); });
+    expect(screen.getByRole("heading", { name: "Standard retention setting" })).toBeTruthy();
+    // A later storage read fails: the setting stays, with whatever it was showing.
+    await act(async () => { view.rerender(page(0, null)); });
+    expect(screen.getByRole("heading", { name: "Standard retention setting" })).toBeTruthy();
+    // After the tab was away, storage has to be read successfully again first.
+    await act(async () => { view.rerender(page(1, null)); });
+    expect(screen.queryByRole("heading", { name: "Standard retention setting" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Preview change" })).toBeNull();
+    await act(async () => { view.rerender(page(1, storage)); });
+    expect(screen.getByRole("heading", { name: "Standard retention setting" })).toBeTruthy();
+  });
+
   it("offers the retention setting only in live mode, with storage read and a mutation client", async () => {
     const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
     const storage = parseStorageOverview({

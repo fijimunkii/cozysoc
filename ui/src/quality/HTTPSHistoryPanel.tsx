@@ -30,7 +30,7 @@ function LiveHistoryPanel({ load }: { load: HTTPSHistoryLoader }) {
         <p role="alert">Saved HTTPS checks could not be read. If the browser session expired, reopen Cozy SOC from the menu bar.</p>
         <button type="button" className="primary-action" onClick={reload}>Try again</button>
       </> : null}
-      {state.kind === "ready" ? <HistoryDetails data={state.data} /> : null}
+      {state.kind === "ready" ? <HistoryDetails data={state.data} busy={reading} /> : null}
     </div>
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
@@ -40,14 +40,14 @@ function LiveHistoryPanel({ load }: { load: HTTPSHistoryLoader }) {
     </details>
   </section>;
 }
-function HistoryDetails({ data }: { data: HTTPSHistory }) {
+function HistoryDetails({ data, busy }: { data: HTTPSHistory; busy: boolean }) {
   return <>
     <p role="status" className="card-read-line">Saved results from <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} /> · up to 20 shown.</p>
     {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 && !data.scan_truncated ? <p>No HTTPS checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
     {data.scan_truncated ? <p role="note" className="gateway-history-warning">This list may be missing checks: the record read limit was reached{data.truncated ? ", and so was the 20-run limit" : ""}. More retained checks may exist.</p>
       : data.truncated ? <p role="note" className="card-read-line">Only the 20 most recent are listed: the 20-run limit was reached. More retained checks may exist.</p> : null}
     {data.runs.length > 0 ? <ul className="gateway-history-list">{data.runs.map((run) => <li key={run.run_id}><RunDetails run={run} /></li>)}</ul> : null}
-    <HistoryExport data={data} label="HTTPS" filename="cozysoc-https-history.json" serialize={httpsHistoryExportJSON} privacy="The file includes interface and saved selection references. Private endpoint addresses, TLS names, paths and response content are not in this browser snapshot." />
+    <HistoryExport busy={busy} data={data} label="HTTPS" filename="cozysoc-https-history.json" serialize={httpsHistoryExportJSON} privacy="The file includes interface and saved selection references. Private endpoint addresses, TLS names, paths and response content are not in this browser snapshot." />
   </>;
 }
 function RunDetails({ run }: { run: HTTPSHistoryRun }) {

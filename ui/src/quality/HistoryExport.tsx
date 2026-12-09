@@ -1,24 +1,28 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 
 import { TabReturns } from "../auto-read";
 
 interface Props<T> {
   data: T;
+  // The list is being read again: what is on screen may be about to change.
+  busy?: boolean;
   label: string;
   filename: string;
   privacy: string;
   serialize: (data: T) => string;
 }
 
-export function HistoryExport<T>({ data, label, filename, privacy, serialize }: Props<T>) {
-  const [json, setJSON] = useState<string | null>(null);
+export function HistoryExport<T>({ data, busy = false, label, filename, privacy, serialize }: Props<T>) {
+  // A preview belongs to the return to the tab it was reviewed in: one
+  // reviewed before the tab was away is not offered after it.
+  const returns = useContext(TabReturns);
+  const [preview, setPreview] = useState<{ json: string; returns: number } | null>(null);
+  const json = preview !== null && preview.returns === returns ? preview.json : null;
+  const setJSON = (next: string | null) => setPreview(next === null ? null : { json: next, returns });
   const [failed, setFailed] = useState(false);
   // The list this preview was made from. The list refreshes by itself, so a
   // preview can outlive it: the file saved is always the preview as reviewed.
   const reviewed = useRef<T | null>(null);
-  // A preview reviewed before the tab was away is reviewed again after it.
-  const returns = useContext(TabReturns);
-  useEffect(() => { setJSON(null); setFailed(false); reviewed.current = null; }, [returns]);
 
   function review() {
     try {
@@ -44,7 +48,7 @@ export function HistoryExport<T>({ data, label, filename, privacy, serialize }: 
   return <details className="quality-history-export">
     <summary>Save this {label} history as a file</summary>
     <p>{privacy} This file contains only the records in this bounded read, with its original window and truncation flags. It is not a complete history or backup. Review the exact JSON before saving it locally; Cozy SOC neither rereads the controller nor uploads it.</p>
-    <button type="button" onClick={review}>Review {label} history JSON</button>
+    <button type="button" disabled={busy} onClick={review}>Review {label} history JSON</button>
     {failed ? <p role="alert">This history snapshot cannot be exported. Try again after the list refreshes.</p> : null}
     {json !== null ? <>
       {reviewed.current !== data ? <p role="note">The list above has refreshed since this preview was made. Saving saves the preview exactly as shown here; review again to use the newer list.</p> : null}

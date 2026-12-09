@@ -63,6 +63,9 @@ type DataView =
 
 const liveRefreshIntervalMS = 60_000;
 const delayedRefreshMS = 90_000;
+// How long a view may stay on screen, inert, waiting for the read after a
+// return to the tab.
+const refreshingLimitMS = 10_000;
 
 const demoData: AppData = {
   coverage: { as_of: "2026-09-09T23:21:00Z", reports: [parseCoverageReport(demoCoverageRaw)] },
@@ -135,6 +138,8 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // then, after the fresh read, which is when they used to be put back on
   // screen; see TabReturns. Until then they are the old cards, inert.
   const [tabReturns, setTabReturns] = useState(0);
+  // The tab came back and the cards keyed by tabReturns have not started over yet.
+  const returnPending = useRef(false);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
   // view a read has just published even before it is rendered.
@@ -187,7 +192,10 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       .then((data) => {
         if (cancelled || load.interrupted) return;
         lastSuccessfulRead.current = Date.now();
-        if (currentView.current.mode === "refreshing") setTabReturns((value) => value + 1);
+        // Owed since the return, whatever the view was asked to become since:
+        // a view marked out of date in the same moment this answer arrives
+        // may never have been taken down.
+        if (returnPending.current) { returnPending.current = false; setTabReturns((value) => value + 1); }
         setView({ mode: "live", data });
         setRefreshTick((value) => value + 1);
       })
@@ -237,6 +245,19 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
     return () => window.clearInterval(timer);
   }, [view.mode, refreshIfIdle, setView]);
 
+  // A view kept on screen while it refreshes is only kept briefly. A read
+  // normally answers within a second; one that has not by this limit leaves
+  // the page as any view that is out of date, with its content withheld.
+  useEffect(() => {
+    if (view.mode !== "refreshing") return;
+    const timer = window.setTimeout(() => {
+      setView((current) => current.mode === "refreshing"
+        ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message: "This view has not been refreshed recently." }
+        : current);
+    }, refreshingLimitMS);
+    return () => window.clearTimeout(timer);
+  }, [view.mode, setView]);
+
   // One visibility handler for the life of the page, the same in every mode.
   // It reads the view as last set, not as last rendered: a read that has just
   // published a live view, before the page has rendered it, is handled like
@@ -257,6 +278,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       // What the tab showed is no longer known to be current. It stays on
       // screen, marked as refreshing and inert, until the read that replaces
       // it settles: it is never shown as live, and a failed read withholds it.
+      if (mode === "live") returnPending.current = true;
       setView((current) => current.mode === "live"
         ? { mode: "refreshing", data: current.data, lastReadAt: lastSuccessfulRead.current ?? Date.now() }
         : current);

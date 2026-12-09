@@ -15,7 +15,9 @@ import { RefreshTick, TabReturns } from "../auto-read";
 import "./devices.css";
 import type { DeviceList, DevicePresence, DevicePresenceState } from "./devices";
 
-type DetailView = { deviceID: string; scopeID: string; state: "loading" | "ready" | "error"; detail?: DeviceDetail; message?: string };
+// `returns`: the count of returns to the tab when the evidence was opened.
+// Evidence read before the tab was away is not shown after it.
+type DetailView = { deviceID: string; scopeID: string; returns: number; state: "loading" | "ready" | "error"; detail?: DeviceDetail; message?: string };
 
 /** One deletion this page confirmed, or whose outcome is unknown. */
 export interface DeviceDeletionOutcome { outcome: DeviceDeleteResult["outcome"] | "unknown"; deviceID: string; at: number; serial: number }
@@ -41,9 +43,6 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const returns = useContext(TabReturns);
   const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
-  // An evidence view read before the tab was away is not shown after it: the
-  // page goes back to the list, as it does when Devices is opened.
-  const seenReturns = useRef(returns);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const memory = deletionMemory ?? localDeletionMemory;
   const setMemory = setDeletionMemory ?? setLocalDeletionMemory;
@@ -65,14 +64,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const detailRequest = useRef(0);
   const previousDetailState = useRef<"loading" | "ready" | "error" | null>(null);
-  const activeDetailView = detailView !== null && devices.scope_id !== undefined && detailView.scopeID === devices.scope_id && devices.devices.some((device) => device.id === detailView.deviceID) ? detailView : null;
-
-  useEffect(() => {
-    if (seenReturns.current === returns) return;
-    seenReturns.current = returns;
-    detailRequest.current += 1;
-    setDetailView(null);
-  }, [returns]);
+  const activeDetailView = detailView !== null && detailView.returns === returns && devices.scope_id !== undefined && detailView.scopeID === devices.scope_id && devices.devices.some((device) => device.id === detailView.deviceID) ? detailView : null;
 
   useEffect(() => {
     const state = activeDetailView?.state ?? null;
@@ -112,15 +104,15 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
     const scopeID = devices.scope_id;
     if (loadDetail === undefined || scopeID === undefined) return;
     const requestID = ++detailRequest.current;
-    setDetailView({ deviceID, scopeID, state: "loading" });
+    setDetailView({ deviceID, scopeID, returns, state: "loading" });
     try {
       const detail = await loadDetail(deviceID);
       if (requestID !== detailRequest.current) return;
       if (detail.scope_id !== scopeID) throw new DeviceLoadError("Device evidence belongs to a different network scope. Refresh the device list and try again.");
-      setDetailView({ deviceID, scopeID, state: "ready", detail });
+      setDetailView({ deviceID, scopeID, returns, state: "ready", detail });
     } catch (error: unknown) {
       if (requestID !== detailRequest.current) return;
-      setDetailView({ deviceID, scopeID, state: "error", message: error instanceof DeviceLoadError ? error.message : "Device evidence could not be loaded." });
+      setDetailView({ deviceID, scopeID, returns, state: "error", message: error instanceof DeviceLoadError ? error.message : "Device evidence could not be loaded." });
     }
   }
 

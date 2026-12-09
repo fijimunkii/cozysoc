@@ -75,6 +75,20 @@ describe("retained history panel", () => {
     expect(JSON.parse(screen.getByLabelText("gateway history JSON preview").textContent!)).toEqual({ format: "cozysoc-gateway-history", version: 1, snapshot: second });
     expect(screen.queryByText(/has refreshed since this preview/)).toBeNull();
   });
+  it("offers no export review while the list is being read again", async () => {
+    let resolve!: (value: GatewayHistory) => void;
+    const load = vi.fn<(signal: AbortSignal) => Promise<GatewayHistory>>().mockResolvedValueOnce(historyFixture()).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+    const tree = (tick: number) => <RefreshTick.Provider value={tick}><GatewayHistoryPanel mode="live" load={load} /></RefreshTick.Provider>;
+    const { rerender } = render(tree(0));
+    await read();
+    const review = () => screen.getByRole("button", { name: "Review gateway history JSON" }) as HTMLButtonElement;
+    expect(review().disabled).toBe(false);
+    rerender(tree(1));
+    expect(review().disabled).toBe(true);
+    await act(async () => resolve(historyFixture()));
+    expect(review().disabled).toBe(false);
+  });
+
   it("asks for the export to be reviewed again after the tab was away", async () => {
     const load = async () => historyFixture();
     const tree = (returns: number) => <TabReturns.Provider value={returns}><GatewayHistoryPanel mode="live" load={load} /></TabReturns.Provider>;

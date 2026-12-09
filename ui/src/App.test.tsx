@@ -218,6 +218,30 @@ describe("App product navigation", () => {
     }
   });
 
+  it("keeps a view on screen after a return only briefly: one whose read has not answered in ten seconds is withheld", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      const loadData = vi.fn().mockResolvedValueOnce(liveData).mockImplementation(() => new Promise<AppData>(() => undefined));
+      render(<App loadData={loadData} />);
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+      visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange"));
+      visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange"));
+      expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
+      await act(async () => { vi.advanceTimersByTime(9_000); });
+      expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
+      expect(screen.getByText("1 visible now")).toBeTruthy();
+      await act(async () => { vi.advanceTimersByTime(1_500); });
+      expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+      expect(screen.queryByText("1 visible now")).toBeNull();
+      expect(screen.getByRole("button", { name: "Retry live read" })).toBeTruthy();
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("withholds the kept snapshot when the refresh after a return fails or takes too long", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     const visibility = vi.spyOn(document, "visibilityState", "get");
