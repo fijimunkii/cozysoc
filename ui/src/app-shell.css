@@ -61,3 +61,5 @@
 .overview-notice span { display: block; margin-top: 2px; font-size: .84rem; }
 .overview-notice button { min-height: 36px; padding: 6px 16px; border: 1px solid currentColor; border-radius: 10px; background: rgba(255,255,255,.7); color: inherit; font-weight: 700; cursor: pointer; }
 .overview-notice button:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+.app-content--refreshing { opacity: .55; transition: opacity .15s ease; }
+@media (prefers-reduced-motion: reduce) { .app-content--refreshing { transition: none; } }

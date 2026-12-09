@@ -171,7 +171,43 @@ describe("App product navigation", () => {
     expect(screen.getByRole("button", { name: "Pause Device Watch" })).toBeTruthy();
   });
 
-  it("does not poll a hidden tab and marks its prior snapshot stale on return", async () => {
+  it("withholds the kept snapshot when the refresh after a return fails or takes too long", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      let failRefresh: (error: Error) => void = () => undefined;
+      const loadData = vi.fn().mockResolvedValueOnce(liveData)
+        .mockImplementationOnce(() => new Promise<AppData>((_resolve, reject) => { failRefresh = reject; }))
+        .mockResolvedValueOnce(liveData)
+        .mockImplementation(() => new Promise<AppData>(() => undefined));
+      render(<App loadData={loadData} />);
+      await screen.findByRole("status", { name: "Live controller data" });
+      const away = () => { visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange")); visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange")); };
+      away();
+      expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
+      await act(async () => { await Promise.resolve(); });
+      expect(loadData).toHaveBeenCalledTimes(2);
+      await act(async () => { failRefresh(new Error("offline")); });
+      expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+      expect(screen.queryByText("1 visible now")).toBeNull();
+      expect(screen.getByRole("heading", { name: "Waiting for fresh evidence" })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Retry live read" }));
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+      // A refresh that never answers does not leave old evidence up for good.
+      away();
+      expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
+      await act(async () => { vi.advanceTimersByTime(120_000); });
+      expect(screen.getByRole("alert", { name: "Live evidence out of date" }).textContent).toContain("has not been refreshed recently");
+      expect(screen.queryByText("1 visible now")).toBeNull();
+    } finally {
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not poll a hidden tab, and on return keeps its prior snapshot on screen only as refreshing and inert", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const visibility = vi.spyOn(document, "visibilityState", "get");
     try {
@@ -186,11 +222,18 @@ describe("App product navigation", () => {
       expect(loadData).toHaveBeenCalledTimes(1);
       visibility.mockReturnValue("visible");
       fireEvent(document, new Event("visibilitychange"));
-      expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+      // Nothing blanks, but nothing is offered as live or usable either.
+      expect(screen.getByRole("status", { name: "Refreshing live evidence" }).textContent).toContain("last read");
+      expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      const kept = screen.getByText("1 visible now").closest(".app-content")!;
+      expect(kept.hasAttribute("inert")).toBe(true);
+      expect(kept.getAttribute("aria-busy")).toBe("true");
       await act(async () => { await Promise.resolve(); });
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
       await act(async () => { finishRefresh(liveData); });
       expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
+      expect(screen.getByText("1 visible now").closest(".app-content")!.hasAttribute("inert")).toBe(false);
       expect(loadData).toHaveBeenCalledTimes(2);
     } finally {
       visibility.mockRestore();
@@ -483,7 +526,7 @@ describe("App product navigation", () => {
         fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
         awayAndBack(visibility);
-        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
         // No second read starts beside the one in flight.
         await settle();
         expect(loadData).toHaveBeenCalledTimes(2);
@@ -491,9 +534,9 @@ describe("App product navigation", () => {
         // The earlier read's last part arrives. Its pause record predates the
         // sleep, so it must not make the view live. One fresh read follows it.
         await act(async () => { earlier.finish(noGap); });
-        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
         expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
-        expect(screen.queryByText("1 visible now")).toBeNull();
+        expect(screen.getByText("1 visible now").closest(".app-content")!.hasAttribute("inert")).toBe(true);
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(3));
 
         // The read made after the return carries the gap recorded meanwhile.
@@ -526,7 +569,7 @@ describe("App product navigation", () => {
           document.dispatchEvent(new Event("visibilitychange"));
           earlier.finish(noGap);
         });
-        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
         expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(3));
         await act(async () => { later.finish(paused); });
@@ -659,10 +702,11 @@ describe("App product navigation", () => {
           visibility.mockReturnValue("visible");
           document.dispatchEvent(new Event("visibilitychange"));
         });
-        // The just-published view is out of date and one fresh read starts.
-        expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
+        // The just-published view is not shown as live: it is refreshing and
+        // inert, and one fresh read starts.
+        expect(screen.getByRole("status", { name: "Refreshing live evidence" })).toBeTruthy();
         expect(screen.queryByRole("status", { name: "Live controller data" })).toBeNull();
-        expect(screen.queryByText("1 visible now")).toBeNull();
+        expect(screen.getByText("1 visible now").closest(".app-content")!.hasAttribute("inert")).toBe(true);
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
         await settle();
         expect(loadData).toHaveBeenCalledTimes(2);

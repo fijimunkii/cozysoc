@@ -53,6 +53,10 @@ type Page = "overview" | "devices" | "activity" | "findings" | "network" | "cove
 type DataView =
   | { mode: "loading" }
   | { mode: "live"; data: AppData }
+  // The tab was away and a read is replacing what it showed. That view stays
+  // on screen, marked and inert, so the page does not blank and lose its
+  // place for the moment the read takes. If the read fails it becomes stale.
+  | { mode: "refreshing"; data: AppData; lastReadAt: number }
   | { mode: "stale"; lastReadAt: number; message: string }
   | { mode: "unavailable"; message: string }
   | { mode: "demo"; data: AppData };
@@ -173,7 +177,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
     const load = { interrupted: false };
     loadInFlight.current = load;
     loadQueued.current = false;
-    setView((current) => current.mode === "live" || current.mode === "stale" ? current : { mode: "loading" });
+    setView((current) => current.mode === "live" || current.mode === "stale" || current.mode === "refreshing" ? current : { mode: "loading" });
     void Promise.resolve().then(loadData)
       .then((data) => {
         if (cancelled || load.interrupted) return;
@@ -184,7 +188,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       .catch(() => {
         if (cancelled || load.interrupted) return;
         const message = "Live Cozy SOC data is unavailable. Retry the read or reopen the authenticated local URL if the session expired.";
-        setView((current) => current.mode === "live"
+        setView((current) => current.mode === "live" || current.mode === "refreshing"
           ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message }
           : current.mode === "stale"
             ? { ...current, message }
@@ -212,11 +216,13 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   }, []);
 
   useEffect(() => {
-    if (view.mode !== "live" && view.mode !== "stale") return;
+    if (view.mode !== "live" && view.mode !== "stale" && view.mode !== "refreshing") return;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       if (lastSuccessfulRead.current !== null && Date.now() - lastSuccessfulRead.current > delayedRefreshMS) {
-        setView((current) => current.mode === "live"
+        // A view kept on screen while it refreshes is withheld too once the
+        // refresh has taken this long.
+        setView((current) => current.mode === "live" || current.mode === "refreshing"
           ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message: "This view has not been refreshed recently." }
           : current);
       }
@@ -241,9 +247,12 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       const load = loadInFlight.current;
       if (load !== null) load.interrupted = true;
       const mode = currentView.current.mode;
-      if (document.visibilityState !== "visible" || (mode !== "live" && mode !== "stale")) return;
+      if (document.visibilityState !== "visible" || (mode !== "live" && mode !== "stale" && mode !== "refreshing")) return;
+      // What the tab showed is no longer known to be current. It stays on
+      // screen, marked as refreshing and inert, until the read that replaces
+      // it settles: it is never shown as live, and a failed read withholds it.
       setView((current) => current.mode === "live"
-        ? { mode: "stale", lastReadAt: lastSuccessfulRead.current ?? Date.now(), message: "This tab was away. Refreshing local evidence." }
+        ? { mode: "refreshing", data: current.data, lastReadAt: lastSuccessfulRead.current ?? Date.now() }
         : current);
       refreshIfIdle();
     };
@@ -256,8 +265,12 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
     loadQueued.current = true;
     setAttempt((value) => value + 1);
   };
-  const activeData = view.mode === "live" || view.mode === "demo" ? view.data : undefined;
-  const quality = view.mode === "live" ? "live" : "demo";
+  const activeData = view.mode === "live" || view.mode === "demo" || view.mode === "refreshing" ? view.data : undefined;
+  // A view being refreshed keeps its live cards mounted, so they neither
+  // blank nor read twice; `inert` below keeps every control in it unusable.
+  const live = view.mode === "live" || view.mode === "refreshing";
+  const refreshing = view.mode === "refreshing";
+  const quality = live ? "live" : "demo";
   // The addresses each device was last seen with, from the same read as the
   // device list, so rows can show an address where there is no name.
   const hints = useMemo(() => addressHints(activeData?.activity), [activeData?.activity]);
@@ -299,15 +312,16 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {view.mode === "unavailable" ? <section className="product-card empty-product-state"><h2>Live data is unavailable</h2><p>Retry the local connection or explicitly enter the synthetic demo. Demo data is never substituted automatically.</p></section> : null}
         {view.mode === "stale" ? <section className="product-card empty-product-state"><h2>Waiting for fresh evidence</h2><p>Current presence and coverage are hidden until the local controller responds. Retry the live read above.</p></section> : null}
 
+        <div className={refreshing ? "app-content app-content--refreshing" : "app-content"} inert={refreshing} aria-busy={refreshing}>
         {/* Mounted on these pages in every mode, so its status region is already
             present when a live pause read fails on first load or on recovery.
             Only a live view passes it a pause record. */}
         {page === "overview" || page === "coverage" ? <ObservationPauseNotice pauses={view.mode === "live" ? view.data.pauses : undefined} /> : null}
         {activeData && page === "overview" ? (
           <>
-            {view.mode === "live" ? <SetupPanel data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
+            {live ? <SetupPanel data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
             <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={setPage} loadFindings={loadFindings}
-              connection={<ConnectionSummary key={`summary-${view.mode}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
+              connection={<ConnectionSummary key={`summary-${quality}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
           </>
         ) : null}
         {/* Every card here reads what the controller has saved as soon as it is
@@ -315,36 +329,36 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             cards that offer one. */}
         {activeData && page === "network" ? (
           <>
-            <AutomaticChecksPanel key={`automatic-${view.mode}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
-            <QualityDiagnosisPanel key={`diagnosis-${view.mode}`} mode={quality} load={loadQualityDiagnosis} />
-            <LocalConnectionPanel key={view.mode} mode={quality} load={loadLocalQuality} />
+            <AutomaticChecksPanel key={`automatic-${quality}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
+            <QualityDiagnosisPanel key={`diagnosis-${quality}`} mode={quality} load={loadQualityDiagnosis} />
+            <LocalConnectionPanel key={quality} mode={quality} load={loadLocalQuality} />
             <h2 className="page-group">Run a check now</h2>
-            <GatewayCheckPanel key={`gateway-check-${view.mode}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
-            <ResolverCheckPanel key={`resolver-check-${view.mode}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
-            <HTTPSCheckPanel key={`https-check-${view.mode}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
-            {view.mode === "live" ? <>
+            <GatewayCheckPanel key={`gateway-check-${quality}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
+            <ResolverCheckPanel key={`resolver-check-${quality}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
+            <HTTPSCheckPanel key={`https-check-${quality}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
+            {live ? <>
               <h2 className="page-group">Saved check targets</h2>
               <ResolverSettingsPanel client={liveResolverSettingsClient} onChanged={retryLive} />
               <HTTPSSettingsPanel client={liveHTTPSSettingsClient} onChanged={retryLive} />
             </> : null}
             {/* The saved lists are long, so they come last. */}
             <h2 className="page-group">History</h2>
-            <GatewayHistoryPanel key={`history-${view.mode}`} mode={quality} load={loadGatewayHistory} />
-            <ResolverHistoryPanel key={`resolver-history-${view.mode}`} mode={quality} load={loadResolverHistory} />
-            <HTTPSHistoryPanel key={`https-history-${view.mode}`} mode={quality} load={loadHTTPSHistory} />
+            <GatewayHistoryPanel key={`history-${quality}`} mode={quality} load={loadGatewayHistory} />
+            <ResolverHistoryPanel key={`resolver-history-${quality}`} mode={quality} load={loadResolverHistory} />
+            <HTTPSHistoryPanel key={`https-history-${quality}`} mode={quality} load={loadHTTPSHistory} />
           </>
         ) : null}
         {activeData && page === "devices" ? (
           activeData.devices === null
-            ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
-            : view.mode === "live"
+            ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
+            : live
             ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
             : <DevicesPage devices={activeData.devices} addressHints={hints} />
         ) : null}
         {activeData && page === "activity" ? (
           activeData.activity === null
-            ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
-            : <ActivityPage activity={activeData.activity} mode={view.mode === "live" ? "live" : "demo"} />
+            ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
+            : <ActivityPage activity={activeData.activity} mode={quality} />
         ) : null}
         {activeData && page === "findings" ? <ArrivalFindingsPage mode={quality} onNavigate={setPage} activity={activeData.activity} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
@@ -353,9 +367,10 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "coverage" ? activeData.coverage.reports.map((report) => <CoveragePanel key={report.capability_id} report={report} />) : null}
         {activeData && page === "tools" ? (
           activeData.tools === null
-            ? <section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>
-            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={view.mode === "live" ? "live" : "demo"} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={view.mode === "live" ? loadDeviceDeletions : undefined} retentionClient={view.mode === "live" ? liveRetentionClient : undefined} loadRetention={loadRetention} />
+            ? <section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>
+            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention} />
         ) : null}
+        </div>
       </main>
     </div>
     </RefreshTick.Provider>
@@ -371,6 +386,7 @@ function ConnectionState({ view, retryLive, useDemo }: { view: DataView; retryLi
   // A live view needs no banner: one quiet line says when it was read. The
   // page refreshes itself every minute; the button is for "right now".
   if (view.mode === "live") return <div className="connection-line" role="status" aria-label="Live controller data"><span className="connection-line-dot" aria-hidden="true" /><span>Live · updated {formatTimestamp(view.data.coverage.as_of)}</span><button type="button" onClick={retryLive}>Refresh</button></div>;
+  if (view.mode === "refreshing") return <div className="connection-line" role="status" aria-label="Refreshing live evidence"><span>Refreshing… last read {formatTimestamp(view.lastReadAt)}</span></div>;
   if (view.mode === "stale") return <div className="connection-banner connection-banner--stale" role="alert" aria-label="Live evidence out of date"><div><strong>Live evidence may be out of date</strong><span>{view.message} Last successful read: {formatTimestamp(view.lastReadAt)}.</span></div><button type="button" onClick={retryLive}>Retry live read</button></div>;
   if (view.mode === "unavailable") return (
     <div className="connection-banner connection-banner--unavailable" role="alert" aria-label="Live monitoring unavailable">
