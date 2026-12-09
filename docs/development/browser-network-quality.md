@@ -6,15 +6,16 @@ a background quality capability, or complete connectivity diagnosis.
 
 ## User experience
 
-Overview contains a separate **Network quality / Local connection** panel.
-It starts with no sample and reads only when the user chooses **Read local
-interface**. **Refresh local sample** and **Retry local sample** affect this panel
-alone. There is no background polling and no automatic read on focus or resume.
+The shared frontend has a separate **Local connection** panel. It reads one
+sample when it is shown and again with the page's refresh (once a minute while
+the tab is visible, or when the user refreshes the page's evidence); the read
+sends no network probe and renews no approval. A failed read offers **Try
+again**, which affects this panel alone. The panel has no timer of its own and
+does not read on focus or resume.
 The primary navigation stays Overview, Devices, Activity, Coverage, and Tools.
 
 The result identifies this controller and the enrolled interface name/index,
-operating-system metadata source, completion time, freshness deadline, and
-limited/unknown confidence. Administrative Up/Down is explicitly a sampled OS
+completion time, and limited/unknown confidence. Administrative Up/Down is explicitly a sampled OS
 state, not physical carrier, Wi-Fi association, gateway/DNS/internet reachability,
 a security verdict, or monitoring coverage. Unsupported, permission, source, and
 binding gaps have separate curated explanations; missing metrics remain unknown.
@@ -22,9 +23,9 @@ No enrollment shows a setup explanation without selecting an interface or
 enabling Device Watch. No new mutation is exposed.
 
 A failed quality read does not discard the core live bundle or replace it with
-demo data. The synthetic demo shows an explanation, no local measurement and no
-read/refresh control. Navigating away, switching modes, or refreshing setup
-unmounts the live panel and aborts/invalidates in-flight responses.
+demo data. The synthetic demo shows an explanation and makes no local
+measurement. Navigating away or switching modes unmounts the live panel and
+aborts its in-flight read.
 
 ## Freshness and request lifetime
 
@@ -37,11 +38,15 @@ deadline the sample is historical. Historical administrative values are labeled
 
 A bounded local timer ages the display without taking another sample. Window
 focus/blur, page restore/hide, and document visibility changes conservatively
-invalidate an existing sample and cancel pending reads. This is not a claim that
-sleep occurred or that connectivity failed. Once invalidated, a sample cannot
-become current again through a clock change; an explicit fresh read is required.
+invalidate the sample on screen, and a sample that was being read when one of
+them happened is never shown as recent. None of them starts a read. This is not
+a claim that sleep occurred or that connectivity failed. Once invalidated, a
+sample cannot become current again through a clock change; only the next read,
+with the page's refresh, replaces it. Because a sample is recent for at most
+thirty seconds and the page refreshes once a minute, the panel shows an older
+sample for part of each minute.
 
-Only one panel request is in flight. A six-second browser deadline cancels a hung
+A newer read supersedes one in flight. A six-second browser deadline cancels a hung
 read, and late completions are ignored. The server retains its existing
 five-second request context. OS metadata calls are still synchronous; this work
 does not claim to make those kernel calls forcibly interruptible.

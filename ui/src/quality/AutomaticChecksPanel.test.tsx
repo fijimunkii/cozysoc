@@ -1,59 +1,95 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RefreshTick } from "../auto-read";
 import { AutomaticChecksPanel } from "./AutomaticChecksPanel";
 import type { AutomaticControlClient, AutomaticReview, AutomaticStatus } from "./automatic-checks";
 import { SetupRequestError } from "../setup/setup";
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
-async function read(name = "Read automatic-check status") { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
+// The panel reads by itself when it appears; this lets that read settle.
+async function read() { await act(async () => { await Promise.resolve(); }); }
+async function click(name: string) { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
 const on: AutomaticStatus = { state: "on", gateway: "192.168.1.1", resolver_included: false, last_cycle_at: "2026-12-03T21:54:09.665314Z", last_cycle: { gateway: "ran", resolver: "not-included" } };
+const alerts = () => screen.getAllByRole("alert").map((node) => node.textContent ?? "").join("\n");
+// Each status in turn, in a panel of its own.
+async function shown(status: AutomaticStatus) {
+  cleanup();
+  render(<AutomaticChecksPanel mode="live" load={async () => status} />); await read();
+}
 
 describe("automatic checks panel", () => {
-  it("reads only on request and shows the schedule without any control", async () => {
+  it("reads by itself once, leads with the state and last cycle, and shows no control without a client", async () => {
     const load = vi.fn(async () => on);
     const { container } = render(<AutomaticChecksPanel mode="live" load={load} />);
-    expect(load).not.toHaveBeenCalled(); await read();
+    await read();
+    expect(load).toHaveBeenCalledTimes(1);
     expect(screen.getByText("On")).toBeTruthy();
+    expect(screen.getByText("On").parentElement!.textContent).toBe("On · every 15 minutes while this Mac is on the approved network");
     expect(screen.getByText("192.168.1.1")).toBeTruthy();
     expect(screen.getByText("Gateway: Completed · DNS: Not included")).toBeTruthy();
     expect(container.querySelector('time[datetime="2026-12-03T21:54:09.665314Z"]')).toBeTruthy();
     act(() => { vi.advanceTimersByTime(20 * 60 * 1000); window.dispatchEvent(new Event("focus")); });
     expect(load).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: /turn|approve|enable|disable|on|off/i })).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByText(/reports the schedule, not network health or monitoring coverage/)).toBeTruthy();
+  });
+  it("reads again with the app's refresh, without clearing what is shown", async () => {
+    let resolve!: (value: AutomaticStatus) => void;
+    const load = vi.fn<(signal: AbortSignal) => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+    const { rerender } = render(<RefreshTick.Provider value={0}><AutomaticChecksPanel mode="live" load={load} /></RefreshTick.Provider>);
+    await read();
+    rerender(<RefreshTick.Provider value={1}><AutomaticChecksPanel mode="live" load={load} /></RefreshTick.Provider>);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("On")).toBeTruthy();
+    await act(async () => resolve({ state: "off", resolver_included: false }));
+    expect(screen.getByText("Off")).toBeTruthy();
+    expect(screen.queryByText("On")).toBeNull();
+  });
+  it("says when no cycle has run yet", async () => {
+    await shown({ state: "on", gateway: "192.168.1.1", resolver_included: false });
+    expect(screen.getByText("No cycle yet for this approval since the controller started.")).toBeTruthy();
   });
   it("explains pauses, stops and off", async () => {
-    const load = vi.fn()
-      .mockResolvedValueOnce({ ...on, state: "paused", reason: "not-attached" })
-      .mockResolvedValueOnce({ ...on, state: "stopped", reason: "stop-incomplete" })
-      .mockResolvedValueOnce({ state: "off", resolver_included: false });
-    render(<AutomaticChecksPanel mode="live" load={load} />);
-    await read(); expect(screen.getByText(/could not confirm that this Mac is on the approved network/)).toBeTruthy();
-    await read("Refresh status"); expect(screen.getByText(/turning them off has not finished/)).toBeTruthy();
-    await read("Refresh status"); expect(screen.getByText(/No standing approval is active/)).toBeTruthy();
+    await shown({ ...on, state: "paused", reason: "not-attached" });
+    expect(screen.getByText("Paused")).toBeTruthy();
+    expect(screen.getByText(/could not confirm that this Mac is on the approved network/)).toBeTruthy();
+    await shown({ ...on, state: "stopped", reason: "stop-incomplete" });
+    expect(screen.getByText("Stopped")).toBeTruthy();
+    expect(screen.getByText(/turning them off has not finished/)).toBeTruthy();
+    await shown({ state: "off", resolver_included: false });
+    expect(screen.getByText(/No standing approval is active/)).toBeTruthy();
     expect(screen.queryByText("Approved gateway")).toBeNull();
   });
   it("explains the other pauses and an included DNS check", async () => {
-    const load = vi.fn()
-      .mockResolvedValueOnce({ ...on, state: "paused", reason: "clock-unavailable" })
-      .mockResolvedValueOnce({ state: "paused", reason: "storage-unavailable", resolver_included: false })
-      .mockResolvedValueOnce({ state: "off", reason: "unavailable", resolver_included: false })
-      .mockResolvedValueOnce({ ...on, resolver_included: true, last_cycle: { gateway: "ran", resolver: "skipped" } });
-    render(<AutomaticChecksPanel mode="live" load={load} />);
-    await read(); expect(screen.getByText(/could not read its clock/)).toBeTruthy();
-    await read("Refresh status"); expect(screen.getByText(/could not read or write its database/)).toBeTruthy();
-    await read("Refresh status"); expect(screen.getByText(/cannot run automatic checks/)).toBeTruthy();
-    await read("Refresh status"); expect(screen.getByText("One saved DNS check runs after the gateway check")).toBeTruthy();
+    await shown({ ...on, state: "paused", reason: "clock-unavailable" });
+    expect(screen.getByText(/could not read its clock/)).toBeTruthy();
+    await shown({ state: "paused", reason: "storage-unavailable", resolver_included: false });
+    expect(screen.getByText(/could not read or write its database/)).toBeTruthy();
+    await shown({ state: "off", reason: "unavailable", resolver_included: false });
+    expect(screen.getByText(/cannot run automatic checks/)).toBeTruthy();
+    await shown({ ...on, resolver_included: true, last_cycle: { gateway: "ran", resolver: "skipped" } });
+    expect(screen.getByText("One saved DNS check runs after the gateway check")).toBeTruthy();
     expect(screen.getByText("Gateway: Completed · DNS: Did not complete")).toBeTruthy();
   });
-  it("contains errors and makes no read in demo mode", async () => {
-    const load = vi.fn(async () => { throw new Error("private detail"); });
+  it("contains errors, retries the read, and makes no read in demo mode", async () => {
+    const load = vi.fn<(signal: AbortSignal) => Promise<AutomaticStatus>>().mockRejectedValueOnce(new Error("private detail")).mockResolvedValue(on);
     const { unmount } = render(<AutomaticChecksPanel mode="live" load={load} />);
     await read(); expect(screen.getByRole("alert").textContent).not.toContain("private");
+    await click("Try again"); expect(screen.getByText("On")).toBeTruthy(); expect(load).toHaveBeenCalledTimes(2);
     unmount();
     const demo = vi.fn(async () => on);
-    render(<AutomaticChecksPanel mode="demo" load={demo} />);
+    render(<AutomaticChecksPanel mode="demo" load={demo} />); await read();
     expect(screen.queryByRole("button")).toBeNull(); expect(demo).not.toHaveBeenCalled();
+  });
+  it("bounds a hanging read and ignores its late result", async () => {
+    let resolve!: (value: AutomaticStatus) => void, signal!: AbortSignal;
+    const load = vi.fn((s: AbortSignal) => { signal = s; return new Promise<AutomaticStatus>((r) => { resolve = r; }); });
+    render(<AutomaticChecksPanel mode="live" load={load} />); await read();
+    expect(screen.getByText("Reading automatic-check status…")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(6000)); expect(signal.aborted).toBe(true);
+    await act(async () => resolve(on));
+    expect(screen.getByRole("alert")).toBeTruthy(); expect(screen.queryByText("On")).toBeNull();
   });
 });
 
@@ -63,10 +99,18 @@ describe("automatic checks controls", () => {
   function client(overrides: Partial<AutomaticControlClient> = {}): AutomaticControlClient {
     return { reviewAutomatic: vi.fn(async () => review), decideAutomatic: vi.fn(async () => ({ outcome: "declined" as const })), turnOffAutomatic: vi.fn(async () => off), ...overrides };
   }
-  async function click(name: string) { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
+  // A loader whose second read stays pending until released.
+  function heldSecondRead(first: AutomaticStatus) {
+    let release!: (value: AutomaticStatus) => void;
+    const load = vi.fn<(signal: AbortSignal) => Promise<AutomaticStatus>>().mockResolvedValueOnce(first).mockReturnValueOnce(new Promise((r) => { release = r; }));
+    return { load, release: (value: AutomaticStatus) => act(async () => release(value)) };
+  }
+  const actions = /Review automatic checks|Turn (on|off) automatic checks|Decline/;
+
   it("reviews, shows what will be sent and turns checks on only on approval", async () => {
     const c = client({ decideAutomatic: vi.fn(async () => ({ outcome: "approved" as const, status: { state: "on" as const, gateway: "192.168.1.1", resolver_included: false } })) });
-    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    const load = vi.fn(async () => off);
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
     await read();
     expect(screen.queryByRole("button", { name: "Turn off automatic checks" })).toBeNull();
     await click("Review automatic checks");
@@ -76,59 +120,118 @@ describe("automatic checks controls", () => {
     await click("Turn on automatic checks");
     expect(c.decideAutomatic).toHaveBeenCalledWith("r".repeat(43), true);
     expect(screen.getByText(/Automatic checks are on/)).toBeTruthy();
+    expect(screen.getByText("On")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Turn off automatic checks" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Automatic-check review" })).toBeNull();
+    // The approval's own answer is shown; it needed no further read.
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+  it("reads the status again when an approval is answered without one", async () => {
+    const c = client({ decideAutomatic: vi.fn(async () => ({ outcome: "approved" as const })) });
+    const { load, release } = heldSecondRead(off);
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
+    await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
+    expect(screen.getByText(/Automatic checks are on/)).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Off")).toBeNull();
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+    await release(on);
+    expect(screen.getByText("On")).toBeTruthy();
+  });
+  it("shows an action's answer and drops a read that started before it", async () => {
+    const c = client();
+    const { load, release } = heldSecondRead(on);
+    const { rerender } = render(<RefreshTick.Provider value={0}><AutomaticChecksPanel mode="live" load={load} control={c} /></RefreshTick.Provider>);
+    await read();
+    rerender(<RefreshTick.Provider value={1}><AutomaticChecksPanel mode="live" load={load} control={c} /></RefreshTick.Provider>);
+    await click("Turn off automatic checks");
+    expect(screen.getByText("Off")).toBeTruthy();
+    await release(on);
+    expect(screen.getByText("Off")).toBeTruthy();
+    expect(screen.queryByText("On")).toBeNull();
   });
   it("declines without changing anything", async () => {
     const c = client({ decideAutomatic: vi.fn(async () => ({ outcome: "declined" as const })) });
-    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    const load = vi.fn(async () => off);
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
     await read(); await click("Review automatic checks"); await click("Decline");
     expect(c.decideAutomatic).toHaveBeenCalledWith("r".repeat(43), false);
     expect(screen.getByText("Declined. Nothing changed.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Review automatic checks" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
   });
   it("turns checks off and reports an unfinished stop without guessing", async () => {
     const c = client({ turnOffAutomatic: vi.fn().mockRejectedValueOnce(new SetupRequestError("stop_incomplete", "automatic checks are stopped, but turning them off has not finished; try again.", 503)).mockResolvedValueOnce(off) });
-    const load = vi.fn(async () => on);
+    const { load, release } = heldSecondRead(on);
     render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
     await read(); await click("Turn off automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("has not finished");
+    // The status that offered the action is withdrawn while it is read again.
+    expect(load).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("On")).toBeNull();
-    await read("Read automatic-check status"); await click("Turn off automatic checks");
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+    await release({ ...on, state: "stopped", reason: "stop-incomplete" });
+    expect(screen.getByText("Stopped")).toBeTruthy();
+    await click("Turn off automatic checks");
     expect(screen.getByText(/Automatic checks are off/)).toBeTruthy();
     expect(screen.getByText("Off")).toBeTruthy();
   });
-  it("calls an approval whose result was lost unknown, and offers nothing until status is read", async () => {
+  it("calls an approval whose result was lost unknown, and offers nothing until the status is read again", async () => {
     for (const error of [new Error("Unable to reach the local Cozy SOC web service."), new SetupRequestError("status_unknown", "read the status", 503), new SetupRequestError("invalid_response", "Automatic-check status is invalid.", 200)]) {
       const c = client({ decideAutomatic: vi.fn(async () => { throw error; }) });
-      const { unmount } = render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+      const { load, release } = heldSecondRead(off);
+      const { unmount } = render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
       await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
       expect(screen.getByRole("alert").textContent).toContain("The result is unknown");
+      expect(load).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("Off")).toBeNull();
-      expect(screen.queryByRole("button", { name: /Review automatic checks|Turn (on|off) automatic checks/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: actions })).toBeNull();
+      await release(on);
+      expect(screen.getByText("On")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Turn off automatic checks" })).toBeTruthy();
       unmount();
     }
   });
-  it("calls a lost turn-off unknown", async () => {
+  it("calls a lost turn-off unknown and reads the status again", async () => {
     const c = client({ turnOffAutomatic: vi.fn(async () => { throw new Error("Unable to reach the local Cozy SOC web service."); }) });
-    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={c} />);
+    const { load, release } = heldSecondRead(on);
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
     await read(); await click("Turn off automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("The result is unknown");
     expect(screen.queryByText("On")).toBeNull();
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+    await release(off);
+    expect(screen.getByText("Off")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review automatic checks" })).toBeTruthy();
+  });
+  it("offers nothing when the read after an unknown outcome fails", async () => {
+    const c = client({ turnOffAutomatic: vi.fn(async () => { throw new Error("Unable to reach the local Cozy SOC web service."); }) });
+    const load = vi.fn<(signal: AbortSignal) => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockRejectedValueOnce(new Error("gone"));
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
+    await read(); await click("Turn off automatic checks"); await read();
+    expect(alerts()).toContain("The result is unknown");
+    expect(alerts()).toContain("Automatic-check status could not be read");
+    expect(screen.queryByText("On")).toBeNull();
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
   it("reports an approval or turn-off that was never sent as definite", async () => {
     const notSent = () => new SetupRequestError("controller_unavailable", "Unable to reach the local Cozy SOC web service; nothing was sent.", 0, true);
     const c = client({ decideAutomatic: vi.fn(async () => { throw notSent(); }) });
-    const { unmount } = render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    const loadOff = vi.fn(async () => off);
+    const { unmount } = render(<AutomaticChecksPanel mode="live" load={loadOff} control={c} />);
     await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("nothing was sent. Automatic checks were not turned on.");
     expect(screen.getByText("Off")).toBeTruthy();
+    expect(loadOff).toHaveBeenCalledTimes(1);
     unmount();
-    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={client({ turnOffAutomatic: vi.fn(async () => { throw notSent(); }) })} />);
+    const loadOn = vi.fn(async () => on);
+    render(<AutomaticChecksPanel mode="live" load={loadOn} control={client({ turnOffAutomatic: vi.fn(async () => { throw notSent(); }) })} />);
     await read(); await click("Turn off automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("nothing was sent");
     expect(screen.getByRole("alert").textContent).not.toContain("The result is unknown");
     expect(screen.getByText("On")).toBeTruthy();
+    expect(loadOn).toHaveBeenCalledTimes(1);
   });
   it("reports a refused approval as definite and keeps the status", async () => {
     const c = client({ decideAutomatic: vi.fn(async () => { throw new SetupRequestError("review_changed", "the network changed since the review; automatic checks were not turned on", 409); }) });
@@ -143,17 +246,24 @@ describe("automatic checks controls", () => {
     await read();
     expect(screen.queryByRole("button", { name: /Review automatic checks|Turn off/ })).toBeNull();
   });
-  it("clears a status the server contradicts", async () => {
+  it("withdraws a status the server contradicts and reads it again", async () => {
     const c = client({ decideAutomatic: vi.fn(async () => { throw new SetupRequestError("not_approved", "automatic checks are already on; turn them off first", 409); }),
       turnOffAutomatic: vi.fn(async () => { throw new SetupRequestError("not_on", "automatic checks are not on", 409); }) });
-    const { unmount } = render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => off)} control={c} />);
+    const first = heldSecondRead(off);
+    const { unmount } = render(<AutomaticChecksPanel mode="live" load={first.load} control={c} />);
     await read(); await click("Review automatic checks"); await click("Turn on automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("already on");
     expect(screen.queryByText("Off")).toBeNull();
+    expect(screen.queryByRole("button", { name: actions })).toBeNull();
+    await first.release(on);
+    expect(screen.getByText("On")).toBeTruthy();
     unmount();
-    render(<AutomaticChecksPanel mode="live" load={vi.fn(async () => on)} control={c} />);
+    const second = heldSecondRead(on);
+    render(<AutomaticChecksPanel mode="live" load={second.load} control={c} />);
     await read(); await click("Turn off automatic checks");
     expect(screen.getByRole("alert").textContent).toContain("not on");
     expect(screen.queryByText("On")).toBeNull();
+    await second.release(off);
+    expect(screen.getByText("Off")).toBeTruthy();
   });
 });

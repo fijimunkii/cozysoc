@@ -11,8 +11,8 @@ The authenticated native method is `network-quality.diagnosis`. It accepts no
 parameters, including scope, run, time, target, policy or approval overrides. The
 CLI may run without a foreground terminal and its escaped JSON may be redirected.
 The controller requires verified OS peer identity, the session secret and the API
-version. Errors never repeat raw audit/database diagnostics. Overview also offers
-a manual historical comparison through the typed browser route described below.
+version. Errors never repeat raw audit/database diagnostics. The browser also shows
+a historical comparison through the typed browser route described below.
 
 ## One bounded historical read
 
@@ -235,10 +235,13 @@ through the native command or authenticated local browser.
 
 ## Read-only browser presentation
 
-Overview's **What earlier checks suggest** card reads
-`GET /api/network-quality/diagnosis` using the authenticated local browser session.
+The **What earlier checks suggest** card reads
+`GET /api/network-quality/diagnosis` using the authenticated local browser session,
+when it is shown and again with the page's refresh (once a minute while the tab
+is visible, or when the user refreshes the page's evidence). The read sends no
+traffic and renews no approval.
 The route accepts no query or body, uses a bounded controller request and returns
-`Cache-Control: no-store`. The browser performs no background/focus polling and
+`Cache-Control: no-store`. The card has no timer of its own, does not read on focus, and
 cancels reads on timeout or departure. Demo mode never requests live diagnosis.
 
 The minimized projection carries its own `schema_version`, 4, and the browser refuses
