@@ -97,6 +97,10 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 			if usable, err := n.Usable(ctx, auth.ScopeID, deviceID); err != nil || !usable {
 				return errors.New("device is no longer available")
 			}
+			// Turning device names off stops the questions not yet sent.
+			if enabled, err := n.Enabled(ctx); err != nil || !enabled {
+				return errors.New("device names are turned off")
+			}
 			if now, ok := a.deps.Elapsed(); !ok || now >= deadline {
 				return errors.New("automatic cycle deadline passed")
 			}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,6 @@ type webRouterNamesSetting struct {
 	Included   bool `json:"included"`
 }
 
-
 var errWebRouterNamesSetting = errors.New("invalid device-names setting")
 
 func configureWebRouterNamesSetting(h *webHandler, stateDir string) {
@@ -31,11 +31,7 @@ func configureWebRouterNamesSetting(h *webHandler, stateDir string) {
 		if err != nil {
 			return api.RouterNamesSetting{}, err
 		}
-		var setting api.RouterNamesSetting
-		if len(raw) > 1024 || json.Unmarshal(raw, &setting) != nil || setting.SchemaVersion != 1 || (setting.Included && !setting.ApprovalOn) {
-			return api.RouterNamesSetting{}, errWebRouterNamesSetting
-		}
-		return setting, nil
+		return decodeRouterNamesSetting(raw)
 	}
 	h.loadRouterNamesSetting = func(ctx context.Context) (api.RouterNamesSetting, error) {
 		return call(ctx, api.MethodRouterNamesSetting, struct{}{})
@@ -102,4 +98,25 @@ func (h *webHandler) handleRouterNamesSetting(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeWebJSON(w, http.StatusOK, webRouterNamesSetting(setting.View()))
+}
+
+// decodeRouterNamesSetting treats the controller's answer as untrusted.
+func decodeRouterNamesSetting(raw []byte) (api.RouterNamesSetting, error) {
+	// Every field must be present exactly once, with nothing else.
+	var fields map[string]json.RawMessage
+	if len(raw) > 1024 || json.Unmarshal(raw, &fields) != nil || len(fields) != 4 {
+		return api.RouterNamesSetting{}, errWebRouterNamesSetting
+	}
+	for _, key := range []string{"schema_version", "enabled", "approval_on", "included"} {
+		if _, ok := fields[key]; !ok {
+			return api.RouterNamesSetting{}, errWebRouterNamesSetting
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var setting api.RouterNamesSetting
+	if decoder.Decode(&setting) != nil || setting.SchemaVersion != 1 || (setting.Included && !setting.ApprovalOn) {
+		return api.RouterNamesSetting{}, errWebRouterNamesSetting
+	}
+	return setting, nil
 }

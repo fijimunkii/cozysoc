@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -45,7 +46,9 @@ func TestWebDeviceNamesSettingReadsAndSets(t *testing.T) {
 		}
 	}
 	// A save whose outcome is unknown says so.
-	h.setRouterNamesSetting = func(context.Context, bool) (api.RouterNamesSetting, error) { return api.RouterNamesSetting{}, errors.New("lost") }
+	h.setRouterNamesSetting = func(context.Context, bool) (api.RouterNamesSetting, error) {
+		return api.RouterNamesSetting{}, errors.New("lost")
+	}
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, gatewayWebRequest("/api/settings/device-names", `{"enabled":true}`))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "status_unknown") {
@@ -67,5 +70,23 @@ func TestWebDefaultReviewFollowsTheDeviceNamesSetting(t *testing.T) {
 		if len(fake.asked) != 1 || fake.asked[0] != (api.AutomaticReviewParams{RouterNames: enabled}) {
 			t.Fatalf("setting %v: asked %+v", enabled, fake.asked)
 		}
+	}
+}
+
+func TestWebDeviceNamesSettingRefusesIncompleteAnswers(t *testing.T) {
+	for _, raw := range []string{`{"schema_version":1}`, `{"schema_version":1,"enabled":true,"approval_on":true}`, `{"schema_version":1,"enabled":true,"approval_on":true,"included":false,"x":1}`} {
+		var fields map[string]any
+		_ = json.Unmarshal([]byte(raw), &fields)
+		if len(fields) == 4 {
+			if _, ok := fields["included"]; ok {
+				continue
+			}
+		}
+		if _, err := decodeRouterNamesSetting([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if s, err := decodeRouterNamesSetting([]byte(`{"schema_version":1,"enabled":true,"approval_on":true,"included":false}`)); err != nil || !s.Enabled || !s.ApprovalOn {
+		t.Fatalf("complete answer: %+v %v", s, err)
 	}
 }

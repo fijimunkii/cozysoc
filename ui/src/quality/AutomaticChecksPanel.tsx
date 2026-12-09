@@ -142,7 +142,7 @@ function StatusDetails({ data }: { data: AutomaticStatus }) {
     {data.gateway ? <dl className="local-quality-facts">
       <div><dt>Approved gateway</dt><dd>{data.gateway}</dd></div>
       <div><dt>DNS check</dt><dd>{data.resolver_included ? "One saved DNS check runs after the gateway check" : "Not included"}</dd></div>
-      <div><dt>Device names</dt><dd>{data.names_included ? "Asked from the router, about once a day for each device" : "Not included"}</dd></div>
+      <div><dt>Device names</dt><dd>{!data.names_included ? "Not included" : data.last_cycle?.names?.result === "disabled" ? "Included, but turned off in Settings" : "Asked from the router, about once a day for each device"}</dd></div>
     </dl> : null}
   </>;
 }

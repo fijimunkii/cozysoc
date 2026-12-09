@@ -36,6 +36,13 @@ func (h *automaticTestHandler) AutomaticStatus(context.Context) (api.AutomaticSt
 	return api.AutomaticStatus{SchemaVersion: 1, State: "off"}, h.err
 }
 
+func (h *automaticTestHandler) RouterNamesSetting(context.Context) (api.RouterNamesSetting, error) {
+	return api.RouterNamesSetting{SchemaVersion: 1, Enabled: true}, nil
+}
+func (h *automaticTestHandler) SetRouterNamesSetting(_ context.Context, p api.RouterNamesSetParams) (api.RouterNamesSetting, error) {
+	return api.RouterNamesSetting{SchemaVersion: 1, Enabled: p.Enabled}, nil
+}
+
 func TestAutomaticMethodsTakeOnlyExactParameters(t *testing.T) {
 	h := &automaticTestHandler{}
 	s := startMutationTestServer(t, h)

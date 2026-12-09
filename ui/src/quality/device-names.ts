@@ -16,6 +16,15 @@ export function parseDeviceNamesSetting(raw: unknown): DeviceNamesSetting {
   return { enabled: v.enabled as boolean, approval_on: v.approval_on as boolean, included: v.included as boolean };
 }
 
+// JSON.parse keeps the last of repeated keys; a reply that repeats one is
+// refused rather than read either way.
+export function parseDeviceNamesSettingText(text: string): DeviceNamesSetting {
+  for (const key of ["enabled", "approval_on", "included"]) {
+    if (text.split(`"${key}"`).length !== 2) return invalid();
+  }
+  return parseDeviceNamesSetting(JSON.parse(text) as unknown);
+}
+
 export const loadDeviceNamesSettingFromWeb: DeviceNamesSettingLoader = async (signal) => {
   const response = await fetch("/api/settings/device-names", { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal, headers: { Accept: "application/json" } });
   if (!response.ok || response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
@@ -24,5 +33,5 @@ export const loadDeviceNamesSettingFromWeb: DeviceNamesSettingLoader = async (si
   }
   const text = await response.text();
   if (text.length > 1024) return invalid();
-  return parseDeviceNamesSetting(JSON.parse(text) as unknown);
+  return parseDeviceNamesSettingText(text);
 };

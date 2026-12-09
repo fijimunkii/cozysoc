@@ -135,3 +135,12 @@ describe("device-names setting", () => {
     expect(screen.queryByRole("button", { name: "Review to include device names" })).toBeNull();
   });
 });
+
+describe("device-names answers", () => {
+  it("refuses repeated keys and contradictory answers", async () => {
+    const { parseDeviceNamesSettingText } = await import("../quality/device-names");
+    expect(parseDeviceNamesSettingText('{"enabled":true,"approval_on":false,"included":false}')).toEqual({ enabled: true, approval_on: false, included: false });
+    expect(() => parseDeviceNamesSettingText('{"enabled":true,"approval_on":false,"included":false,"enabled":false}')).toThrow();
+    expect(() => parseDeviceNamesSettingText('{"enabled":true,"approval_on":false,"included":true}')).toThrow();
+  });
+});

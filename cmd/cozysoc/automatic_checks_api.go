@@ -142,6 +142,10 @@ func (h *controllerAPIHandler) RouterNamesSetting(ctx context.Context) (api.Rout
 	out := api.RouterNamesSetting{SchemaVersion: 1, Enabled: enabled}
 	if h.automatic != nil {
 		status := h.automatic.Status(ctx)
+		// An approval that could not be read is not an absent one.
+		if status.Reason == "storage-unavailable" && status.AuthorizationID == "" {
+			return api.RouterNamesSetting{}, localapi.PublicError{Message: "the automatic-checks approval could not be read"}
+		}
 		out.ApprovalOn, out.Included = status.AuthorizationID != "", status.RouterNames
 	}
 	return out, nil

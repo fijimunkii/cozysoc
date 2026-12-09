@@ -40,6 +40,7 @@ import { type GatewayCheckClient } from "./quality/gateway-check";
 import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader } from "./quality/gateway-history";
 import { AutomaticChecksPanel } from "./quality/AutomaticChecksPanel";
 import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticStatusLoader } from "./quality/automatic-checks";
+import { DeviceNamesSettingPanel } from "./tools/DeviceNamesSettingPanel";
 import { loadDeviceNamesSettingFromWeb, type DeviceNamesClient, type DeviceNamesSettingLoader } from "./quality/device-names";
 import { LocalConnectionPanel } from "./quality/LocalConnectionPanel";
 import { loadLocalQualityFromWeb, type LocalQualityLoader } from "./quality/local-quality";
@@ -400,7 +401,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "coverage" ? activeData.coverage.reports.map((report) => <CoveragePanel key={report.capability_id} report={report} />) : null}
         {activeData && page === "tools" ? (
           activeData.tools === null
-            ? <section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>
+            ? <><section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>{live ? <DeviceNamesSettingPanel load={loadDeviceNames} client={liveDeviceNamesClient} control={liveAutomaticControlClient} /> : null}</>
             : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention}
               deviceNames={live ? { load: loadDeviceNames, client: liveDeviceNamesClient, control: liveAutomaticControlClient } : undefined} />
         ) : null}

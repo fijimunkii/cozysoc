@@ -566,3 +566,21 @@ func TestTheDeviceNamesSettingPausesAnApprovedLayer(t *testing.T) {
 		t.Fatal("turning the setting back on did not resume lookups")
 	}
 }
+
+func TestTurningNamesOffStopsTheRestOfABatch(t *testing.T) {
+	f, n := namesFixture(t)
+	f.approveNames(t, "", false)
+	lookup := f.checks.deps.Names.Lookup
+	f.checks.deps.Names.Lookup = func(ctx context.Context, l resolverudp.NameLookup) (resolverudp.NameAnswer, error) {
+		answer, err := lookup(ctx, l)
+		n.namesOff = true // turned off while the first question was out
+		return answer, err
+	}
+	f.runDue()
+	// The second lookup's guard refuses it before anything is sent.
+	var summary map[string]string
+	_ = json.Unmarshal(f.store.cycles[0].Summary, &summary)
+	if summary["names_asked"] != "1" || len(n.recorded) != 1 || summary["names"] != layerSkipped {
+		t.Fatalf("summary %v, recorded %d", summary, len(n.recorded))
+	}
+}

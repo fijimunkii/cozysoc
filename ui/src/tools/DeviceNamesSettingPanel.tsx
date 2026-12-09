@@ -46,9 +46,13 @@ export function DeviceNamesSettingPanel({ load, client, control }: DeviceNamesSe
     if (pending === null) return Promise.resolve();
     return act(async () => {
       const decision = await control.decideAutomatic(pending.review_id, approve);
-      if (decision.outcome === "approved") {
+      if (decision.outcome === "approved" && decision.status?.names_included === true) {
         setNotice({ text: "Device names are included. Each device is looked up about once a day.", alert: false });
         reload();
+      } else if (decision.outcome === "approved") {
+        // An approval answered with a status that does not include names.
+        automaticDoubt.raise(); deviceNamesDoubt.raise();
+        setNotice({ text: "The approval was answered, but its status does not include device names. The setting is being read again.", alert: true });
       } else setNotice({ text: "Declined. Nothing changed.", alert: false });
     }, () => {
       // The approval may have been committed: both views read again.

@@ -323,11 +323,15 @@ export function createWebSetupClient(): SetupClient & DeviceLabelClient & Device
     async setDeviceNames(enabled: boolean) {
       // A malformed answer after the change leaves its outcome unknown.
       const raw = await mutate("/api/settings/device-names", { enabled });
+      let setting;
       try {
-        return parseDeviceNamesSetting(raw);
+        setting = parseDeviceNamesSetting(raw);
       } catch {
         throw new SetupRequestError("invalid_response", "The device-names answer was unreadable.");
       }
+      // An answer that contradicts the request leaves the outcome unknown.
+      if (setting.enabled !== enabled) throw new SetupRequestError("invalid_response", "The device-names answer did not match the request.");
+      return setting;
     },
     async decideAutomatic(reviewID: string, approve: boolean) {
       if (!automaticReviewIDPattern.test(reviewID)) throw new SetupRequestError("invalid_request", "Automatic-check review is invalid or expired.");
