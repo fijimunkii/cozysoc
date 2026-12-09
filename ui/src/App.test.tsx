@@ -212,7 +212,7 @@ describe("App product navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Activity" }));
     expect(screen.getByRole("heading", { name: "What changed on your visible network" })).toBeTruthy();
-    expect(screen.getByText("Observed recently")).toBeTruthy();
+    expect(screen.getByText("Latest sighting of each device (1)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Coverage" }));
     expect(screen.getByRole("heading", { name: "Know what is visible. Know what is not." })).toBeTruthy();

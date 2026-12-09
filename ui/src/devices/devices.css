@@ -133,8 +133,7 @@
 }
 
 .device-subtitle { display: block; margin-top: 3px; color: #6f746a; font-size: .78rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.device-label-actions { white-space: nowrap; }
-.device-label-actions > .quiet-button { display: inline-block; width: auto; margin: 0 14px 0 0; padding: 6px 0; }
+.device-label-actions > .quiet-button { display: inline-block; width: auto; margin: 0 14px 0 0; padding: 6px 0; white-space: nowrap; }
 .device-fixes { border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.6); }
 .device-fixes > summary { padding: 16px 22px; color: #4e6651; font-weight: 700; font-size: .9rem; cursor: pointer; }
 .device-fixes > summary:focus-visible { outline: 3px solid #262923; outline-offset: -3px; border-radius: 18px; }

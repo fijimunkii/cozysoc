@@ -54,7 +54,7 @@ test("OPNsense neighbor collection needs a separate bounded browser review", asy
   await expect(page.getByText(/No retained router reports were found/)).toBeVisible();
   expect(statusReads).toBe(1); expect(neighborReads).toBe(1); expect(reviews).toBe(0); expect(runs).toBe(0);
   // A refresh of the page's own evidence reads the saved reports again, and does not ask the router.
-  await page.getByRole("button", { name: "Refresh evidence" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect.poll(() => neighborReads).toBe(2);
   expect(statusReads).toBe(1);
   await page.getByRole("button", { name: "Review one router neighbor collection" }).click();

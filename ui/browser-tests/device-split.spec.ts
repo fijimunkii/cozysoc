@@ -58,6 +58,7 @@ test("reviewed observation split and undo keep scope, provenance, focus, and nar
   await page.getByRole("button", { name: "Devices", exact: true }).click();
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
 
+  await page.getByText("Fix a wrong record: group duplicates or separate a mixed-up observation").click();
   await page.getByLabel("Device with a wrong observation").selectOption("device.source");
   await page.getByLabel("Observation to separate").selectOption("obs.neighbor.one");
   await page.getByRole("button", { name: "Review split", exact: true }).press("Enter");

@@ -51,7 +51,7 @@ test("AdGuard Home query history needs a separate bounded browser review", async
   await expect(page.getByRole("button", { name: "Review one DNS history collection" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Read AdGuard Home status/ })).toHaveCount(0);
   // A refresh of the page's own evidence does not ask the instance again.
-  await page.getByRole("button", { name: "Refresh evidence" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByRole("button", { name: "Review one DNS history collection" })).toBeVisible();
   await page.getByText("Filter lists reported by AdGuard Home · 1 blocklists, 0 allowlists").click();
   await expect(page.getByText("ExampleUnbrokenFilterSourceNameWithManyCharacters")).toBeVisible();

@@ -12,13 +12,18 @@
 .activity-heading h3 { margin: .18rem 0 .2rem; font-size: 1rem; }
 .activity-heading time { color: #74796f; white-space: nowrap; font-size: .85rem; }
 .activity-kind { color: #74796f; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
-.activity-content > p { margin: .7rem 0; }
+.activity-content > p { margin: .35rem 0 0; }
+.activity-meta { color: #6f746a; font-size: .82rem; overflow-wrap: anywhere; }
 .activity-facts { display: flex; flex-wrap: wrap; gap: .6rem 1.25rem; margin: 0; }
 .activity-facts div { display: flex; min-width: 0; flex-wrap: wrap; gap: .4rem; align-items: baseline; overflow-wrap: anywhere; }
 .activity-facts dt { color: #777c72; font-size: .82rem; }
 .activity-facts dd { margin: 0; font-size: .86rem; }
-.activity-export { padding: 24px 28px; }
-.activity-export h3 { margin: 0; }
+.activity-fold { padding: 0; overflow: hidden; }
+.activity-fold > summary { padding: 18px 24px; color: #4e6651; font-weight: 700; font-size: .92rem; cursor: pointer; }
+.activity-fold > summary:focus-visible { outline: 3px solid #262923; outline-offset: -3px; border-radius: 22px; }
+.activity-fold[open] > summary { border-bottom: 1px solid #ebe8df; }
+.activity-export[open] { padding-bottom: 20px; }
+.activity-export > :not(summary) { margin-left: 24px; margin-right: 24px; }
 .activity-export p { max-width: 760px; line-height: 1.6; color: #62675e; }
 .activity-export-preview { max-height: 24rem; max-width: 100%; padding: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; background: #f4f2ea; }
 .activity-export-preview:focus-visible { outline: 3px solid rgba(72, 91, 65, 0.25); outline-offset: 2px; }
