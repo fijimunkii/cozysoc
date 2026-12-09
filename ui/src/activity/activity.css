@@ -12,7 +12,9 @@
 .activity-heading h3 { margin: .18rem 0 .2rem; font-size: 1rem; }
 .activity-heading time { color: #62675e; white-space: nowrap; font-size: .85rem; }
 .activity-kind { color: #62675e; font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
-.activity-content > p { margin: .35rem 0 0; }
+/* Addresses are long unbreakable tokens: they wrap inside the card. */
+.activity-content > p { margin: .35rem 0 0; overflow-wrap: anywhere; }
+.activity-content code { overflow-wrap: anywhere; }
 .activity-meta { color: #6f746a; font-size: .82rem; overflow-wrap: anywhere; }
 .activity-fold { padding: 0; overflow: hidden; }
 .activity-fold > summary { padding: 18px 24px; color: #4e6651; font-weight: 700; font-size: .92rem; cursor: pointer; }

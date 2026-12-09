@@ -123,6 +123,17 @@ describe("overview", () => {
     findingsDoubt.settle();
   });
 
+  it("counts only arrivals on the network being watched now, not ones left from a network since retired", async () => {
+    const elsewhere = { ...finding(1), scope_id: "scope.retired" };
+    render(<OverviewPage data={data([device(1, "visible")])} mode="live" connection={connection} onNavigate={() => undefined} loadFindings={findings([elsewhere])} />);
+    await settle();
+    expect(screen.queryByRole("status", { name: "New devices to review" })).toBeNull();
+    cleanup();
+    render(<OverviewPage data={data([device(1, "visible")])} mode="live" connection={connection} onNavigate={() => undefined} loadFindings={findings([elsewhere, finding(2)])} />);
+    await settle();
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("1 new device to review");
+  });
+
   it("does not infer presence or absence when the device read failed", async () => {
     render(<OverviewPage data={data(null)} mode="live" connection={connection} onNavigate={() => undefined} loadFindings={findings([finding(1)])} />);
     await settle();

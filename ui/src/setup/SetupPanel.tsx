@@ -243,8 +243,12 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
       <section className="product-card setup-panel setup-panel--complete setup-strip" aria-labelledby="setup-title">
         <div className="setup-strip-row">
           <div>
-            <h2 ref={heading} id="setup-title" tabIndex={-1}>Watching {enrolled.interface.interface_name}</h2>
-            <p>{enrolled.interface.prefixes.join(", ")} · Device Watch is on and sees only what this Mac can see on this network.</p>
+            {/* Coverage can stop being verified while the review is open. The
+                layout stays; what it says follows the coverage. */}
+            <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? `Watching ${enrolled.interface.interface_name}` : `Device Watch is on for ${enrolled.interface.interface_name}`}</h2>
+            <p>{verified
+              ? `${enrolled.interface.prefixes.join(", ")} · Device Watch is on and sees only what this Mac can see on this network.`
+              : `${enrolled.interface.prefixes.join(", ")} · Current coverage is not verified: ${coverage?.label ?? "no report yet"}. Coverage has the details.`}</p>
           </div>
           {confirmingDisable ? null : <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => { disableOpenedVerified.current = verified; setConfirmingDisable(true); }}>Pause Device Watch</button>}
         </div>

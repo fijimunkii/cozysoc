@@ -39,7 +39,7 @@ export function OverviewPage({ data, mode, connection, hints, onNavigate, loadFi
 
   return (
     <section className="overview-page" aria-labelledby="overview-title">
-      {mode === "live" && devices?.configured ? <NewDevicesNotice load={loadFindings} onReview={() => onNavigate("findings")} /> : null}
+      {mode === "live" && devices?.configured && devices.scope_id !== undefined ? <NewDevicesNotice load={loadFindings} scopeID={devices.scope_id} onReview={() => onNavigate("findings")} /> : null}
       <div className="overview-grid">
         <article className="overview-card" aria-label="Devices">
           <span>Devices</span>
@@ -93,11 +93,13 @@ export function OverviewPage({ data, mode, connection, hints, onNavigate, loadFi
 // Arrival findings the user has not marked reviewed. It appears only when
 // there is something to review: a failed or empty read shows nothing here, and
 // the Findings page reports a failed read itself.
-function NewDevicesNotice({ load, onReview }: { load: (signal: AbortSignal) => Promise<ArrivalFindingList>; onReview: () => void }) {
+function NewDevicesNotice({ load, scopeID, onReview }: { load: (signal: AbortSignal) => Promise<ArrivalFindingList>; scopeID: string; onReview: () => void }) {
   // An unconfirmed review puts the count in doubt: it is not shown until read again.
   const { state, doubted } = useAutoRead(load, { doubt: findingsDoubt });
   if (state.kind !== "ready" || doubted) return null;
-  const pending = state.data.items.filter((item) => item.acknowledged_at === undefined);
+  // Findings are kept for every network that was ever watched. Only the ones
+  // from the network being watched now are new devices on it.
+  const pending = state.data.items.filter((item) => item.acknowledged_at === undefined && item.scope_id === scopeID);
   if (pending.length === 0) return null;
   const newest = pending.reduce((latest, item) => Date.parse(item.recorded_at) > Date.parse(latest.recorded_at) ? item : latest);
   return (
