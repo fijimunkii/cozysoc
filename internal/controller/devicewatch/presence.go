@@ -30,6 +30,9 @@ type DevicePresence struct {
 	// and LastSeen carry that. Only the device list fills them.
 	IPAddresses       []string `json:"ip_addresses,omitempty"`
 	HardwareAddresses []string `json:"hardware_addresses,omitempty"`
+	// RouterName is the newest name the approved router reported for the
+	// device (ADR 0013). It is the router's report, never identity evidence.
+	RouterName *storage.RouterName `json:"router_name,omitempty"`
 }
 
 type PresencePage struct {
@@ -81,11 +84,12 @@ func PresenceFromEvidence(summary storage.DeviceEvidenceSummary, asOf time.Time)
 		state = PresenceVisible
 	}
 	presence := DevicePresence{
-		ID:        summary.Device.ID,
-		UserLabel: summary.Device.UserLabel,
-		FirstSeen: summary.FirstSeen,
-		LastSeen:  summary.LastSeen,
-		State:     state,
+		ID:         summary.Device.ID,
+		UserLabel:  summary.Device.UserLabel,
+		FirstSeen:  summary.FirstSeen,
+		LastSeen:   summary.LastSeen,
+		State:      state,
+		RouterName: summary.RouterName,
 	}
 	for _, address := range summary.Addresses {
 		switch address.Kind {

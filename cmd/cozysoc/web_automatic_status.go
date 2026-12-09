@@ -20,13 +20,26 @@ type webAutomaticStatus struct {
 	Reason           string            `json:"reason,omitempty"`
 	Gateway          string            `json:"gateway,omitempty"`
 	ResolverIncluded bool              `json:"resolver_included"`
+	NamesIncluded    bool              `json:"names_included,omitempty"`
 	LastCycleAt      *time.Time        `json:"last_cycle_at,omitempty"`
 	LastCycle        *webAutomaticLast `json:"last_cycle,omitempty"`
 }
 
 type webAutomaticLast struct {
-	Gateway  string `json:"gateway"`
-	Resolver string `json:"resolver"`
+	Gateway  string             `json:"gateway"`
+	Resolver string             `json:"resolver"`
+	Names    *webAutomaticNames `json:"names,omitempty"`
+}
+
+// webAutomaticNames is a cycle's router-names layer (ADR 0013): its result
+// and, when it got as far as asking, how many questions it sent and what
+// came back. Counts only; never an address or a name.
+type webAutomaticNames struct {
+	Result   string `json:"result"`
+	Asked    *int   `json:"asked,omitempty"`
+	Named    *int   `json:"named,omitempty"`
+	NoName   *int   `json:"no_name,omitempty"`
+	NoAnswer *int   `json:"no_answer,omitempty"`
 }
 
 var errWebAutomaticStatus = errors.New("invalid automatic-check status projection")
@@ -99,12 +112,13 @@ func projectWebAutomaticStatus(native api.AutomaticStatus) (webAutomaticStatus, 
 		(native.ResolverSelectionID != "" && !localapi.ValidResolverSelectionID(native.ResolverSelectionID)) {
 		return webAutomaticStatus{}, errWebAutomaticStatus
 	}
-	out.Gateway, out.ResolverIncluded = native.Gateway, native.ResolverSelectionID != ""
+	out.Gateway, out.ResolverIncluded, out.NamesIncluded = native.Gateway, native.ResolverSelectionID != "", native.RouterNames
 	if (native.LastCycleAt == nil) != (native.LastCycle == nil) {
 		return webAutomaticStatus{}, errWebAutomaticStatus
 	}
 	if native.LastCycleAt != nil {
-		if !webHistoryTime(*native.LastCycleAt) || len(native.LastCycle) != 2 {
+		names, err := projectWebAutomaticNames(native.LastCycle, out.NamesIncluded)
+		if err != nil || !webHistoryTime(*native.LastCycleAt) {
 			return webAutomaticStatus{}, errWebAutomaticStatus
 		}
 		gateway, resolver := native.LastCycle["gateway"], native.LastCycle["resolver"]
@@ -126,7 +140,54 @@ func projectWebAutomaticStatus(native api.AutomaticStatus) (webAutomaticStatus, 
 			return webAutomaticStatus{}, errWebAutomaticStatus
 		}
 		at := native.LastCycleAt.UTC()
-		out.LastCycleAt, out.LastCycle = &at, &webAutomaticLast{Gateway: gateway, Resolver: resolver}
+		out.LastCycleAt, out.LastCycle = &at, &webAutomaticLast{Gateway: gateway, Resolver: resolver, Names: names}
+	}
+	return out, nil
+}
+
+// projectWebAutomaticNames checks a cycle summary's keys: exactly gateway and
+// resolver without router names; with them, the names result alone or with
+// all four counts, each a small decimal, the outcomes never more than asked.
+func projectWebAutomaticNames(summary map[string]string, included bool) (*webAutomaticNames, error) {
+	if !included {
+		if len(summary) != 2 {
+			return nil, errWebAutomaticStatus
+		}
+		return nil, nil
+	}
+	result, ok := summary[routerNamesLayer]
+	switch {
+	case !ok:
+		return nil, errWebAutomaticStatus
+	case result != layerRan && result != layerSkipped && result != layerDisabled:
+		return nil, errWebAutomaticStatus
+	}
+	out := &webAutomaticNames{Result: result}
+	switch len(summary) {
+	case 3:
+		if result == layerRan {
+			return nil, errWebAutomaticStatus
+		}
+		return out, nil
+	case 7:
+	default:
+		return nil, errWebAutomaticStatus
+	}
+	count := func(key string) (*int, bool) {
+		raw, ok := summary[key]
+		if !ok || len(raw) != 1 || raw[0] < '0' || raw[0] > byte('0'+routerNamesPerCycle) {
+			return nil, false
+		}
+		n := int(raw[0] - '0')
+		return &n, true
+	}
+	var okAll [4]bool
+	out.Asked, okAll[0] = count(namesAsked)
+	out.Named, okAll[1] = count(namesNamed)
+	out.NoName, okAll[2] = count(namesNone)
+	out.NoAnswer, okAll[3] = count(namesNoAnswer)
+	if okAll != [4]bool{true, true, true, true} || result == layerDisabled || *out.Named+*out.NoName+*out.NoAnswer > *out.Asked {
+		return nil, errWebAutomaticStatus
 	}
 	return out, nil
 }

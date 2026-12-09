@@ -305,7 +305,12 @@ func (h *controllerAPIHandler) Devices(ctx context.Context) (api.DeviceList, err
 	result.Truncated = presence.NextID != ""
 	result.Devices = make([]api.ListedDevice, 0, len(presence.Devices))
 	for _, device := range presence.Devices {
+		var routerName *api.DeviceRouterName
+		if device.RouterName != nil {
+			routerName = &api.DeviceRouterName{Name: device.RouterName.Name, LearnedAt: device.RouterName.ObservedAt.UTC()}
+		}
 		result.Devices = append(result.Devices, api.ListedDevice{
+			RouterName: routerName,
 			DevicePresence: api.DevicePresence{
 				ID:        device.ID,
 				UserLabel: device.UserLabel,

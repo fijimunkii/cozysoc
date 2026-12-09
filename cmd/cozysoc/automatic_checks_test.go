@@ -78,6 +78,26 @@ func (m *memoryAutomaticStore) AutomaticAuthorizationByID(_ context.Context, id 
 	}
 	return storage.AutomaticAuthorization{}, false, nil
 }
+func (m *memoryAutomaticStore) ReplaceAutomaticAuthorization(_ context.Context, replaced string, a storage.AutomaticAuthorization) (storage.AutomaticAuthorization, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	found := -1
+	for i, x := range m.auths {
+		if x.RevokedAt.IsZero() {
+			if x.ID != replaced {
+				return storage.AutomaticAuthorization{}, storage.ErrAutomaticAuthorizationInactive
+			}
+			found = i
+		}
+	}
+	if found < 0 {
+		return storage.AutomaticAuthorization{}, storage.ErrAutomaticAuthorizationInactive
+	}
+	m.auths[found].RevokedAt, m.auths[found].RevokedReason = time.Now(), storage.RevokedByUser
+	a.ID, a.CreatedAt = "automatic-checks.0"+string(rune('a'+len(m.auths))), time.Now()
+	m.auths = append(m.auths, a)
+	return a, nil
+}
 func (m *memoryAutomaticStore) StartAutomaticCycle(_ context.Context, c storage.AutomaticCycle) (storage.AutomaticCycle, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -263,7 +283,7 @@ func newAutomaticFixture(t *testing.T) *automaticFixture {
 
 func (f *automaticFixture) approve(t *testing.T, resolver string) storage.AutomaticAuthorization {
 	t.Helper()
-	r, err := f.checks.Review(context.Background(), resolver)
+	r, err := f.checks.Review(context.Background(), resolver, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +323,7 @@ func TestAutomaticApprovalBindsTheReviewedNetworkAndChecks(t *testing.T) {
 	if want := (attachment.Evidence{Router: autoRouter, MAC: autoMAC}).Digest(a.AttachmentKey[:]); a.AttachmentDigest != want {
 		t.Fatal("stored digest is not the reviewed attachment's")
 	}
-	if _, err := f.checks.Review(context.Background(), ""); !errors.Is(err, errAutomaticActive) {
+	if _, err := f.checks.Review(context.Background(), "", false, false); !errors.Is(err, errAutomaticActive) {
 		t.Fatalf("second review while on: err = %v", err)
 	}
 }
@@ -311,7 +331,7 @@ func TestAutomaticApprovalBindsTheReviewedNetworkAndChecks(t *testing.T) {
 func TestAutomaticReviewTokensAreSingleUseAndInvalidatedByStops(t *testing.T) {
 	ctx := context.Background()
 	f := newAutomaticFixture(t)
-	r, err := f.checks.Review(ctx, "")
+	r, err := f.checks.Review(ctx, "", false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,17 +354,17 @@ func TestAutomaticReviewTokensAreSingleUseAndInvalidatedByStops(t *testing.T) {
 		t.Fatalf("review from before a stop: err = %v", err)
 	}
 	// While the retirement is in progress, even a fresh review cannot be confirmed.
-	r, _ = f.checks.Review(ctx, "")
+	r, _ = f.checks.Review(ctx, "", false, false)
 	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticReview) {
 		t.Fatalf("review during a retirement: err = %v", err)
 	}
 	release()
-	r, _ = f.checks.Review(ctx, "")
+	r, _ = f.checks.Review(ctx, "", false, false)
 	*f.elapsed += automaticReviewLifetime
 	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticReview) {
 		t.Fatalf("expired review: err = %v", err)
 	}
-	r, _ = f.checks.Review(ctx, "")
+	r, _ = f.checks.Review(ctx, "", false, false)
 	if _, err := f.checks.Confirm(ctx, r.Token); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +385,7 @@ func TestAutomaticConfirmRejectsChangesSinceTheReview(t *testing.T) {
 		},
 	} {
 		f := newAutomaticFixture(t)
-		r, err := f.checks.Review(ctx, "selection.dns")
+		r, err := f.checks.Review(ctx, "selection.dns", false, false)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -134,6 +134,7 @@
   .device-deletion-facts div { grid-template-columns: 1fr; gap: 2px; }
 }
 
+.device-name-source { color: #62675e; font-size: .78rem; }
 .device-subtitle { display: block; margin-top: 3px; color: #6f746a; font-size: .78rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .device-label-actions > .quiet-button { display: inline-block; width: auto; margin: 0 14px 0 0; padding: 6px 0; white-space: nowrap; }
 .device-fixes { min-width: 0; border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.6); }

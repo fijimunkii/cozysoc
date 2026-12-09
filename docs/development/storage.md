@@ -147,6 +147,39 @@ yet; the scheduler and approval flow come later.
   recently inserted one, not the latest wall-clock start, so a clock step
   cannot reorder cycles.
 
+Since schema 12, an authorization also records whether it includes router
+names (`router_names`, 0 or 1), immutably, and its creation audit carries it.
+An authorization from before schema 12 reads as not including them.
+Replacing an authorization ([ADR 0013](../adr/0013-router-device-names.md) §1)
+revokes the active one, with reason `user`, and inserts the new one in one
+transaction; it changes nothing if the active authorization is not the one
+replaced.
+
+## Router names
+
+Schema 12 adds two tables for [router names](router-names.md), apart from
+identity claims so that no presence, membership, detail, matching or split
+reader ever sees them:
+
+- `device_router_names` keeps one row per device and address the router was
+  asked about: the scope, the address, the name and when it was learned. The
+  table refuses a name that is not 1 to 63 ASCII letters, digits, hyphens or
+  underscores. A later name for the same pair replaces the row; a later "no
+  name" leaves it. The device list reads, in the same snapshot as the list,
+  rows learned within the current standard retention, and shows the newest
+  one, of the device or a device merged into it, whose address the row still
+  lists.
+- `router_name_lookups` keeps when each device and address pair was last
+  asked, whatever the answer, only to space lookups.
+- Both reference the device row with `ON DELETE CASCADE`, so completing a
+  device's deletion removes them. A lookup result is stored only for a device
+  that exists, is not retired and has no deletion record, on an unretired
+  scope.
+- The retention sweep deletes names older than the standard retention and
+  lookup rows older than 24 hours. Reads already exclude older names, so a
+  shortened retention needs no clamp phase for them. They are not part of a
+  settings backup.
+
 ## Retention, database quota, and host-volume capacity
 
 The store records an explicit expiry timestamp on evidence-bearing rows and has four internal retention classes. The initial durations are implementation defaults, not a permanent product promise:

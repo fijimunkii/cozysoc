@@ -20,6 +20,8 @@ type DeviceEvidenceSummary struct {
 	// Addresses is filled only by the device list: at most
 	// MaxDeviceListAddresses IP and as many hardware addresses, newest first.
 	Addresses []DeviceAddress `json:"addresses,omitempty"`
+	// RouterName is filled only by the device list (ADR 0013).
+	RouterName *RouterName `json:"router_name,omitempty"`
 }
 
 type DeviceEvidenceQuery struct {

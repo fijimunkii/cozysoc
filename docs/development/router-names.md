@@ -1,0 +1,83 @@
+# Router names
+
+Router names let the device list name devices the user has not labeled, with
+the name the approved router reports for each device's address. The decision,
+its security tradeoff and residual risk are in
+[ADR 0013](../adr/0013-router-device-names.md). This page describes how to use
+them and what the controller does.
+
+They are part of [automatic checks](automatic-checks.md): an approval either
+includes router names or does not. They are available wherever automatic
+checks are, on macOS.
+
+## Turning them on
+
+- **Browser.** On the Network page, the **Automatic checks** card offers
+  **Also ask the router for device names**, already chosen, before the first
+  approval. While checks are on, it offers **Also ask the router for device
+  names** (or **Stop asking for device names**). That opens a review of the
+  new approval, which keeps the DNS check the current one includes, and
+  **Approve** replaces the current approval. When no device has a name, the
+  Devices page links to the card.
+- **Terminal.** `cozysoc automatic-checks on --names`, with or without
+  `--resolver`. The command does not replace an approval that is on: turn
+  checks off first.
+
+The review states that every 15 minutes the controller may send up to eight
+DNS questions to the router, each naming one device's local IPv4 address,
+about once a day per device; that the router may forward a question it cannot
+answer upstream; and that names are what the router reports and are not
+verified.
+
+## What a cycle does
+
+After the gateway check ran (and after the DNS check, if included):
+
+1. The controller inspects the route to the router, without sending
+   anything, for the enrolled interface's current address.
+2. It reads the device list and picks each device's newest IPv4 address if
+   that address is a host address of an enrolled IPv4 prefix and not this
+   Mac's own. A device and address asked within the last 24 hours is left
+   out. Pairs never asked come first, then the oldest; at most eight.
+3. For each pair, if the cycle's 30-second deadline leaves three seconds, it
+   sends one PTR question for `d.c.b.a.in-addr.arpa.` from the enrolled
+   interface to the router's port 53 and waits up to two seconds. The ADR 0008
+   guard (deadline, attachment digest, on-link route on both the unscoped and
+   the interface route) runs before the question and again before the answer
+   counts. A guard or transport failure ends the layer.
+4. It records when the pair was asked and, for a name, the name.
+
+An answer must match the question exactly. NXDOMAIN, or no PTR record, is
+**no name**; any other RCODE, a truncated, ambiguous or aliased reply, or no
+reply in time is **no answer**. The name kept is the first label of the PTR
+target, 1 to 63 letters, digits, hyphens or underscores; a label that only
+restates the address (`ip-192-168-1-5`) or is `localhost` is no name.
+
+The cycle summary adds `names` (`ran`, `skipped` or `disabled`) and, once it
+got as far as asking, `names_asked`, `names_named`, `names_no_name` and
+`names_no_answer`. Summaries and audits never contain an address or a name.
+`GET /api/network-quality/automatic` adds `names_included: true` and a
+`last_cycle.names` object with the same result and counts.
+
+## Where names appear
+
+`devices.list`, and the browser's `GET /api/devices`, carry
+`router_name: {name, learned_at}` on a row whose device has one. The web
+process and the browser refuse a row whose name is not one host label or has
+no valid time. The browser names a device by its label, then its router name
+(marked **name from your router**), then its addresses. Names are never used
+to match, merge or split devices, or in findings or coverage.
+
+## Storage
+
+See [storage](storage.md#router-names): names and lookup times have their own
+tables, apart from identity evidence, so no presence, detail or matching
+reader sees them.
+
+## Not yet covered
+
+- No other source names a device yet: Bonjour service names and manufacturer
+  names are tracked in #335.
+- A router that names devices only through classless reverse delegation
+  (CNAMEs) gives no names; CNAMEs are not followed.
+- IPv6-only devices are never asked about.

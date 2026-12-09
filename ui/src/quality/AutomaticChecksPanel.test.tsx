@@ -95,7 +95,7 @@ describe("automatic checks panel", () => {
 
 describe("automatic checks controls", () => {
   const off: AutomaticStatus = { state: "off", resolver_included: false };
-  const review: AutomaticReview = { review_id: "r".repeat(43), expires_at: "2026-12-03T22:00:00Z", gateway: "192.168.1.1", interface_name: "en0", prefixes: ["192.168.1.0/24"], interval_minutes: 15 };
+  const review: AutomaticReview = { review_id: "r".repeat(43), expires_at: "2026-12-03T22:00:00Z", gateway: "192.168.1.1", interface_name: "en0", prefixes: ["192.168.1.0/24"], interval_minutes: 15, router_names: false, replaces: false };
   function client(overrides: Partial<AutomaticControlClient> = {}): AutomaticControlClient {
     return { reviewAutomatic: vi.fn(async () => review), decideAutomatic: vi.fn(async () => ({ outcome: "declined" as const })), turnOffAutomatic: vi.fn(async () => off), ...overrides };
   }

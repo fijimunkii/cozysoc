@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { AppData } from "./app-data";
 import { useAutoRead } from "./auto-read";
 import { coverageStatePresentation } from "./coverage/presentation";
-import { deviceName, deviceSubtitle, type AddressHints } from "./devices/display";
+import { deviceName, namedByRouter, deviceSubtitle, type AddressHints } from "./devices/display";
 import { findingsDoubt } from "./findings/ArrivalFindingsPage";
 import { loadArrivalFindings, type ArrivalFindingList } from "./findings/arrivals";
 import { shortTime } from "./quality/ConnectionSummary";
@@ -79,7 +79,7 @@ export function OverviewPage({ data, mode, connection, hints, onNavigate, loadFi
           <ul className="recent-device-list">
             {recent.map((device) => (
               <li key={device.id}>
-                <div><strong>{deviceName(device)}</strong><span>{deviceSubtitle(device, hints)}</span></div>
+                <div><strong>{deviceName(device)}</strong><span>{namedByRouter(device) ? "Name from your router · " : ""}{deviceSubtitle(device, hints)}</span></div>
                 <div><span className={`presence-dot presence-dot--${device.state}`} aria-hidden="true" />{device.state === "visible" ? "Visible now" : `Last seen ${shortTime(device.last_seen)}`}</div>
               </li>
             ))}

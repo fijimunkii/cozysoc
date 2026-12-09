@@ -18,7 +18,7 @@ of automatic cycles yet (ADR 0008 §4).
 
 ```text
 cozysoc automatic-checks status [--state-dir PATH]
-cozysoc automatic-checks on [--state-dir PATH] [--resolver SELECTION_ID]
+cozysoc automatic-checks on [--state-dir PATH] [--resolver SELECTION_ID] [--names]
 cozysoc automatic-checks off [--state-dir PATH]
 ```
 
@@ -28,6 +28,8 @@ cozysoc automatic-checks off [--state-dir PATH]
   other input, end of input or the review's 60-second expiry declines. There
   is no `--yes`.
 - `--resolver` adds one saved IPv4 resolver selection (see `resolver-save`).
+- `--names` adds [router names](router-names.md): up to eight reverse DNS
+  questions to the router per cycle, each device about once a day.
 - `off` stops automatic checks and revokes the approval. It cancels a run in
   progress and returns once that run has finished.
 - `status` reports `off`, `on`, `paused` (with a reason such as `not-attached`
@@ -65,7 +67,11 @@ The card can also turn checks on and off, through three POST routes with the
 browser's session, CSRF token and same-origin checks and an exact JSON body:
 
 - `POST /api/network-quality/automatic/review` (`{}`) asks the controller for
-  a gateway-only review. The web process keeps the controller's token and
+  a gateway-only review. With `{"router_names": true|false}` it asks for a
+  review that includes [router names](router-names.md) or not; while an
+  approval is active, the web process reads the status itself and asks for a
+  review that replaces it and keeps its DNS check. It accepts only a review
+  that matches what it asked for. The web process keeps the controller's token and
   returns a random review ID with the gateway, interface, prefixes, interval
   and expiry, from which the card writes the disclosure, including the
   residual risk. It accepts only a review the controller could have issued
@@ -109,7 +115,10 @@ Every 15 minutes, by the suspend-aware clock:
    check must be opted in for this run, by its stored opt-in or its serve
    flag; otherwise the layer is reported `disabled`.
 4. If the gateway check completed, it does the same for the resolver check.
-5. It records which layers ran or were skipped, and why.
+5. If the approval includes router names and the gateway check completed, it
+   asks the router for the names of up to eight devices
+   ([router names](router-names.md)).
+6. It records which layers ran or were skipped, and why.
 
 Before every datagram, and once more before a result counts, each run checks
 the cycle's 30-second deadline, the attachment digest, and its route: the
@@ -148,7 +157,8 @@ show that block on each automatic run, and the browser history marks the run
 
 ## Not yet covered
 
-- The browser cannot include a DNS check in an approval.
+- The browser cannot add a DNS check to an approval; it only keeps one when
+  it replaces an approval to add or remove router names.
 - One-shot comparisons still find each layer's latest one-shot run in the
   bounded 24-hour list, not through an index (ADR 0008 §5). With automatic
   checks on, a one-shot run older than the newest 20 runs of its layer is not

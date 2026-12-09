@@ -25,8 +25,8 @@ support through their open/closed status.
   notarizes and packages `Cozy SOC.app` in a `.dmg`. It has run against Apple,
   and it publishes nothing; publishing is a separate step.
 - [Frontend and local web](development/frontend.md).
-- [Onboarding](development/onboarding.md), [Device Watch](development/device-watch.md)
-  and [coverage](development/coverage.md).
+- [Onboarding](development/onboarding.md), [Device Watch](development/device-watch.md),
+  [router names](development/router-names.md) and [coverage](development/coverage.md).
 - [Network quality](development/network-quality.md),
   [gateway checks](development/interactive-gateway-check.md),
   [resolver consent](development/resolver-consent.md),

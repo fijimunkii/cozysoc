@@ -41,6 +41,7 @@ type AutomaticAuthorization struct {
 	ID                  string
 	ScopeID             string
 	ResolverSelectionID string // empty when the resolver check is not included
+	RouterNames         bool   // whether router names are included (ADR 0013)
 	Gateway             netip.Addr
 	AttachmentKey       [32]byte `json:"-"`
 	AttachmentDigest    [32]byte
@@ -73,6 +74,20 @@ type AutomaticCycle struct {
 // The insert fails if another authorization is active, or if its scope or
 // resolver selection is no longer active, all checked in the same statement.
 func (s *Store) CreateAutomaticAuthorization(ctx context.Context, a AutomaticAuthorization) (AutomaticAuthorization, error) {
+	return s.createAutomaticAuthorization(ctx, a, "")
+}
+
+// ReplaceAutomaticAuthorization revokes the active authorization replaced and
+// creates a in one transaction (ADR 0013 §1). It fails, changing nothing, if
+// replaced is not the active authorization or a could not be created.
+func (s *Store) ReplaceAutomaticAuthorization(ctx context.Context, replaced string, a AutomaticAuthorization) (AutomaticAuthorization, error) {
+	if replaced == "" || len(replaced) > 128 {
+		return AutomaticAuthorization{}, ErrAutomaticAuthorization
+	}
+	return s.createAutomaticAuthorization(ctx, a, replaced)
+}
+
+func (s *Store) createAutomaticAuthorization(ctx context.Context, a AutomaticAuthorization, replaced string) (AutomaticAuthorization, error) {
 	if s == nil || s.conn == nil || a.ID != "" || a.ScopeID == "" || len(a.ScopeID) > 128 || len(a.ResolverSelectionID) > 128 ||
 		!a.Gateway.Is4() || !a.Gateway.IsPrivate() || a.Interval != AutomaticCheckInterval || !a.RevokedAt.IsZero() || a.RevokedReason != "" ||
 		a.AttachmentKey == ([32]byte{}) || a.AttachmentDigest == ([32]byte{}) || a.Fingerprint == ([32]byte{}) {
@@ -94,11 +109,35 @@ func (s *Store) CreateAutomaticAuthorization(ctx context.Context, a AutomaticAut
 	if a.ResolverSelectionID != "" {
 		selection = a.ResolverSelectionID
 	}
-	_, err = s.conn.ExecContext(ctx, `INSERT INTO automatic_check_authorizations
- (id, scope_id, resolver_selection_id, gateway, attachment_key, attachment_digest, fingerprint, interval_ns, created_at_ns, audit_expires_at_ns)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, a.ScopeID, selection, a.Gateway.String(), a.AttachmentKey[:], a.AttachmentDigest[:],
-		a.Fingerprint[:], int64(a.Interval), now.UnixNano(), expires)
+	names := 0
+	if a.RouterNames {
+		names = 1
+	}
+	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
+		return AutomaticAuthorization{}, ErrAutomaticAuthorization
+	}
+	defer tx.Rollback()
+	if replaced != "" {
+		result, err := tx.ExecContext(ctx, `UPDATE automatic_check_authorizations
+ SET revoked_at_ns = max(?1, created_at_ns), revoked_reason = 'user',
+ audit_expires_at_ns = max(?1, created_at_ns) + (audit_expires_at_ns - created_at_ns)
+ WHERE id = ?2 AND revoked_at_ns IS NULL`, now.UnixNano(), replaced)
+		if err != nil {
+			return AutomaticAuthorization{}, ErrAutomaticAuthorization
+		}
+		if rows, err := result.RowsAffected(); err != nil || rows != 1 {
+			return AutomaticAuthorization{}, ErrAutomaticAuthorizationInactive
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO automatic_check_authorizations
+ (id, scope_id, resolver_selection_id, gateway, attachment_key, attachment_digest, fingerprint, interval_ns, created_at_ns, audit_expires_at_ns, router_names)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, a.ScopeID, selection, a.Gateway.String(), a.AttachmentKey[:], a.AttachmentDigest[:],
+		a.Fingerprint[:], int64(a.Interval), now.UnixNano(), expires, names)
+	if err != nil {
+		return AutomaticAuthorization{}, ErrAutomaticAuthorization
+	}
+	if err := tx.Commit(); err != nil {
 		return AutomaticAuthorization{}, ErrAutomaticAuthorization
 	}
 	a.ID, a.CreatedAt = id, now
@@ -132,7 +171,7 @@ func (s *Store) RevokeAutomaticAuthorization(ctx context.Context, id string) err
 }
 
 const automaticAuthorizationSelect = `SELECT a.id, a.scope_id, a.resolver_selection_id, a.gateway, a.attachment_key, a.attachment_digest,
- a.fingerprint, a.interval_ns, a.created_at_ns, a.revoked_at_ns, a.revoked_reason
+ a.fingerprint, a.interval_ns, a.created_at_ns, a.revoked_at_ns, a.revoked_reason, a.router_names
  FROM automatic_check_authorizations a JOIN network_scopes n ON n.id = a.scope_id`
 
 // ActiveAutomaticAuthorization returns the active authorization on an
@@ -194,8 +233,9 @@ func scanAutomaticAuthorization(row rowScanner) (AutomaticAuthorization, error) 
 		key, digest, fingerprint []byte
 		interval, created        int64
 		revoked                  sql.NullInt64
+		names                    int64
 	)
-	if err := row.Scan(&a.ID, &a.ScopeID, &selection, &gateway, &key, &digest, &fingerprint, &interval, &created, &revoked, &reason); err != nil {
+	if err := row.Scan(&a.ID, &a.ScopeID, &selection, &gateway, &key, &digest, &fingerprint, &interval, &created, &revoked, &reason, &names); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return AutomaticAuthorization{}, err
 		}
@@ -203,10 +243,11 @@ func scanAutomaticAuthorization(row rowScanner) (AutomaticAuthorization, error) 
 	}
 	addr, err := netip.ParseAddr(gateway)
 	if err != nil || !addr.Is4() || addr.String() != gateway || len(key) != 32 || len(digest) != 32 || len(fingerprint) != 32 ||
-		time.Duration(interval) != AutomaticCheckInterval || created <= 0 || revoked.Valid != reason.Valid {
+		time.Duration(interval) != AutomaticCheckInterval || created <= 0 || revoked.Valid != reason.Valid || (names != 0 && names != 1) {
 		return AutomaticAuthorization{}, ErrAutomaticAuthorization
 	}
 	a.ResolverSelectionID = selection.String
+	a.RouterNames = names == 1
 	a.Gateway = addr
 	copy(a.AttachmentKey[:], key)
 	copy(a.AttachmentDigest[:], digest)

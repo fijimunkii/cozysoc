@@ -48,12 +48,13 @@ func (h *controllerAPIHandler) AutomaticReview(ctx context.Context, p api.Automa
 	if h.automatic == nil {
 		return api.AutomaticReview{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "automatic checks need the macOS controller"}
 	}
-	r, err := h.automatic.Review(ctx, p.ResolverSelectionID)
+	r, err := h.automatic.Review(ctx, p.ResolverSelectionID, p.RouterNames, p.Replace)
 	if err != nil {
 		return api.AutomaticReview{}, publicAutomaticError(err)
 	}
 	out := api.AutomaticReview{SchemaVersion: 1, Token: r.Token, ExpiresAt: r.ExpiresAt, ScopeID: r.ScopeID, InterfaceName: r.Interface,
-		Prefixes: r.Prefixes, Gateway: r.Gateway.String(), IntervalSeconds: int(storage.AutomaticCheckInterval / time.Second)}
+		Prefixes: r.Prefixes, Gateway: r.Gateway.String(), IntervalSeconds: int(storage.AutomaticCheckInterval / time.Second),
+		RouterNames: r.RouterNames, Replaces: r.Replaces}
 	if r.Resolver != nil {
 		c := r.Resolver.Configuration
 		out.Resolver = &api.AutomaticResolverDisclosure{SelectionID: c.Selection.ID, Endpoint: c.Endpoint.String(), Name: c.Name,
@@ -79,6 +80,14 @@ func automaticDisclosure(r api.AutomaticReview) []string {
 		if r.Resolver.MayForwardUpstream {
 			lines = append(lines, "    The resolver may forward the question upstream.")
 		}
+	}
+	if r.RouterNames {
+		lines = append(lines,
+			fmt.Sprintf("  - up to %d DNS questions to the router %s asking for the names of devices Cozy SOC has seen on this network, each naming one device's local IPv4 address. Each device is asked about once a day.", routerNamesPerCycle, r.Gateway),
+			"    The router may forward a question it cannot answer to its own upstream resolver. Names are what the router reports, are not verified, and are shown as the router's names.")
+	}
+	if r.Replaces {
+		lines = append(lines, "Approving replaces the automatic checks that are on now; until then they keep running as they are.")
 	}
 	return append(lines,
 		"The kernel also sends ARP for these addresses. Each run uses the same limits and audits as a check you approve yourself.",
@@ -117,7 +126,7 @@ func (h *controllerAPIHandler) AutomaticStatus(ctx context.Context) (api.Automat
 
 func projectAutomaticStatus(s AutomaticStatus) api.AutomaticStatus {
 	out := api.AutomaticStatus{SchemaVersion: 1, State: s.State, Reason: s.Reason, AuthorizationID: s.AuthorizationID, ScopeID: s.ScopeID,
-		Gateway: s.Gateway, ResolverSelectionID: s.ResolverID, LastCycle: maps(s.LastCycle)}
+		Gateway: s.Gateway, ResolverSelectionID: s.ResolverID, RouterNames: s.RouterNames, LastCycle: maps(s.LastCycle)}
 	if !s.LastCycleAt.IsZero() {
 		at := s.LastCycleAt.UTC()
 		out.LastCycleAt = &at
@@ -129,7 +138,7 @@ func projectAutomaticStatus(s AutomaticStatus) api.AutomaticStatus {
 
 const automaticChecksUsage = `usage:
   cozysoc automatic-checks status [--state-dir PATH]
-  cozysoc automatic-checks on [--state-dir PATH] [--resolver SELECTION_ID]
+  cozysoc automatic-checks on [--state-dir PATH] [--resolver SELECTION_ID] [--names]
   cozysoc automatic-checks off [--state-dir PATH]
 
 "on" shows what would be sent every 15 minutes and asks you to type the
@@ -143,9 +152,11 @@ func runAutomaticChecksCommand(ctx context.Context, args []string, stdout, stder
 	fs.SetOutput(stderr)
 	stateDir := fs.String("state-dir", "", "controller state directory")
 	resolver := ""
+	names := false
 	switch args[0] {
 	case "on":
 		fs.StringVar(&resolver, "resolver", "", "also run this saved IPv4 resolver selection")
+		fs.BoolVar(&names, "names", false, "also ask the router for the names of devices on this network")
 	case "status", "off":
 	default:
 		return errors.New(automaticChecksUsage)
@@ -172,7 +183,7 @@ func runAutomaticChecksCommand(ctx context.Context, args []string, stdout, stder
 		return err
 	}
 	defer terminal.Close()
-	raw, err := client.CallWithParams(ctx, api.MethodAutomaticReview, api.AutomaticReviewParams{ResolverSelectionID: resolver})
+	raw, err := client.CallWithParams(ctx, api.MethodAutomaticReview, api.AutomaticReviewParams{ResolverSelectionID: resolver, RouterNames: names})
 	if err != nil {
 		return err
 	}

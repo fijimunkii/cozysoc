@@ -14,9 +14,12 @@ const (
 )
 
 // AutomaticReviewParams names an optional saved resolver selection ("" for
-// gateway only).
+// gateway only), whether to include router names (ADR 0013), and whether the
+// review may replace the active authorization.
 type AutomaticReviewParams struct {
 	ResolverSelectionID string `json:"resolver_selection_id"`
+	RouterNames         bool   `json:"router_names"`
+	Replace             bool   `json:"replace"`
 }
 
 type AutomaticConfirmParams struct {
@@ -45,6 +48,8 @@ type AutomaticReview struct {
 	Gateway         string                       `json:"gateway"`
 	IntervalSeconds int                          `json:"interval_seconds"`
 	Resolver        *AutomaticResolverDisclosure `json:"resolver,omitempty"`
+	RouterNames     bool                         `json:"router_names"`
+	Replaces        bool                         `json:"replaces"`
 	Disclosure      []string                     `json:"disclosure"`
 }
 
@@ -57,6 +62,7 @@ type AutomaticStatus struct {
 	ScopeID             string            `json:"scope_id,omitempty"`
 	Gateway             string            `json:"gateway,omitempty"`
 	ResolverSelectionID string            `json:"resolver_selection_id,omitempty"`
+	RouterNames         bool              `json:"router_names,omitempty"`
 	LastCycleAt         *time.Time        `json:"last_cycle_at,omitempty"`
 	LastCycle           map[string]string `json:"last_cycle,omitempty"`
 }

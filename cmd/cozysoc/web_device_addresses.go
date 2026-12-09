@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
+	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
 )
 
 // Six to twenty lowercase hexadecimal octets separated by colons.
@@ -37,6 +38,11 @@ func webDeviceAddressesValid(devices []api.ListedDevice) bool {
 				return false
 			}
 			seenHardware[value] = true
+		}
+		// A router name (ADR 0013) is one host label, as the controller keeps
+		// it, learned at a plausible time.
+		if n := device.RouterName; n != nil && (!resolverwire.HostLabel(n.Name) || !webHistoryTime(n.LearnedAt)) {
+			return false
 		}
 	}
 	return true

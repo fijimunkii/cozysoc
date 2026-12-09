@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 11
+const schemaVersion = 12
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -500,4 +500,54 @@ CREATE TABLE check_opt_ins (
  changed_at_ns INTEGER NOT NULL CHECK (changed_at_ns > 0),
  CHECK (source = 'local-user' OR enabled = 1)
 ) STRICT;
+`
+
+// Router names (ADR 0013). device_router_names keeps the newest name the
+// approved router reported for each device and address it was asked about;
+// rows older than the standard retention are pruned and never read.
+// router_name_lookups keeps when each pair was last asked, for 24 hours, only
+// to space lookups. Both follow the device row: completing a deletion removes
+// them. An automatic-checks authorization records whether it includes router
+// names, immutably, and its creation audit says so.
+const migrationV12 = `
+CREATE TABLE device_router_names (
+ device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+ scope_id TEXT NOT NULL REFERENCES network_scopes(id) ON DELETE RESTRICT,
+ address TEXT NOT NULL CHECK (length(address) BETWEEN 7 AND 15),
+ name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 63 AND name NOT GLOB '*[^A-Za-z0-9_-]*'),
+ observed_at_ns INTEGER NOT NULL CHECK (observed_at_ns > 0),
+ PRIMARY KEY (device_id, address)
+) STRICT;
+CREATE INDEX device_router_names_scope ON device_router_names(scope_id, observed_at_ns);
+CREATE INDEX device_router_names_observed ON device_router_names(observed_at_ns);
+CREATE TABLE router_name_lookups (
+ device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+ scope_id TEXT NOT NULL REFERENCES network_scopes(id) ON DELETE RESTRICT,
+ address TEXT NOT NULL CHECK (length(address) BETWEEN 7 AND 15),
+ asked_at_ns INTEGER NOT NULL CHECK (asked_at_ns > 0),
+ PRIMARY KEY (device_id, address)
+) STRICT;
+CREATE INDEX router_name_lookups_scope ON router_name_lookups(scope_id, asked_at_ns);
+CREATE INDEX router_name_lookups_asked ON router_name_lookups(asked_at_ns);
+ALTER TABLE automatic_check_authorizations ADD COLUMN router_names INTEGER NOT NULL DEFAULT 0 CHECK (router_names IN (0, 1));
+DROP TRIGGER automatic_check_authorization_update_guard;
+CREATE TRIGGER automatic_check_authorization_update_guard BEFORE UPDATE ON automatic_check_authorizations BEGIN
+ SELECT CASE WHEN NEW.id != OLD.id OR NEW.scope_id != OLD.scope_id
+ OR NEW.resolver_selection_id IS NOT OLD.resolver_selection_id OR NEW.gateway != OLD.gateway
+ OR NEW.attachment_key != OLD.attachment_key OR NEW.attachment_digest != OLD.attachment_digest
+ OR NEW.fingerprint != OLD.fingerprint OR NEW.interval_ns != OLD.interval_ns
+ OR NEW.created_at_ns != OLD.created_at_ns OR NEW.router_names != OLD.router_names
+ OR NEW.audit_expires_at_ns != NEW.revoked_at_ns + (OLD.audit_expires_at_ns - OLD.created_at_ns)
+ OR OLD.revoked_at_ns IS NOT NULL OR NEW.revoked_at_ns IS NULL
+ THEN RAISE(ABORT, 'automatic check authorization is immutable') END;
+END;
+DROP TRIGGER automatic_check_authorization_created;
+CREATE TRIGGER automatic_check_authorization_created AFTER INSERT ON automatic_check_authorizations BEGIN
+ INSERT INTO audit_events (id, kind, actor, occurred_at_ns, schema_version, payload, retention_class, expires_at_ns)
+ VALUES ('audit.automatic-check-authorization.' || NEW.id || '.created', 'automatic-check-authorization', 'local-os-user', NEW.created_at_ns, 1,
+ json_object('schema_version', 1, 'state', 'created', 'authorization_id', NEW.id, 'scope_id', NEW.scope_id,
+  'gateway', NEW.gateway, 'resolver_selection_id', NEW.resolver_selection_id, 'interval_ns', NEW.interval_ns,
+  'router_names', json(CASE NEW.router_names WHEN 1 THEN 'true' ELSE 'false' END)),
+ 'audit', NEW.audit_expires_at_ns);
+END;
 `
