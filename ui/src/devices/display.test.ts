@@ -62,6 +62,9 @@ describe("device display", () => {
     const hints = new Map([["device.tv", { address: "198.51.100.9", hardware_address: "02:00:00:00:00:09" }]]);
     expect(deviceSubtitle({ id: "device.tv" }, hints)).toBe("198.51.100.9 · 02:00:00:00:00:09 (private address)");
     expect(deviceSubtitle({ id: "device.tv", ip_addresses: ["192.0.2.10"], hardware_addresses: ["00:11:22:33:44:55"] }, hints)).toBe("192.0.2.10 · 00:11:22:33:44:55");
+    // What the list carries is never paired with an address from the
+    // activity window: a listed hardware address alone is shown alone.
+    expect(deviceSubtitle({ id: "device.tv", hardware_addresses: ["00:11:22:33:44:55"] }, hints)).toBe("00:11:22:33:44:55");
     expect(deviceSubtitle({ id: "device.other" }, hints)).toBe("Ref ce.other");
     expect(deviceOptionLabel({ id: "device.dw.aaaa11111111", ip_addresses: ["fe80::1", "192.0.2.10"], hardware_addresses: ["ba:af:9e:53:1a:ad"] })).toBe("Unnamed device · 192.0.2.10 · ba:af:9e:53:1a:ad · Ref 11111111");
   });
