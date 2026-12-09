@@ -45,8 +45,10 @@ issued. Failures carry a stable code (`review_expired`, `review_changed`,
 
 ## In the browser
 
-Overview's **Automatic checks** card reads `GET /api/network-quality/automatic`
-only when asked, with no polling. The route takes no query or body. It returns
+The **Automatic checks** card reads `GET /api/network-quality/automatic`
+when it is shown and again with the page's refresh (once a minute while the
+tab is visible, or when the user refreshes the page's evidence). Reading the
+status sends no traffic and renews no approval. The route takes no query or body. It returns
 the state (`off`, `on`, `paused` or `stopped`), a fixed reason code
 (`unavailable`, `not-attached`, `clock-unavailable`, `storage-unavailable` or
 `stop-incomplete`), the approved gateway, whether a DNS check is included, and
@@ -77,8 +79,11 @@ browser's session, CSRF token and same-origin checks and an exact JSON body:
   returns the new status.
 
 Controller failures become fixed codes. When an approval or turning off may
-or may not have taken effect, the answer is `status_unknown` and the card asks
-for a status read. A DNS check can be added only with
+or may not have taken effect, the answer is `status_unknown`: the card
+withdraws the status it showed, offers no action from it, and reads the status
+again by itself. It does the same when the controller contradicts the status
+shown (`already_on`, `not_on`), after `stop_incomplete`, and after an approval
+answered without a status. A DNS check can be added only with
 `cozysoc automatic-checks on --resolver`.
 
 ## What the controller checks

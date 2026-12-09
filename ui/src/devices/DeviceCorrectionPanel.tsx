@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { deviceName, deviceSubtitle, type AddressHints } from "./display";
 
 import { SetupRequestError, type DeviceCorrectionClient, type DeviceMergeList } from "../setup/setup";
 import type { DevicePresence } from "./devices";
@@ -6,7 +7,8 @@ import type { DevicePresence } from "./devices";
 type Review = { action: "merge" | "undo"; sourceID: string; targetID: string };
 type MergesState = { status: "loading" | "ready" | "error"; list?: DeviceMergeList; message?: string };
 
-export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, onChanged }: {
+export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, onChanged, hints }: {
+  hints?: AddressHints | undefined;
   scopeID: string;
   devices: DevicePresence[];
   client: DeviceCorrectionClient;
@@ -82,8 +84,8 @@ export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, on
       {merges.status === "ready" ? (
         <div className="device-correction-content">
           <div className="device-correction-fields">
-            <label>Earlier device to group<select value={sourceID} disabled={pending} onChange={(event) => { setSourceID(event.target.value); setReview(null); }}><option value="">Select a device</option>{available.map((device) => <option key={device.id} value={device.id}>{device.user_label ?? "Unlabeled device"} · {device.id}</option>)}</select></label>
-            <label>Device to keep<select value={targetID} disabled={pending} onChange={(event) => { setTargetID(event.target.value); setReview(null); }}><option value="">Select a device</option>{devices.map((device) => <option key={device.id} value={device.id}>{device.user_label ?? "Unlabeled device"} · {device.id}</option>)}</select></label>
+            <label>Earlier device to group<select value={sourceID} disabled={pending} onChange={(event) => { setSourceID(event.target.value); setReview(null); }}><option value="">Select a device</option>{available.map((device) => <option key={device.id} value={device.id}>{deviceName(device)} · {deviceSubtitle(device, hints)}</option>)}</select></label>
+            <label>Device to keep<select value={targetID} disabled={pending} onChange={(event) => { setTargetID(event.target.value); setReview(null); }}><option value="">Select a device</option>{devices.map((device) => <option key={device.id} value={device.id}>{deviceName(device)} · {deviceSubtitle(device, hints)}</option>)}</select></label>
           </div>
           <div className="device-correction-actions"><button type="button" className="secondary-action" disabled={!canReview || pending} onClick={() => { setError(null); setReview({ action: "merge", sourceID, targetID }); }}>Review merge</button><button type="button" className="quiet-button" disabled={pending} onClick={() => setLoadVersion((version) => version + 1)}>Refresh corrections</button></div>
           <div className="device-correction-active"><h3>Current merges</h3>{list?.merges.length === 0 ? <p>No device identities are currently grouped.</p> : <ul>{list?.merges.map((item) => <li key={item.source_device_id}><span><code>{item.source_device_id}</code> grouped into <code>{item.target_device_id}</code></span><button type="button" className="quiet-button" disabled={pending} onClick={() => setReview({ action: "undo", sourceID: item.source_device_id, targetID: item.target_device_id })}>Review undo</button></li>)}</ul>}</div>

@@ -1,66 +1,110 @@
-import type { AppData } from "./app-data";
-import { coverageStatePresentation } from "./coverage/presentation";
+import type { ReactNode } from "react";
 
-export function OverviewPage({ data, onNavigate }: { data: AppData; onNavigate: (page: "devices" | "coverage") => void }) {
-  const counts = data.devices === null ? null : {
-    visible: data.devices.devices.filter((device) => device.state === "visible").length,
-    known: data.devices.devices.length,
+import type { AppData } from "./app-data";
+import { useAutoRead } from "./auto-read";
+import { coverageStatePresentation } from "./coverage/presentation";
+import { deviceName, deviceSubtitle, type AddressHints } from "./devices/display";
+import { loadArrivalFindings, type ArrivalFindingList } from "./findings/arrivals";
+import { shortTime } from "./quality/ConnectionSummary";
+
+type Destination = "devices" | "coverage" | "findings";
+const recentDeviceCount = 6;
+
+// The Overview answers three questions without a click: what is on the
+// network, what the last checks found, and what Cozy SOC can and cannot see.
+// `connection` is the network-check card; the app passes it in because it
+// reads for itself.
+export function OverviewPage({ data, mode, connection, hints, onNavigate, loadFindings = loadArrivalFindings }: {
+  data: AppData;
+  hints?: AddressHints;
+  mode: "live" | "demo";
+  connection: ReactNode;
+  onNavigate: (page: Destination) => void;
+  loadFindings?: (signal: AbortSignal) => Promise<ArrivalFindingList>;
+}) {
+  const devices = data.devices;
+  const counts = devices === null ? null : {
+    visible: devices.devices.filter((device) => device.state === "visible").length,
+    known: devices.devices.length,
   };
   const report = data.coverage.reports.find((item) => item.capability_id === "device-watch") ?? data.coverage.reports[0];
   const coverage = report === undefined ? undefined : coverageStatePresentation(report.state);
   const knownLimits = report?.configured
     ? report.observation_points.reduce((total, point) => total + point.gaps.length, 0)
     : undefined;
-  const recent = [...(data.devices?.devices ?? [])]
+  const recent = [...(devices?.devices ?? [])]
     .sort((left, right) => Date.parse(right.last_seen) - Date.parse(left.last_seen))
-    .slice(0, 5);
+    .slice(0, recentDeviceCount);
 
   return (
     <section className="overview-page" aria-labelledby="overview-title">
+      {mode === "live" && devices?.configured ? <NewDevicesNotice load={loadFindings} onReview={() => onNavigate("findings")} /> : null}
       <div className="overview-grid">
-        <article className="overview-card">
-          <span>Device visibility</span>
-          <strong>{counts === null ? "Unavailable" : data.devices?.configured ? `${counts.visible} visible now` : "Not configured"}</strong>
-          <p>{counts === null ? "The device read failed. Current presence is unknown; coverage is shown separately." : data.devices?.configured ? `${counts.known - counts.visible} uncertain · ${counts.known} known` : "No Device Watch presence evidence is expected until monitoring is enabled."}</p>
+        <article className="overview-card" aria-label="Devices">
+          <span>Devices</span>
+          <strong>{counts === null ? "Unavailable" : devices?.configured ? `${counts.visible} visible now` : "Not watching yet"}</strong>
+          <p>{counts === null
+            ? "The device read failed, so current presence is unknown."
+            : devices?.configured
+              ? `${counts.known - counts.visible} not seen recently · ${counts.known} known`
+              : "Devices appear here once a home network is authorized and Device Watch is on."}</p>
           <button type="button" onClick={() => onNavigate("devices")}>View devices</button>
         </article>
-        <article className="overview-card">
+        {connection}
+        <article className="overview-card" aria-label="Coverage">
           <span>Coverage</span>
           <strong>{coverage?.label ?? "No report yet"}</strong>
-          <p>{coverage?.description ?? "The controller has not returned a coverage report."}</p>
+          <p>{coverage === undefined
+            ? "The controller has not returned a coverage report."
+            : knownLimits === undefined
+              ? coverage.description
+              : `${knownLimits} known ${knownLimits === 1 ? "limit" : "limits"} on what this Mac can see. Limits are listed, never turned into a score.`}</p>
           <button type="button" onClick={() => onNavigate("coverage")}>Review coverage</button>
-        </article>
-        <article className="overview-card">
-          <span>Known limits</span>
-          <strong>{knownLimits === undefined ? "Not evaluated" : knownLimits}</strong>
-          <p>Explicit observation gaps are shown as limits, never converted into a protection percentage.</p>
-          <button type="button" onClick={() => onNavigate("coverage")}>See what is missing</button>
         </article>
       </div>
 
       <div className="product-card overview-detail">
         <div className="section-heading-row overview-heading-row">
-          <div><p className="eyebrow">Recent visibility</p><h2 id="overview-title">Recent device visibility</h2></div>
-          {data.devices?.configured ? <button type="button" className="quiet-button" onClick={() => onNavigate("devices")}>All devices</button> : null}
+          <h2 id="overview-title">Seen most recently</h2>
+          {devices?.configured ? <button type="button" className="quiet-button" onClick={() => onNavigate("devices")}>All devices</button> : null}
         </div>
-        {data.devices === null ? (
-          <p className="overview-empty">Device evidence could not be read. Retry the live read; no current presence or absence is inferred.</p>
-        ) : !data.devices.configured ? (
-          <p className="overview-empty">No device-presence evidence is available yet. Setup above shows whether a network is authorized and whether Device Watch is enabled.</p>
+        {devices === null ? (
+          <p className="overview-empty">Device evidence could not be read. No current presence or absence is inferred.</p>
+        ) : !devices.configured ? (
+          <p className="overview-empty">Nothing yet. Setup above shows whether a network is authorized and whether Device Watch is on.</p>
         ) : recent.length === 0 ? (
-          <p className="overview-empty">No positive device-presence evidence has arrived yet.</p>
+          <p className="overview-empty">No device has been seen yet. The first ones usually appear within a minute or two.</p>
         ) : (
           <ul className="recent-device-list">
             {recent.map((device) => (
               <li key={device.id}>
-                <div><strong>{device.user_label ?? "Unlabeled device"}</strong><span>{device.id}</span></div>
-                <div><span className={`presence-dot presence-dot--${device.state}`} aria-hidden="true" />{device.state === "visible" ? "Visible now" : "Uncertain"}</div>
+                <div><strong>{deviceName(device)}</strong><span>{deviceSubtitle(device, hints)}</span></div>
+                <div><span className={`presence-dot presence-dot--${device.state}`} aria-hidden="true" />{device.state === "visible" ? "Visible now" : `Last seen ${shortTime(device.last_seen)}`}</div>
               </li>
             ))}
           </ul>
         )}
-        {report?.next_step ? <aside className="overview-next-step"><span>Recommended next step</span><p>{report.next_step}</p></aside> : null}
       </div>
     </section>
+  );
+}
+
+// Arrival findings the user has not marked reviewed. It appears only when
+// there is something to review: a failed or empty read shows nothing here, and
+// the Findings page reports a failed read itself.
+function NewDevicesNotice({ load, onReview }: { load: (signal: AbortSignal) => Promise<ArrivalFindingList>; onReview: () => void }) {
+  const { state } = useAutoRead(load);
+  if (state.kind !== "ready") return null;
+  const pending = state.data.items.filter((item) => item.acknowledged_at === undefined);
+  if (pending.length === 0) return null;
+  const newest = pending.reduce((latest, item) => Date.parse(item.recorded_at) > Date.parse(latest.recorded_at) ? item : latest);
+  return (
+    <div className="overview-notice" role="status" aria-label="New devices to review">
+      <div>
+        <strong>{pending.length === 1 ? "1 new device to review" : `${pending.length}${state.data.truncated ? "+" : ""} new devices to review`}</strong>
+        <span>Most recent {shortTime(newest.recorded_at)}. A device that changed its address can also appear as new.</span>
+      </div>
+      <button type="button" onClick={onReview}>Review</button>
+    </div>
   );
 }

@@ -4,11 +4,13 @@ import "./connection.css";
 import { ActivityPage } from "./activity/ActivityPage";
 import { parseDeviceActivity } from "./activity/activity";
 import "./app-shell.css";
+import { RefreshTick } from "./auto-read";
 import { type AppData, loadAppDataFromWeb } from "./app-data";
 import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
 import { DevicesPage, emptyDeviceDeletionMemory, type DeviceDeletionMemory } from "./devices/DevicesPage";
 import { loadDeviceDetailFromWeb } from "./devices/detail";
+import { addressHints } from "./devices/display";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionClient, type DeviceDeletionStatusLoader } from "./devices/deletion";
 import { parseDeviceList } from "./devices/devices";
 import { demoCoverageRaw } from "./demo/coverage";
@@ -16,8 +18,10 @@ import { demoActivityRaw } from "./demo/activity";
 import { demoDevicesRaw } from "./demo/devices";
 import { demoCapabilitiesRaw, demoStatusRaw } from "./demo/tools";
 import { OverviewPage } from "./OverviewPage";
+import { ConnectionSummary } from "./quality/ConnectionSummary";
 import { ObservationPauseNotice } from "./pauses/ObservationPauseNotice";
 import { ArrivalFindingsPage } from "./findings/ArrivalFindingsPage";
+import { loadArrivalFindings, type ArrivalFindingList } from "./findings/arrivals";
 import { QualityDiagnosisPanel } from "./quality/QualityDiagnosisPanel";
 import { loadQualityDiagnosisFromWeb, type QualityDiagnosisLoader } from "./quality/quality-diagnosis";
 import { HTTPSHistoryPanel } from "./quality/HTTPSHistoryPanel";
@@ -45,7 +49,7 @@ import { loadRetentionSettingsFromWeb, type RetentionSettingsClient, type Retent
 import { parseToolsSnapshot } from "./tools/tools";
 import { sidebarBuildLabel, uiBuildChannel } from "./build-channel";
 
-type Page = "overview" | "devices" | "activity" | "findings" | "coverage" | "tools";
+type Page = "overview" | "devices" | "activity" | "findings" | "network" | "coverage" | "tools";
 type DataView =
   | { mode: "loading" }
   | { mode: "live"; data: AppData }
@@ -102,21 +106,26 @@ export interface AppProps {
   loadHTTPSHistory?: HTTPSHistoryLoader;
   loadResolverHistory?: ResolverHistoryLoader;
   loadQualityDiagnosis?: QualityDiagnosisLoader;
+  loadArrivalFindings?: (signal: AbortSignal) => Promise<ArrivalFindingList>;
 }
 
 const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }> = {
-  overview: { eyebrow: "Overview", title: "Your home at a glance", detail: "Current device evidence and coverage limits, without turning either into a security score." },
-  devices: { eyebrow: "Devices", title: "What Cozy SOC has actually seen", detail: "Positive presence evidence, labels, and uncertainty when a Device Watch scope is configured." },
-  activity: { eyebrow: "Activity", title: "What changed on your visible network", detail: "A low-noise timeline of positive device evidence and proven identity changes—never inferred departures from silence." },
-  findings: { eyebrow: "Findings", title: "What Cozy SOC has recorded", detail: "Informational Device Watch arrivals with their original observation references and clear uncertainty." },
-  coverage: { eyebrow: "Coverage", title: "Know what is visible. Know what is not.", detail: "Observation points, verified scope, expected gaps, and evidence freshness stay explicit." },
-  tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "Capability ownership, operating state, support evidence, and resource limits without turning a running process into a protection claim." },
+  overview: { eyebrow: "Overview", title: "Your home at a glance", detail: "What is on your network, what the last checks found, and what Cozy SOC can and cannot see." },
+  devices: { eyebrow: "Devices", title: "What Cozy SOC has actually seen", detail: "Every device this Mac has seen on your network, and when." },
+  activity: { eyebrow: "Activity", title: "What changed on your visible network", detail: "New devices and address changes from the last 24 hours. Silence is never turned into a departure." },
+  findings: { eyebrow: "Findings", title: "What Cozy SOC has recorded", detail: "Devices seen for the first time. Informational, not a security verdict." },
+  network: { eyebrow: "Network", title: "How your connection is checking out", detail: "Saved results of the checks against your gateway and the DNS and HTTPS targets you chose." },
+  coverage: { eyebrow: "Coverage", title: "Know what is visible. Know what is not.", detail: "Where Cozy SOC observes from, what that reaches, and what it cannot see." },
+  tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "The controller, its stored data, connected services, and what each capability needs." },
 };
 
-export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, deviceDeletionClient, loadDeviceDeletions = loadDeviceDeletionsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient, retentionClient, loadRetention = loadRetentionSettingsFromWeb }: AppProps) {
+export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, deviceDeletionClient, loadDeviceDeletions = loadDeviceDeletionsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient, retentionClient, loadRetention = loadRetentionSettingsFromWeb, loadArrivalFindings: loadFindings = loadArrivalFindings }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
+  // Raised with every live read that succeeds, so the panels that read for
+  // themselves read again with the page.
+  const [refreshTick, setRefreshTick] = useState(0);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
   // view a read has just published even before it is rendered.
@@ -170,6 +179,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         if (cancelled || load.interrupted) return;
         lastSuccessfulRead.current = Date.now();
         setView({ mode: "live", data });
+        setRefreshTick((value) => value + 1);
       })
       .catch(() => {
         if (cancelled || load.interrupted) return;
@@ -247,9 +257,18 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
     setAttempt((value) => value + 1);
   };
   const activeData = view.mode === "live" || view.mode === "demo" ? view.data : undefined;
+  const quality = view.mode === "live" ? "live" : "demo";
+  // The addresses each device was last seen with, from the same read as the
+  // device list, so rows can show an address where there is no name.
+  const hints = useMemo(() => addressHints(activeData?.activity), [activeData?.activity]);
   const copy = pageCopy[page];
+  // The gateway the automatic checks were approved for is the address a
+  // person would otherwise type into the one-off check. It only fills the
+  // field; a check still needs its own review and approval.
+  const suggestGateway = useCallback(async (signal: AbortSignal) => (await loadAutomaticStatus(signal)).gateway, [loadAutomaticStatus]);
 
   return (
+    <RefreshTick.Provider value={refreshTick}>
     <div className="product-shell">
       <aside className="app-sidebar">
         <div className="brand-lockup">
@@ -261,6 +280,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           <NavButton page="devices" current={page} onNavigate={setPage}>Devices</NavButton>
           <NavButton page="activity" current={page} onNavigate={setPage}>Activity</NavButton>
           <NavButton page="findings" current={page} onNavigate={setPage}>Findings</NavButton>
+          <NavButton page="network" current={page} onNavigate={setPage}>Network</NavButton>
           <NavButton page="coverage" current={page} onNavigate={setPage}>Coverage</NavButton>
           <NavButton page="tools" current={page} onNavigate={setPage}>Tools</NavButton>
         </nav>
@@ -286,33 +306,47 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "overview" ? (
           <>
             {view.mode === "live" ? <SetupPanel data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
-            <OverviewPage data={activeData} onNavigate={setPage} />
-            <LocalConnectionPanel key={view.mode} mode={view.mode === "live" ? "live" : "demo"} load={loadLocalQuality} />
-            <GatewayCheckPanel key={`gateway-check-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} client={liveGatewayCheckClient} />
-            {view.mode === "live" ? <ResolverSettingsPanel client={liveResolverSettingsClient} /> : null}
-            <ResolverCheckPanel key={`resolver-check-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} client={liveResolverCheckClient} />
-            {view.mode === "live" ? <HTTPSSettingsPanel client={liveHTTPSSettingsClient} /> : null}
-            <HTTPSCheckPanel key={`https-check-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} client={liveHTTPSCheckClient} />
-            <AutomaticChecksPanel key={`automatic-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
-            <QualityDiagnosisPanel key={`diagnosis-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadQualityDiagnosis} />
-            <HTTPSHistoryPanel key={`https-history-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadHTTPSHistory} />
-            <ResolverHistoryPanel key={`resolver-history-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadResolverHistory} />
-            <GatewayHistoryPanel key={`history-${view.mode}`} mode={view.mode === "live" ? "live" : "demo"} load={loadGatewayHistory} />
+            <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={setPage} loadFindings={loadFindings}
+              connection={<ConnectionSummary key={`summary-${view.mode}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
+          </>
+        ) : null}
+        {/* Every card here reads what the controller has saved as soon as it is
+            shown. Sending a check is still a separate, reviewed step in the
+            cards that offer one. */}
+        {activeData && page === "network" ? (
+          <>
+            <AutomaticChecksPanel key={`automatic-${view.mode}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
+            <QualityDiagnosisPanel key={`diagnosis-${view.mode}`} mode={quality} load={loadQualityDiagnosis} />
+            <LocalConnectionPanel key={view.mode} mode={quality} load={loadLocalQuality} />
+            <h2 className="page-group">Run a check now</h2>
+            <GatewayCheckPanel key={`gateway-check-${view.mode}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
+            <ResolverCheckPanel key={`resolver-check-${view.mode}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
+            <HTTPSCheckPanel key={`https-check-${view.mode}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
+            {view.mode === "live" ? <>
+              <h2 className="page-group">Saved check targets</h2>
+              <ResolverSettingsPanel client={liveResolverSettingsClient} onChanged={retryLive} />
+              <HTTPSSettingsPanel client={liveHTTPSSettingsClient} onChanged={retryLive} />
+            </> : null}
+            {/* The saved lists are long, so they come last. */}
+            <h2 className="page-group">History</h2>
+            <GatewayHistoryPanel key={`history-${view.mode}`} mode={quality} load={loadGatewayHistory} />
+            <ResolverHistoryPanel key={`resolver-history-${view.mode}`} mode={quality} load={loadResolverHistory} />
+            <HTTPSHistoryPanel key={`https-history-${view.mode}`} mode={quality} load={loadHTTPSHistory} />
           </>
         ) : null}
         {activeData && page === "devices" ? (
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : view.mode === "live"
-            ? <DevicesPage devices={activeData.devices} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
-            : <DevicesPage devices={activeData.devices} />
+            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
+            : <DevicesPage devices={activeData.devices} addressHints={hints} />
         ) : null}
         {activeData && page === "activity" ? (
           activeData.activity === null
             ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{view.mode === "live" ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
             : <ActivityPage activity={activeData.activity} mode={view.mode === "live" ? "live" : "demo"} />
         ) : null}
-        {activeData && page === "findings" ? <ArrivalFindingsPage mode={view.mode === "live" ? "live" : "demo"} onNavigate={setPage} /> : null}
+        {activeData && page === "findings" ? <ArrivalFindingsPage mode={quality} onNavigate={setPage} activity={activeData.activity} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
           <section className="product-card empty-product-state"><h2>No coverage reports yet</h2><p>The controller is reachable, but no capability has reported a coverage contract.</p></section>
         ) : null}
@@ -324,6 +358,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         ) : null}
       </main>
     </div>
+    </RefreshTick.Provider>
   );
 }
 
@@ -333,7 +368,9 @@ function NavButton({ page, current, onNavigate, children }: { page: Page; curren
 
 function ConnectionState({ view, retryLive, useDemo }: { view: DataView; retryLive: () => void; useDemo: () => void }) {
   if (view.mode === "loading") return <div className="connection-banner" role="status" aria-label="Live data connection status"><strong>Connecting</strong><span>Reading local Cozy SOC data.</span></div>;
-  if (view.mode === "live") return <div className="connection-banner connection-banner--live" role="status" aria-label="Live controller data"><div><strong>Live controller data</strong><span>Local evidence read at {formatTimestamp(view.data.coverage.as_of)}.</span></div><button type="button" onClick={retryLive}>Refresh evidence</button></div>;
+  // A live view needs no banner: one quiet line says when it was read. The
+  // page refreshes itself every minute; the button is for "right now".
+  if (view.mode === "live") return <div className="connection-line" role="status" aria-label="Live controller data"><span className="connection-line-dot" aria-hidden="true" /><span>Live · updated {formatTimestamp(view.data.coverage.as_of)}</span><button type="button" onClick={retryLive}>Refresh</button></div>;
   if (view.mode === "stale") return <div className="connection-banner connection-banner--stale" role="alert" aria-label="Live evidence out of date"><div><strong>Live evidence may be out of date</strong><span>{view.message} Last successful read: {formatTimestamp(view.lastReadAt)}.</span></div><button type="button" onClick={retryLive}>Retry live read</button></div>;
   if (view.mode === "unavailable") return (
     <div className="connection-banner connection-banner--unavailable" role="alert" aria-label="Live monitoring unavailable">

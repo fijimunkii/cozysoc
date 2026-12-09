@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { deviceName, deviceSubtitle, type AddressHints } from "./display";
 
 import { SetupRequestError, type DeviceSplitClient, type DeviceSplitList } from "../setup/setup";
 import type { DeviceDetail, DeviceIdentityEvidence } from "./detail";
@@ -8,7 +9,8 @@ type Review = { action: "split"; sourceID: string; observationID: string; target
 type SplitsState = { status: "loading" | "ready" | "error"; list?: DeviceSplitList; message?: string };
 type DetailState = { status: "idle" | "loading" | "ready" | "error"; detail?: DeviceDetail; message?: string };
 
-export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDetail, onChanged }: {
+export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDetail, onChanged, hints }: {
+  hints?: AddressHints | undefined;
   scopeID: string;
   devices: DevicePresence[];
   client: DeviceSplitClient;
@@ -97,10 +99,10 @@ export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDet
       {splits.status === "error" ? <div role="alert"><p>{splits.message}</p><button type="button" className="quiet-button" onClick={() => setLoadVersion((version) => version + 1)}>Retry splits</button></div> : null}
       {splits.status === "ready" ? <div className="device-correction-content">
         <div className="device-correction-fields">
-          <label>Device with a wrong observation<select value={sourceID} disabled={pending} onChange={(event) => { setSourceID(event.target.value); setObservationID(""); setReview(null); }}><option value="">Select a device</option>{devices.map((device) => <option key={device.id} value={device.id}>{device.user_label ?? "Unlabeled device"} · {device.id}</option>)}</select></label>
+          <label>Device with a wrong observation<select value={sourceID} disabled={pending} onChange={(event) => { setSourceID(event.target.value); setObservationID(""); setReview(null); }}><option value="">Select a device</option>{devices.map((device) => <option key={device.id} value={device.id}>{deviceName(device)} · {deviceSubtitle(device, hints)}</option>)}</select></label>
           {detail.status === "loading" ? <p role="status">Reading this device’s retained observations…</p> : null}
           {detail.status === "error" ? <p role="alert">{detail.message}</p> : null}
-          {detail.status === "ready" ? <><label>Observation to separate<select value={observationID} disabled={pending} onChange={(event) => { setObservationID(event.target.value); setReview(null); }}><option value="">Select an observation</option>{[...observations].map(([id, items]) => <option key={id} value={id}>{new Date(items[0]!.observed_at).toLocaleString()} · {items.map((item) => item.value).join(" / ")} · {id}</option>)}</select></label><label>Where it belongs<select value={targetID} disabled={pending} onChange={(event) => { setTargetID(event.target.value); setReview(null); }}><option value="">Create a separate device</option>{devices.filter((device) => device.id !== sourceID).map((device) => <option key={device.id} value={device.id}>{device.user_label ?? "Unlabeled device"} · {device.id}</option>)}</select></label>{detail.detail?.truncated ? <p className="quiet-note">Only the recent bounded evidence page can be selected. Older observations are not offered here.</p> : null}</> : null}
+          {detail.status === "ready" ? <><label>Observation to separate<select value={observationID} disabled={pending} onChange={(event) => { setObservationID(event.target.value); setReview(null); }}><option value="">Select an observation</option>{[...observations].map(([id, items]) => <option key={id} value={id}>{new Date(items[0]!.observed_at).toLocaleString()} · {items.map((item) => item.value).join(" / ")} · {id}</option>)}</select></label><label>Where it belongs<select value={targetID} disabled={pending} onChange={(event) => { setTargetID(event.target.value); setReview(null); }}><option value="">Create a separate device</option>{devices.filter((device) => device.id !== sourceID).map((device) => <option key={device.id} value={device.id}>{deviceName(device)} · {deviceSubtitle(device, hints)}</option>)}</select></label>{detail.detail?.truncated ? <p className="quiet-note">Only the recent bounded evidence page can be selected. Older observations are not offered here.</p> : null}</> : null}
         </div>
         <div className="device-correction-actions"><button type="button" className="secondary-action" disabled={!canReview || pending} onClick={() => { if (selected) { setError(null); setReview({ action: "split", sourceID, observationID, targetID, evidence: selected }); } }}>Review split</button><button type="button" className="quiet-button" disabled={pending} onClick={() => setLoadVersion((version) => version + 1)}>Refresh splits</button></div>
         <div className="device-correction-active"><h3>Current splits</h3>{splits.list?.splits.length === 0 ? <p>No observations are currently separated.</p> : <ul>{splits.list?.splits.map((item) => <li key={item.observation_id}><span>Observation <code>{item.observation_id}</code> from <code>{item.source_device_id}</code> appears under <code>{item.target_device_id}</code></span><button type="button" className="quiet-button" disabled={pending} onClick={() => setReview({ action: "undo", sourceID: item.source_device_id, observationID: item.observation_id, targetID: item.target_device_id })}>Review split undo</button></li>)}</ul>}</div>

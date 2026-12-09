@@ -204,13 +204,13 @@ describe("DevicesPage deletion", () => {
     const onChanged = vi.fn();
     const loadDeletions = vi.fn(async () => parseDeviceDeletionList({ deletions: [pendingRecord], truncated: false }));
     const view = render(<DevicesPage devices={listAt(before)} onChanged={onChanged} loadDetail={async (id) => detailFor(id)} deletionClient={deletionClient(ready(), confirm)} loadDeletions={loadDeletions} {...props} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "View evidence" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^View evidence/ })[0]!);
     fireEvent.click(await screen.findByRole("button", { name: "Preview deletion" }));
     fireEvent.change(await screen.findByLabelText("Type “delete” to delete this device"), { target: { value: "delete" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete device" }));
     return { onChanged, loadDeletions, view };
   }
-  const rowNames = () => screen.getAllByRole("row").slice(1).map((row) => row.querySelector("code")?.textContent);
+  const rowNames = () => screen.getAllByRole("row").slice(1).map((row) => row.querySelector(".device-subtitle")?.textContent);
 
   it("leaves the deleted device's detail and the list at once, shows Deletion in progress and reads its status", async () => {
     const { onChanged, loadDeletions, view } = await startDeletion(async () => accepted);
@@ -218,7 +218,7 @@ describe("DevicesPage deletion", () => {
     // Focus moves in an effect after the notice renders, so wait for it.
     await waitFor(() => expect(heading).toBe(document.activeElement));
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
-    expect(rowNames()).toEqual(["device.two"]);
+    expect(rowNames()).toEqual(["Ref vice.two"]);
     expect(screen.getByText(/left out of this list/)).toBeTruthy();
     expect(onChanged).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(loadDeletions).toHaveBeenCalledTimes(1));
@@ -226,9 +226,9 @@ describe("DevicesPage deletion", () => {
     // The same list read again (a failed or slow reload) still leaves it out;
     // a list the controller read later is its answer.
     view.rerender(<DevicesPage devices={listAt(before)} onChanged={onChanged} loadDetail={async (id) => detailFor(id)} deletionClient={deletionClient(ready())} loadDeletions={loadDeletions} />);
-    expect(rowNames()).toEqual(["device.two"]);
+    expect(rowNames()).toEqual(["Ref vice.two"]);
     view.rerender(<DevicesPage devices={listAt(after, ["device.two"])} onChanged={onChanged} loadDetail={async (id) => detailFor(id)} deletionClient={deletionClient(ready())} loadDeletions={loadDeletions} />);
-    expect(rowNames()).toEqual(["device.two"]);
+    expect(rowNames()).toEqual(["Ref vice.two"]);
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByRole("heading", { name: "Deletion in progress" })).toBeNull();
   });
@@ -238,7 +238,7 @@ describe("DevicesPage deletion", () => {
     const heading = await screen.findByRole("heading", { name: "Deletion result unknown" });
     await waitFor(() => expect(heading).toBe(document.activeElement));
     expect(screen.getByText(/whether it was deleted is unknown/)).toBeTruthy();
-    expect(rowNames()).toEqual(["device.one", "device.two"]);
+    expect(rowNames()).toEqual(["Ref vice.one", "Ref vice.two"]);
     expect(screen.getAllByText("Deletion may be in progress")).toHaveLength(1);
     expect(onChanged).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(loadDeletions).toHaveBeenCalledTimes(1));
@@ -251,14 +251,14 @@ describe("DevicesPage deletion", () => {
     const { onChanged } = await startDeletion(() => new Promise((resolve) => { settle = resolve; }));
     await screen.findByRole("button", { name: "Deleting…" });
     fireEvent.click(screen.getByRole("button", { name: "Back to devices" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "View evidence" })[1]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^View evidence/ })[1]!);
     await screen.findByRole("heading", { name: "Lamp" });
     settle(accepted);
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("heading", { name: "Lamp" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Back to devices" }));
     expect(await screen.findByRole("heading", { name: "Deletion in progress" })).toBeTruthy();
-    expect(rowNames()).toEqual(["device.two"]);
+    expect(rowNames()).toEqual(["Ref vice.two"]);
   });
 
   it("keeps an outcome that settles after the page is left, for the app to show on return", async () => {
@@ -274,12 +274,12 @@ describe("DevicesPage deletion", () => {
     expect(memory.recent[0]).toMatchObject({ outcome: "accepted", deviceID: "device.one" });
     render(<DevicesPage devices={listAt(before)} onChanged={vi.fn()} deletionMemory={memory} setDeletionMemory={setMemory} loadDeletions={async () => parseDeviceDeletionList({ deletions: [], truncated: false })} />);
     expect(screen.getByRole("heading", { name: "Deletion in progress" })).toBeTruthy();
-    expect(rowNames()).toEqual(["device.two"]);
+    expect(rowNames()).toEqual(["Ref vice.two"]);
   });
 
   it("offers no deletion without a live deletion client", async () => {
     render(<DevicesPage devices={listAt(before)} onChanged={vi.fn()} loadDetail={async (id) => detailFor(id)} />);
-    fireEvent.click(screen.getAllByRole("button", { name: "View evidence" })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { name: /^View evidence/ })[0]!);
     await screen.findByRole("heading", { name: "Speaker" });
     expect(screen.queryByRole("button", { name: "Preview deletion" })).toBeNull();
   });

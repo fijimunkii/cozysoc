@@ -1,8 +1,20 @@
-.arrival-findings-page { display: grid; gap: 1rem; }
-.arrival-findings-list { list-style: none; margin: 0; padding: 0; }
-.arrival-findings-list li { padding: 1rem 0; border-top: 1px solid #ebe8df; overflow-wrap: anywhere; }
-.arrival-findings-list h3 { margin: 0 0 .4rem; }
-.arrival-findings-list dl { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; }
-.arrival-findings-list dt { color: #74796f; font-size: .85rem; }
+.arrival-findings-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.arrival-findings-card { padding: 24px 28px; overflow-wrap: anywhere; }
+.arrival-findings-header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; justify-content: space-between; }
+.arrival-findings-header > div { min-width: 0; flex: 1 1 22rem; }
+.arrival-findings-header h2 { margin: 0 0 8px; font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.025em; }
+.arrival-findings-header p { max-width: 720px; margin: 0; color: #62675e; line-height: 1.6; }
+.arrival-findings-list { list-style: none; margin: 1.25rem 0 0; padding: 0; }
+.arrival-findings-list li { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: flex-start; justify-content: space-between; padding: 1rem 0; border-top: 1px solid #ebe8df; }
+.arrival-finding-main { min-width: 0; flex: 1 1 18rem; }
+.arrival-findings-list h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.arrival-findings-list p { margin: 0; color: #5e635a; font-size: .9rem; line-height: 1.5; }
+.arrival-finding-note { margin-top: .3rem !important; color: #62675e !important; font-size: .84rem !important; }
+.arrival-finding-reviewed { color: #5d6a5c !important; white-space: nowrap; }
+.arrival-finding-reference { margin-top: .4rem; color: #62675e; font-size: .82rem; }
+.arrival-finding-reference summary { cursor: pointer; }
+.arrival-finding-reference summary:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }
+.arrival-findings-list dl { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; margin: .5rem 0 0; }
+.arrival-findings-list dt { color: #62675e; font-size: .8rem; }
 .arrival-findings-list dd { margin: 0; }
-.arrival-findings-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.arrival-findings-actions { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-top: 1rem; }

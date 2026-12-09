@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAutoRead, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
@@ -7,8 +8,8 @@ import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
 import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
-import { DeviceDeletionStatus } from "../devices/DeviceDeletionPanel";
-import type { DeviceDeletionStatusLoader } from "../devices/deletion";
+import { deletionRecordText } from "../devices/DeviceDeletionPanel";
+import { loadDeviceDeletionsFromWeb, type DeviceDeletionStatusLoader } from "../devices/deletion";
 import { controllerBuildLabel } from "../build-channel";
 import "./tools.css";
 
@@ -31,13 +32,19 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   const [retentionShown, setRetentionShown] = useState(false);
   const showRetention = mode === "live" && retentionClient !== undefined && loadRetention !== undefined && (storage != null || retentionShown);
   if (showRetention && !retentionShown) setRetentionShown(true);
+  // Raised when an approved router collection answers, so the saved router
+  // reports below are read again without waiting for the page's refresh.
+  const [routerCollections, setRouterCollections] = useState(0);
   return (
     <div className="tools-stack">
       <section className="product-card tools-controller" aria-labelledby="controller-title">
         <div>
           <p className="eyebrow">Controller</p>
           <h2 id="controller-title">Local Cozy SOC controller</h2>
-          <p>Runtime identity is intentionally minimized here. Process IDs and controller credentials never enter the browser.</p>
+          <details className="card-limits">
+            <summary>What is left out here</summary>
+            <p>Runtime identity is intentionally minimized here. Process IDs and controller credentials never enter the browser.</p>
+          </details>
         </div>
         <dl className="tools-facts">
           <Fact label="Build" value={`${tools.status.controller_version} · ${controllerBuildLabel(tools.status.build_channel)}`} />
@@ -47,7 +54,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
         </dl>
       </section>
 
-      <section className="product-card" aria-labelledby="storage-title">
+      <section className="product-card tools-storage" aria-labelledby="storage-title">
         <p className="eyebrow">Local data</p>
         <h2 id="storage-title">Storage and retention</h2>
         {storage ? <StorageFacts storage={storage} /> : <>
@@ -57,11 +64,11 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
         {showRetention ? <RetentionSettingsPanel client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
       </section>
 
-      {mode === "live" ? <DeviceDeletionStatus className="product-card device-deletion-status" headingLevel={2} load={loadDeletions} /> : null}
+      {mode === "live" ? <DeviceDeletionsCard load={loadDeletions ?? loadDeviceDeletionsFromWeb} /> : null}
 
-      <AdGuardStatusPanel mode={mode} />
-      <OPNsenseStatusPanel mode={mode} />
-      <OPNsenseNeighborHistoryPanel mode={mode} />
+      <AdGuardStatusPanel mode={mode} connection={externalConnection(tools, "adguard-home")} />
+      <OPNsenseStatusPanel mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} />
+      <OPNsenseNeighborHistoryPanel mode={mode} collected={routerCollections} />
       <DiagnosticsPanel mode={mode} />
 
       {tools.capabilities.length === 0 ? (
@@ -76,37 +83,76 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   );
 }
 
+// Deletions are stored on this computer, so their status reads when the card
+// appears and again with each refresh of the page.
+function DeviceDeletionsCard({ load }: { load: DeviceDeletionStatusLoader }) {
+  const { state, reading, reload } = useAutoRead(load);
+  return <section className="product-card" aria-labelledby="device-deletions-title">
+    <p className="eyebrow">Local data</p>
+    <h2 id="device-deletions-title">Device deletions</h2>
+    <div aria-busy={reading}>
+      {state.kind === "loading" ? <p role="status">Reading device deletions…</p> : null}
+      {state.kind === "error" ? <>
+        <p role="alert">Device deletion status could not be read. If the browser session expired, reopen Cozy SOC from the menu bar.</p>
+        <button type="button" className="secondary-action" onClick={reload}>Try again</button>
+      </> : null}
+      {state.kind === "ready" ? state.data.deletions.length === 0
+        ? <p>No device deletions are pending, stuck or recently completed.</p>
+        : <>
+          <ul className="device-deletion-list" aria-label="Device deletion records">
+            {state.data.deletions.map((record) => <li key={record.device_id}><code>{record.device_id}</code> <span>{deletionRecordText(record)}</span></li>)}
+          </ul>
+          {state.data.truncated ? <p>More deletions exist than are listed.</p> : null}
+        </> : null}
+    </div>
+    <details className="card-limits">
+      <summary>What the states mean</summary>
+      <p>Each deletion is pending while its evidence is removed in the background, stuck if a step stopped (it retries and is never reported as complete), or complete with what it removed. To delete a device, open its evidence on Devices.</p>
+    </details>
+  </section>;
+}
+
 function StorageFacts({ storage }: { storage: StorageOverview }) {
+  const standard = storage.retention.find((item) => item.class === "standard");
   return <>
-    <p>Read {formatTimestamp(storage.as_of)}. Usage is based on SQLite pages, not a count of household events.</p>
     <dl className="tools-facts">
-      <Fact label="Used database pages" value={formatBytes(storage.used_bytes)} />
-      <Fact label="Reusable database pages" value={formatBytes(storage.reusable_bytes)} />
-      <Fact label="Allocated database pages" value={formatBytes(storage.database_bytes)} />
+      <Fact label="Database in use" value={formatBytes(storage.used_bytes)} />
       <Fact label="Database quota" value={`${formatBytes(storage.max_bytes)} · ${quotaLabel(storage.quota_state)}`} />
       <Fact label="Host volume" value={storage.filesystem_supported && storage.filesystem_state !== "unavailable" ? `${formatBytes(storage.filesystem_available_bytes)} available · ${volumeLabel(storage.filesystem_state)}` : "Capacity unavailable"} />
+      {standard ? <Fact label="Device evidence kept for" value={formatDuration(standard.duration_seconds)} /> : null}
       <Fact label="Device deletions" value={deletionSummary(storage.device_deletions)} />
       <Fact label="Retention change" value={retentionApplySummary(storage.retention_apply)} />
     </dl>
-    <h3>Current evidence expiry</h3>
-    <p>These are the controller's current class durations. Individual evidence is hidden when its expiry ends, even if cleanup has not reclaimed its pages yet.</p>
-    <ul className="tool-list">{storage.retention.map((item) => <li key={item.class}><strong>{retentionLabel(item.class)}</strong><span>{formatDuration(item.duration_seconds)}</span></li>)}</ul>
-    <h3>Stored data inventory</h3>
-    <p>These are stored record counts, including evidence awaiting expiry cleanup. They are not a byte breakdown or a count of visible devices. Database page use above includes indexes and other SQLite overhead.</p>
-    <dl className="tools-facts">
-      <Fact label="Device Watch evidence records" value={storage.inventory.batch_evidence_records.toLocaleString()} />
-      <Fact label="Other observations" value={storage.inventory.other_observations.toLocaleString()} />
-      <Fact label="Separate identity claims" value={storage.inventory.identity_claims.toLocaleString()} />
-      <Fact label="Coverage samples" value={storage.inventory.coverage_samples.toLocaleString()} />
-      <Fact label="Findings" value={storage.inventory.findings.toLocaleString()} />
-      <Fact label="Audit events" value={storage.inventory.audit_events.toLocaleString()} />
-      <Fact label="Saved check records, including retired" value={storage.inventory.saved_check_selections.toLocaleString()} />
-      <Fact label="Labeled device rows" value={storage.inventory.labeled_devices.toLocaleString()} />
-    </dl>
-    <p>Device Watch batches can retain identity claims after an observation expires. Counts do not include controller settings, Keychain secrets, user-saved exports, transient files or data held by connected services.</p>
-    <p>Device Watch uses short-lived retention for coverage samples and standard retention for neighbor observations and their IP/MAC identity claims. Its current collector does not use the ephemeral class. Enrollment, label and identity-correction actions, and network checks you approved one at a time, use audit retention; automatic checks use standard retention.</p>
-    <p>These evidence deadlines do not delete saved network enrollment, sensor registrations, device labels, identity corrections, check settings, or controller configuration. A JSON file you choose to save is outside Cozy SOC's retention cleanup. To delete one device and the evidence that identifies it, open its evidence on Devices; other deletion controls are still in development.</p>
-    <p>Database quota and host-volume space are separate limits. Volume availability includes space used by other applications; the database figures do not.</p>
+    <p className="card-read-line">Read {formatTimestamp(storage.as_of)}.</p>
+    <details className="tools-more">
+      <summary>Evidence expiry and stored records</summary>
+      <h3>Current evidence expiry</h3>
+      <ul className="tool-list">{storage.retention.map((item) => <li key={item.class}><strong>{retentionLabel(item.class)}</strong><span>{formatDuration(item.duration_seconds)}</span></li>)}</ul>
+      <h3>Stored data inventory</h3>
+      <dl className="tools-facts">
+        <Fact label="Device Watch evidence records" value={storage.inventory.batch_evidence_records.toLocaleString()} />
+        <Fact label="Other observations" value={storage.inventory.other_observations.toLocaleString()} />
+        <Fact label="Separate identity claims" value={storage.inventory.identity_claims.toLocaleString()} />
+        <Fact label="Coverage samples" value={storage.inventory.coverage_samples.toLocaleString()} />
+        <Fact label="Findings" value={storage.inventory.findings.toLocaleString()} />
+        <Fact label="Audit events" value={storage.inventory.audit_events.toLocaleString()} />
+        <Fact label="Saved check records, including retired" value={storage.inventory.saved_check_selections.toLocaleString()} />
+        <Fact label="Labeled device rows" value={storage.inventory.labeled_devices.toLocaleString()} />
+      </dl>
+      <h3>Database pages</h3>
+      <dl className="tools-facts">
+        <Fact label="Reusable database pages" value={formatBytes(storage.reusable_bytes)} />
+        <Fact label="Allocated database pages" value={formatBytes(storage.database_bytes)} />
+      </dl>
+    </details>
+    <details className="card-limits">
+      <summary>What these numbers cover</summary>
+      <p>Usage is based on SQLite pages, not a count of household events, and includes indexes and other SQLite overhead. Database quota and host-volume space are separate limits. Volume availability includes space used by other applications; the database figures do not.</p>
+      <p>The expiry durations are the controller's current class durations. Individual evidence is hidden when its expiry ends, even if cleanup has not reclaimed its pages yet.</p>
+      <p>The inventory counts stored records, including evidence awaiting expiry cleanup. They are not a byte breakdown or a count of visible devices. Device Watch batches can retain identity claims after an observation expires. Counts do not include controller settings, Keychain secrets, user-saved exports, transient files or data held by connected services.</p>
+      <p>Device Watch uses short-lived retention for coverage samples and standard retention for neighbor observations and their IP/MAC identity claims. Its current collector does not use the ephemeral class. Enrollment, label and identity-correction actions, and network checks you approved one at a time, use audit retention; automatic checks use standard retention.</p>
+      <p>These evidence deadlines do not delete saved network enrollment, sensor registrations, device labels, identity corrections, check settings, or controller configuration. A JSON file you choose to save is outside Cozy SOC's retention cleanup. To delete one device and the evidence that identifies it, open its evidence on Devices; other deletion controls are still in development.</p>
+    </details>
   </>;
 }
 
@@ -174,39 +220,42 @@ function CapabilityCard({ capability, onNavigate }: { capability: ToolCapability
         <StateFact label="Verification" value={verificationLabel(capability.state.verification)} detail={capability.health.coverage_requires_verification ? "Coverage is still evaluated separately from this lifecycle state." : "This capability does not require coverage verification."} />
       </div>
 
-      <div className="capability-sections">
-        <section aria-labelledby={`${capability.id}-support`}>
-          <h3 id={`${capability.id}-support`}>Platform support</h3>
-          {capability.targets.length === 0 ? <p>No target platforms are declared.</p> : (
-            <ul className="tool-list">
-              {capability.targets.map((target, index) => (
-                <li key={`${target.os}-${target.arch}-${index}`}>
-                  <strong>{targetLabel(target.os, target.arch, target.min_version)}</strong>
-                  <span>{supportLabel(target.support)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+      <details className="tools-more capability-more">
+        <summary>Platform support, resources and permissions</summary>
+        <div className="capability-sections">
+          <section aria-labelledby={`${capability.id}-support`}>
+            <h3 id={`${capability.id}-support`}>Platform support</h3>
+            {capability.targets.length === 0 ? <p>No target platforms are declared.</p> : (
+              <ul className="tool-list">
+                {capability.targets.map((target, index) => (
+                  <li key={`${target.os}-${target.arch}-${index}`}>
+                    <strong>{targetLabel(target.os, target.arch, target.min_version)}</strong>
+                    <span>{supportLabel(target.support)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
-        <section aria-labelledby={`${capability.id}-resources`}>
-          <h3 id={`${capability.id}-resources`}>Resource evidence</h3>
-          <p className="resource-status"><strong>{capability.resources.measurement === "measured" ? "Measured" : "Not measured yet"}</strong> · {capability.resources.profile}</p>
-          {capability.resources.measurement === "measured" ? <MeasuredResources capability={capability} /> : null}
-          {capability.resources.evidence ? <p>{capability.resources.evidence}</p> : null}
-        </section>
+          <section aria-labelledby={`${capability.id}-resources`}>
+            <h3 id={`${capability.id}-resources`}>Resource evidence</h3>
+            <p className="resource-status"><strong>{capability.resources.measurement === "measured" ? "Measured" : "Not measured yet"}</strong> · {capability.resources.profile}</p>
+            {capability.resources.measurement === "measured" ? <MeasuredResources capability={capability} /> : null}
+            {capability.resources.evidence ? <p>{capability.resources.evidence}</p> : null}
+          </section>
 
-        <section aria-labelledby={`${capability.id}-permissions`}>
-          <h3 id={`${capability.id}-permissions`}>Permissions</h3>
-          {capability.privileges.length === 0 ? <p>No additional privilege requirements are declared.</p> : (
-            <ul className="tool-list">
-              {capability.privileges.map((privilege) => (
-                <li key={privilege.id}><strong>{requirementLabel(privilege.requirement)}</strong><span>{privilege.description}</span></li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+          <section aria-labelledby={`${capability.id}-permissions`}>
+            <h3 id={`${capability.id}-permissions`}>Permissions</h3>
+            {capability.privileges.length === 0 ? <p>No additional privilege requirements are declared.</p> : (
+              <ul className="tool-list">
+                {capability.privileges.map((privilege) => (
+                  <li key={privilege.id}><strong>{requirementLabel(privilege.requirement)}</strong><span>{privilege.description}</span></li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      </details>
 
       <section className="capability-data-handling" aria-labelledby={`${capability.id}-data-handling`}>
         <h3 id={`${capability.id}-data-handling`}>What this capability collects</h3>
@@ -322,4 +371,12 @@ function targetLabel(os: string, arch: string, minVersion?: string): string {
 
 function formatTimestamp(value: string): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" }).format(new Date(value));
+}
+
+// Connecting a service sets its capability's intent to enabled and
+// disconnecting sets it back, so the capability list already says whether
+// there is a connection to ask about.
+function externalConnection(tools: ToolsSnapshot, id: string): ExternalConnection {
+  const capability = tools.capabilities.find((item) => item.id === id);
+  return capability === undefined ? "unknown" : capability.state.desired === "enabled" ? "connected" : "not-connected";
 }

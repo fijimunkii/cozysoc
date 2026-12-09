@@ -24,7 +24,7 @@ test("a failed device read leaves coverage live and pauses setup", async ({ page
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Device status is unavailable" })).toBeVisible();
   await expect(page.getByText("Unavailable", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Current presence is unknown; coverage is shown separately/)).toBeVisible();
+  await expect(page.getByText(/The device read failed, so current presence is unknown/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Enable Device Watch" })).toHaveCount(0);
   await page.getByRole("button", { name: "Coverage", exact: true }).click();
   await expect(page.getByRole("heading", { name: "No coverage reports yet" })).toBeVisible();

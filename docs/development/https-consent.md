@@ -105,8 +105,9 @@ These cases do not certify in-flight cancellation on physical networks.
 
 ## Local browser review and approval
 
-The authenticated local browser can explicitly load saved HTTPS selections through
-`GET /api/network-quality/https/selections`. It projects only the opaque selection
+The authenticated local browser reads the saved HTTPS selections by itself, when
+the check card appears and with each page refresh, through
+`GET /api/network-quality/https/selections`; that read sends no traffic. It projects only the opaque selection
 reference and private target settings for local display. `POST /api/network-quality/https/review`
 previews one saved selection without sending traffic and displays the exact HTTP
 request bytes, numeric endpoint, TLS identity, expected status, source/interface,

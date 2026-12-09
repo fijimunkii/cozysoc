@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { demoCapabilitiesRaw, demoStatusRaw } from "../demo/tools";
+import { RefreshTick } from "../auto-read";
 import { parseToolsSnapshot } from "./tools";
 import { ToolsPage } from "./ToolsPage";
 import { parseStorageOverview } from "./storage";
@@ -11,6 +12,32 @@ describe("ToolsPage", () => {
   it("labels a release controller as a release build", () => {
     render(<ToolsPage tools={parseToolsSnapshot({ ...demoStatusRaw, controller_version: "0.1.1", build_channel: "release" }, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
     expect(screen.getByText("0.1.1 · release build")).toBeTruthy();
+  });
+
+  it("tells whether an external service is connected from the capability list, without asking the service", () => {
+    const fetched = vi.fn(() => Promise.reject(new Error("no request expected")));
+    vi.stubGlobal("fetch", fetched);
+    try {
+      const withServices = (adguard: "enabled" | "disabled", router: "enabled" | "disabled") => parseToolsSnapshot(demoStatusRaw, { ...demoCapabilitiesRaw, capabilities: [
+        ...demoCapabilitiesRaw.capabilities,
+        { ...demoCapabilitiesRaw.capabilities[0]!, id: "adguard-home", state: { ...demoCapabilitiesRaw.capabilities[0]!.state, desired: adguard } },
+        { ...demoCapabilitiesRaw.capabilities[0]!, id: "opnsense", state: { ...demoCapabilitiesRaw.capabilities[0]!.state, desired: router } },
+      ] });
+      const { unmount } = render(<ToolsPage tools={withServices("disabled", "enabled")} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
+      expect(screen.getByText(/^Not connected\. Connect an existing instance/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Check AdGuard Home status" })).toBeNull();
+      expect(screen.getByText("Connected. Cozy SOC asks the router for its status only when you check.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Check OPNsense status" })).toBeTruthy();
+      const asked = fetched.mock.calls.map((call) => String((call as unknown[])[0]));
+      expect(asked.filter((url) => /adguard\/status|opnsense\/status/.test(url))).toEqual([]);
+      unmount();
+      // A list without the capability says nothing either way: the person can still check.
+      render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
+      expect(screen.getByText("Cozy SOC asks the AdGuard Home instance for its status only when you check.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Check AdGuard Home status" })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("keeps candidate and unmeasured claims explicit", () => {
@@ -32,17 +59,66 @@ describe("ToolsPage", () => {
     expect(screen.queryByText(/fully protected/i)).toBeNull();
   });
 
-  it("offers an on-demand device deletion status read in live mode only", async () => {
-    const load = vi.fn(async () => ({ deletions: [], truncated: false }));
-    const { unmount } = render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} mode="live" loadDeletions={load} onNavigate={() => undefined} />);
+  it("reads device deletion status by itself in live mode only, and again with the page's refresh", async () => {
+    const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
+    const pending = { device_id: "device.dw.one", state: "pending" as const, requested_at: "2026-09-25T11:00:00Z", hardware_addresses_kept: 1 };
+    const load = vi.fn().mockResolvedValueOnce({ deletions: [], truncated: false }).mockResolvedValueOnce({ deletions: [pending], truncated: true });
+    const page = (tick: number) => <RefreshTick.Provider value={tick}><ToolsPage tools={tools} mode="live" loadDeletions={load} onNavigate={() => undefined} /></RefreshTick.Provider>;
+    let view!: ReturnType<typeof render>;
+    await act(async () => { view = render(page(0)); });
     expect(screen.getByRole("heading", { level: 2, name: "Device deletions" })).toBeTruthy();
-    expect(load).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Read deletion status" }));
-    expect(await screen.findByText("No device deletions are pending, stuck or recently completed.")).toBeTruthy();
+    expect(screen.getByText("No device deletions are pending, stuck or recently completed.")).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(1);
-    unmount();
-    render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
+    expect(screen.queryByRole("button", { name: /deletion status/ })).toBeNull();
+    expect(screen.queryByText(/no background polling/i)).toBeNull();
+    await act(async () => { view.rerender(page(1)); });
+    expect(load).toHaveBeenCalledTimes(2);
+    const records = screen.getByRole("list", { name: "Device deletion records" });
+    expect(records.textContent).toContain("device.dw.one");
+    expect(records.textContent).toContain("In progress: requested");
+    expect(screen.getByText("More deletions exist than are listed.")).toBeTruthy();
+    expect(screen.getByText(/stuck if a step stopped \(it retries and is never reported as complete\)/)).toBeTruthy();
+    view.unmount();
+    render(<ToolsPage tools={tools} onNavigate={() => undefined} />);
     expect(screen.queryByRole("heading", { name: "Device deletions" })).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("contains a failed deletion status read and retries only that read", async () => {
+    const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
+    const load = vi.fn().mockRejectedValueOnce(new Error("private-secret")).mockResolvedValue({ deletions: [], truncated: false });
+    await act(async () => { render(<ToolsPage tools={tools} mode="live" loadDeletions={load} onNavigate={() => undefined} />); });
+    const card = screen.getByRole("heading", { name: "Device deletions" }).closest("section")!;
+    expect(card.querySelector('[role="alert"]')?.textContent).toContain("Device deletion status could not be read");
+    expect(card.textContent).not.toContain("private-secret");
+    await act(async () => fireEvent.click(card.querySelector("button")!));
+    expect(card.querySelector('[role="alert"]')).toBeNull();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("reads nothing live in the demo", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const loadDeletions = vi.fn(), loadRetention = vi.fn();
+    render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} mode="demo" loadDeletions={loadDeletions} loadRetention={loadRetention}
+      retentionClient={{ previewRetention: vi.fn(), applyRetention: vi.fn() }} onNavigate={() => undefined} />);
+    expect(loadDeletions).not.toHaveBeenCalled();
+    expect(loadRetention).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("Connect to the local controller to read a real AdGuard Home connection.")).toBeTruthy();
+    expect(screen.getByText("Connect to the local controller to read a real OPNsense connection.")).toBeTruthy();
+    expect(screen.getByText("Connect to the local controller to inspect retained router reports.")).toBeTruthy();
+    fetchSpy.mockRestore();
+  });
+
+  it("keeps secondary capability detail in the card, behind one disclosure", () => {
+    render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={() => undefined} />);
+    const card = screen.getByRole("heading", { name: "Device Watch" }).closest("section")!;
+    const more = card.querySelector("details.capability-more")!;
+    expect(more.querySelector("summary")?.textContent).toBe("Platform support, resources and permissions");
+    expect(more.hasAttribute("open")).toBe(false);
+    for (const heading of ["Platform support", "Resource evidence", "Permissions"]) expect(more.textContent).toContain(heading);
+    // What a capability collects stays in the open.
+    expect(card.querySelector(".capability-data-handling")?.closest("details")).toBeNull();
   });
 
   it("routes Device Watch back to internal evidence views", () => {
@@ -71,8 +147,16 @@ describe("ToolsPage", () => {
     expect(screen.getByText("70 MiB")).toBeTruthy();
     expect(screen.getByText("100 MiB · Approaching quota")).toBeTruthy();
     expect(screen.getByText("0 MiB available · Volume full")).toBeTruthy();
+    // The lead facts name what a person looks for; the rest is one click away.
+    const lead = screen.getByText("Database in use").closest("dl")!;
+    expect(lead.closest("details")).toBeNull();
+    for (const label of ["Database quota", "Host volume", "Device evidence kept for", "Device deletions", "Retention change"]) expect(lead.textContent).toContain(label);
+    expect(screen.getByText("Device evidence kept for").nextElementSibling?.textContent).toBe("30 days");
     expect(screen.getByText("180 days")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Stored data inventory" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Stored data inventory" }).closest("details")?.querySelector("summary")?.textContent).toBe("Evidence expiry and stored records");
+    expect(screen.getByText("Allocated database pages").nextElementSibling?.textContent).toBe("80 MiB");
+    expect(screen.getByText(/Database quota and host-volume space are separate limits/).closest("details")?.className).toBe("card-limits");
+    expect(screen.getByText(/These evidence deadlines do not delete saved network enrollment/)).toBeTruthy();
     expect(screen.getByText("Device Watch evidence records")).toBeTruthy();
     expect(screen.getByText(/^2 stuck, not complete, oldest requested .+ \(work budget exhausted, storage error\) · 1 in progress$/)).toBeTruthy();
     expect(screen.getByText(/^Stopped, not complete \(corrupt evidence\); retrying .+$/)).toBeTruthy();

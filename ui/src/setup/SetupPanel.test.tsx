@@ -230,7 +230,7 @@ describe("SetupPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enable Device Watch" }));
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
     rerender(<SetupPanel data={data({ enabled: true })} client={setup} onChanged={changed} onReviewCoverage={reviewCoverage} />);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Device Watch is reporting current evidence" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Watching en0" }));
 
     const pause = screen.getByRole("button", { name: "Pause Device Watch" });
     pause.focus();
@@ -331,30 +331,32 @@ describe("SetupPanel", () => {
     expect(setup.disableDeviceWatch).not.toHaveBeenCalled();
   });
 
-  it("completes setup only with current limited coverage and opens its details", () => {
-    const reviewCoverage = vi.fn();
-    render(<SetupPanel data={data({ enabled: true })} client={client()} onChanged={() => undefined} onReviewCoverage={reviewCoverage} />);
-    expect(screen.getByText("Setup complete")).toBeTruthy();
-    expect(screen.getByText("Current limited coverage verified")).toBeTruthy();
-    expect(screen.getByText(/not complete network or traffic monitoring/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Review coverage evidence" }));
-    expect(reviewCoverage).toHaveBeenCalledTimes(1);
+  it("shrinks to one line once current limited coverage is verified, and keeps the limit in it", () => {
+    render(<SetupPanel data={data({ enabled: true })} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
+    expect(screen.getByText(/192\.168\.1\.0\/24 · Device Watch is on and sees only what this Mac can see on this network/)).toBeTruthy();
+    expect(screen.queryByText(/Step \d of 3/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Review coverage evidence" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause Device Watch" })).toBeTruthy();
   });
 
   it.each(["missing", "unverified"] as const)("waits for evidence when coverage is %s", (state) => {
     const changed = vi.fn();
-    render(<SetupPanel data={enabledDataWithCoverage(state)} client={client()} onChanged={changed} onReviewCoverage={() => undefined} />);
+    const reviewCoverage = vi.fn();
+    render(<SetupPanel data={enabledDataWithCoverage(state)} client={client()} onChanged={changed} onReviewCoverage={reviewCoverage} />);
     expect(screen.getByText("Step 3 of 3")).toBeTruthy();
     expect(screen.getByText("Waiting for current coverage evidence")).toBeTruthy();
-    expect(screen.queryByText("Setup complete")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Watching en0" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
     expect(changed).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Review coverage evidence" }));
+    expect(reviewCoverage).toHaveBeenCalledTimes(1);
   });
 
   it("keeps degraded coverage marked for review after Device Watch was enabled", () => {
     render(<SetupPanel data={enabledDataWithCoverage("degraded")} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
     expect(screen.getByText("Coverage needs review")).toBeTruthy();
     expect(screen.getByText("Review ingestion health.")).toBeTruthy();
-    expect(screen.queryByText("Setup complete")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Watching en0" })).toBeNull();
   });
 });

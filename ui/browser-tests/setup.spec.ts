@@ -78,7 +78,7 @@ test("live setup keeps keyboard focus and accessible names through explicit auth
   expect(state.enrollmentRequests).toEqual([{ interface_name: "en0", expected: candidate }]);
 
   await page.getByRole("button", { name: "Enable Device Watch" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Device Watch is reporting current evidence" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Watching en0" })).toBeFocused();
   await expectNoWCAGViolations(page);
 });
 

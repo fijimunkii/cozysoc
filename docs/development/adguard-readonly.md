@@ -45,8 +45,13 @@ confirms removal of Cozy SOC's local connection and credential, without
 changing or stopping the external service. A failed Keychain deletion leaves
 disabled local intent for a safe retry. All native results and errors omit
 passwords and upstream response bodies. Browser routes do not expose these
-controls. Authenticated `GET /api/adguard/status` is a separate, user-triggered
-status-only read. Its bounded browser projection omits the configured username,
+controls. Authenticated `GET /api/adguard/status` is a separate status-only
+read. The Tools page makes it only when the person asks, with **Check AdGuard
+Home status** or **Check again**: not when the page opens and not with the
+page's one-minute refresh, so the instance is never polled. The card shows its
+last answer again, with the time it was read, for as long as the page stays
+open. With no instance connected the card says so and
+contacts nothing. Its bounded browser projection omits the configured username,
 password, secret reference, query history, source URLs and custom rule text. A
 deliberate admin link uses only the validated IP-literal origin and opens the
 external owner's page in a new tab

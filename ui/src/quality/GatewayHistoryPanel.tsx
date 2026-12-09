@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useAutoRead } from "../auto-read";
 import { loadGatewayHistoryFromWeb, type GatewayHistory, type GatewayHistoryLoader, type HistoryEvidence, type HistoryOutcome, type HistoryRun } from "./gateway-history";
 import { HistoryExport } from "./HistoryExport";
 import { gatewayHistoryExportJSON } from "./history-export";
 import "./local-quality.css";
 import "./gateway-history.css";
 
-type View = { kind: "idle" | "loading" | "error" } | { kind: "history"; data: GatewayHistory };
 const evidenceCopy: Record<HistoryEvidence, { title: string; explanation: string; next: string }> = {
   "missing-terminal": { title: "Outcome unknown", explanation: "No final record is retained. The check may have been interrupted, still running at the read, or affected by retention.", next: "Read history again later. A missing record does not prove that nothing was sent and does not authorize a retry." },
   "execution-only": { title: "Execution record only", explanation: "This legacy record contains no connectivity measurement.", next: "Do not interpret execution completion as a reply or successful connectivity." },
@@ -19,68 +18,42 @@ const outcomeCopy: Record<HistoryOutcome, string> = { unknown: "Unknown", comple
 
 export function GatewayHistoryPanel({ mode, load = loadGatewayHistoryFromWeb }: { mode: "live" | "demo"; load?: GatewayHistoryLoader }) {
   if (mode === "demo") return <section className="product-card gateway-history" aria-labelledby="gateway-history-title">
-    <p className="eyebrow">Network quality · historical evidence</p><h2 id="gateway-history-title">Recent network checks</h2>
+    <p className="eyebrow">Network checks · history</p><h2 id="gateway-history-title">Recent gateway checks</h2>
     <p>Synthetic demo: retained gateway history is not loaded. Return to live data to read this controller's stored checks.</p>
   </section>;
   return <LiveHistoryPanel load={load} />;
 }
 
 function LiveHistoryPanel({ load }: { load: GatewayHistoryLoader }) {
-  const [view, setView] = useState<View>({ kind: "idle" });
-  const request = useRef<AbortController | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    setView({ kind: "idle" });
-    return () => {
-      request.current?.abort(); request.current = null;
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
-    };
-  }, [load]);
-  async function readHistory() {
-    if (request.current !== null) return;
-    const controller = new AbortController(); request.current = controller;
-    setView({ kind: "loading" });
-    timer.current = setTimeout(() => {
-      if (request.current !== controller) return;
-      controller.abort(); request.current = null; timer.current = null;
-      setView({ kind: "error" });
-    }, 6000);
-    try {
-      const data = await load(controller.signal);
-      if (!controller.signal.aborted && request.current === controller) setView({ kind: "history", data });
-    } catch {
-      if (!controller.signal.aborted && request.current === controller) setView({ kind: "error" });
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = null;
-      }
-    }
-  }
+  const { state, reading, reload } = useAutoRead(load);
   return <section className="product-card gateway-history" aria-labelledby="gateway-history-title">
-    <p className="eyebrow">Network quality · historical evidence</p><h2 id="gateway-history-title">Recent network checks</h2>
-    <p>Read earlier gateway checks saved by this controller. This sends no probes and does not renew approval to run a check.</p>
-    <div aria-busy={view.kind === "loading"}>
-      {view.kind === "idle" ? <p>History has not been read yet. There is no background polling.</p> : null}
-      {view.kind === "loading" ? <p role="status">Reading retained gateway history…</p> : null}
-      {view.kind === "error" ? <p role="alert">Gateway history is unavailable. Retry this read; if the browser session expired, reopen the authenticated local Cozy SOC URL. Other evidence views remain available.</p> : null}
-      {view.kind === "history" ? <HistoryDetails data={view.data} /> : null}
+    <p className="eyebrow">Network checks · history</p><h2 id="gateway-history-title">Recent gateway checks</h2>
+    <p>Saved results of the checks sent to your gateway, newest first.</p>
+    <div aria-busy={reading}>
+      {state.kind === "loading" ? <p role="status">Reading saved gateway checks…</p> : null}
+      {state.kind === "error" ? <>
+        <p role="alert">Saved gateway checks could not be read. If the browser session expired, reopen Cozy SOC from the menu bar.</p>
+        <button type="button" className="primary-action" onClick={reload}>Try again</button>
+      </> : null}
+      {state.kind === "ready" ? <HistoryDetails data={state.data} /> : null}
     </div>
-    <button type="button" className="primary-action" disabled={view.kind === "loading"} onClick={() => { void readHistory(); }}>
-      {view.kind === "error" ? "Retry history read" : view.kind === "history" ? "Refresh history list" : "Read gateway history"}
-    </button>
-    <p className="gateway-history-limits">These are historical ICMP checks of a selected private IPv4 target, whose gateway role is unverified. They do not measure current connectivity, DNS, whole-network quality, security, or monitoring coverage. A new check requires a separate review and one-shot approval through the experimental browser flow or native command, unless automatic checks are on under their own standing approval (<code>cozysoc automatic-checks</code>).</p>
+    <details className="card-limits">
+      <summary>What this shows and what it does not</summary>
+      <p>These are saved ICMP checks of one private IPv4 address, whose gateway role is unverified. They do not measure current connectivity, DNS, whole-network quality, security, or monitoring coverage.</p>
+      <p>This list reads stored results. It never repeats a check and does not renew approval to run one: a new check needs its own review and approval, unless automatic checks are on under their own standing approval.</p>
+      <p>Expired or missing records are not reconstructed. Older retained runs can be inspected with their run reference using the native history command; a reference grants no execution authority.</p>
+    </details>
   </section>;
 }
 function HistoryDetails({ data }: { data: GatewayHistory }) {
   return <>
-    <p role="status">Historical records only · list read at <HistoryTime value={data.as_of} />.</p>
-    <p>List window: <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} />. Up to 20 recent checks are shown. Refreshing reads stored evidence; it never repeats a check.</p>
-    {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 ? <p>No retained gateway checks were found in this bounded window. This does not prove no traffic was sent or that the network is healthy.</p> : null}
-    {data.truncated || data.scan_truncated ? <p role="note" className="gateway-history-warning">The history list is incomplete: {data.truncated ? "the 20-run limit was reached. " : ""}{data.scan_truncated ? "the record read limit was reached. " : ""}More retained checks may exist.</p> : null}
-    <p>Expired or missing records are not reconstructed. Older retained runs can be inspected with their run reference using the native history command; a reference grants no execution authority.</p>
+    <p role="status" className="card-read-line">Saved results from <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} /> · up to 20 shown.</p>
+    {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 ? <p>No gateway checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
+    {/* More than 20 saved checks is the normal case with automatic checks on,
+        so it is a plain line. A read that stopped at its record limit may have
+        missed runs inside the list's own period, which is worth a warning. */}
+    {data.scan_truncated ? <p role="note" className="gateway-history-warning">This list may be missing checks: the record read limit was reached{data.truncated ? ", and so was the 20-run limit" : ""}. More retained checks may exist.</p>
+      : data.truncated ? <p role="note" className="card-read-line">Only the 20 most recent are listed: the 20-run limit was reached. More retained checks may exist.</p> : null}
     {data.runs.length > 0 ? <ul className="gateway-history-list">{data.runs.map((run) => <li key={run.run_id}><RunDetails run={run} /></li>)}</ul> : null}
     <HistoryExport data={data} label="gateway" filename="cozysoc-gateway-history.json" serialize={gatewayHistoryExportJSON} privacy="The file can include private target and source IP addresses, interface details and run references." />
   </>;
@@ -88,7 +61,7 @@ function HistoryDetails({ data }: { data: GatewayHistory }) {
 function RunDetails({ run }: { run: HistoryRun }) {
   const copy = evidenceCopy[run.evidence], m = run.measurement;
   return <details>
-    <summary><strong>{run.target} · {copy.title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} />{run.approval === "automatic" ? " · Automatic" : ""}</span></summary>
+    <summary><strong>{run.target} · {copy.title}</strong><span>{m ? "Sample started" : "Last audit"}: <HistoryTime value={m?.started_at ?? run.last_audit_at} />{m?.complete && m.mean_rtt_ns !== undefined ? ` · ${(m.mean_rtt_ns / 1000000).toFixed(1)} ms mean` : ""}{run.approval === "automatic" ? " · Automatic" : ""}</span></summary>
     <p>{copy.explanation}</p>
     <dl className="local-quality-facts">
       <div><dt>Historical source</dt><dd>This controller · {run.source} via {run.interface_name} (index {run.interface_index})</dd></div>

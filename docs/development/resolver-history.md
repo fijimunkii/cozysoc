@@ -92,8 +92,10 @@ coverage; #14 and #29 remain open.
 
 ## Shared browser history
 
-Overview's **Recent DNS checks** card reads `GET /api/network-quality/resolver-history`
-only when requested. It accepts no query/body, scope selector, settings, run command
+The **Recent DNS checks** card reads `GET /api/network-quality/resolver-history`
+when it is shown and again with the page's refresh (once a minute while the tab
+is visible, or when the user refreshes the page's evidence). The read sends no
+traffic and renews no approval. The route accepts no query/body, scope selector, settings, run command
 or approval. Host/origin/session checks precede a bounded local controller call.
 The Go projection revalidates the latest retained phase with the resolver history
 validator and derives the historical result again at the original sample end.

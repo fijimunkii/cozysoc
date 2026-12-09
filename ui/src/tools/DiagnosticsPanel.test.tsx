@@ -16,6 +16,7 @@ describe("DiagnosticsPanel", () => {
     expect(screen.getByLabelText("Diagnostic bundle preview").textContent).toContain('"failure_category": "sensor"');
     expect(screen.getByLabelText("Diagnostic bundle preview").textContent).toContain('"quota_state": "pressure"');
     expect(screen.getByText(/Nothing is uploaded/)).toBeTruthy();
+    expect(screen.getByText(/It excludes storage sizes, network names, addresses, URLs, paths, credentials, and raw errors/)).toBeTruthy();
   });
 
   it("does not read the controller in demo mode", () => {
