@@ -108,10 +108,15 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
   const [request, setRequest] = useState(0);
   const lastLoad = useRef(load);
   const abandon = useRef<() => void>(() => undefined);
+  // The refresh this card last began a read for. From the render that sees a
+  // newer one, a read is owed: the card counts as reading at once, before
+  // the effect below has started it, so nothing is offered from what is shown.
+  const tickRead = useRef(tick);
 
   useEffect(() => {
     const controller = new AbortController();
     let settled = false;
+    tickRead.current = tick;
     const beganAt = doubt.count();
     const sameLoader = lastLoad.current === load;
     lastLoad.current = load;
@@ -176,7 +181,7 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
 
   const doubted = doubtedHere || answered.current !== raised;
   inDoubt.current = doubted;
-  return { state, reading, doubted, reload, distrust, show, answeredRaise };
+  return { state, reading: reading || tickRead.current !== tick, doubted, reload, distrust, show, answeredRaise };
 }
 
 // Whether a connection to an external service is set up, as the capability

@@ -71,11 +71,13 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
     if (state === "loading" || state === "error") statusHeading.current?.focus();
     if (state === null && previousDetailState.current !== null) listHeading.current?.focus();
     previousDetailState.current = state;
-    if (detailView !== null && activeDetailView === null) {
+    // Evidence from before the tab was away is simply not shown; it is left
+    // alone here, so that opening evidence in the same moment is not undone.
+    if (detailView !== null && activeDetailView === null && detailView.returns === returns) {
       detailRequest.current += 1;
       setDetailView(null);
     }
-  }, [activeDetailView, detailView]);
+  }, [activeDetailView, detailView, returns]);
 
   // After a deletion the detail closes and focus moves to the notice, which
   // reads the deletion status once.

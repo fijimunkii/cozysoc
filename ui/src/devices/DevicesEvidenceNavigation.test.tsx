@@ -21,6 +21,10 @@ describe("Devices evidence navigation", () => {
     expect(screen.getByRole("heading", { name: "Devices on your network" })).toBeTruthy();
     // Nothing is read again until the person opens the evidence.
     expect(loadDetail).toHaveBeenCalledTimes(1);
+    // Opening it right away works: the old view being set aside does not undo it.
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    expect(await screen.findByRole("heading", { name: "Speaker" })).toBeTruthy();
+    expect(loadDetail).toHaveBeenCalledTimes(2);
   });
 
   it("loads device detail only when explicitly opened and returns to the list", async () => {
