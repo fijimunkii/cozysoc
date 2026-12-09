@@ -90,3 +90,16 @@ func TestWebDeviceNamesSettingRefusesIncompleteAnswers(t *testing.T) {
 		t.Fatalf("complete answer: %+v %v", s, err)
 	}
 }
+
+func TestWebDeviceNamesSettingDecoderRefusesNullsAndRepeats(t *testing.T) {
+	for _, raw := range []string{
+		`{"schema_version":1,"enabled":null,"approval_on":true,"included":false}`,
+		`{"schema_version":1,"enabled":true,"enabled":false,"approval_on":true,"included":false}`,
+		`{"schema_version":2,"enabled":true,"approval_on":true,"included":false}`,
+		`{"schema_version":1,"enabled":true,"approval_on":true,"included":false}{}`,
+	} {
+		if _, err := decodeRouterNamesSetting([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

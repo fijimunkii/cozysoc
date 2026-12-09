@@ -98,7 +98,7 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 				return errors.New("device is no longer available")
 			}
 			// Turning device names off stops the questions not yet sent.
-			if enabled, err := n.Enabled(ctx); err != nil || !enabled {
+			if enabled, err := n.Enabled(ctx); err != nil || !enabled || a.namesOff.Load() {
 				return errors.New("device names are turned off")
 			}
 			if now, ok := a.deps.Elapsed(); !ok || now >= deadline {
@@ -106,7 +106,10 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 			}
 			return nil
 		}
-		current := func() bool { now, ok := a.deps.Elapsed(); return ok && now < deadline }
+		current := func() bool {
+			now, ok := a.deps.Elapsed()
+			return ok && now < deadline && !a.namesOff.Load()
+		}
 		answer, err := n.Lookup(lookupCtx, resolverudp.NameLookup{Source: source, Interface: iface.Index, Router: auth.Gateway, Address: pair.Address, Guard: pairGuard, Current: current})
 		cancel()
 		release()

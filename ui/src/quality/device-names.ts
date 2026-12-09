@@ -18,11 +18,12 @@ export function parseDeviceNamesSetting(raw: unknown): DeviceNamesSetting {
 
 // JSON.parse keeps the last of repeated keys; a reply that repeats one is
 // refused rather than read either way.
+// The web process writes this answer in one canonical form; any other
+// spelling, such as a repeated or escaped key, is refused.
 export function parseDeviceNamesSettingText(text: string): DeviceNamesSetting {
-  for (const key of ["enabled", "approval_on", "included"]) {
-    if (text.split(`"${key}"`).length !== 2) return invalid();
-  }
-  return parseDeviceNamesSetting(JSON.parse(text) as unknown);
+  const setting = parseDeviceNamesSetting(JSON.parse(text) as unknown);
+  if (text.trim() !== JSON.stringify({ enabled: setting.enabled, approval_on: setting.approval_on, included: setting.included })) return invalid();
+  return setting;
 }
 
 export const loadDeviceNamesSettingFromWeb: DeviceNamesSettingLoader = async (signal) => {

@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
@@ -205,6 +206,9 @@ type automaticChecks struct {
 	lastAuth  string // the authorization whose cycle lastAt and last describe
 	nextDue   time.Duration
 	haveDue   bool
+	// namesOff is set as soon as device names are being turned off, before
+	// the choice is saved, so a question about to leave sees it at once.
+	namesOff atomic.Bool
 }
 
 func newAutomaticChecks(deps automaticDeps) *automaticChecks {

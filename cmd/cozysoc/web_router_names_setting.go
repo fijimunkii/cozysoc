@@ -100,23 +100,58 @@ func (h *webHandler) handleRouterNamesSetting(w http.ResponseWriter, r *http.Req
 	writeWebJSON(w, http.StatusOK, webRouterNamesSetting(setting.View()))
 }
 
-// decodeRouterNamesSetting treats the controller's answer as untrusted.
+// decodeRouterNamesSetting treats the controller's answer as untrusted:
+// exactly the four known keys, each once, schema_version 1 and three booleans.
 func decodeRouterNamesSetting(raw []byte) (api.RouterNamesSetting, error) {
-	// Every field must be present exactly once, with nothing else.
-	var fields map[string]json.RawMessage
-	if len(raw) > 1024 || json.Unmarshal(raw, &fields) != nil || len(fields) != 4 {
-		return api.RouterNamesSetting{}, errWebRouterNamesSetting
+	invalid := func() (api.RouterNamesSetting, error) { return api.RouterNamesSetting{}, errWebRouterNamesSetting }
+	if len(raw) > 1024 {
+		return invalid()
 	}
-	for _, key := range []string{"schema_version", "enabled", "approval_on", "included"} {
-		if _, ok := fields[key]; !ok {
-			return api.RouterNamesSetting{}, errWebRouterNamesSetting
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return invalid()
+	}
+	var out api.RouterNamesSetting
+	seen := map[string]bool{}
+	for d.More() {
+		t, err := d.Token()
+		key, ok := t.(string)
+		if err != nil || !ok || seen[key] {
+			return invalid()
+		}
+		seen[key] = true
+		v, err := d.Token()
+		if err != nil {
+			return invalid()
+		}
+		switch key {
+		case "schema_version":
+			if n, ok := v.(float64); !ok || n != 1 {
+				return invalid()
+			}
+			out.SchemaVersion = 1
+		case "enabled", "approval_on", "included":
+			b, ok := v.(bool)
+			if !ok {
+				return invalid()
+			}
+			switch key {
+			case "enabled":
+				out.Enabled = b
+			case "approval_on":
+				out.ApprovalOn = b
+			default:
+				out.Included = b
+			}
+		default:
+			return invalid()
 		}
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	var setting api.RouterNamesSetting
-	if decoder.Decode(&setting) != nil || setting.SchemaVersion != 1 || (setting.Included && !setting.ApprovalOn) {
-		return api.RouterNamesSetting{}, errWebRouterNamesSetting
+	if t, err := d.Token(); err != nil || t != json.Delim('}') || len(seen) != 4 || (out.Included && !out.ApprovalOn) {
+		return invalid()
 	}
-	return setting, nil
+	if _, err := d.Token(); err == nil {
+		return invalid()
+	}
+	return out, nil
 }

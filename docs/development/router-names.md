@@ -97,6 +97,12 @@ reader sees them.
 
 ## Not yet covered
 
+- A review of new automatic checks reads the device-names setting when it is
+  made; turning the setting on in another tab before approving does not add
+  names to that approval, and Settings then offers its review.
+- Leaving the Network page with a review open leaves the review pending until
+  it expires, about a minute, before another can start.
+
 - The device list keeps a device's four newest IP addresses. A device seen
   at a reused IPv4 address and then at four newer IPv6 addresses within three
   minutes no longer lists the IPv4 one, so an older device that still lists
