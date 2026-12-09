@@ -119,6 +119,9 @@ func (m *memoryAutomaticStore) FinishAutomaticCycle(_ context.Context, id string
 	}
 	return storage.ErrAutomaticCycle
 }
+func (m *memoryAutomaticStore) LatestScopeAutomaticCycle(ctx context.Context, scope string) (storage.AutomaticCycle, bool, error) {
+	return m.LatestAutomaticCycle(ctx, scope, "")
+}
 func (m *memoryAutomaticStore) LatestAutomaticCycle(context.Context, string, string) (storage.AutomaticCycle, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -517,3 +517,22 @@ func TestReplacementHonorsASavedStopMarker(t *testing.T) {
 		t.Fatalf("a replacement bypassed a saved stop: %v", err)
 	}
 }
+
+func TestReplacementSpacingSurvivesARestart(t *testing.T) {
+	ctx := context.Background()
+	f, _ := namesFixture(t)
+	f.approve(t, "")
+	f.runDue()
+	cycles := len(f.store.cycles)
+	f.approveNames(t, "", true)
+	// A restart in the same boot: a new scheduler on the same storage.
+	restarted := newAutomaticChecks(f.checks.deps)
+	f.checks = restarted
+	*f.elapsed += 2 * time.Minute
+	restarted.tick(ctx)
+	*f.elapsed += 2 * time.Minute
+	restarted.tick(ctx)
+	if len(f.store.cycles) != cycles {
+		t.Fatal("after a restart, the replacement ran a cycle within the replaced one's interval")
+	}
+}

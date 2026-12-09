@@ -279,3 +279,23 @@ func TestMatchPTRDottedRestatementAndUnexpectedTypes(t *testing.T) {
 		t.Fatal("accepted a reverse-lookup reply carrying an MX record")
 	}
 }
+
+func TestRestatementsStandAlone(t *testing.T) {
+	five := netip.MustParseAddr("192.168.1.5")
+	if restatesAddress("cam-192-168-1-50", five) {
+		t.Fatal("a longer address restated a shorter one")
+	}
+	for _, label := range []string{"ip-192-168-1-5", "192-168-1-5", "host_5_1_168_192_lan"} {
+		if !restatesAddress(label, five) {
+			t.Errorf("%s does not restate", label)
+		}
+	}
+	q := ptrQuery(t)
+	packet := pack(t, ptrReply(q, ptrRR(q.name, "192.168.1.161.lan.")))
+	// Give the suffix a byte outside printable ASCII.
+	at := len(packet) - len("lan.") - 1 + 1
+	packet[at] = 0xc3
+	if outcome, label, err := q.MatchPTR(router, packet); err != nil || outcome != PTRNoName || label != "" {
+		t.Fatalf("dotted restatement with a non-ASCII suffix: %v %q %v", outcome, label, err)
+	}
+}

@@ -185,9 +185,22 @@ func restatesAddress(label string, address netip.Addr) bool {
 	parts := []string{strconv.Itoa(int(o[0])), strconv.Itoa(int(o[1])), strconv.Itoa(int(o[2])), strconv.Itoa(int(o[3]))}
 	reversed := []string{parts[3], parts[2], parts[1], parts[0]}
 	lower := strings.ToLower(label)
+	digit := func(i int) bool { return i >= 0 && i < len(lower) && lower[i] >= '0' && lower[i] <= '9' }
 	for _, sep := range []string{"-", "_"} {
-		if strings.Contains(lower, strings.Join(parts, sep)) || strings.Contains(lower, strings.Join(reversed, sep)) {
-			return true
+		for _, form := range []string{strings.Join(parts, sep), strings.Join(reversed, sep)} {
+			// The address must stand alone: "cam-192-168-1-50" does not
+			// restate 192.168.1.5.
+			for from := 0; ; {
+				i := strings.Index(lower[from:], form)
+				if i < 0 {
+					break
+				}
+				i += from
+				if !digit(i-1) && !digit(i+len(form)) {
+					return true
+				}
+				from = i + 1
+			}
 		}
 	}
 	return false
@@ -256,15 +269,39 @@ func expands(packet []byte, offset int) bool {
 // dotted form, in either octet order ("192.168.1.5.lan."), whose first label
 // would otherwise look like a name.
 func restatesDotted(packet []byte, offset int, address netip.Addr) bool {
-	name, ok := decodeName(packet, offset)
-	if !ok {
+	// Compare the first four labels as raw bytes, so a suffix in any
+	// encoding cannot hide the restatement.
+	var labels []string
+	for hops := 0; len(labels) < 4 && hops < 64; {
+		if offset < 0 || offset >= len(packet) {
+			return false
+		}
+		size := int(packet[offset])
+		switch size & 0xc0 {
+		case 0:
+			if size == 0 || offset+1+size > len(packet) {
+				return false
+			}
+			labels = append(labels, string(packet[offset+1:offset+1+size]))
+			offset += 1 + size
+		case 0xc0:
+			if offset+1 >= len(packet) {
+				return false
+			}
+			offset = (size&0x3f)<<8 | int(packet[offset+1])
+			hops++
+		default:
+			return false
+		}
+	}
+	if len(labels) < 4 {
 		return false
 	}
 	o := address.As4()
 	parts := []string{strconv.Itoa(int(o[0])), strconv.Itoa(int(o[1])), strconv.Itoa(int(o[2])), strconv.Itoa(int(o[3]))}
-	forward := strings.Join(parts, ".") + "."
-	reverse := parts[3] + "." + parts[2] + "." + parts[1] + "." + parts[0] + "."
-	return strings.HasPrefix(name, forward) || strings.HasPrefix(name, reverse)
+	forward := labels[0] == parts[0] && labels[1] == parts[1] && labels[2] == parts[2] && labels[3] == parts[3]
+	reverse := labels[0] == parts[3] && labels[1] == parts[2] && labels[2] == parts[1] && labels[3] == parts[0]
+	return forward || reverse
 }
 
 // decodeName returns the lowercase presentation form of the name at offset,

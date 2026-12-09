@@ -312,6 +312,36 @@ func (s *Store) FinishAutomaticCycle(ctx context.Context, id string, summary jso
 	return nil
 }
 
+// LatestScopeAutomaticCycle returns the most recently committed cycle start
+// for a scope under any authorization. Spacing uses it, so a replaced
+// authorization's last cycle still spaces its replacement's first.
+func (s *Store) LatestScopeAutomaticCycle(ctx context.Context, scopeID string) (AutomaticCycle, bool, error) {
+	if s == nil || s.gatewayHistoryDB == nil || scopeID == "" {
+		return AutomaticCycle{}, false, ErrAutomaticCycle
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var (
+		c               AutomaticCycle
+		started, uptime int64
+		finished        sql.NullInt64
+		summary         sql.NullString
+	)
+	err := s.gatewayHistoryDB.QueryRowContext(ctx, `SELECT id, authorization_id, scope_id, started_at_ns, boot_session, uptime_ns, finished_at_ns, summary
+ FROM automatic_check_cycles WHERE scope_id = ? ORDER BY rowid DESC LIMIT 1`, scopeID).Scan(&c.ID, &c.AuthorizationID, &c.ScopeID, &started, &c.BootSession, &uptime, &finished, &summary)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AutomaticCycle{}, false, nil
+	}
+	if err != nil {
+		return AutomaticCycle{}, false, ErrAutomaticCycle
+	}
+	c.StartedAt, c.Uptime = time.Unix(0, started).UTC(), time.Duration(uptime)
+	if finished.Valid {
+		c.FinishedAt, c.Summary = time.Unix(0, finished.Int64).UTC(), json.RawMessage(summary.String)
+	}
+	return c, true, nil
+}
+
 // LatestAutomaticCycle returns the most recently committed cycle start for one
 // scope and authorization. It orders by insertion, not by the wall-clock start
 // time, so a clock step cannot make an older cycle look like the latest.

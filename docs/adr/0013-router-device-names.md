@@ -97,7 +97,7 @@ address. An address seen earlier may since belong to another device. An
 address any device was seen at more recently belongs to that device, and
 only it is asked about it. A device and address pair is asked again
 only 24 hours after its last answer of any kind, measured on the wall clock;
-pairs never asked come first, then the oldest. A clock step can move a
+due pairs are asked in device-list order. A clock step can move a
 lookup earlier or later; the per-cycle limit still holds.
 
 **Volume.** At most eight questions per cycle, so at most 768 a day; in a

@@ -144,8 +144,9 @@ const routerNameAddressFresh = 3 * time.Minute
 // and only pairs not asked within the lookup interval. An address last seen
 // earlier may since belong to another device. When two devices were seen at
 // the same address, only the one seen there most recently is asked about it.
-// Pairs never asked come first, in list order, then the oldest. A pair whose
-// last ask is later than now, after a clock step, is due.
+// Due pairs keep list order; lookup times are kept for only a day, so a pair
+// asked more than a day ago is as due as one never asked. A pair whose last
+// ask is later than now, after a clock step, is due.
 func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNamePair]time.Time, prefixes []netip.Prefix, source netip.Addr, now time.Time, limit int) []storage.RouterNamePair {
 	type due struct {
 		pair  storage.RouterNamePair

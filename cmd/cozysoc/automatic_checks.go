@@ -86,6 +86,7 @@ type automaticStore interface {
 	StartAutomaticCycle(context.Context, storage.AutomaticCycle) (storage.AutomaticCycle, error)
 	FinishAutomaticCycle(context.Context, string, json.RawMessage) error
 	LatestAutomaticCycle(context.Context, string, string) (storage.AutomaticCycle, bool, error)
+	LatestScopeAutomaticCycle(context.Context, string) (storage.AutomaticCycle, bool, error)
 }
 
 // automaticDeps is everything outside the scheduler. The controller provides
@@ -820,7 +821,9 @@ func (a *automaticChecks) tick(ctx context.Context) {
 // keep their own startup quiet minute.
 func (a *automaticChecks) firstDue(ctx context.Context, auth storage.AutomaticAuthorization, now time.Duration) time.Duration {
 	quiet := now + gatewayrun.RunInterval
-	last, ok, err := a.deps.Store.LatestAutomaticCycle(ctx, auth.ScopeID, auth.ID)
+	// Any authorization's last cycle on the scope counts, so a replacement's
+	// first cycle after a restart keeps the replaced one's spacing.
+	last, ok, err := a.deps.Store.LatestScopeAutomaticCycle(ctx, auth.ScopeID)
 	if err != nil {
 		return now + storage.AutomaticCheckInterval
 	}

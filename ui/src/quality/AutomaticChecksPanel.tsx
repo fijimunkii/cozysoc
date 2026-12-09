@@ -82,7 +82,7 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
       // An approval answered without a status: the one shown predates it.
       else if (decision.outcome === "approved") doubt();
       const approved = pending.replaces
-        ? pending.router_names ? "Device names are included. The router is asked from the next cycle, in about a minute." : "Device names are no longer looked up. The other checks keep running."
+        ? pending.router_names ? "Device names are included. The router is asked at the next cycle, within 15 minutes." : "Device names are no longer looked up. The other checks keep running."
         : pending.router_names ? "Automatic checks are on, with device names. The first cycle runs in about a minute." : "Automatic checks are on. The first cycle runs in about a minute.";
       setNotice({ text: decision.outcome === "approved" ? approved : "Declined. Nothing changed.", alert: false });
     }, (error) => {

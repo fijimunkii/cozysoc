@@ -39,8 +39,11 @@ After the gateway check ran (and after the DNS check, if included):
    the device was seen at that address within the last three minutes (the
    list's "visible now"), it is a host address of an enrolled IPv4 prefix, and
    it is not this Mac's own. An address any device was seen at more recently
-   belongs to that device, and only it is asked about. A device and address asked within the last 24 hours is left
-   out. Pairs never asked come first, then the oldest; at most eight.
+   belongs to that device, and only it is asked about. A device and address
+   asked within the last 24 hours is left out; the others are due, in list
+   order, at most eight. Lookup times are
+   kept for 24 hours only, so a pair asked more than a day ago is as due as
+   one never asked.
 3. For each pair, if the cycle's 30-second deadline leaves three seconds, it
    sends one PTR question for `d.c.b.a.in-addr.arpa.` from the enrolled
    interface to the router's port 53 and waits up to two seconds. The ADR 0008
@@ -85,6 +88,10 @@ reader sees them.
   minutes no longer lists the IPv4 one, so an older device that still lists
   it can be asked about it.
 - The retention preview does not count router names a shortening expires.
+- If storing a lookup's result fails, its asked time is not kept either, so
+  the next cycle asks about that device again.
+- A sighting can pass three minutes, or another device can be seen at the
+  address, during the checks just before a question.
 
 - No other source names a device yet: Bonjour service names and manufacturer
   names are tracked in #335.
