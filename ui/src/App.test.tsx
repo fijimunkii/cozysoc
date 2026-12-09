@@ -778,12 +778,11 @@ describe("App product navigation", () => {
     });
   });
 
-  it("keeps core evidence live when only a requested local sample fails", async () => {
+  it("keeps core evidence live when only the local sample read fails", async () => {
     render(<App loadData={async () => liveData} loadLocalQuality={async () => { throw new Error("private-source-error"); }} />);
     await screen.findByRole("status", { name: "Live controller data" });
     fireEvent.click(screen.getByRole("button", { name: "Network" }));
-    fireEvent.click(screen.getByRole("button", { name: "Read local interface" }));
-    expect(await screen.findByText(/Local sample unavailable/)).toBeTruthy();
+    expect(await screen.findByText(/The local interface could not be read/)).toBeTruthy();
     expect(screen.queryByText(/private-source-error/)).toBeNull();
     expect(screen.getByRole("status", { name: "Live controller data" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
@@ -799,7 +798,6 @@ describe("App product navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use synthetic demo" }));
     fireEvent.click(screen.getByRole("button", { name: "Network" }));
     expect(screen.getByText(/Synthetic demo: no local interface sample/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Read local interface" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("status", { name: "Synthetic demo data" })).toBeTruthy();
     expect(reads).toBe(0);
