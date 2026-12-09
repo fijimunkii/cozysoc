@@ -62,7 +62,12 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
   useEffect(() => { setNotice((current) => current?.alert ? current : null); }, [tick]);
   // A review was made against a status that is now in doubt.
   useEffect(() => { if (doubted) setReview(null); }, [doubted]);
-  const startReview = () => act(async () => { setReview(await control!.reviewAutomatic()); },
+  const startReview = () => act(async () => {
+    const raisedBefore = automaticDoubt.count();
+    const next = await control!.reviewAutomatic();
+    // The status it was made against came into doubt meanwhile.
+    if (automaticDoubt.count() === raisedBefore) setReview(next);
+  },
     (error) => setNotice({ text: error instanceof SetupRequestError ? error.message : "The automatic-check review is unavailable.", alert: true }));
   const decide = (approve: boolean) => {
     const pending = review; setReview(null);

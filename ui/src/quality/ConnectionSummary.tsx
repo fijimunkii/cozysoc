@@ -14,6 +14,8 @@ interface Summary {
   resolver?: { runs: ResolverHistoryRun[]; partial: boolean } | null;
 }
 
+// A cycle's DNS run is taken within seconds of the cycle's own time.
+const lastCycleSlackMS = 120_000;
 const resolverCopy: Partial<Record<ResolverEvidence, string>> = {
   answer: "answer returned", nxdomain: "name does not exist", "no-data": "no data for this name", refused: "refused",
   "server-failure": "server failure", timeout: "no answer in time", "transport-failure": "could not be sent or received",
@@ -100,8 +102,16 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
   }
   if (resolverRuns === null) lines.push("DNS: the saved checks could not be read.");
   else if (resolverRuns !== undefined) {
-    const resolver = resolverRuns.runs.find((run) => run.approval === "automatic");
-    if (resolver === undefined) lines.push(resolverRuns.partial ? "DNS: no automatic check is among the most recent saved checks. Older ones may be saved." : "DNS: no automatic check is saved from the last 24 hours.");
+    // The saved list holds automatic DNS runs of earlier schedules too, which
+    // may have asked another resolver another question. Only a run from the
+    // current schedule's last cycle is this schedule's result; the list does
+    // not say which target a run used, so the cycle's own time decides.
+    const cycleAt = status.last_cycle_at === undefined ? undefined : Date.parse(status.last_cycle_at);
+    const resolver = cycleAt === undefined ? undefined : resolverRuns.runs.find((run) =>
+      run.approval === "automatic" && Math.abs(Date.parse(run.measurement?.started_at ?? run.last_audit_at) - cycleAt) <= lastCycleSlackMS);
+    if (cycleAt === undefined) lines.push("DNS: no cycle has run yet under the current schedule.");
+    else if (status.last_cycle?.resolver !== "ran") lines.push("DNS: the check did not complete in the last cycle.");
+    else if (resolver === undefined) lines.push(resolverRuns.partial ? "DNS: the last cycle's check is not among the most recent saved checks." : "DNS: the last cycle's check is not in the saved list.");
     else {
       const result = resolverCopy[resolver.evidence] ?? "no usable result";
       const expected = resolver.expectation_matched === false ? ", not what you expected" : "";

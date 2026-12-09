@@ -226,6 +226,20 @@ describe("automatic checks controls", () => {
     expect(c.decideAutomatic).not.toHaveBeenCalled();
   });
 
+  it("does not show a review that answers after the status it was asked about came into doubt", async () => {
+    let answer!: (value: AutomaticReview) => void;
+    const c = client({ reviewAutomatic: vi.fn(() => new Promise<AutomaticReview>((resolve) => { answer = resolve; })) });
+    const load = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValue(off);
+    render(<AutomaticChecksPanel mode="live" load={load} control={c} />);
+    await read();
+    fireEvent.click(screen.getByRole("button", { name: "Review automatic checks" }));
+    await act(async () => { automaticDoubt.raise(); await Promise.resolve(); });
+    await read();
+    await act(async () => { answer(await client().reviewAutomatic()); });
+    expect(screen.queryByRole("button", { name: "Turn on automatic checks" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Automatic-check review" })).toBeNull();
+  });
+
   it("drops what an action said about the state once the page has refreshed", async () => {
     const c = client();
     const load = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockResolvedValue(on);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { parseDeviceActivity } from "../activity/activity";
-import { addressHints, deviceName, deviceSubtitle, isPrivateHardwareAddress, shortDeviceRef } from "./display";
+import { addressHints, deviceName, deviceOptionLabel, deviceSubtitle, isPrivateHardwareAddress, shortDeviceRef } from "./display";
 
 const item = (id: string, device: string, at: string, family: "ipv4" | "ipv6", address: string, mac: string) => ({
   id, kind: "observed", at, device_id: device, address_family: family, address, hardware_address: mac,
@@ -44,6 +44,19 @@ describe("device display", () => {
     expect(hints.get("device.two")).toEqual({ address: "fe80::3", hardware_address: "00:11:22:33:44:66" });
     expect(addressHints(null).size).toBe(0);
     expect(addressHints(undefined).size).toBe(0);
+  });
+
+  it("keeps two records apart in a list to choose from, even when they share an address and a hardware address", () => {
+    // One device was separated into two records: both were last seen the same way.
+    const hints = new Map([
+      ["device.dw.aaaaaaaaaaaaaaaaaaaaaaaa11111111", { address: "192.0.2.10", hardware_address: "00:11:22:33:44:55" }],
+      ["device.dw.aaaaaaaaaaaaaaaaaaaaaaaa22222222", { address: "192.0.2.10", hardware_address: "00:11:22:33:44:55" }],
+    ]);
+    const first = deviceOptionLabel({ id: "device.dw.aaaaaaaaaaaaaaaaaaaaaaaa11111111" }, hints);
+    const second = deviceOptionLabel({ id: "device.dw.aaaaaaaaaaaaaaaaaaaaaaaa22222222" }, hints);
+    expect(first).toBe("Unnamed device · 192.0.2.10 · 00:11:22:33:44:55 · Ref 11111111");
+    expect(second).not.toBe(first);
+    expect(deviceOptionLabel({ id: "device.dw.aaaaaaaaaaaaaaaaaaaaaaaa11111111", user_label: "TV" })).toBe("TV · Ref 11111111");
   });
 
   it("tells a locally administered hardware address from a maker-assigned one", () => {

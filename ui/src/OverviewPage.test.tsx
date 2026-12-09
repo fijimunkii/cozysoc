@@ -72,11 +72,17 @@ describe("overview", () => {
     cleanup();
     render(<OverviewPage data={data([device(1, "visible")])} mode="live" connection={connection} onNavigate={navigate} loadFindings={findings([finding(1)], true)} />);
     await settle();
-    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("1 new device to review");
+    // The list holds only the newest findings, so a count from a cut list is a floor.
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("At least 1 new device to review");
     cleanup();
     render(<OverviewPage data={data([device(1, "visible")])} mode="live" connection={connection} onNavigate={navigate} loadFindings={findings([finding(1), finding(2)], true)} />);
     await settle();
-    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("2+ new devices to review");
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("At least 2 new devices to review");
+    cleanup();
+    render(<OverviewPage data={data([device(1, "visible")])} mode="live" connection={connection} onNavigate={navigate} loadFindings={findings([finding(1)])} />);
+    await settle();
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).toContain("1 new device to review");
+    expect(screen.getByRole("status", { name: "New devices to review" }).textContent).not.toContain("At least");
   });
 
   it("shows no new-device notice when all are reviewed, the read fails, Device Watch is off, or in the demo", async () => {

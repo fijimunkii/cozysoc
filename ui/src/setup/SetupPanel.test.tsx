@@ -244,6 +244,22 @@ describe("SetupPanel", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Enable Device Watch when you are ready" }));
   });
 
+  it("keeps the disable review's controls, and keyboard focus on them, when coverage becomes verified under it", () => {
+    const setup = client();
+    const { rerender } = render(<SetupPanel data={enabledDataWithCoverage("unverified")} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause Device Watch" }));
+    const back = screen.getByRole("button", { name: "Back" });
+    back.focus();
+    // The next refresh reports verified coverage while the review is open.
+    rerender(<SetupPanel data={data({ enabled: true })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect(screen.getByRole("button", { name: "Back" })).toBe(back);
+    expect(document.activeElement).toBe(back);
+    expect(setup.disableDeviceWatch).not.toHaveBeenCalled();
+    // Closing the review shows the layout for the coverage as it now is.
+    fireEvent.click(back);
+    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
+  });
+
   it("does not move focus when a setup step changes outside a user mutation", () => {
     const setup = client();
     const changed = vi.fn();

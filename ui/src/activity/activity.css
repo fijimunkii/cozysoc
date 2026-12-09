@@ -24,3 +24,4 @@
 .activity-export-preview { max-height: 24rem; max-width: 100%; padding: 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 12px; background: #f4f2ea; }
 .activity-export-preview:focus-visible { outline: 3px solid rgba(72, 91, 65, 0.25); outline-offset: 2px; }
 @media (max-width: 720px) { .activity-heading { display: block; } .activity-heading time { display: block; margin-top: .45rem; white-space: normal; overflow-wrap: anywhere; } }
+.activity-fold-note { margin: 0; padding: 14px 24px 0; color: #62675e; font-size: .88rem; line-height: 1.5; }

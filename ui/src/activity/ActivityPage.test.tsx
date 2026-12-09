@@ -21,9 +21,11 @@ describe("ActivityPage", () => {
     expect(changes.textContent).not.toContain("Last seen at");
     expect(screen.getByText(/IPv4 address changed from 192.168.1.10 to 192.168.1.20/)).toBeTruthy();
     expect(screen.getByText("Seen for the first time, at 192.168.1.10.")).toBeTruthy();
-    const fold = screen.getByText("Latest sighting of each device (1)").closest("details")!;
+    const fold = screen.getByText("Other recent sightings (1)").closest("details")!;
     expect(fold.open).toBe(false);
     expect(fold.textContent).toContain("Last seen at 192.168.1.20.");
+    // The fold does not claim to hold every device's latest sighting.
+    expect(fold.textContent).toContain("where that sighting is not already listed above as a change");
     expect(screen.queryByText(/departed|left|offline/i)).toBeNull();
   });
   it("names a device by its label, marks a private hardware address, and never shows the stored identifier", () => {
@@ -40,7 +42,7 @@ describe("ActivityPage", () => {
   it("says so when devices were seen but nothing changed", () => {
     render(<ActivityPage activity={{ ...activity, items: [activity.items[0]!] }} mode="live" />);
     expect(screen.getByText("No new devices or address changes")).toBeTruthy();
-    expect(screen.getByText("Latest sighting of each device (1)")).toBeTruthy();
+    expect(screen.getByText("Other recent sightings (1)")).toBeTruthy();
     expect(screen.queryByText("No positive device activity in this window")).toBeNull();
   });
   it("does not say nothing changed when the window was cut to its newest items", () => {

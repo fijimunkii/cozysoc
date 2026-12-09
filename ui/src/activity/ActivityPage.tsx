@@ -41,7 +41,8 @@ export function ActivityPage({ activity, mode }: { activity: DeviceActivityList;
           : <ol className="activity-list">{changes.map((item) => <ActivityItemView key={item.id} item={item} />)}</ol>}
       </div>
       {sightings.length > 0 ? <details className="product-card activity-fold">
-        <summary>Latest sighting of each device ({sightings.length})</summary>
+        <summary>Other recent sightings ({sightings.length})</summary>
+        <p className="activity-fold-note">The most recent sighting of each device, where that sighting is not already listed above as a change.</p>
         <ol className="activity-list">{sightings.map((item) => <ActivityItemView key={item.id} item={item} />)}</ol>
       </details> : null}
       {mode === "live" ? <details className="product-card activity-fold activity-export">

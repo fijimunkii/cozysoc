@@ -11,6 +11,8 @@ import { resolverHistoryFixture } from "./resolver-history-fixtures.test-helper"
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
 const on: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: false, last_cycle_at: "2026-09-12T11:59:59Z", last_cycle: { gateway: "ran", resolver: "not-included" } };
+// A schedule that includes a DNS check, whose last cycle ran both checks.
+const withDNS: AutomaticStatus = { ...on, resolver_included: true, last_cycle: { gateway: "ran", resolver: "ran" } };
 const headline = () => screen.getByRole("status").textContent;
 const card = () => screen.getByRole("article", { name: "Network checks" }).textContent ?? "";
 // The saved DNS run of the automatic schedule, which is the one the card reports.
@@ -45,12 +47,12 @@ describe("connection summary", () => {
 
   it("adds the newest saved DNS result only when a DNS check is part of the schedule", async () => {
     const mismatch = automaticDNS("nxdomain");
-    const { loadResolver } = show({ ...on, resolver_included: true }, { resolver: mismatch });
+    const { loadResolver } = show(withDNS, { resolver: mismatch });
     await settle();
     expect(loadResolver).toHaveBeenCalledTimes(1);
     expect(card()).toContain(`DNS: name does not exist, not what you expected · ${shortTime("2026-09-12T11:59:56Z")}`);
     cleanup();
-    show({ ...on, resolver_included: true }, { resolver: automaticDNS() });
+    show(withDNS, { resolver: automaticDNS() });
     await settle();
     expect(card()).toContain("DNS: answer returned · ");
     expect(card()).not.toContain("not what you expected");
@@ -63,11 +65,11 @@ describe("connection summary", () => {
     const other = { ...historyFixture().runs[0]!, run_id: "c".repeat(32), target: "192.168.50.44" };
     history.runs.unshift(other);
     // A one-off DNS check that answered, and no automatic one.
-    show({ ...on, resolver_included: true }, { gateway: history, resolver: resolverHistoryFixture() });
+    show(withDNS, { gateway: history, resolver: resolverHistoryFixture() });
     await settle();
     expect(headline()).toBe("192.168.50.1 did not answer");
     expect(card()).not.toContain("192.168.50.44");
-    expect(card()).toContain("DNS: no automatic check is saved from the last 24 hours.");
+    expect(card()).toContain("DNS: the last cycle's check is not in the saved list.");
     expect(card()).not.toContain("answer returned");
     cleanup();
     // Only checks of other addresses are saved: nothing is said about the approved one.
@@ -84,11 +86,11 @@ describe("connection summary", () => {
     for (const flag of ["truncated", "scan_truncated"] as const) {
       const crowded = historyFixture(); crowded.runs = [other]; crowded[flag] = true;
       const dns = resolverHistoryFixture(); dns[flag] = true;
-      show({ ...on, resolver_included: true }, { gateway: crowded, resolver: dns });
+      show(withDNS, { gateway: crowded, resolver: dns });
       await settle();
       expect(headline()).toBe("Not in the recent list");
       expect(card()).toContain("No check of 192.168.50.1 is among the most recent saved checks. Older ones may be saved.");
-      expect(card()).toContain("DNS: no automatic check is among the most recent saved checks. Older ones may be saved.");
+      expect(card()).toContain("DNS: the last cycle's check is not among the most recent saved checks.");
       expect(card()).not.toMatch(/saved yet|answered/);
       cleanup();
     }
@@ -120,7 +122,7 @@ describe("connection summary", () => {
     expect(headline()).toBe("No recent check");
     expect(card()).not.toMatch(/saved yet|first one runs/);
     cleanup();
-    show({ ...on, resolver_included: true }, { gateway: new Error("private-detail"), resolver: new Error("private-detail") });
+    show(withDNS, { gateway: new Error("private-detail"), resolver: new Error("private-detail") });
     await settle();
     expect(headline()).toBe("Result unavailable");
     expect(card()).toContain("The saved gateway checks could not be read.");
@@ -128,9 +130,32 @@ describe("connection summary", () => {
     expect(card()).not.toContain("private-detail");
     cleanup();
     const noDNS = resolverHistoryFixture(); noDNS.runs = [];
-    show({ ...on, resolver_included: true }, { resolver: noDNS });
+    show(withDNS, { resolver: noDNS });
     await settle();
-    expect(card()).toContain("DNS: no automatic check is saved from the last 24 hours.");
+    expect(card()).toContain("DNS: the last cycle's check is not in the saved list.");
+  });
+
+  it("does not show an earlier schedule's DNS result as the current schedule's", async () => {
+    // The newest automatic DNS run is from a schedule replaced since: the
+    // current schedule's last cycle is hours later.
+    const later: AutomaticStatus = { ...withDNS, last_cycle_at: "2026-09-12T15:00:00Z" };
+    show(later, { resolver: automaticDNS("nxdomain") });
+    await settle();
+    expect(card()).toContain("DNS: the last cycle's check is not in the saved list.");
+    expect(card()).not.toMatch(/name does not exist|not what you expected/);
+    cleanup();
+    // A new schedule that has not run a cycle yet says so, and shows no result.
+    const fresh: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: true };
+    show(fresh, { resolver: automaticDNS() });
+    await settle();
+    expect(card()).toContain("DNS: no cycle has run yet under the current schedule.");
+    expect(card()).not.toContain("answer returned");
+    cleanup();
+    // The last cycle's DNS check did not complete: the list's older answer is not shown for it.
+    show({ ...withDNS, last_cycle: { gateway: "ran", resolver: "skipped" } }, { resolver: automaticDNS() });
+    await settle();
+    expect(card()).toContain("DNS: the check did not complete in the last cycle.");
+    expect(card()).not.toContain("answer returned");
   });
 
   it("reads no history while checks are off and offers to set them up", async () => {

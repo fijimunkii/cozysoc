@@ -103,7 +103,7 @@ function NewDevicesNotice({ load, onReview }: { load: (signal: AbortSignal) => P
   return (
     <div className="overview-notice" role="status" aria-label="New devices to review">
       <div>
-        <strong>{pending.length === 1 ? "1 new device to review" : `${pending.length}${state.data.truncated ? "+" : ""} new devices to review`}</strong>
+        <strong>{state.data.truncated ? `At least ${pending.length} new ${pending.length === 1 ? "device" : "devices"} to review` : pending.length === 1 ? "1 new device to review" : `${pending.length} new devices to review`}</strong>
         <span>Most recent {shortTime(newest.recorded_at)}. A device that changed its address can also appear as new.</span>
       </div>
       <button type="button" onClick={onReview}>Review</button>

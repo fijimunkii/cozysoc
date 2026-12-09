@@ -20,6 +20,15 @@ export function deviceSubtitle(device: Pick<DevicePresence, "id">, hints?: Addre
   return `${hint.address} · ${hint.hardware_address}${isPrivateHardwareAddress(hint.hardware_address) ? " (private address)" : ""}`;
 }
 
+// How a device is named in a list to choose from. Two records can share an
+// address and a hardware address, which is exactly when someone is choosing
+// between them, so the short reference is always part of the option.
+export function deviceOptionLabel(device: Pick<DevicePresence, "id" | "user_label">, hints?: AddressHints): string {
+  const hint = hints?.get(device.id);
+  const addresses = hint === undefined ? "" : ` · ${hint.address} · ${hint.hardware_address}`;
+  return `${deviceName(device)}${addresses} · Ref ${shortDeviceRef(device.id)}`;
+}
+
 // The last eight characters of the identifier: enough to tell two unnamed
 // devices apart on one screen. The full identifier stays in the evidence view.
 export function shortDeviceRef(id: string): string {

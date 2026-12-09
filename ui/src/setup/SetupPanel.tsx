@@ -37,6 +37,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   const previousRead = useRef(data);
   const previousStage = useRef(stage);
   const focusAfterMutation = useRef(false);
+  const disableOpenedVerified = useRef(false);
 
   useEffect(() => {
     if (previousRead.current === data) return;
@@ -233,7 +234,11 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   const awaitingEvidence = report === undefined || report.state === "unverified";
   // Once coverage is verified there is nothing left to set up: the panel is
   // one line saying what is being watched, with the way to pause it.
-  if (verified) {
+  // Coverage can become verified, or stop being, while the disable review is
+  // open. The review keeps the layout it was opened in, so its controls are
+  // the same elements and keyboard focus stays where it is.
+  const compact = confirmingDisable ? disableOpenedVerified.current : verified;
+  if (compact) {
     return (
       <section className="product-card setup-panel setup-panel--complete setup-strip" aria-labelledby="setup-title">
         <div className="setup-strip-row">
@@ -241,7 +246,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
             <h2 ref={heading} id="setup-title" tabIndex={-1}>Watching {enrolled.interface.interface_name}</h2>
             <p>{enrolled.interface.prefixes.join(", ")} · Device Watch is on and sees only what this Mac can see on this network.</p>
           </div>
-          {confirmingDisable ? null : <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => setConfirmingDisable(true)}>Pause Device Watch</button>}
+          {confirmingDisable ? null : <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => { disableOpenedVerified.current = verified; setConfirmingDisable(true); }}>Pause Device Watch</button>}
         </div>
         {error ? <SetupErrorView error={error} onDismiss={() => setError(null)} /> : null}
         {confirmingDisable ? (
@@ -293,7 +298,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           </div>
         ) : (
           <div className="setup-actions setup-actions--end">
-            <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => setConfirmingDisable(true)}>Pause Device Watch</button>
+            <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => { disableOpenedVerified.current = verified; setConfirmingDisable(true); }}>Pause Device Watch</button>
           </div>
         )}
       </div>
