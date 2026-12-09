@@ -4,7 +4,7 @@ import "./connection.css";
 import { ActivityPage } from "./activity/ActivityPage";
 import { parseDeviceActivity } from "./activity/activity";
 import "./app-shell.css";
-import { RefreshTick } from "./auto-read";
+import { RefreshTick, TabReturns } from "./auto-read";
 import { type AppData, loadAppDataFromWeb } from "./app-data";
 import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
@@ -130,6 +130,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // Raised with every live read that succeeds, so the panels that read for
   // themselves read again with the page.
   const [refreshTick, setRefreshTick] = useState(0);
+  // Raised when the tab comes back while a live view is on screen. Cards that
+  // offer actions are keyed by it and start over; see TabReturns.
+  const [tabReturns, setTabReturns] = useState(0);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
   // view a read has just published even before it is rendered.
@@ -251,6 +254,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
       // What the tab showed is no longer known to be current. It stays on
       // screen, marked as refreshing and inert, until the read that replaces
       // it settles: it is never shown as live, and a failed read withholds it.
+      if (mode === "live") setTabReturns((value) => value + 1);
       setView((current) => current.mode === "live"
         ? { mode: "refreshing", data: current.data, lastReadAt: lastSuccessfulRead.current ?? Date.now() }
         : current);
@@ -282,6 +286,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
 
   return (
     <RefreshTick.Provider value={refreshTick}>
+    <TabReturns.Provider value={tabReturns}>
     <div className="product-shell">
       <aside className="app-sidebar">
         <div className="brand-lockup">
@@ -319,7 +324,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {page === "overview" || page === "coverage" ? <ObservationPauseNotice pauses={view.mode === "live" ? view.data.pauses : undefined} /> : null}
         {activeData && page === "overview" ? (
           <>
-            {live ? <SetupPanel data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
+            {live ? <SetupPanel key={`setup-${tabReturns}`} data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
             <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={setPage} loadFindings={loadFindings}
               connection={<ConnectionSummary key={`summary-${quality}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
           </>
@@ -329,17 +334,17 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             cards that offer one. */}
         {activeData && page === "network" ? (
           <>
-            <AutomaticChecksPanel key={`automatic-${quality}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
+            <AutomaticChecksPanel key={`automatic-${quality}-${tabReturns}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
             <QualityDiagnosisPanel key={`diagnosis-${quality}`} mode={quality} load={loadQualityDiagnosis} />
             <LocalConnectionPanel key={quality} mode={quality} load={loadLocalQuality} />
             <h2 className="page-group">Run a check now</h2>
-            <GatewayCheckPanel key={`gateway-check-${quality}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
-            <ResolverCheckPanel key={`resolver-check-${quality}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
-            <HTTPSCheckPanel key={`https-check-${quality}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
+            <GatewayCheckPanel key={`gateway-check-${quality}-${tabReturns}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
+            <ResolverCheckPanel key={`resolver-check-${quality}-${tabReturns}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
+            <HTTPSCheckPanel key={`https-check-${quality}-${tabReturns}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
             {live ? <>
               <h2 className="page-group">Saved check targets</h2>
-              <ResolverSettingsPanel client={liveResolverSettingsClient} onChanged={retryLive} />
-              <HTTPSSettingsPanel client={liveHTTPSSettingsClient} onChanged={retryLive} />
+              <ResolverSettingsPanel key={`resolver-targets-${tabReturns}`} client={liveResolverSettingsClient} onChanged={retryLive} />
+              <HTTPSSettingsPanel key={`https-targets-${tabReturns}`} client={liveHTTPSSettingsClient} onChanged={retryLive} />
             </> : null}
             {/* The saved lists are long, so they come last. */}
             <h2 className="page-group">History</h2>
@@ -360,7 +365,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
             : <ActivityPage activity={activeData.activity} mode={quality} />
         ) : null}
-        {activeData && page === "findings" ? <ArrivalFindingsPage mode={quality} onNavigate={setPage} activity={activeData.activity} load={loadFindings} /> : null}
+        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
           <section className="product-card empty-product-state"><h2>No coverage reports yet</h2><p>The controller is reachable, but no capability has reported a coverage contract.</p></section>
         ) : null}
@@ -373,6 +378,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         </div>
       </main>
     </div>
+    </TabReturns.Provider>
     </RefreshTick.Provider>
   );
 }

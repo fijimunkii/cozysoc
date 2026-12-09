@@ -171,6 +171,46 @@ describe("App product navigation", () => {
     expect(screen.getByRole("button", { name: "Pause Device Watch" })).toBeTruthy();
   });
 
+  it("on return, starts the cards that offer an action over while the evidence on screen stays where it is", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    try {
+      const on: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: false, last_cycle_at: "2026-09-12T11:59:59Z", last_cycle: { gateway: "ran", resolver: "not-included" } };
+      const loadAutomaticStatus = vi.fn(async () => on);
+      const loadGatewayHistory = vi.fn(async () => historyFixture());
+      let finishRefresh: (data: AppData) => void = () => undefined;
+      const loadData = vi.fn().mockResolvedValueOnce(liveData).mockImplementationOnce(() => new Promise<AppData>((resolve) => { finishRefresh = resolve; }));
+      render(<App loadData={loadData} loadAutomaticStatus={loadAutomaticStatus} loadGatewayHistory={loadGatewayHistory}
+        loadResolverHistory={async () => resolverHistoryFixture()} loadHTTPSHistory={async () => httpsHistoryFixture()} loadQualityDiagnosis={async () => diagnosisFixture()}
+        loadLocalQuality={async () => ({ enrolled: false as const, as_of: "2026-09-10T12:00:00Z" })} loadArrivalFindings={async () => ({ as_of: "2026-09-10T01:00:00Z", items: [], truncated: false })} />);
+      await screen.findByRole("status", { name: "Live controller data" });
+      fireEvent.click(screen.getByRole("button", { name: "Network" }));
+      await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
+      await screen.findByRole("button", { name: "Turn off automatic checks" });
+      const history = screen.getByRole("heading", { name: "Recent gateway checks" });
+      const automatic = screen.getByRole("heading", { name: "Automatic checks" });
+      const statusReads = loadAutomaticStatus.mock.calls.length, historyReads = loadGatewayHistory.mock.calls.length;
+
+      visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange"));
+      visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange"));
+      // The automatic-checks card is a new card: it reads again at once and
+      // offers nothing from what it showed before the tab was away.
+      expect(screen.getByRole("heading", { name: "Automatic checks" })).not.toBe(automatic);
+      expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(statusReads);
+      expect(screen.queryByRole("button", { name: "Turn off automatic checks" })).toBeNull();
+      // The history card is the same card, still showing its list, and waits for the page's refresh.
+      expect(screen.getByRole("heading", { name: "Recent gateway checks" })).toBe(history);
+      expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0);
+      expect(loadGatewayHistory.mock.calls.length).toBe(historyReads);
+      // Let the page start the read it asked for, then answer it.
+      await act(async () => { await Promise.resolve(); });
+      await act(async () => { finishRefresh(liveData); });
+      await waitFor(() => expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(historyReads));
+      expect(screen.getByRole("heading", { name: "Recent gateway checks" })).toBe(history);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("withholds the kept snapshot when the refresh after a return fails or takes too long", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     const visibility = vi.spyOn(document, "visibilityState", "get");

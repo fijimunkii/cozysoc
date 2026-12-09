@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { DeviceCorrectionClient, DeviceLabelClient, DeviceMergeList, DeviceSplitClient, DeviceSplitList } from "../setup/setup";
 import { DeviceLoadError } from "./devices";
@@ -11,6 +11,7 @@ import type { DeviceDetail } from "./detail";
 import { SetupRequestError, validateDeviceLabelInput } from "../setup/setup";
 import { deviceName, deviceSubtitle, type AddressHints } from "./display";
 import { shortTime } from "../quality/ConnectionSummary";
+import { RefreshTick, TabReturns } from "../auto-read";
 import "./devices.css";
 import type { DeviceList, DevicePresence, DevicePresenceState } from "./devices";
 
@@ -35,6 +36,10 @@ function readBefore(devices: DeviceList, outcome: DeviceDeletionOutcome): boolea
 }
 
 export function DevicesPage({ devices: listed, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail, deletionClient, loadDeletions, deletionMemory, setDeletionMemory, addressHints }: { devices: DeviceList; addressHints?: AddressHints; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail>; deletionClient?: DeviceDeletionClient; loadDeletions?: DeviceDeletionStatusLoader; deletionMemory?: DeviceDeletionMemory; setDeletionMemory?: Dispatch<SetStateAction<DeviceDeletionMemory>> }) {
+  // A label being edited, an open correction or deletion review, and the
+  // correction lists start over when the tab comes back; the list stays.
+  const returns = useContext(TabReturns);
+  const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const memory = deletionMemory ?? localDeletionMemory;
@@ -73,9 +78,15 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   // After a deletion the detail closes and focus moves to the notice, which
   // reads the deletion status once.
   const noticeSerial = deletionNotice?.serial;
+  // Focus cannot move into the page while it is inert, as it is while a view
+  // refreshes after a return to the tab. The move is tried again with each
+  // refresh until it has landed, so a result that arrives then still gets it.
+  const focusedNotice = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (noticeSerial !== undefined) noticeHeading.current?.focus();
-  }, [noticeSerial]);
+    if (noticeSerial === undefined || focusedNotice.current === noticeSerial) return;
+    noticeHeading.current?.focus();
+    if (document.activeElement === noticeHeading.current) focusedNotice.current = noticeSerial;
+  }, [noticeSerial, tick]);
 
   function finishDeletion(outcome: DeviceDeletionOutcome["outcome"], deviceID: string): void {
     if (shownDetail.current?.deviceID === deviceID) {
@@ -108,7 +119,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
     const deletion = deletionClient !== undefined && onChanged !== undefined
       ? { client: deletionClient, onDeleted: (result: DeviceDeleteResult) => finishDeletion(result.outcome, deviceID), onUnknown: () => finishDeletion("unknown", deviceID) }
       : undefined;
-    return <DeviceDetailPanel detail={activeDetailView.detail} onBack={() => setDetailView(null)} deletion={deletion} />;
+    return <DeviceDetailPanel key={`detail-${returns}`} detail={activeDetailView.detail} onBack={() => setDetailView(null)} deletion={deletion} />;
   }
   if (activeDetailView?.state === "loading") return <section className="product-card empty-product-state"><h2 ref={statusHeading} tabIndex={-1}>Reading device evidence</h2><p>Loading retained observations and identity associations from the local controller.</p></section>;
   if (activeDetailView?.state === "error") return <section className="product-card empty-product-state"><h2 ref={statusHeading} tabIndex={-1}>Device evidence is unavailable</h2><p>{activeDetailView.message}</p><div className="device-detail-error-actions"><button type="button" className="secondary-action" onClick={() => void openDetail(activeDetailView.deviceID)}>Retry evidence</button><button type="button" className="quiet-button" onClick={() => setDetailView(null)}>Back to devices</button></div></section>;
@@ -171,7 +182,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
                 <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence || canEditLabels ? <th><span className="visually-hidden">Actions</span></th> : null}</tr>
               </thead>
               <tbody>
-                {devices.devices.map((device) => <DeviceRow key={device.id} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined} />)}
+                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined} />)}
               </tbody>
             </table>
           </div>
@@ -181,8 +192,8 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
       {devices.scope_id !== undefined && onChanged !== undefined && ((correctionClient !== undefined && loadMerges !== undefined) || (splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined)) ? (
         <details className="device-fixes">
           <summary>Fix a wrong record: group duplicates or separate a mixed-up observation</summary>
-          {correctionClient !== undefined && loadMerges !== undefined && onChanged !== undefined && devices.scope_id !== undefined ? <DeviceCorrectionPanel key={devices.scope_id} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} /> : null}
-          {splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined && onChanged !== undefined && devices.scope_id !== undefined ? <DeviceSplitPanel key={`split-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} /> : null}
+          {correctionClient !== undefined && loadMerges !== undefined && onChanged !== undefined && devices.scope_id !== undefined ? <DeviceCorrectionPanel key={`${devices.scope_id}-${returns}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} /> : null}
+          {splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined && onChanged !== undefined && devices.scope_id !== undefined ? <DeviceSplitPanel key={`split-${devices.scope_id}-${returns}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} /> : null}
         </details>
       ) : null}
     </section>

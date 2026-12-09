@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { demoCapabilitiesRaw, demoStatusRaw } from "../demo/tools";
-import { RefreshTick } from "../auto-read";
+import { RefreshTick, TabReturns } from "../auto-read";
 import { parseToolsSnapshot } from "./tools";
 import { ToolsPage } from "./ToolsPage";
 import { parseStorageOverview } from "./storage";
@@ -35,6 +35,30 @@ describe("ToolsPage", () => {
       render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
       expect(screen.getByText("Cozy SOC asks the AdGuard Home instance for its status only when you check.")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Check AdGuard Home status" })).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("forgets an external service's answer when the tab comes back, so it is asked again before anything about it is shown", async () => {
+    const answer = { connected: true, endpoint: "https://192.0.2.5:3000", version: "v0.107.79", running: true, protection_enabled: true, filtering_enabled: true, query_log_enabled: false, anonymized_clients: true };
+    const fetched = vi.fn((input: string) => input === "/api/adguard/status"
+      ? Promise.resolve(new Response(JSON.stringify(answer), { headers: { "Content-Type": "application/json" } }))
+      : Promise.reject(new Error("unavailable")));
+    vi.stubGlobal("fetch", fetched);
+    try {
+      const tools = parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw);
+      const page = (returns: number) => <TabReturns.Provider value={returns}><ToolsPage tools={tools} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} /></TabReturns.Provider>;
+      const { rerender } = render(page(0));
+      fireEvent.click(screen.getByRole("button", { name: "Check AdGuard Home status" }));
+      expect(await screen.findByText("v0.107.79")).toBeTruthy();
+      const asked = () => fetched.mock.calls.filter((call) => call[0] === "/api/adguard/status").length;
+      expect(asked()).toBe(1);
+      rerender(page(1));
+      expect(screen.queryByText("v0.107.79")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Open AdGuard Home admin UI" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Check AdGuard Home status" })).toBeTruthy();
+      expect(asked()).toBe(1);
     } finally {
       vi.unstubAllGlobals();
     }

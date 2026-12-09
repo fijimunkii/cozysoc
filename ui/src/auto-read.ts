@@ -5,6 +5,14 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 // refresh control and its one-minute refresh cover every panel on screen.
 export const RefreshTick = createContext(0);
 
+// How many times the tab has come back into view. The page keeps what it
+// showed on screen while it refreshes after a return, so a card is no longer
+// started afresh just by being shown again. A card that offers an action, or
+// holds an open review or an answer about another service, is keyed by this
+// instead: it starts over on each return, exactly as when it first appears,
+// while cards that only show evidence stay where they are.
+export const TabReturns = createContext(0);
+
 export type AutoRead<T> = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: T };
 
 // A doubt is raised when a change's outcome is unknown: the controller may or
