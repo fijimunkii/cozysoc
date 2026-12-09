@@ -33,7 +33,14 @@ const (
 // ADR 0008 guard; the first fault ends the layer.
 func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAuthorization, b nq.GatewayPlanBinding, iface attachment.Interface, deadline time.Duration, summary map[string]string) {
 	n := a.deps.Names
-	if n == nil || n.Source == nil || n.Devices == nil || n.Times == nil || n.Record == nil || n.Lookup == nil || n.Usable == nil || n.Now == nil {
+	if n == nil || n.Source == nil || n.Devices == nil || n.Times == nil || n.Record == nil || n.Lookup == nil || n.Usable == nil || n.Enabled == nil || n.Now == nil {
+		summary[routerNamesLayer] = layerDisabled
+		return
+	}
+	// The device-names setting pauses an approved layer without a review.
+	if enabled, err := n.Enabled(ctx); err != nil {
+		return
+	} else if !enabled {
 		summary[routerNamesLayer] = layerDisabled
 		return
 	}
@@ -258,6 +265,7 @@ func hostInPrefixes(a netip.Addr, prefixes []netip.Prefix) bool {
 
 // routerNameStore is the storage the router-names layer uses.
 type routerNameStore interface {
+	RouterNamesEnabled(context.Context) (bool, error)
 	RouterNameDeviceUsable(context.Context, string, string) (bool, error)
 	RouterNameLookupTimes(context.Context, string) (map[storage.RouterNamePair]time.Time, error)
 	RecordRouterNameLookup(context.Context, storage.RouterNameLookup) error
@@ -318,10 +326,11 @@ func (h *controllerAPIHandler) routerNameDeps(store automaticStore) *routerNameD
 			}
 			return presence.ScopeID, out, nil
 		},
-		Times:  names.RouterNameLookupTimes,
-		Record: names.RecordRouterNameLookup,
-		Lookup: sender.Lookup,
-		Usable: names.RouterNameDeviceUsable,
-		Now:    time.Now,
+		Times:   names.RouterNameLookupTimes,
+		Record:  names.RecordRouterNameLookup,
+		Lookup:  sender.Lookup,
+		Usable:  names.RouterNameDeviceUsable,
+		Enabled: names.RouterNamesEnabled,
+		Now:     time.Now,
 	}
 }

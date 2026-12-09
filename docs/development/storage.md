@@ -181,6 +181,8 @@ reader ever sees them:
   retention, and a shortening lowers every stored name's expiry in the
   transaction that saves it, so a later increase does not bring it back. They are not part of a
   settings backup.
+- Schema 13 adds `router_names_setting`, one row holding the device-names
+  setting, on by default; changing it writes a `router-names-setting` audit.
 
 ## Retention, database quota, and host-volume capacity
 

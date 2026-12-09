@@ -37,6 +37,8 @@ type fakeNames struct {
 	deleted   map[string]bool
 	// sendRefused makes a failing lookup one whose send the kernel refused.
 	sendRefused bool
+	// namesOff is the device-names setting turned off.
+	namesOff bool
 }
 
 func (f *fakeNames) deps() *routerNameDeps {
@@ -57,7 +59,8 @@ func (f *fakeNames) deps() *routerNameDeps {
 			f.recorded = append(f.recorded, l)
 			return nil
 		},
-		Usable: func(_ context.Context, _ string, id string) (bool, error) { return !f.deleted[id], nil },
+		Usable:  func(_ context.Context, _ string, id string) (bool, error) { return !f.deleted[id], nil },
+		Enabled: func(context.Context) (bool, error) { return !f.namesOff, nil },
 		Lookup: func(ctx context.Context, l resolverudp.NameLookup) (resolverudp.NameAnswer, error) {
 			f.mu.Lock()
 			f.asked = append(f.asked, l)
@@ -546,5 +549,20 @@ func TestReplacementSpacingSurvivesARestart(t *testing.T) {
 	restarted.tick(ctx)
 	if len(f.store.cycles) != cycles {
 		t.Fatal("after a restart, the replacement ran a cycle within the replaced one's interval")
+	}
+}
+
+func TestTheDeviceNamesSettingPausesAnApprovedLayer(t *testing.T) {
+	f, n := namesFixture(t)
+	f.approveNames(t, "", false)
+	n.namesOff = true
+	f.runDue()
+	if got := string(f.store.cycles[0].Summary); got != `{"gateway":"ran","names":"disabled","resolver":"not-included"}` || len(n.asked) != 0 {
+		t.Fatalf("summary %s, asked %d", got, len(n.asked))
+	}
+	n.namesOff = false
+	f.runDue()
+	if len(n.asked) == 0 {
+		t.Fatal("turning the setting back on did not resume lookups")
 	}
 }

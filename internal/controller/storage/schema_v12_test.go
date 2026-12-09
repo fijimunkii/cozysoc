@@ -22,6 +22,7 @@ func schema11Statements(t testing.TB) []string {
 		return migrationV8[start : start+end+len("\nEND;")]
 	}
 	return []string{
+		`DROP TABLE router_names_setting`,
 		`DROP TABLE device_router_names`,
 		`DROP TABLE router_name_lookups`,
 		`DROP TRIGGER automatic_check_authorization_update_guard`,

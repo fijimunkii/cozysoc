@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AutomaticChecksPanel, automaticDoubt } from "../quality/AutomaticChecksPanel";
 import { parseAutomaticReview, parseAutomaticStatus, type AutomaticControlClient, type AutomaticReview, type AutomaticStatus } from "../quality/automatic-checks";
 import { parseDevicePresence, parseDetailDevicePresence } from "./devices";
+import { DeviceNamesSettingPanel, deviceNamesDoubt } from "../tools/DeviceNamesSettingPanel";
+import type { DeviceNamesClient, DeviceNamesSetting } from "../quality/device-names";
 import { deviceName, deviceOptionLabel, namedByRouter } from "./display";
 
 const row = { id: "device.a", first_seen: "2026-12-09T10:00:00Z", last_seen: "2026-12-09T11:00:00Z", state: "visible", ip_addresses: ["192.168.1.161"] };
@@ -66,43 +68,70 @@ describe("automatic checks card offers router names", () => {
     reviewAutomatic: vi.fn(async () => review), decideAutomatic: vi.fn(async () => ({ outcome: "approved" as const, status })), turnOffAutomatic: vi.fn(async () => status),
   });
 
-  it("includes device names in the first approval unless the user unchecks them", async () => {
+  it("reviews a new approval as the setting says and shows what device names send", async () => {
     const off: AutomaticStatus = { state: "off", resolver_included: false };
     const c = control(base, { state: "on", gateway: "192.168.1.1", resolver_included: false, names_included: true });
     render(<AutomaticChecksPanel mode="live" load={async () => off} control={c} />);
     await read();
-    expect((screen.getByRole("checkbox", { name: "Also ask the router for device names" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole("checkbox")).toBeNull();
     await click("Review automatic checks");
-    expect(c.reviewAutomatic).toHaveBeenCalledWith(true);
+    expect(c.reviewAutomatic).toHaveBeenCalledWith(undefined);
     const shown = screen.getByRole("group", { name: "Automatic-check review" }).textContent ?? "";
     expect(shown).toContain("up to 8 DNS questions to the router 192.168.1.1");
     expect(shown).toContain("may forward a question it cannot answer");
     await click("Turn on automatic checks");
     expect(screen.getByText(/Automatic checks are on, with device names/)).toBeTruthy();
-    cleanup();
-    const c2 = control({ ...base, router_names: false }, off);
-    render(<AutomaticChecksPanel mode="live" load={async () => off} control={c2} />);
-    await read();
-    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: "Also ask the router for device names" })));
-    await click("Review automatic checks");
-    expect(c2.reviewAutomatic).toHaveBeenCalledWith(undefined);
   });
 
-  it("adds device names to checks that are on with one reviewed replacement", async () => {
-    const on: AutomaticStatus = { state: "on", gateway: "192.168.1.1", resolver_included: true, last_cycle_at: "2026-12-09T11:00:00Z", last_cycle: { gateway: "ran", resolver: "ran" } };
-    const review: AutomaticReview = { ...base, replaces: true, resolver: { endpoint: "192.168.1.1:53", name: "example.com.", query_type: "A", outside_enrolled_prefixes: false, may_forward_upstream: true } };
-    const c = control(review, { ...on, names_included: true, last_cycle: { gateway: "ran", resolver: "ran", names: { result: "ran", asked: 2, named: 1, no_name: 1, no_answer: 0 } } });
-    render(<AutomaticChecksPanel mode="live" load={async () => on} control={c} />);
+  it("offers no device-names buttons on a card whose checks are on", async () => {
+    const on: AutomaticStatus = { state: "on", gateway: "192.168.1.1", resolver_included: false, names_included: true,
+      last_cycle_at: "2026-12-09T11:00:00Z", last_cycle: { gateway: "ran", resolver: "not-included", names: { result: "ran", asked: 2, named: 1, no_name: 1, no_answer: 0 } } };
+    render(<AutomaticChecksPanel mode="live" load={async () => on} control={control(base, on)} />);
     await read();
-    await click("Also ask the router for device names");
+    expect(screen.queryByRole("button", { name: /device names/ })).toBeNull();
+    expect(screen.getByText(/Names: asked about 2 devices, 1 named/)).toBeTruthy();
+  });
+});
+
+describe("device-names setting", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); deviceNamesDoubt.settle(); automaticDoubt.settle(); });
+  async function read() { await act(async () => { await Promise.resolve(); }); }
+  const review: AutomaticReview = { review_id: "r".repeat(43), expires_at: "2026-12-09T12:00:00Z", gateway: "192.168.1.1", interface_name: "en0", prefixes: ["192.168.1.0/24"], interval_minutes: 15, router_names: true, replaces: true };
+  const automatic = (): AutomaticControlClient => ({
+    reviewAutomatic: vi.fn(async () => review), decideAutomatic: vi.fn(async () => ({ outcome: "approved" as const, status: { state: "on" as const, gateway: "192.168.1.1", resolver_included: false, names_included: true as const } })),
+    turnOffAutomatic: vi.fn(),
+  });
+
+  it("is on by default and turns off at once, without a review", async () => {
+    let setting: DeviceNamesSetting = { enabled: true, approval_on: true, included: true };
+    const client: DeviceNamesClient = { setDeviceNames: vi.fn(async (enabled: boolean) => (setting = { ...setting, enabled })) };
+    const c = automatic();
+    render(<DeviceNamesSettingPanel load={async () => setting} client={client} control={c} />);
+    await read();
+    const box = screen.getByRole("checkbox", { name: "Ask the router for device names" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await act(async () => fireEvent.click(box));
+    expect(client.setDeviceNames).toHaveBeenCalledWith(false);
+    expect((screen.getByRole("checkbox", { name: "Ask the router for device names" }) as HTMLInputElement).checked).toBe(false);
+    expect(c.reviewAutomatic).not.toHaveBeenCalled();
+  });
+
+  it("asks for one review when the approval predates device names", async () => {
+    let setting: DeviceNamesSetting = { enabled: true, approval_on: true, included: false };
+    const load = vi.fn(async () => setting);
+    const c = automatic();
+    render(<DeviceNamesSettingPanel load={load} client={{ setDeviceNames: vi.fn() }} control={c} />);
+    await read();
+    expect(screen.getByText(/was made before device names/)).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Review to include device names" })));
     expect(c.reviewAutomatic).toHaveBeenCalledWith(true);
-    const shown = screen.getByRole("group", { name: "Automatic-check review" }).textContent ?? "";
-    expect(shown).toContain("one DNS question (A example.com.) to 192.168.1.1:53");
-    expect(shown).toContain("Approving replaces the automatic checks that are on now");
-    await click("Approve");
+    expect(screen.getByRole("group", { name: "Automatic-check review" }).textContent).toContain("Approving replaces the automatic checks that are on now");
+    setting = { ...setting, included: true };
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Approve" })));
+    await read();
     expect(c.decideAutomatic).toHaveBeenCalledWith("r".repeat(43), true);
     expect(screen.getByText(/Device names are included/)).toBeTruthy();
-    expect(screen.getByText(/Names: asked about 2 devices, 1 named/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop asking for device names" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review to include device names" })).toBeNull();
   });
 });

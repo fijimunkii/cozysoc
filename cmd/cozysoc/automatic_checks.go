@@ -130,7 +130,9 @@ type routerNameDeps struct {
 	// not retired and has no deletion record. It is checked before each
 	// question.
 	Usable func(context.Context, string, string) (bool, error)
-	Now    func() time.Time
+	// Enabled reads the device-names setting; off pauses the layer.
+	Enabled func(context.Context) (bool, error)
+	Now     func() time.Time
 }
 
 // routerNameDevice is a listed device and its IP addresses, newest first,

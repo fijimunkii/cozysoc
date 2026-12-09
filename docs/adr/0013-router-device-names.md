@@ -47,9 +47,18 @@ a name the router reported.
 
 ### 1. Consent
 
-- Router names are a third, optional part of an automatic-checks
-  authorization, beside the gateway check and the optional DNS check. They are
-  off unless the review included them.
+- Router names are a third part of an automatic-checks authorization, beside
+  the gateway check and the optional DNS check. An authorization includes them
+  only if its review did.
+- **Device-names setting.** One controller setting, on unless the local user
+  turns it off in Settings. A browser review of new automatic checks includes
+  router names exactly when the setting is on, and says so. Turning the
+  setting off pauses the router-names layer of an approval that includes it at
+  once, with no review, because it only removes traffic; turning it on again
+  resumes them under that approval. The setting never adds traffic an approval
+  does not cover: for an approval made without router names, turning them on
+  still needs a review (below), offered once next to the setting. Each change
+  is audited.
 - The review discloses, in plain words: that every 15 minutes the controller
   may ask the approved router for the names of at most eight devices it has
   seen on the enrolled network; that each question names the device's local
@@ -68,6 +77,8 @@ a name the router reported.
   then revokes it and commits the new one in one transaction. If the active
   authorization changed, or checks were turned off or a scope or selection was
   retired while the runs drained, confirmation fails as a changed review.
+- The setting, rather than a separate button, is how a user adds router names
+  to an approval made before them, or keeps them out of new ones.
 - Turning automatic checks off stops router names with them. Names already
   learned stay as evidence until they expire (section 4).
 

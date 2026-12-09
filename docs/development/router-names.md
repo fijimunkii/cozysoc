@@ -12,16 +12,28 @@ checks are, on macOS.
 
 ## Turning them on
 
-- **Browser.** On the Network page, the **Automatic checks** card offers
-  **Also ask the router for device names**, already chosen, before the first
-  approval. While checks are on, it offers **Also ask the router for device
-  names** (or **Stop asking for device names**). That opens a review of the
-  new approval, which keeps the DNS check the current one includes, and
-  **Approve** replaces the current approval. When no device has a name, the
-  Devices page links to the card.
+- **On by default.** Device names are a setting, **Ask the router for device
+  names**, in Settings on the Tools page. It is on unless turned off. When it
+  is on, the review of new automatic checks on the Network page includes
+  device names and says what they send.
+- **Turning it off and on.** The switch takes effect at once, with no review:
+  off pauses the questions, and on resumes them under an approval that
+  includes them. Each change is audited.
+- **An approval from before device names** does not cover them. With the
+  setting on, Settings says so and offers **Review to include device names**:
+  one review of a new approval that keeps the current DNS check and schedule,
+  and **Approve** replaces the current approval. When no device has a name,
+  the Devices page links to Automatic checks.
 - **Terminal.** `cozysoc automatic-checks on --names`, with or without
   `--resolver`. The command does not replace an approval that is on: turn
   checks off first.
+
+`GET /api/settings/device-names` returns `enabled`, `approval_on` and
+`included` (whether the active approval covers device names);
+`POST /api/settings/device-names` with `{"enabled": true|false}` stores the
+choice. The native methods are `network-quality.router-names-setting` and
+`network-quality.router-names-set`. The setting is stored in schema 13
+(`router_names_setting`, one row, on by default).
 
 The review states that every 15 minutes the controller may send up to eight
 DNS questions to the router, each naming one device's local IPv4 address,

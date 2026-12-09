@@ -187,6 +187,16 @@ func (h *webHandler) handleAutomaticReview(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), webRequestTimeout)
 	defer cancel()
 	params := api.AutomaticReviewParams{RouterNames: input.RouterNames != nil && *input.RouterNames}
+	// A review that does not choose follows the device-names setting, which
+	// is on unless the user turned it off.
+	if input.RouterNames == nil && h.loadRouterNamesSetting != nil {
+		setting, err := h.loadRouterNamesSetting(ctx)
+		if err != nil {
+			writeWebError(w, http.StatusServiceUnavailable, "unavailable", "automatic-check review is unavailable")
+			return
+		}
+		params.RouterNames = setting.Enabled
+	}
 	// While an authorization is active, the review replaces it; the
 	// controller keeps the DNS check of the one it replaces, read with it.
 	// The status is read here, never taken from the browser.

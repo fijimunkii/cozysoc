@@ -15,6 +15,8 @@ type AutomaticChecksHandler interface {
 	AutomaticConfirm(context.Context, api.AutomaticConfirmParams) (api.AutomaticStatus, error)
 	AutomaticRevoke(context.Context) (api.AutomaticStatus, error)
 	AutomaticStatus(context.Context) (api.AutomaticStatus, error)
+	RouterNamesSetting(context.Context) (api.RouterNamesSetting, error)
+	SetRouterNamesSetting(context.Context, api.RouterNamesSetParams) (api.RouterNamesSetting, error)
 }
 
 // PublicError is an automatic-check failure the caller may see. Code is a
@@ -52,12 +54,15 @@ func (s *Server) automaticChecks(ctx context.Context, conn net.Conn, request api
 	}
 	var review api.AutomaticReviewParams
 	var confirm api.AutomaticConfirmParams
+	var names api.RouterNamesSetParams
 	fields := map[string]any{}
 	switch request.Method {
 	case api.MethodAutomaticReview:
 		fields = map[string]any{"resolver_selection_id": &review.ResolverSelectionID, "router_names": &review.RouterNames, "replace": &review.Replace}
 	case api.MethodAutomaticConfirm:
 		fields = map[string]any{"token": &confirm.Token}
+	case api.MethodRouterNamesSet:
+		fields = map[string]any{"enabled": &names.Enabled}
 	}
 	if decodeGatewayObject(request.Params, fields) != nil ||
 		(request.Method == api.MethodAutomaticReview && review.ResolverSelectionID != "" && !ValidResolverSelectionID(review.ResolverSelectionID)) ||
@@ -78,6 +83,10 @@ func (s *Server) automaticChecks(ctx context.Context, conn net.Conn, request api
 		result, err = handler.AutomaticRevoke(ctx)
 	case api.MethodAutomaticStatus:
 		result, err = handler.AutomaticStatus(ctx)
+	case api.MethodRouterNamesSetting:
+		result, err = handler.RouterNamesSetting(ctx)
+	case api.MethodRouterNamesSet:
+		result, err = handler.SetRouterNamesSetting(ctx, names)
 	}
 	if err != nil {
 		code, message := AutomaticUnavailable, "automatic checks are unavailable"

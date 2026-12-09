@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/netip"
 	"time"
 
@@ -273,4 +274,60 @@ func pruneRouterNames(ctx context.Context, writer identityQueryWriter, now time.
 		}
 	}
 	return counts, nil
+}
+
+// RouterNamesSettingAuditKind is the audit kind of a device-names setting change.
+const RouterNamesSettingAuditKind = "router-names-setting"
+
+// RouterNamesEnabled reports the device-names setting: on unless the local
+// user turned it off.
+func (s *Store) RouterNamesEnabled(ctx context.Context) (bool, error) {
+	if s == nil || s.gatewayHistoryDB == nil {
+		return false, fmt.Errorf("storage is unavailable")
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var enabled int
+	if err := s.gatewayHistoryDB.QueryRowContext(ctx, `SELECT enabled FROM router_names_setting WHERE id = 1`).Scan(&enabled); err != nil {
+		return false, fmt.Errorf("read device-names setting: %w", err)
+	}
+	return enabled == 1, nil
+}
+
+// SetRouterNamesEnabled stores the local user's choice with an audit event.
+// Choosing what is stored changes nothing and writes no audit.
+func (s *Store) SetRouterNamesEnabled(ctx context.Context, enabled bool) error {
+	if s == nil || s.conn == nil {
+		return fmt.Errorf("storage is unavailable")
+	}
+	now := s.now().UTC()
+	expiresAt, err := s.expiry(domain.RetentionAudit)
+	if err != nil {
+		return err
+	}
+	endWrite, tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return fmt.Errorf("begin device-names setting: %w", err)
+	}
+	defer endWrite()
+	defer tx.Rollback()
+	var current int
+	if err := tx.QueryRowContext(ctx, `SELECT enabled FROM router_names_setting WHERE id = 1`).Scan(&current); err != nil {
+		return fmt.Errorf("read device-names setting: %w", err)
+	}
+	value := 0
+	if enabled {
+		value = 1
+	}
+	if current == value {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE router_names_setting SET enabled = ?, changed_at_ns = ? WHERE id = 1`, value, now.UnixNano()); err != nil {
+		return wrapWrite("save device-names setting", err)
+	}
+	if err := appendCheckOptInEvent(ctx, tx, now, expiresAt, RouterNamesSettingAuditKind, "audit.router-names-setting",
+		map[string]any{"previous_enabled": current == 1, "enabled": enabled, "source": CheckOptInSourceUser}); err != nil {
+		return err
+	}
+	return wrapWrite("commit device-names setting", tx.Commit())
 }

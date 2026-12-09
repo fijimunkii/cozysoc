@@ -91,6 +91,8 @@ type webHandler struct {
 	loadResolverHistory    func(context.Context) (api.ResolverHistory, error)
 	loadQualityDiagnosis   func(context.Context) (api.QualityDiagnosis, error)
 	loadAutomaticStatus    func(context.Context) (api.AutomaticStatus, error)
+	loadRouterNamesSetting func(context.Context) (api.RouterNamesSetting, error)
+	setRouterNamesSetting  func(context.Context, bool) (api.RouterNamesSetting, error)
 	loadAutomaticReview    automaticReviewLoader
 	confirmAutomatic       automaticDecider
 	revokeAutomatic        func(context.Context) (api.AutomaticStatus, error)
@@ -284,6 +286,7 @@ func runWeb(ctx context.Context, args []string, stdout, stderr *os.File) error {
 	configureWebHTTPSHistory(handler, dir)
 	configureWebQualityDiagnosis(handler, dir)
 	configureWebAutomaticStatus(handler, dir)
+	configureWebRouterNamesSetting(handler, dir)
 	configureWebAutomaticControl(handler, dir)
 	configureWebControllerPauses(handler, dir)
 	configureWebGatewayCheck(handler, dir)
@@ -573,6 +576,8 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleGatewayHistory(w, r)
 	case "/api/network-quality/automatic":
 		h.handleAutomaticStatus(w, r)
+	case "/api/settings/device-names":
+		h.handleRouterNamesSetting(w, r)
 	case "/api/network-quality/automatic/review":
 		h.handleAutomaticReview(w, r)
 	case "/api/network-quality/automatic/confirm":

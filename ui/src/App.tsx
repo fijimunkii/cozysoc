@@ -40,6 +40,7 @@ import { type GatewayCheckClient } from "./quality/gateway-check";
 import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader } from "./quality/gateway-history";
 import { AutomaticChecksPanel } from "./quality/AutomaticChecksPanel";
 import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticStatusLoader } from "./quality/automatic-checks";
+import { loadDeviceNamesSettingFromWeb, type DeviceNamesClient, type DeviceNamesSettingLoader } from "./quality/device-names";
 import { LocalConnectionPanel } from "./quality/LocalConnectionPanel";
 import { loadLocalQualityFromWeb, type LocalQualityLoader } from "./quality/local-quality";
 import { SetupPanel } from "./setup/SetupPanel";
@@ -110,6 +111,8 @@ export interface AppProps {
   automaticControlClient?: AutomaticControlClient;
   retentionClient?: RetentionSettingsClient;
   loadRetention?: RetentionSettingsLoader;
+  deviceNamesClient?: DeviceNamesClient;
+  loadDeviceNames?: DeviceNamesSettingLoader;
   loadHTTPSHistory?: HTTPSHistoryLoader;
   loadResolverHistory?: ResolverHistoryLoader;
   loadQualityDiagnosis?: QualityDiagnosisLoader;
@@ -126,7 +129,7 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
   tools: { eyebrow: "Tools", title: "What Cozy SOC can run", detail: "The controller, its stored data, connected services, and what each capability needs." },
 };
 
-export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, deviceDeletionClient, loadDeviceDeletions = loadDeviceDeletionsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient, retentionClient, loadRetention = loadRetentionSettingsFromWeb, loadArrivalFindings: loadFindings = loadArrivalFindings }: AppProps) {
+export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, deviceDeletionClient, loadDeviceDeletions = loadDeviceDeletionsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient, retentionClient, loadRetention = loadRetentionSettingsFromWeb, deviceNamesClient, loadDeviceNames = loadDeviceNamesSettingFromWeb, loadArrivalFindings: loadFindings = loadArrivalFindings }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
@@ -170,6 +173,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const liveGatewayCheckClient = gatewayCheckClient ?? defaultMutationClient;
   const liveAutomaticControlClient = automaticControlClient ?? defaultMutationClient;
   const liveRetentionClient = retentionClient ?? defaultMutationClient;
+  const liveDeviceNamesClient = deviceNamesClient ?? defaultMutationClient;
   const liveResolverCheckClient = resolverCheckClient ?? defaultMutationClient;
   const liveHTTPSCheckClient = httpsCheckClient ?? defaultMutationClient;
   const liveResolverSettingsClient = resolverSettingsClient ?? defaultMutationClient;
@@ -397,7 +401,8 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "tools" ? (
           activeData.tools === null
             ? <section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>
-            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention} />
+            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention}
+              deviceNames={live ? { load: loadDeviceNames, client: liveDeviceNamesClient, control: liveAutomaticControlClient } : undefined} />
         ) : null}
         </div>
       </main>

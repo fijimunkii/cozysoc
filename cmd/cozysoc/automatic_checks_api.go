@@ -124,6 +124,43 @@ func (h *controllerAPIHandler) AutomaticStatus(ctx context.Context) (api.Automat
 	return projectAutomaticStatus(h.automatic.Status(ctx)), nil
 }
 
+// routerNamesSettingStore is the storage of the device-names setting.
+type routerNamesSettingStore interface {
+	RouterNamesEnabled(context.Context) (bool, error)
+	SetRouterNamesEnabled(context.Context, bool) error
+}
+
+func (h *controllerAPIHandler) RouterNamesSetting(ctx context.Context) (api.RouterNamesSetting, error) {
+	store, ok := h.store.(routerNamesSettingStore)
+	if !ok {
+		return api.RouterNamesSetting{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "device names are unavailable"}
+	}
+	enabled, err := store.RouterNamesEnabled(ctx)
+	if err != nil {
+		return api.RouterNamesSetting{}, localapi.PublicError{Message: "the device-names setting could not be read"}
+	}
+	out := api.RouterNamesSetting{SchemaVersion: 1, Enabled: enabled}
+	if h.automatic != nil {
+		status := h.automatic.Status(ctx)
+		out.ApprovalOn, out.Included = status.AuthorizationID != "", status.RouterNames
+	}
+	return out, nil
+}
+
+// SetRouterNamesSetting stores the choice. Turning names off pauses lookups at
+// once; turning them on resumes them only under an approval that includes
+// them, and otherwise a review is still needed.
+func (h *controllerAPIHandler) SetRouterNamesSetting(ctx context.Context, p api.RouterNamesSetParams) (api.RouterNamesSetting, error) {
+	store, ok := h.store.(routerNamesSettingStore)
+	if !ok {
+		return api.RouterNamesSetting{}, localapi.PublicError{Code: localapi.AutomaticUnsupported, Message: "device names are unavailable"}
+	}
+	if err := store.SetRouterNamesEnabled(ctx, p.Enabled); err != nil {
+		return api.RouterNamesSetting{}, localapi.PublicError{Message: "the device-names setting could not be saved"}
+	}
+	return h.RouterNamesSetting(ctx)
+}
+
 func projectAutomaticStatus(s AutomaticStatus) api.AutomaticStatus {
 	out := api.AutomaticStatus{SchemaVersion: 1, State: s.State, Reason: s.Reason, AuthorizationID: s.AuthorizationID, ScopeID: s.ScopeID,
 		Gateway: s.Gateway, ResolverSelectionID: s.ResolverID, RouterNames: s.RouterNames, LastCycle: maps(s.LastCycle)}
