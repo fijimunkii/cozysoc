@@ -186,7 +186,12 @@ side of it. If the controller did not drain, those logs may be incomplete.
 ## Restricted HTTPS TCP peer
 
 The HTTPS lab adds a test-only [libslirp](https://gitlab.freedesktop.org/slirp/libslirp)
-peer, baseline version 4.9.7 (BSD-3-Clause), supplied by Homebrew with pkgconf.
+peer, reviewed versions 4.9.7 and 4.9.8 (BSD-3-Clause), supplied by Homebrew with
+pkgconf; runners may have either. 4.9.8 was reviewed when Homebrew shipped it
+(2026-12-03); its
+changes are TCP socket lifecycle fixes (closing a listening socket on connect,
+freeing socket buffers, keep-alive probing for half-closed connections) and a
+code clarity fix, with no API change.
 It is compiled only into the disposable lab helper and is not linked into or
 installed with Cozy SOC. CI rejects a changed version until the baseline is
 reviewed. This is test infrastructure, not a new product security engine or
