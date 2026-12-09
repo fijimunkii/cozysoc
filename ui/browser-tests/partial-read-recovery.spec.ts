@@ -24,6 +24,7 @@ test("partial Activity and storage failures announce gaps and recover with a fre
         statusReads++;
         return statusReads === 3 ? reply({ error: "unavailable" }, 503) : reply(demoStatusRaw);
       case "/api/capabilities": return reply(demoCapabilitiesRaw);
+      case "/api/settings/device-names": return reply({ enabled: true, approval_on: false, included: false });
       case "/api/storage":
         storageReads++;
         return storageReads === 1 ? reply({ error: "unavailable" }, 503) : reply({
