@@ -1,34 +1,46 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
+import { RefreshTick, useAutoRead } from "../auto-read";
 import { adminLinkSharesWebCookieHost } from "./adguard-status";
 import { createWebOPNsenseCollectionClient, type OPNsenseCollectionClient, type OPNsenseCollectionReview, type OPNsenseCollectionResult } from "./opnsense-collection";
 import { loadOPNsenseStatus, type OPNsenseStatus } from "./opnsense-status";
 
 const defaultCollectionClient = createWebOPNsenseCollectionClient();
+type StatusLoader = (signal: AbortSignal) => Promise<OPNsenseStatus>;
 
-export function OPNsenseStatusPanel({ mode, load = loadOPNsenseStatus, collection = defaultCollectionClient, webHostname = window.location.hostname }: { mode: "live" | "demo"; load?: (signal: AbortSignal) => Promise<OPNsenseStatus>; collection?: OPNsenseCollectionClient; webHostname?: string }) {
-  const [status, setStatus] = useState<OPNsenseStatus | null>(null);
-  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+export interface OPNsenseStatusPanelProps {
+  mode: "live" | "demo";
+  load?: StatusLoader;
+  collection?: OPNsenseCollectionClient;
+  webHostname?: string;
+  /** Called after an approved collection answers, so saved router reports can be read again. */
+  onCollected?: (() => void) | undefined;
+}
+
+export function OPNsenseStatusPanel({ mode, load = loadOPNsenseStatus, collection = defaultCollectionClient, webHostname = window.location.hostname, onCollected }: OPNsenseStatusPanelProps) {
+  return <section className="product-card" aria-labelledby="opnsense-status-title">
+    <p className="eyebrow">External router</p>
+    <h2 id="opnsense-status-title">OPNsense</h2>
+    {mode === "demo" ? <p>Connect to the local controller to read a real OPNsense connection.</p> :
+      // A status read makes the controller ask the router, so it runs once
+      // when this card appears and again only when asked: the card does not
+      // follow the page's refresh.
+      <RefreshTick.Provider value={0}><LiveOPNsenseStatus load={load} collection={collection} webHostname={webHostname} onCollected={onCollected} /></RefreshTick.Provider>}
+    <details className="card-limits">
+      <summary>What this shows and what it does not</summary>
+      <p>This asks the saved router connection for its API version. A version response confirms this API read only; it does not prove network coverage or device presence.</p>
+      <p>Router neighbor reads require a separate review and one-use approval. This candidate still needs an owned-router compatibility and permission lab.</p>
+      <p>The admin link opens the router’s own page in a new tab. Cozy SOC passes no saved API credential in the link.</p>
+    </details>
+  </section>;
+}
+
+function LiveOPNsenseStatus({ load, collection, webHostname, onCollected }: { load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined }) {
+  const { state, reading, reload } = useAutoRead(load);
   const [review, setReview] = useState<OPNsenseCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<OPNsenseCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => { request.current?.abort(); setStatus(null); setState("idle"); setReview(null); setCollectionResult(null); setCollectionState("idle"); }, [mode]);
-
-  const read = async () => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setStatus(null);
-    setState("loading");
-    try {
-      const result = await load(controller.signal);
-      if (!controller.signal.aborted) { setStatus(result); setState("idle"); }
-    } catch {
-      if (!controller.signal.aborted) setState("error");
-    }
-  };
+  const status = state.kind === "ready" ? state.data : null;
 
   const prepareCollection = async () => {
     setCollectionState("loading");
@@ -42,46 +54,54 @@ export function OPNsenseStatusPanel({ mode, load = loadOPNsenseStatus, collectio
     setCollectionState("loading");
     const pending = review;
     setReview(null);
-    try { setCollectionResult(await collection.decide(pending, approve)); setCollectionState("idle"); }
-    catch { setCollectionState("error"); }
+    try {
+      const result = await collection.decide(pending, approve);
+      setCollectionResult(result);
+      setCollectionState("idle");
+      if (approve) onCollected?.();
+    } catch {
+      setCollectionState("error");
+      // The read may have saved reports before the answer was lost.
+      if (approve) onCollected?.();
+    }
   };
 
-  return <section className="product-card" aria-labelledby="opnsense-status-title">
-    <p className="eyebrow">External router</p>
-    <h2 id="opnsense-status-title">OPNsense</h2>
-    <p>Read the saved router connection on request. A version response confirms this API read only; it does not prove network coverage or device presence.</p>
-    {mode === "demo" ? <p>Connect to the local controller to read a real OPNsense connection.</p> : <>
-      <button type="button" className="secondary-action" onClick={() => void read()} disabled={state === "loading" || review !== null}>{state === "loading" ? "Reading OPNsense status…" : status ? "Refresh OPNsense status" : "Read OPNsense status"}</button>
-      {state === "error" ? <p role="alert">OPNsense status is unavailable. Check the router and its protected credential, then try again.</p> : null}
-      {status && !status.connected ? <p>No OPNsense router is connected. Connect an owned instance from the native foreground command.</p> : null}
-      {status?.connected && status.endpoint ? <>
-        <dl className="tools-facts">
-          <div><dt>Approved router</dt><dd><code>{status.endpoint}</code></dd></div>
-          <div><dt>API version</dt><dd>{status.version}</dd></div>
-        </dl>
-        <p>Router neighbor reads require a separate review and one-use approval. This candidate still needs an owned-router compatibility and permission lab.</p>
+  return <div aria-busy={reading}>
+    {state.kind === "loading" ? <p role="status">Checking OPNsense…</p> : null}
+    {state.kind === "error" ? <>
+      <p role="alert">OPNsense status could not be read. Check the router and its protected credential.</p>
+      <button type="button" className="secondary-action" onClick={reload}>Try again</button>
+    </> : null}
+    {status && !status.connected ? <p>Not connected. Connect a router you own with <code>cozysoc opnsense-connect</code> in Terminal.</p> : null}
+    {status?.connected && status.endpoint ? <>
+      <dl className="tools-facts">
+        <div><dt>Approved router</dt><dd><code>{status.endpoint}</code></dd></div>
+        <div><dt>API version</dt><dd>{status.version}</dd></div>
+      </dl>
+      <div className="tools-actions">
+        <button type="button" className="secondary-action" onClick={reload} disabled={reading || review !== null}>{reading ? "Checking OPNsense…" : "Check again"}</button>
         {!review ? <button type="button" className="secondary-action" disabled={collectionState === "loading"} onClick={() => void prepareCollection()}>Review one router neighbor collection</button> : null}
-        {review ? <div className="tools-collection-review">
-          <h3>Review one router neighbor read</h3>
-          <p>Cozy SOC will request the ARP and NDP tables once from <code>{review.endpoint}</code>, with a 2 MiB cap per response, and consider up to {review.max_rows_per_family} rows from each. In-scope IP and hardware addresses become local, short-lived router-reported evidence. No router or network settings change.</p>
-          <dl className="tools-facts">
-            <div><dt>Enrolled scope</dt><dd><code>{review.scope_id}</code></dd></div>
-            <div><dt>Interface</dt><dd>{review.interface.interface_name} (index {review.interface.interface_index})</dd></div>
-            <div><dt>Prefixes</dt><dd>{review.interface.prefixes.join(", ")}</dd></div>
-            <div><dt>Approval expires</dt><dd>{new Date(review.expires_at).toLocaleString()}</dd></div>
-          </dl>
-          <p>Router tables can be stale, omit other networks, and cannot establish current device presence, identity, local traffic, or complete coverage.</p>
-          <button type="button" className="primary-action" disabled={collectionState === "loading"} onClick={() => void decideCollection(true)}>Approve one read</button>{" "}
-          <button type="button" className="secondary-action" disabled={collectionState === "loading"} onClick={() => void decideCollection(false)}>Decline</button>
-        </div> : null}
-        {collectionState === "loading" ? <p>Working with OPNsense…</p> : null}
-        {collectionState === "error" ? <p role="alert">Collection could not be confirmed. Check the current connection and saved router reports before choosing another one-shot read.</p> : null}
-        {collectionResult?.outcome === "declined" ? <p>No router neighbor read was approved.</p> : null}
-        {collectionResult?.result ? <p>Read {collectionResult.result.read} router rows; saved {collectionResult.result.inserted}, deduplicated {collectionResult.result.deduplicated}, skipped {collectionResult.result.skipped_outside_scope} outside the scope and {collectionResult.result.skipped_duplicate} duplicate rows.{collectionResult.result.ipv4_truncated || collectionResult.result.ipv6_truncated ? " A per-family row limit was reached; earlier rows may be missing." : ""} This is not a coverage measurement.</p> : null}
-        {adminLinkSharesWebCookieHost(status.endpoint, webHostname) ?
-          <p>The router shares this browser session’s host. Open its admin page in a separate browser profile; Cozy SOC withholds the direct link so its local session cookie is not sent to the router.</p> :
-          <><a className="secondary-action" href={status.endpoint} target="_blank" rel="noopener noreferrer">Open OPNsense admin UI</a><p>This opens the router’s own page in a new tab. Cozy SOC passes no saved API credential in the link.</p></>}
-      </> : null}
-    </>}
-  </section>;
+        {!adminLinkSharesWebCookieHost(status.endpoint, webHostname) ? <a className="secondary-action" href={status.endpoint} target="_blank" rel="noopener noreferrer">Open OPNsense admin UI</a> : null}
+      </div>
+      {review ? <div className="tools-collection-review">
+        <h3>Review one router neighbor read</h3>
+        <p>Cozy SOC will request the ARP and NDP tables once from <code>{review.endpoint}</code>, with a 2 MiB cap per response, and consider up to {review.max_rows_per_family} rows from each. In-scope IP and hardware addresses become local, short-lived router-reported evidence. No router or network settings change.</p>
+        <dl className="tools-facts">
+          <div><dt>Enrolled scope</dt><dd><code>{review.scope_id}</code></dd></div>
+          <div><dt>Interface</dt><dd>{review.interface.interface_name} (index {review.interface.interface_index})</dd></div>
+          <div><dt>Prefixes</dt><dd>{review.interface.prefixes.join(", ")}</dd></div>
+          <div><dt>Approval expires</dt><dd>{new Date(review.expires_at).toLocaleString()}</dd></div>
+        </dl>
+        <p>Router tables can be stale, omit other networks, and cannot establish current device presence, identity, local traffic, or complete coverage.</p>
+        <button type="button" className="primary-action" disabled={collectionState === "loading"} onClick={() => void decideCollection(true)}>Approve one read</button>{" "}
+        <button type="button" className="secondary-action" disabled={collectionState === "loading"} onClick={() => void decideCollection(false)}>Decline</button>
+      </div> : null}
+      {collectionState === "loading" ? <p>Working with OPNsense…</p> : null}
+      {collectionState === "error" ? <p role="alert">Collection could not be confirmed. Check the current connection and saved router reports before choosing another one-shot read.</p> : null}
+      {collectionResult?.outcome === "declined" ? <p>No router neighbor read was approved.</p> : null}
+      {collectionResult?.result ? <p>Read {collectionResult.result.read} router rows; saved {collectionResult.result.inserted}, deduplicated {collectionResult.result.deduplicated}, skipped {collectionResult.result.skipped_outside_scope} outside the scope and {collectionResult.result.skipped_duplicate} duplicate rows.{collectionResult.result.ipv4_truncated || collectionResult.result.ipv6_truncated ? " A per-family row limit was reached; earlier rows may be missing." : ""} This is not a coverage measurement.</p> : null}
+      {adminLinkSharesWebCookieHost(status.endpoint, webHostname) ?
+        <p>The router shares this browser session’s host. Open its admin page in a separate browser profile; Cozy SOC withholds the direct link so its local session cookie is not sent to the router.</p> : null}
+    </> : null}
+  </div>;
 }

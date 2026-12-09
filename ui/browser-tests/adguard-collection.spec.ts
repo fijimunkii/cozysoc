@@ -13,6 +13,9 @@ test("AdGuard Home query history needs a separate bounded browser review", async
       case "/api/devices": return reply({ configured: false, as_of: new Date().toISOString(), devices: [], truncated: false });
       case "/api/status": return reply(demoStatusRaw);
       case "/api/capabilities": return reply(demoCapabilitiesRaw);
+      case "/api/devices/deletions": return reply({ deletions: [], truncated: false });
+      case "/api/opnsense/status": return reply({ connected: false });
+      case "/api/opnsense/neighbors": return reply({ scope_enrolled: false, as_of: new Date().toISOString(), reports: [], truncated: false });
       case "/api/adguard/status":
         statusReads++;
         return reply({ connected: true, endpoint: "https://192.0.2.5:3000", version: "v0.107.79", running: true,
@@ -42,10 +45,15 @@ test("AdGuard Home query history needs a separate bounded browser review", async
   await page.setViewportSize({ width: 320, height: 740 });
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
-  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  // The instance is asked only once the Tools page is opened, and then by itself.
   expect(statusReads).toBe(0); expect(reviews).toBe(0); expect(runs).toBe(0);
-  await page.getByRole("button", { name: "Read AdGuard Home status" }).click();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await expect(page.getByRole("button", { name: "Review one DNS history collection" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Read AdGuard Home status/ })).toHaveCount(0);
+  // A refresh of the page's own evidence does not ask the instance again.
+  await page.getByRole("button", { name: "Refresh evidence" }).click();
+  await expect(page.getByRole("button", { name: "Review one DNS history collection" })).toBeVisible();
+  await page.getByText("Filter lists reported by AdGuard Home · 1 blocklists, 0 allowlists").click();
   await expect(page.getByText("ExampleUnbrokenFilterSourceNameWithManyCharacters")).toBeVisible();
   await expect(page.getByText(/12 rules/)).toBeVisible();
   await expect(page.getByText(/private.example/)).toHaveCount(0);
@@ -66,4 +74,7 @@ test("AdGuard Home query history needs a separate bounded browser review", async
   await page.getByRole("button", { name: "Approve one read" }).click();
   await expect(page.getByText(/Read 2 recent queries; saved 1/)).toBeVisible();
   expect(reviews).toBe(2); expect(runs).toBe(2);
+  expect(statusReads).toBe(1);
+  await page.getByRole("button", { name: "Check again" }).click();
+  await expect.poll(() => statusReads).toBe(2);
 });
