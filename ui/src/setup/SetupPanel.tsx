@@ -45,11 +45,17 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   const previousRead = useRef(data);
   const previousStage = useRef(stage);
   const focusAfterMutation = useRef(false);
+  const stageWhenActed = useRef<typeof stage | null>(null);
   const disableOpenedVerified = useRef(false);
 
   useEffect(() => {
     if (previousRead.current === data) return;
-    if (focusAfterMutation.current && previousStage.current !== stage) heading.current?.focus();
+    // Focus follows a step the person's own action brought about. The step is
+    // compared with the one shown when they acted, not only with the last one
+    // shown: an ordinary refresh can show the new step first, without moving
+    // focus, while a second request of the same action is still pending.
+    if (focusAfterMutation.current && (previousStage.current !== stage || (stageWhenActed.current !== null && stageWhenActed.current !== stage))) heading.current?.focus();
+    if (focusAfterMutation.current) stageWhenActed.current = null;
     focusAfterMutation.current = false;
     previousRead.current = data;
     previousStage.current = stage;
@@ -70,6 +76,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   async function authorizeAndStart(network: NetworkInterface): Promise<void> {
     setPending("enroll-and-enable");
     setError(null);
+    stageWhenActed.current = stage;
     try {
       await client.enrollNetwork(network);
     } catch (error: unknown) {
@@ -79,11 +86,9 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
         onChanged();
       }
       setPending(null);
+      stageWhenActed.current = null;
       return;
     }
-    // The network is authorized now. A refresh may show the next step before
-    // the enable answers; focus follows the step whenever it changes.
-    focusAfterMutation.current = true;
     try {
       await client.enableDeviceWatch();
     } catch (error: unknown) {
@@ -101,7 +106,8 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
     else if (panel === "disable-review") disableReviewHeading.current?.focus();
     else if (panel === "retirement-review") retirementReviewHeading.current?.focus();
     else if (previousPanel.current === "paused") heading.current?.focus();
-    else if (previousPanel.current === "enrollment-review") reviewSelectionButton.current?.focus();
+    // A disabled button cannot take focus; the step's heading takes it then.
+    else if (previousPanel.current === "enrollment-review") (reviewSelectionButton.current?.disabled ? heading.current : reviewSelectionButton.current)?.focus();
     else if (previousPanel.current === "disable-review") pauseDeviceWatchButton.current?.focus();
     else if (previousPanel.current === "retirement-review") reviewRetirementButton.current?.focus();
     previousPanel.current = panel;
@@ -214,6 +220,9 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
               <button type="button" className="quiet-button" onClick={() => setDismissed(true)}>Not now</button>
               <button ref={reviewSelectionButton} type="button" className="primary-action" disabled={selectedNetwork === undefined || pending !== null} onClick={() => {
                 if (selectedNetwork === undefined) return;
+                // Reviewing an interface is the person's pick of it: it stays
+                // selected if another one appears while they read the review.
+                setSelected(selectedNetwork.interface_name);
                 setReviewedNetwork({ ...selectedNetwork, prefixes: [...selectedNetwork.prefixes] });
                 setReviewInvalidated(false);
               }}>Review selection</button>

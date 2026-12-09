@@ -305,7 +305,43 @@ describe("SetupPanel", () => {
     expect(setup.enrollNetwork).not.toHaveBeenCalled();
   });
 
-  it("moves focus to the next step when a refresh shows the authorization before a refused start answers", async () => {
+  it("keeps a review usable when another interface appears while it is open, since what was reviewed has not changed", () => {
+    const setup = client();
+    const { rerender } = render(<SetupPanel data={data({ candidates: [candidate] })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    rerender(<SetupPanel data={data({ candidates: [candidate, otherCandidate] })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Authorize and start Device Watch" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Authorize only" }).hasAttribute("disabled")).toBe(false);
+    // Going back, the reviewed interface is still the selection, and focus has somewhere to land.
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect((screen.getByRole("radio", { name: /en0/i }) as HTMLInputElement).checked).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review selection" }));
+  });
+
+  it("does not move focus on a refresh that changes nothing while the start is pending, and still moves it when the refused start answers", async () => {
+    let refuse!: (error: Error) => void;
+    const setup = client({ enableDeviceWatch: vi.fn(() => new Promise<never>((_resolve, reject) => { refuse = reject; })) });
+    const changed = vi.fn();
+    const tree = (state: Parameters<typeof data>[0]) => <><button type="button">Elsewhere</button><SetupPanel data={data(state)} client={setup} onChanged={changed} onReviewCoverage={() => undefined} /></>;
+    const { rerender } = render(tree({ candidates: [candidate] }));
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
+    await waitFor(() => expect(setup.enableDeviceWatch).toHaveBeenCalledTimes(1));
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    elsewhere.focus();
+    // A refresh read before the authorization, then one that shows it: neither is the person's doing.
+    rerender(tree({ candidates: [candidate] }));
+    expect(document.activeElement).toBe(elsewhere);
+    rerender(tree({ enrolled: true, candidates: [candidate] }));
+    expect(document.activeElement).toBe(elsewhere);
+    // The start is refused: the refresh that follows moves focus to the step it left them on.
+    await act(async () => { refuse(new SetupRequestError("precondition_failed", "required prerequisites are not satisfied", 412)); });
+    rerender(tree({ enrolled: true, candidates: [candidate] }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Enable Device Watch when you are ready" }));
+  });
+
+  it("moves focus to the next step once a refused start has answered, even though a refresh showed that step first", async () => {
     let refuse!: (error: Error) => void;
     const setup = client({ enableDeviceWatch: vi.fn(() => new Promise<never>((_resolve, reject) => { refuse = reject; })) });
     const changed = vi.fn();
@@ -313,13 +349,12 @@ describe("SetupPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
     fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
     await waitFor(() => expect(setup.enableDeviceWatch).toHaveBeenCalledTimes(1));
-    // The page's own refresh sees the authorization while the start is pending.
     rerender(<SetupPanel data={data({ enrolled: true, candidates: [candidate] })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
-    const heading = screen.getByRole("heading", { name: "Enable Device Watch when you are ready" });
-    expect(document.activeElement).toBe(heading);
     await act(async () => { refuse(new SetupRequestError("precondition_failed", "required prerequisites are not satisfied", 412)); });
-    expect(screen.getByRole("alert").textContent).toContain("monitoring was not enabled");
     expect(changed).toHaveBeenCalledTimes(1);
+    rerender(<SetupPanel data={data({ enrolled: true, candidates: [candidate] })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Enable Device Watch when you are ready" }));
+    expect(screen.getByRole("alert").textContent).toContain("monitoring was not enabled");
   });
 
   it("authorizes and starts Device Watch in one reviewed step, as two requests in order", async () => {
