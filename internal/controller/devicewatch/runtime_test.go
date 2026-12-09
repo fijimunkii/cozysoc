@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,9 @@ func TestRuntimeFlowsPassiveNeighborIntoTemporalPresence(t *testing.T) {
 	if device.State != PresenceVisible || !device.FirstSeen.Equal(now) || !device.LastSeen.Equal(now) {
 		t.Fatalf("unexpected device presence: %+v", device)
 	}
+	if !reflect.DeepEqual(device.IPAddresses, []string{"192.168.1.10"}) || !reflect.DeepEqual(device.HardwareAddresses, []string{"aa:bb:cc:dd:ee:01"}) {
+		t.Fatalf("the list row does not carry the observed neighbor's addresses: %+v", device)
+	}
 	if snapshotter.calls != 1 {
 		t.Fatalf("snapshot calls = %d, want 1", snapshotter.calls)
 	}
@@ -198,6 +202,30 @@ func TestRuntimeRequiresAtomicEvidence(t *testing.T) {
 	_, err = newRuntime(store, ingestor, slog.Default(), fakeInspector{}, &fakeSnapshotter{}, 10*time.Second)
 	if err == nil || !strings.Contains(err.Error(), "requires atomic batch evidence") {
 		t.Fatal("runtime accepted a non-atomic evidence queue", err)
+	}
+}
+
+func TestPresenceCarriesBoundedAddressesByKind(t *testing.T) {
+	at := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
+	summary := storage.DeviceEvidenceSummary{Device: domain.Device{ID: "device.one", CreatedAt: at}, FirstSeen: at, LastSeen: at}
+	if presence := PresenceFromEvidence(summary, at); presence.IPAddresses != nil || presence.HardwareAddresses != nil {
+		t.Fatalf("a device without address evidence must carry no address fields: %+v", presence)
+	}
+	summary.Addresses = []storage.DeviceAddress{
+		{Kind: domain.ClaimIPv4, Value: "192.0.2.6", ObservedAt: at},
+		{Kind: domain.ClaimIPv6, Value: "fe80::6", ObservedAt: at},
+		{Kind: domain.ClaimMAC, Value: "02:00:00:00:00:06", ObservedAt: at},
+		{Kind: domain.ClaimHostname, Value: "lamp.local", ObservedAt: at},
+		{Kind: domain.ClaimIPv4, Value: "192.0.2.5", ObservedAt: at.Add(-time.Minute)},
+		{Kind: domain.ClaimIPv4, Value: "192.0.2.4", ObservedAt: at.Add(-2 * time.Minute)},
+		{Kind: domain.ClaimIPv4, Value: "192.0.2.3", ObservedAt: at.Add(-3 * time.Minute)},
+	}
+	presence := PresenceFromEvidence(summary, at)
+	if want := []string{"192.0.2.6", "fe80::6", "192.0.2.5", "192.0.2.4"}; !reflect.DeepEqual(presence.IPAddresses, want) {
+		t.Fatalf("IP addresses = %v, want the newest %d in order: %v", presence.IPAddresses, storage.MaxDeviceListAddresses, want)
+	}
+	if want := []string{"02:00:00:00:00:06"}; !reflect.DeepEqual(presence.HardwareAddresses, want) {
+		t.Fatalf("hardware addresses = %v, want %v", presence.HardwareAddresses, want)
 	}
 }
 

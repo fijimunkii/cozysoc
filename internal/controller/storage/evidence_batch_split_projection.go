@@ -132,7 +132,7 @@ func sortCorrectedSummaries(items []DeviceEvidenceSummary) {
 	sort.Slice(items, func(i, j int) bool { return items[i].Device.ID < items[j].Device.ID })
 }
 
-func (s *MixedIdentitySnapshot) listCorrectedDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery) (DeviceEvidencePage, error) {
+func (s *MixedIdentitySnapshot) listCorrectedDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery, read *deviceListRead) (DeviceEvidencePage, error) {
 	if s == nil || s.legacy == nil {
 		return DeviceEvidencePage{}, ErrEvidenceBatchData
 	}
@@ -145,7 +145,7 @@ func (s *MixedIdentitySnapshot) listCorrectedDeviceEvidence(ctx context.Context,
 		return DeviceEvidencePage{}, err
 	}
 	if len(splits.byObservation) == 0 {
-		return s.listMergedDeviceEvidence(ctx, q)
+		return s.listMergedDeviceEvidence(ctx, q, read)
 	}
 	byID := map[string]DeviceEvidenceSummary{}
 	addCorrected := func(id string) error {
@@ -170,7 +170,7 @@ func (s *MixedIdentitySnapshot) listCorrectedDeviceEvidence(ctx context.Context,
 	cursor := q.AfterID
 	pageSize := min(MaxQueryLimit, q.Limit+len(splits.bySource)+1)
 	for {
-		page, err := s.listMergedDeviceEvidence(ctx, DeviceEvidenceQuery{ScopeID: q.ScopeID, AsOf: q.AsOf, AfterID: cursor, Limit: pageSize})
+		page, err := s.listMergedDeviceEvidence(ctx, DeviceEvidenceQuery{ScopeID: q.ScopeID, AsOf: q.AsOf, AfterID: cursor, Limit: pageSize}, read)
 		if err != nil {
 			return DeviceEvidencePage{}, err
 		}

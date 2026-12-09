@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -374,6 +375,84 @@ func TestWebHandlerDevicesReadBoundary(t *testing.T) {
 	}
 }
 
+func TestWebHandlerDevicesAddressBoundary(t *testing.T) {
+	uiDir := testUIDir(t)
+	const host = "127.0.0.1:43821"
+	handler := newWebHandler(host, uiDir, testBootstrapToken, testSessionToken, func(context.Context) (coverageEnvelope, error) {
+		return testCoverageEnvelope(), nil
+	})
+	read := func(ip, hardware []string) *httptest.ResponseRecorder {
+		t.Helper()
+		handler.loadDevices = func(context.Context) (api.DeviceList, error) {
+			list := testDeviceList()
+			list.Devices[0].IPAddresses, list.Devices[0].HardwareAddresses = ip, hardware
+			return list, nil
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, authenticatedRequest(http.MethodGet, "http://"+host+"/api/devices", nil))
+		return response
+	}
+
+	response := read([]string{"192.0.2.10", "fe80::1", "2001:db8::10", "192.0.2.11"}, []string{"02:00:00:00:00:0a", "02:00:00:00:00:0b:0c:0d"})
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid addresses: status=%d body=%s", response.Code, response.Body.String())
+	}
+	if want := `"ip_addresses":["192.0.2.10","fe80::1","2001:db8::10","192.0.2.11"],"hardware_addresses":["02:00:00:00:00:0a","02:00:00:00:00:0b:0c:0d"]`; !strings.Contains(response.Body.String(), want) {
+		t.Fatalf("device addresses were not passed through in order: %s", response.Body.String())
+	}
+	if response := read(nil, nil); response.Code != http.StatusOK || strings.Contains(response.Body.String(), "addresses") {
+		t.Fatalf("an answer without addresses: status=%d body=%s", response.Code, response.Body.String())
+	}
+	// An empty array is the same as an absent one and is not forwarded.
+	if response := read([]string{}, []string{}); response.Code != http.StatusOK || strings.Contains(response.Body.String(), "addresses") {
+		t.Fatalf("an answer with empty address arrays: status=%d body=%s", response.Code, response.Body.String())
+	}
+	// Eight hexadecimal octets are both an EUI-64 and an IPv6 address, so one
+	// text can rightly appear in both arrays of a row.
+	const both = "12:34:56:78:9a:bc:de:f0"
+	if response := read([]string{both}, []string{both}); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"ip_addresses":["`+both+`"],"hardware_addresses":["`+both+`"]`) {
+		t.Fatalf("one text as both an IP and a hardware address: status=%d body=%s", response.Code, response.Body.String())
+	}
+	// Every canonical spelling the controller can produce is one the browser
+	// parser accepts; ui/src/devices/devices.test.ts lists the same forms.
+	for _, canonical := range []string{"::", "::1", "1::", "2001:db8::", "1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:0", "0:2:3:4:5:6:7:8", "1:0:3:4:5:6:7:8", "1::4:0:0:7:8", "1:0:0:4::8", "ff02::fb", "fe80::1c69:7aff:fea7:ab52", "::ffff:0.0.0.1", "::fffe:c000:201", "::ffff:192.0.2.1", "0.0.0.0", "255.255.255.255"} {
+		if address, err := netip.ParseAddr(canonical); err != nil || address.String() != canonical {
+			t.Fatalf("%q is not the canonical text of an address (%v)", canonical, err)
+		}
+		if response := read([]string{canonical}, nil); response.Code != http.StatusOK {
+			t.Fatalf("canonical %q: status=%d body=%s", canonical, response.Code, response.Body.String())
+		}
+	}
+
+	// The controller's answer is untrusted: nothing outside the documented
+	// shape reaches the browser, and no part of the list is served without it.
+	for name, addresses := range map[string][2][]string{
+		"too many IP addresses":       {{"192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"}, nil},
+		"too many hardware addresses": {nil, {"02:00:00:00:00:01", "02:00:00:00:00:02", "02:00:00:00:00:03", "02:00:00:00:00:04", "02:00:00:00:00:05"}},
+		"hostname as IP":              {{"router.example"}, nil},
+		"IP with a port":              {{"192.0.2.1:80"}, nil},
+		"zoned IPv6":                  {{"fe80::1%en0"}, nil},
+		"non-canonical IPv6":          {{"FE80:0:0:0:0:0:0:1"}, nil},
+		"leading-zero IPv4":           {{"192.0.02.1"}, nil},
+		"IPv4-mapped spelled as IPv4": {{"::ffff:192.0.2.1 "}, nil},
+		"repeated IP":                 {{"192.0.2.1", "192.0.2.1"}, nil},
+		"markup in IP":                {{"<script>"}, nil},
+		"empty IP":                    {{""}, nil},
+		"uppercase hardware":          {nil, {"02:00:00:00:00:AB"}},
+		"hyphenated hardware":         {nil, {"02-00-00-00-00-ab"}},
+		"short hardware":              {nil, {"02:00:00:00:ab"}},
+		"long hardware":               {nil, {"02:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:01"}},
+		"control character":           {nil, {"02:00:00:00:00:ab\n"}},
+		"repeated hardware":           {nil, {"02:00:00:00:00:ab", "02:00:00:00:00:ab"}},
+		"empty hardware":              {nil, {""}},
+	} {
+		response := read(addresses[0], addresses[1])
+		if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), `"error":"controller_unavailable"`) || strings.Contains(response.Body.String(), "Living Room TV") {
+			t.Fatalf("%s: status=%d body=%s", name, response.Code, response.Body.String())
+		}
+	}
+}
+
 func TestWebHandlerDevicesControllerUnavailable(t *testing.T) {
 	uiDir := testUIDir(t)
 	const host = "127.0.0.1:43821"
@@ -395,13 +474,13 @@ func testDeviceList() api.DeviceList {
 		Configured: true,
 		ScopeID:    "scope.home",
 		AsOf:       time.Date(2026, 9, 10, 1, 0, 0, 0, time.UTC),
-		Devices: []api.DevicePresence{{
+		Devices: []api.ListedDevice{{DevicePresence: api.DevicePresence{
 			ID:        "device.one",
 			UserLabel: "Living Room TV",
 			FirstSeen: time.Date(2026, 9, 9, 20, 0, 0, 0, time.UTC),
 			LastSeen:  time.Date(2026, 9, 10, 0, 59, 0, 0, time.UTC),
 			State:     "visible",
-		}},
+		}}},
 		Truncated: false,
 	}
 }

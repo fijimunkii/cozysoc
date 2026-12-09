@@ -17,6 +17,9 @@ type DeviceEvidenceSummary struct {
 	Device    domain.Device `json:"device"`
 	FirstSeen time.Time     `json:"first_seen"`
 	LastSeen  time.Time     `json:"last_seen"`
+	// Addresses is filled only by the device list: at most
+	// MaxDeviceListAddresses IP and as many hardware addresses, newest first.
+	Addresses []DeviceAddress `json:"addresses,omitempty"`
 }
 
 type DeviceEvidenceQuery struct {
@@ -253,19 +256,25 @@ func deviceEvidencePage(devices []DeviceEvidenceSummary, limit int) DeviceEviden
 	}
 	return page
 }
+
+// ListDeviceEvidence reads the legacy tables only. The page and its addresses
+// come from one statement, so they describe one database state.
 func (s *Store) ListDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery) (DeviceEvidencePage, error) {
 	now := s.now().UTC()
 	q, err := normalizeDeviceEvidenceQuery(query, now)
 	if err != nil {
 		return DeviceEvidencePage{}, err
 	}
-	devices, err := listLegacyDeviceEvidence(ctx, s.conn, now, q)
+	devices, err := listLegacyDeviceEvidenceWithAddresses(ctx, s.conn, now, q)
 	if err != nil {
 		return DeviceEvidencePage{}, err
 	}
 	return deviceEvidencePage(devices, q.Limit), nil
 }
-func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, now time.Time, query DeviceEvidenceQuery) ([]DeviceEvidenceSummary, error) {
+
+// legacyDeviceEvidencePageSQL selects one page of devices with retained legacy
+// evidence, plus one lookahead row, with its bound arguments.
+func legacyDeviceEvidencePageSQL(now time.Time, query DeviceEvidenceQuery) (string, []any) {
 	args := []any{query.ScopeID, unixNanos(query.AsOf), unixNanos(now)}
 	cursor := ""
 	if query.AfterID != "" {
@@ -273,7 +282,7 @@ func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, n
 		args = append(args, query.AfterID)
 	}
 	args = append(args, query.Limit+1)
-	rows, err := reader.QueryContext(ctx, `SELECT d.id, d.user_label, d.created_at_ns, d.retired_at_ns,
+	return `SELECT d.id AS id, d.user_label AS user_label, d.created_at_ns AS created_at_ns, d.retired_at_ns AS retired_at_ns,
 		MAX(c.observed_at_ns) AS last_seen_ns
 		FROM devices d
 		JOIN device_claim_links l ON l.device_id = d.id
@@ -281,9 +290,30 @@ func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, n
 		WHERE c.scope_id = ?
 		  AND c.observed_at_ns <= ?
 		  AND c.expires_at_ns > ?
-		  AND d.retired_at_ns IS NULL`+cursor+`
+		  AND d.retired_at_ns IS NULL` + cursor + `
 		GROUP BY d.id, d.user_label, d.created_at_ns, d.retired_at_ns
-		ORDER BY d.id ASC LIMIT ?`, args...)
+		ORDER BY d.id ASC LIMIT ?`, args
+}
+
+func legacyDeviceEvidenceSummary(id string, userLabel sql.NullString, createdAt int64, retiredAt sql.NullInt64, lastSeen int64) DeviceEvidenceSummary {
+	var summary DeviceEvidenceSummary
+	summary.Device.ID = id
+	if userLabel.Valid {
+		summary.Device.UserLabel = userLabel.String
+	}
+	summary.Device.CreatedAt = time.Unix(0, createdAt).UTC()
+	if retiredAt.Valid {
+		value := time.Unix(0, retiredAt.Int64).UTC()
+		summary.Device.RetiredAt = &value
+	}
+	summary.FirstSeen = summary.Device.CreatedAt
+	summary.LastSeen = time.Unix(0, lastSeen).UTC()
+	return summary
+}
+
+func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, now time.Time, query DeviceEvidenceQuery) ([]DeviceEvidenceSummary, error) {
+	pageSQL, args := legacyDeviceEvidencePageSQL(now, query)
+	rows, err := reader.QueryContext(ctx, pageSQL, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list device evidence: %w", err)
 	}
@@ -291,28 +321,72 @@ func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, n
 
 	devices := make([]DeviceEvidenceSummary, 0, query.Limit+1)
 	for rows.Next() {
-		var summary DeviceEvidenceSummary
+		var id string
 		var userLabel sql.NullString
 		var createdAt, lastSeen int64
 		var retiredAt sql.NullInt64
-		if err := rows.Scan(&summary.Device.ID, &userLabel, &createdAt, &retiredAt, &lastSeen); err != nil {
+		if err := rows.Scan(&id, &userLabel, &createdAt, &retiredAt, &lastSeen); err != nil {
 			return nil, fmt.Errorf("scan device evidence: %w", err)
 		}
-		if userLabel.Valid {
-			summary.Device.UserLabel = userLabel.String
-		}
-		summary.Device.CreatedAt = time.Unix(0, createdAt).UTC()
-		if retiredAt.Valid {
-			value := time.Unix(0, retiredAt.Int64).UTC()
-			summary.Device.RetiredAt = &value
-		}
-		summary.FirstSeen = summary.Device.CreatedAt
-		summary.LastSeen = time.Unix(0, lastSeen).UTC()
-		devices = append(devices, summary)
+		devices = append(devices, legacyDeviceEvidenceSummary(id, userLabel, createdAt, retiredAt, lastSeen))
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate device evidence: %w", err)
 	}
+	return devices, nil
+}
+
+// listLegacyDeviceEvidenceWithAddresses is listLegacyDeviceEvidence with each
+// row's addresses, read in the same statement as the page.
+func listLegacyDeviceEvidenceWithAddresses(ctx context.Context, reader identityQueryReader, now time.Time, query DeviceEvidenceQuery) ([]DeviceEvidenceSummary, error) {
+	pageSQL, args := legacyDeviceEvidencePageSQL(now, query)
+	args = append(args, query.Limit)
+	args = append(args, legacyDeviceAddressArgs(query.ScopeID, query.AsOf, now)...)
+	args = append(args, MaxDeviceListAddresses)
+	// lookahead holds the page with its extra row, which only proves that
+	// another page follows; addresses are ranked for the returned rows alone.
+	rows, err := reader.QueryContext(ctx, `WITH lookahead AS (`+pageSQL+`),
+		page AS (SELECT id FROM lookahead ORDER BY id ASC LIMIT ?), `+legacyDeviceAddressCTEs+`
+		SELECT lookahead.id, lookahead.user_label, lookahead.created_at_ns, lookahead.retired_at_ns, lookahead.last_seen_ns,
+			ranked.kind, ranked.value, ranked.at_ns
+		FROM lookahead
+		LEFT JOIN ranked ON ranked.device_id = lookahead.id AND ranked.position <= ?
+		ORDER BY lookahead.id ASC, ranked.position ASC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list device evidence: %w", err)
+	}
+	defer rows.Close()
+
+	devices := make([]DeviceEvidenceSummary, 0, query.Limit+1)
+	var times deviceAddressTimes
+	finish := func() {
+		if len(devices) != 0 {
+			devices[len(devices)-1].Addresses = times.list()
+		}
+	}
+	for rows.Next() {
+		var id string
+		var userLabel, kind, value sql.NullString
+		var createdAt, lastSeen int64
+		var retiredAt, at sql.NullInt64
+		if err := rows.Scan(&id, &userLabel, &createdAt, &retiredAt, &lastSeen, &kind, &value, &at); err != nil {
+			return nil, fmt.Errorf("scan device evidence: %w", err)
+		}
+		if len(devices) == 0 || devices[len(devices)-1].Device.ID != id {
+			finish()
+			devices = append(devices, legacyDeviceEvidenceSummary(id, userLabel, createdAt, retiredAt, lastSeen))
+			times = deviceAddressTimes{}
+		}
+		if kind.Valid && value.Valid && at.Valid {
+			if key, ok := listedDeviceAddress(domain.ClaimKind(kind.String), value.String); ok {
+				times.note(key, at.Int64)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate device evidence: %w", err)
+	}
+	finish()
 	return devices, nil
 }
 

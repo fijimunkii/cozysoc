@@ -291,7 +291,7 @@ func (h *controllerAPIHandler) Devices(ctx context.Context) (api.DeviceList, err
 	result := api.DeviceList{
 		Configured: configured,
 		AsOf:       asOf,
-		Devices:    []api.DevicePresence{},
+		Devices:    []api.ListedDevice{},
 	}
 	if !configured {
 		return result, nil
@@ -303,14 +303,18 @@ func (h *controllerAPIHandler) Devices(ctx context.Context) (api.DeviceList, err
 	}
 	result.ScopeID = presence.ScopeID
 	result.Truncated = presence.NextID != ""
-	result.Devices = make([]api.DevicePresence, 0, len(presence.Devices))
+	result.Devices = make([]api.ListedDevice, 0, len(presence.Devices))
 	for _, device := range presence.Devices {
-		result.Devices = append(result.Devices, api.DevicePresence{
-			ID:        device.ID,
-			UserLabel: device.UserLabel,
-			FirstSeen: device.FirstSeen,
-			LastSeen:  device.LastSeen,
-			State:     string(device.State),
+		result.Devices = append(result.Devices, api.ListedDevice{
+			DevicePresence: api.DevicePresence{
+				ID:        device.ID,
+				UserLabel: device.UserLabel,
+				FirstSeen: device.FirstSeen,
+				LastSeen:  device.LastSeen,
+				State:     string(device.State),
+			},
+			IPAddresses:       device.IPAddresses,
+			HardwareAddresses: device.HardwareAddresses,
 		})
 	}
 	return result, nil

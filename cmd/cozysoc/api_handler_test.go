@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,6 +185,11 @@ func TestControllerAPIHandlerListsConfiguredDevicePresence(t *testing.T) {
 				Device:    domain.Device{ID: "device.one", UserLabel: "Camera", CreatedAt: now.Add(-24 * time.Hour)},
 				FirstSeen: now.Add(-24 * time.Hour),
 				LastSeen:  now.Add(-time.Minute),
+				Addresses: []storage.DeviceAddress{
+					{Kind: domain.ClaimIPv4, Value: "192.0.2.10", ObservedAt: now.Add(-time.Minute)},
+					{Kind: domain.ClaimMAC, Value: "02:00:00:00:00:0a", ObservedAt: now.Add(-time.Minute)},
+					{Kind: domain.ClaimIPv6, Value: "fe80::a", ObservedAt: now.Add(-time.Hour)},
+				},
 			},
 			{
 				Device:    domain.Device{ID: "device.two", CreatedAt: now.Add(-48 * time.Hour)},
@@ -211,6 +218,25 @@ func TestControllerAPIHandlerListsConfiguredDevicePresence(t *testing.T) {
 	}
 	if list.Devices[1].State != "uncertain" {
 		t.Fatalf("stale device was not uncertain: %+v", list.Devices[1])
+	}
+	if !reflect.DeepEqual(list.Devices[0].IPAddresses, []string{"192.0.2.10", "fe80::a"}) || !reflect.DeepEqual(list.Devices[0].HardwareAddresses, []string{"02:00:00:00:00:0a"}) {
+		t.Fatalf("device addresses were not listed newest first by kind: %+v", list.Devices[0])
+	}
+	encoded, err := json.Marshal(list.Devices)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"ip_addresses":["192.0.2.10","fe80::a"],"hardware_addresses":["02:00:00:00:00:0a"]`; !strings.Contains(string(encoded), want) {
+		t.Fatalf("device list JSON %s does not contain %s", encoded, want)
+	}
+	// A device without address evidence carries neither field, so an answer
+	// from before the fields existed and one after read the same.
+	second, err := json.Marshal(list.Devices[1])
+	if err != nil || strings.Contains(string(second), "addresses") {
+		t.Fatalf("a device without addresses carried an address field: %s (%v)", second, err)
+	}
+	if api.MaxDeviceListAddresses != storage.MaxDeviceListAddresses {
+		t.Fatalf("the API bound %d and the storage bound %d differ", api.MaxDeviceListAddresses, storage.MaxDeviceListAddresses)
 	}
 }
 

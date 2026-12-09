@@ -189,6 +189,10 @@ type CapabilityList struct {
 	Capabilities         []capability.Instance `json:"capabilities"`
 }
 
+// MaxDeviceListAddresses bounds ip_addresses and hardware_addresses on one
+// device-list row.
+const MaxDeviceListAddresses = 4
+
 type DevicePresence struct {
 	ID        string    `json:"id"`
 	UserLabel string    `json:"user_label,omitempty"`
@@ -197,12 +201,25 @@ type DevicePresence struct {
 	State     string    `json:"state"`
 }
 
+// ListedDevice is one row of the device list: a device's presence and, in the
+// same JSON object, the addresses that label the row. The arrays are present
+// only for a device whose retained identity evidence carries an address: at
+// most MaxDeviceListAddresses of each, most recently observed first. IP
+// addresses are canonical IPv4 or IPv6 text without a zone; hardware addresses
+// are lowercase with colons. They are a short label, not the device's address
+// history, and a device's detail does not carry them.
+type ListedDevice struct {
+	DevicePresence
+	IPAddresses       []string `json:"ip_addresses,omitempty"`
+	HardwareAddresses []string `json:"hardware_addresses,omitempty"`
+}
+
 type DeviceList struct {
-	Configured bool             `json:"configured"`
-	ScopeID    string           `json:"scope_id,omitempty"`
-	AsOf       time.Time        `json:"as_of"`
-	Devices    []DevicePresence `json:"devices"`
-	Truncated  bool             `json:"truncated"`
+	Configured bool           `json:"configured"`
+	ScopeID    string         `json:"scope_id,omitempty"`
+	AsOf       time.Time      `json:"as_of"`
+	Devices    []ListedDevice `json:"devices"`
+	Truncated  bool           `json:"truncated"`
 }
 
 type DeviceDetailParams struct {

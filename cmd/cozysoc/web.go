@@ -778,7 +778,7 @@ func (h *webHandler) handleDevices(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), webRequestTimeout)
 	defer cancel()
 	devices, err := h.loadDevices(ctx)
-	if err != nil {
+	if err != nil || !webDeviceAddressesValid(devices.Devices) {
 		writeWebError(w, http.StatusServiceUnavailable, "controller_unavailable", "live devices are unavailable")
 		return
 	}

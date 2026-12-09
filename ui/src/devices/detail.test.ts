@@ -37,12 +37,18 @@ describe("device detail contract", () => {
       ...fixture,
       dns_history: [privateDNS], dns_history_truncated: false,
       credential: "hidden root field",
-      device: { ...fixture.device, credential: "hidden device field" },
+      device: { ...fixture.device, credential: "hidden device field", ip_addresses: ["192.0.2.99"], hardware_addresses: "02:00:00:00:00:99" },
       evidence: [{ ...fixture.evidence[0], credential: "hidden evidence field", source: { ...fixture.evidence[0]!.source, credential: "hidden source field" } }],
     };
     const detail = parseDeviceDetail(untrusted);
     const json = deviceEvidenceExportJSON(untrusted as unknown as DeviceDetail);
     expect(json).not.toContain("credential");
+    // The list's address label is not part of the detail projection or export,
+    // and is not read at all: a malformed one changes nothing.
+    expect(detail.device).not.toHaveProperty("ip_addresses");
+    expect(detail.device).not.toHaveProperty("hardware_addresses");
+    expect(json).not.toContain("192.0.2.99");
+    expect(json).not.toContain("02:00:00:00:00:99");
     const exported = JSON.parse(json);
     expect(exported).toEqual({ format: "cozysoc-device-evidence", version: 1, snapshot: { scope_id: detail.scope_id, as_of: detail.as_of, device: detail.device, evidence: detail.evidence, truncated: detail.truncated } });
     expect(json).not.toContain("private.example");
