@@ -51,7 +51,7 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
           brew install libslirp pkgconf
-          test "$(pkg-config --modversion slirp)" = 4.9.7
+          test "$(pkg-config --modversion slirp)" = 4.9.8
 
       - name: Run native Go and lab-harness regression checks
         run: |
