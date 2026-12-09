@@ -43,11 +43,17 @@ describe("one name for a device on every page", () => {
       { id: "finding.1", scope_id: "scope.home", observed_at: "2026-12-08T15:32:00Z", recorded_at: "2026-12-08T15:32:30Z", evidence_observation_id: "obs.old", evidence_retained: true, device_id: "device.server" },
       { id: "finding.2", scope_id: "scope.home", observed_at: "2026-12-08T12:54:00Z", recorded_at: "2026-12-08T12:54:30Z", evidence_observation_id: "obs.older", evidence_retained: true },
     ] });
-    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} devices={devices} load={vi.fn(async () => list)} acknowledge={vi.fn()} />);
+    const { unmount } = render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} devices={devices} devicesScope="scope.home" load={vi.fn(async () => list)} acknowledge={vi.fn()} />);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.getByRole("heading", { name: "garfield-server" })).toBeTruthy();
-    expect(screen.getByText(/192\.168\.1\.230 · c8:e2:65:d9:25:1a/)).toBeTruthy();
+    // Where it is now is said as now, with the router's name marked.
+    expect(screen.getByText(/Now: Name from your router · 192\.168\.1\.230 · c8:e2:65:d9:25:1a/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "New device" })).toBeTruthy();
+    // A device list read for another scope names nothing.
+    unmount();
+    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} devices={devices} devicesScope="scope.other" load={vi.fn(async () => list)} acknowledge={vi.fn()} />);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(screen.queryByRole("heading", { name: "garfield-server" })).toBeNull();
     expect(() => parseArrivalFindings({ as_of: "2026-12-09T17:00:00Z", truncated: false, items: [{ id: "finding.1", scope_id: "scope.home", observed_at: "2026-12-08T15:32:00Z", recorded_at: "2026-12-08T15:32:30Z", evidence_observation_id: "obs.old", evidence_retained: true, device_id: "not an id!" }] })).toThrow();
   });
 });

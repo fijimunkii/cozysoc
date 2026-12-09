@@ -395,7 +395,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
             : <ActivityPage activity={activeData.activity} mode={quality} devices={deviceMap} />
         ) : null}
-        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} devices={deviceMap} load={loadFindings} /> : null}
+        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} devices={deviceMap} devicesScope={activeData.devices?.scope_id} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
           <section className="product-card empty-product-state"><h2>No coverage reports yet</h2><p>The controller is reachable, but no capability has reported a coverage contract.</p></section>
         ) : null}

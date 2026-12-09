@@ -18,6 +18,8 @@ node_modules/
 
 # Local scratch/output
 .tmp/
+# A `go build ./cmd/cozysoc` from the repository root
+/cozysoc
 tmp/
 dist/
 coverage/
