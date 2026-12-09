@@ -1,8 +1,14 @@
 import { useState } from "react";
 
-import { RefreshTick, useAutoRead } from "../auto-read";
+import { RefreshTick, usePacedRead } from "../auto-read";
+import { shortTime } from "../quality/ConnectionSummary";
 import { adminLinkSharesWebCookieHost, loadAdGuardStatus, type AdGuardStatus } from "./adguard-status";
 import { createWebAdGuardCollectionClient, type AdGuardCollectionClient, type AdGuardCollectionReview, type AdGuardCollectionResult } from "./adguard-collection";
+
+// How long an answer from the external service is shown again before the card
+// asks the service by itself. "Check again" always asks.
+const externalStatusIntervalMS = 5 * 60_000;
+const isConnected = (status: { connected: boolean }) => status.connected;
 
 const defaultCollectionClient = createWebAdGuardCollectionClient();
 type StatusLoader = (signal: AbortSignal) => Promise<AdGuardStatus>;
@@ -12,9 +18,9 @@ export function AdGuardStatusPanel({ mode, load = loadAdGuardStatus, collection 
     <p className="eyebrow">External resolver</p>
     <h2 id="adguard-status-title">AdGuard Home</h2>
     {mode === "demo" ? <p>Connect to the local controller to read a real AdGuard Home connection.</p> :
-      // A status read makes the controller ask the AdGuard Home instance, so it
-      // runs once when this card appears and again only when asked: the card
-      // does not follow the page's refresh.
+      // A status read makes the controller ask the AdGuard Home instance, so the
+      // card does not follow the page's refresh. It asks when it appears,
+      // unless it asked within the last five minutes, and whenever it is told to.
       <RefreshTick.Provider value={0}><LiveAdGuardStatus load={load} collection={collection} webHostname={webHostname} /></RefreshTick.Provider>}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
@@ -27,7 +33,7 @@ export function AdGuardStatusPanel({ mode, load = loadAdGuardStatus, collection 
 }
 
 function LiveAdGuardStatus({ load, collection, webHostname }: { load: StatusLoader; collection: AdGuardCollectionClient; webHostname: string }) {
-  const { state, reading, reload } = useAutoRead(load);
+  const { state, reading, reload, readAt } = usePacedRead(load, externalStatusIntervalMS, isConnected);
   const [review, setReview] = useState<AdGuardCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<AdGuardCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");
@@ -78,6 +84,7 @@ function LiveAdGuardStatus({ load, collection, webHostname }: { load: StatusLoad
       </details>
       <div className="tools-actions">
         <button type="button" className="secondary-action" onClick={reload} disabled={reading || review !== null}>{reading ? "Checking AdGuard Home…" : "Check again"}</button>
+        {readAt !== null ? <span className="tools-checked-at">Checked <time dateTime={new Date(readAt).toISOString()}>{shortTime(new Date(readAt).toISOString())}</time></span> : null}
         {status.running && status.query_log_enabled && !review ? <button type="button" className="secondary-action" disabled={collectionState === "loading"} onClick={() => void prepareCollection()}>Review one DNS history collection</button> : null}
         {status.endpoint && !adminLinkSharesWebCookieHost(status.endpoint, webHostname) ? <a className="secondary-action" href={status.endpoint} target="_blank" rel="noopener noreferrer">Open AdGuard Home admin UI</a> : null}
       </div>

@@ -8,8 +8,8 @@ candidate targets the exact 26.7.4 API shape. A native, foreground-only
 credential. `opnsense-collect ENROLLED_SCOPE_ID` permits one separately approved
 ARP/NDP read; the authenticated local browser offers its own one-use review
 and approval for the same bounded collector. The Tools page makes a fresh
-status-only read once when it is opened and again only when the person asks,
-and can open a
+status-only read when the card appears, unless the card already has an answer
+from the last five minutes, and whenever the person asks, and can open a
 validated credential-free link to the router's own admin page. The link is
 withheld when the router shares the Cozy SOC web session's host. The status
 read does not follow the page's one-minute refresh, so the router is not

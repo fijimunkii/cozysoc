@@ -1,9 +1,15 @@
 import { useState } from "react";
 
-import { RefreshTick, useAutoRead } from "../auto-read";
+import { RefreshTick, usePacedRead } from "../auto-read";
+import { shortTime } from "../quality/ConnectionSummary";
 import { adminLinkSharesWebCookieHost } from "./adguard-status";
 import { createWebOPNsenseCollectionClient, type OPNsenseCollectionClient, type OPNsenseCollectionReview, type OPNsenseCollectionResult } from "./opnsense-collection";
 import { loadOPNsenseStatus, type OPNsenseStatus } from "./opnsense-status";
+
+// How long an answer from the external service is shown again before the card
+// asks the service by itself. "Check again" always asks.
+const externalStatusIntervalMS = 5 * 60_000;
+const isConnected = (status: { connected: boolean }) => status.connected;
 
 const defaultCollectionClient = createWebOPNsenseCollectionClient();
 type StatusLoader = (signal: AbortSignal) => Promise<OPNsenseStatus>;
@@ -22,9 +28,9 @@ export function OPNsenseStatusPanel({ mode, load = loadOPNsenseStatus, collectio
     <p className="eyebrow">External router</p>
     <h2 id="opnsense-status-title">OPNsense</h2>
     {mode === "demo" ? <p>Connect to the local controller to read a real OPNsense connection.</p> :
-      // A status read makes the controller ask the router, so it runs once
-      // when this card appears and again only when asked: the card does not
-      // follow the page's refresh.
+      // A status read makes the controller ask the router, so the card does
+      // not follow the page's refresh. It asks when it appears, unless it asked
+      // within the last five minutes, and whenever it is told to.
       <RefreshTick.Provider value={0}><LiveOPNsenseStatus load={load} collection={collection} webHostname={webHostname} onCollected={onCollected} /></RefreshTick.Provider>}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
@@ -36,7 +42,7 @@ export function OPNsenseStatusPanel({ mode, load = loadOPNsenseStatus, collectio
 }
 
 function LiveOPNsenseStatus({ load, collection, webHostname, onCollected }: { load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined }) {
-  const { state, reading, reload } = useAutoRead(load);
+  const { state, reading, reload, readAt } = usePacedRead(load, externalStatusIntervalMS, isConnected);
   const [review, setReview] = useState<OPNsenseCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<OPNsenseCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");
@@ -80,6 +86,7 @@ function LiveOPNsenseStatus({ load, collection, webHostname, onCollected }: { lo
       </dl>
       <div className="tools-actions">
         <button type="button" className="secondary-action" onClick={reload} disabled={reading || review !== null}>{reading ? "Checking OPNsense…" : "Check again"}</button>
+        {readAt !== null ? <span className="tools-checked-at">Checked <time dateTime={new Date(readAt).toISOString()}>{shortTime(new Date(readAt).toISOString())}</time></span> : null}
         {!review ? <button type="button" className="secondary-action" disabled={collectionState === "loading"} onClick={() => void prepareCollection()}>Review one router neighbor collection</button> : null}
         {!adminLinkSharesWebCookieHost(status.endpoint, webHostname) ? <a className="secondary-action" href={status.endpoint} target="_blank" rel="noopener noreferrer">Open OPNsense admin UI</a> : null}
       </div>

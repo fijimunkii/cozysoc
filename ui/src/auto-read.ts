@@ -74,3 +74,53 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, timeou
   }, []);
   return { state, reading, reload, show };
 }
+
+// The last answer of each paced loader and when it arrived, kept for the life
+// of the page so it outlives the card that asked.
+const pacedAnswers = new WeakMap<object, { at: number; data: unknown }>();
+
+export interface PacedReadResult<T> extends Omit<AutoReadResult<T>, "show"> {
+  // When the answer shown was read, or null while there is none.
+  readAt: number | null;
+}
+
+// usePacedRead is for a read that makes the controller contact another
+// service, such as a connected router or resolver. It does not follow the
+// app's refresh. The card reads when it appears, but an answer newer than
+// minIntervalMS is shown again instead of asking the service again, because a
+// card appears every time its page is opened or the tab is returned to.
+// `reload` is the user asking: it always asks the service. Only an answer for
+// which `contacted` is true is kept: one the controller gave without
+// contacting anything, such as "not connected", costs nothing to read again
+// and must not hide a connection made a moment ago.
+export function usePacedRead<T>(load: (signal: AbortSignal) => Promise<T>, minIntervalMS: number, contacted: (data: T) => boolean): PacedReadResult<T> {
+  const asked = useRef(false);
+  // Read through a ref, so a caller that passes a new function on every
+  // render does not make a new loader, and a new read, on every render.
+  const keep = useRef(contacted);
+  keep.current = contacted;
+  const paced = useCallback(async (signal: AbortSignal): Promise<{ at: number; data: T }> => {
+    const kept = pacedAnswers.get(load) as { at: number; data: T } | undefined;
+    const fresh = kept !== undefined && Date.now() - kept.at < minIntervalMS && Date.now() >= kept.at;
+    if (fresh && !asked.current) return kept;
+    asked.current = false;
+    try {
+      const answer = { at: Date.now(), data: await load(signal) };
+      if (keep.current(answer.data)) pacedAnswers.set(load, answer);
+      else pacedAnswers.delete(load);
+      return answer;
+    } catch (error) {
+      // An answer the service no longer confirms is not shown again later.
+      pacedAnswers.delete(load);
+      throw error;
+    }
+  }, [load, minIntervalMS]);
+  const { state, reading, reload } = useAutoRead(paced);
+  const ask = useCallback(() => { asked.current = true; reload(); }, [reload]);
+  return {
+    state: state.kind === "ready" ? { kind: "ready", data: state.data.data } : state,
+    reading,
+    reload: ask,
+    readAt: state.kind === "ready" ? state.data.at : null,
+  };
+}

@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RefreshTick, useAutoRead } from "./auto-read";
+import { RefreshTick, useAutoRead, usePacedRead } from "./auto-read";
 
 type Loader = (signal: AbortSignal) => Promise<string>;
 let controls: { reload: () => void; show: (data: string) => void; setTick: (value: number) => void; setLoad: (load: Loader) => void };
@@ -118,5 +118,76 @@ describe("useAutoRead", () => {
     await flush();
     unmount();
     expect(signal?.aborted).toBe(true);
+  });
+});
+
+describe("usePacedRead", () => {
+  type Status = { connected: boolean; version: string };
+  let ask: () => void;
+  function Card({ load }: { load: (signal: AbortSignal) => Promise<Status> }) {
+    const { state, reload, readAt } = usePacedRead(load, 300_000, (status) => status.connected);
+    ask = reload;
+    return <p data-testid="card">{state.kind === "ready" ? `${state.data.connected ? state.data.version : "not connected"} @${readAt}` : state.kind}</p>;
+  }
+  const card = () => screen.getByTestId("card").textContent;
+  const mount = (load: (signal: AbortSignal) => Promise<Status>, tick = 0) => render(<RefreshTick.Provider value={tick}><Card load={load} /></RefreshTick.Provider>);
+
+  it("asks the service when the card appears, then shows that answer again instead of asking, until it is old", async () => {
+    vi.setSystemTime(new Date("2026-09-10T12:00:00Z"));
+    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>().mockResolvedValueOnce({ connected: true, version: "v1" }).mockResolvedValue({ connected: true, version: "v2" });
+    const first = mount(load);
+    await flush();
+    const at = Date.parse("2026-09-10T12:00:00Z");
+    expect(card()).toBe(`v1 @${at}`);
+    // The card going away and coming back, as on a tab return, asks nothing.
+    first.unmount();
+    vi.setSystemTime(new Date("2026-09-10T12:04:59Z"));
+    const second = mount(load);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(card()).toBe(`v1 @${at}`);
+    second.unmount();
+    vi.setSystemTime(new Date("2026-09-10T12:05:00Z"));
+    mount(load);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(card()).toBe(`v2 @${Date.parse("2026-09-10T12:05:00Z")}`);
+  });
+
+  it("does not follow the app's refresh, and always asks when the user does", async () => {
+    vi.setSystemTime(new Date("2026-09-10T12:00:00Z"));
+    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>().mockResolvedValueOnce({ connected: true, version: "v1" }).mockResolvedValue({ connected: true, version: "v2" });
+    const view = mount(load);
+    await flush();
+    view.rerender(<RefreshTick.Provider value={1}><Card load={load} /></RefreshTick.Provider>);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    act(() => ask());
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(card()).toContain("v2");
+  });
+
+  it("keeps no answer the controller gave without contacting the service, and none after a failure", async () => {
+    const load = vi.fn<(signal: AbortSignal) => Promise<Status>>()
+      .mockResolvedValueOnce({ connected: false, version: "" }).mockResolvedValueOnce({ connected: true, version: "v1" })
+      .mockRejectedValueOnce(new Error("gone")).mockResolvedValue({ connected: true, version: "v2" });
+    const first = mount(load);
+    await flush();
+    expect(card()).toContain("not connected");
+    first.unmount();
+    // Connected a moment later in Terminal: the next look sees it at once.
+    const second = mount(load);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(card()).toContain("v1");
+    act(() => ask());
+    await flush();
+    expect(card()).toBe("error");
+    second.unmount();
+    mount(load);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(card()).toContain("v2");
   });
 });

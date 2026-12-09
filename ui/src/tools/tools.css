@@ -430,3 +430,4 @@
     grid-template-columns: 1fr;
   }
 }
+.tools-checked-at { margin-left: 12px; color: #6c7166; font-size: .82rem; }
