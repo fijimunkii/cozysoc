@@ -13,3 +13,12 @@
 .check-settings-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem; width: 100%; }
 .check-settings-fields label { display: block; width: 100%; min-width: 0; }
 .https-check-request { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; word-break: break-all; border: 1px solid #dedbd1; border-radius: 8px; padding: 1rem; background: #f8f7f2; }
+.saved-target-list { list-style: none; margin: 1rem 0; padding: 0; border-top: 1px solid #ebe8df; }
+.saved-target-list li { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; padding: .75rem 0; border-bottom: 1px solid #ebe8df; }
+.saved-target-list li span { min-width: 0; overflow-wrap: anywhere; }
+.saved-target-add { margin: 1rem 0; }
+.saved-target-add summary { cursor: pointer; color: #4e6651; font-weight: 600; }
+.saved-target-add summary:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }
+.saved-target-add form { margin-top: 1rem; }
+.saved-target-hint, .gateway-target-suggestion { color: #62675e; font-size: .88rem; line-height: 1.6; }
+.gateway-check code { overflow-wrap: anywhere; }

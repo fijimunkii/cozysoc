@@ -1,21 +1,41 @@
 import { useEffect, useRef, useState } from "react";
+import { useAutoRead } from "../auto-read";
+import { type CheckUnavailable, CheckUnavailableNotice, checkUnavailable } from "./check-unavailable";
 import { type GatewayCheckClient, type GatewayCheckResult, type GatewayCheckReview } from "./gateway-check";
 import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
 
-type Phase = { kind: "idle" | "reviewing" | "unavailable" | "running" | "unknown" } |
+type Phase = { kind: "idle" | "reviewing" | "running" | "unknown" } | { kind: "unavailable"; reason: CheckUnavailable } |
   { kind: "review"; review: GatewayCheckReview } | { kind: "result"; result: GatewayCheckResult };
+// Reads an address to offer in the form, such as the gateway that automatic
+// checks already use. It reads local state and sends nothing.
+export type GatewayTargetSuggestion = (signal: AbortSignal) => Promise<string | undefined>;
+interface Props {
+  mode: "live" | "demo"; client: GatewayCheckClient;
+  suggestTarget?: GatewayTargetSuggestion;
+  // Called when an approved check has an outcome, known or not, so the page
+  // can refresh the cards that show saved results.
+  onChanged?: () => void;
+}
+const noSuggestion: GatewayTargetSuggestion = async () => undefined;
+const dottedIPv4 = /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/;
 
-export function GatewayCheckPanel({ mode, client }: { mode: "live" | "demo"; client: GatewayCheckClient }) {
+export function GatewayCheckPanel({ mode, client, suggestTarget = noSuggestion, onChanged }: Props) {
   if (mode === "demo") return <section className="product-card local-quality gateway-check" aria-labelledby="gateway-check-title">
-    <p className="eyebrow">Network quality · active check</p><h2 id="gateway-check-title">Check a selected gateway</h2>
+    <p className="eyebrow">Network checks · run a check</p><h2 id="gateway-check-title">Check a selected gateway</h2>
     <p>Synthetic demo: gateway checks are unavailable. Return to live data to review a one-shot check.</p>
   </section>;
-  return <LiveGatewayCheckPanel client={client} />;
+  return <LiveGatewayCheckPanel client={client} suggestTarget={suggestTarget} onChanged={onChanged} />;
 }
 
-function LiveGatewayCheckPanel({ client }: { client: GatewayCheckClient }) {
-  const [target, setTarget] = useState("");
+function LiveGatewayCheckPanel({ client, suggestTarget, onChanged }: { client: GatewayCheckClient; suggestTarget: GatewayTargetSuggestion; onChanged: (() => void) | undefined }) {
+  // What the person typed, or null while the field is still untouched. An
+  // untouched field shows the suggested address, which only fills the form:
+  // nothing is reviewed or sent until the person asks for a review.
+  const [typed, setTyped] = useState<string | null>(null);
+  const suggestion = useAutoRead(suggestTarget);
+  const suggested = suggestion.state.kind === "ready" && suggestion.state.data !== undefined && dottedIPv4.test(suggestion.state.data) ? suggestion.state.data : "";
+  const target = typed ?? suggested;
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [reviewInvalid, setReviewInvalid] = useState(false);
   const busy = useRef(false);
@@ -42,7 +62,7 @@ function LiveGatewayCheckPanel({ client }: { client: GatewayCheckClient }) {
   }, [phase]);
 
   async function review() {
-    if (busy.current || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(target)) return;
+    if (busy.current || !dottedIPv4.test(target)) return;
     busy.current = true;
     setPhase({ kind: "reviewing" });
     try {
@@ -51,8 +71,8 @@ function LiveGatewayCheckPanel({ client }: { client: GatewayCheckClient }) {
         setReviewInvalid(Date.now() >= Date.parse(value.expires_at));
         setPhase({ kind: "review", review: value });
       }
-    } catch {
-      if (mounted.current) setPhase({ kind: "unavailable" });
+    } catch (error) {
+      if (mounted.current) setPhase({ kind: "unavailable", reason: checkUnavailable(error, "review") });
     } finally { busy.current = false; }
   }
 
@@ -66,26 +86,30 @@ function LiveGatewayCheckPanel({ client }: { client: GatewayCheckClient }) {
     setPhase({ kind: "running" });
     try {
       const result = await client.decideGateway(id, approve);
-      if (mounted.current) setPhase({ kind: "result", result });
+      if (mounted.current) { setPhase({ kind: "result", result }); if (result.outcome !== "declined") onChanged?.(); }
     } catch (error) {
       // A request can fail after approval and after packets were sent. Never retry it automatically.
       const noApproval = error instanceof SetupRequestError && ["review_changed", "review_expired", "cooldown", "busy", "precondition_failed", "check_unavailable"].includes(error.code);
-      if (mounted.current) setPhase({ kind: !approve ? "idle" : noApproval ? "unavailable" : "unknown" });
+      if (!mounted.current) return;
+      if (!approve) setPhase({ kind: "idle" });
+      else if (noApproval) setPhase({ kind: "unavailable", reason: checkUnavailable(error, "run") });
+      else { setPhase({ kind: "unknown" }); onChanged?.(); }
     } finally { busy.current = false; }
   }
 
   return <section className="product-card local-quality gateway-check" aria-labelledby="gateway-check-title">
-    <p className="eyebrow">Network quality · active check</p><h2 id="gateway-check-title">Check a selected gateway</h2>
-    <p>Enter a numeric private IPv4 address on your enrolled network. Review the exact source and limits before choosing to send any traffic. The controller must be started with the experimental gateway-check option.</p>
+    <p className="eyebrow">Network checks · run a check</p><h2 id="gateway-check-title">Check a selected gateway</h2>
+    <p>Send up to three ICMP echo requests to one private IPv4 address on your enrolled network, after you review and approve it.</p>
     <form onSubmit={(event) => { event.preventDefault(); void review(); }}>
       <label htmlFor="gateway-target">Selected gateway address</label>{" "}
       <input id="gateway-target" type="text" inputMode="decimal" autoComplete="off" spellCheck={false} maxLength={15} value={target}
-        disabled={busy.current || phase.kind === "review"} onChange={(event) => setTarget(event.target.value)} />{" "}
+        disabled={busy.current || phase.kind === "review"} onChange={(event) => setTyped(event.target.value)} />{" "}
       <button type="submit" className="primary-action" disabled={busy.current || phase.kind === "review"}>Review one-shot check</button>
     </form>
+    {typed === null && suggested !== "" ? <p className="gateway-target-suggestion">Filled in with the gateway your automatic checks use. Change it to check another address.</p> : null}
     {phase.kind === "reviewing" ? <p role="status">Checking local route and source without sending a probe…</p> : null}
-    {phase.kind === "unavailable" ? <p role="alert">A fresh review or run is unavailable. Check enrollment, the route and controller connection; a pending review may take up to 30 seconds to expire. No check was approved.</p> : null}
-    {phase.kind === "review" ? <div aria-label="Gateway check review">
+    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="gateway" /> : null}
+    {phase.kind === "review" ? <div role="group" aria-label="Gateway check review">
       <p><strong>Review before sending:</strong> the controller selected these details at one point in time. The destination has not been verified as your gateway.</p>
       <dl className="local-quality-facts">
         <div><dt>Destination</dt><dd>{phase.review.target}</dd></div>
@@ -101,9 +125,13 @@ function LiveGatewayCheckPanel({ client }: { client: GatewayCheckClient }) {
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
-    {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. Traffic may have been sent. Inspect saved gateway history; do not automatically retry.</p> : null}
+    {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. Traffic may have been sent. Inspect Recent gateway checks; do not automatically retry.</p> : null}
     {phase.kind === "result" ? <ResultDetails result={phase.result} /> : null}
-    <p className="local-quality-limits">A reply measures only this selected target during this check. Missing replies alone do not prove a gateway, DNS, internet or security failure. This check does not expand monitoring coverage.</p>
+    <details className="card-limits">
+      <summary>What this shows and what it does not</summary>
+      <p>A reply measures only this selected target during this check. Missing replies alone do not prove a gateway, DNS, internet or security failure. This check does not expand monitoring coverage.</p>
+      <p>Gateway checks start turned off for a controller. <code>cozysoc controller checks set gateway on</code> in Terminal turns them on, and <code>cozysoc controller restart</code> applies it. This card cannot see that setting before a check is approved.</p>
+    </details>
   </section>;
 }
 
@@ -113,6 +141,6 @@ function ResultDetails({ result }: { result: GatewayCheckResult }) {
   return <div role="status">
     <p><strong>Check outcome:</strong> {result.outcome}. This is execution state, not an internet or security verdict.</p>
     {m ? <p>{m.complete ? "Complete sample" : "Partial sample"}: {m.accepted_requests} accepted requests, {m.replies} replies, {m.timeouts} timeouts. {m.mean_rtt_ns === undefined ? "Mean round-trip time unknown." : `Mean round-trip time ${(m.mean_rtt_ns / 1000000).toFixed(3)} ms.`}</p> : <p>No usable connectivity measurement was returned.</p>}
-    <p>Run reference: {result.run_id}. Read saved gateway history for audit context. Another check requires a separate review and approval.</p>
+    <p>Run reference: {result.run_id}. Recent gateway checks has the audit context. Another check requires a separate review and approval.</p>
   </div>;
 }

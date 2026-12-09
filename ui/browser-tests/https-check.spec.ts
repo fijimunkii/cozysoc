@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import {expect,test} from "@playwright/test";
 import {demoCapabilitiesRaw,demoStatusRaw} from "../src/demo/tools";
 
-test("saved HTTPS check reveals exact private request only on review and needs one approval",async({page})=>{
+test("saved HTTPS check lists its saved target without a click, reveals the exact request only on review and needs one approval",async({page})=>{
  const decisions:unknown[]=[];let selections=0,reviews=0;
  const selected=`https-selection.${"a".repeat(32)}`;
  const settings={endpoint:"192.168.50.53:443",server_name:"private.example",request_target:"/check?test=1",family:"ipv4",method:"HEAD",expected_status:204,destination_policy:"exact-endpoint"};
@@ -26,7 +26,9 @@ test("saved HTTPS check reveals exact private request only on review and needs o
   }
  });
  await page.setViewportSize({width:320,height:740});await page.goto("/");await expect(page.getByRole("status",{name:"Live controller data"})).toBeVisible();
- expect(selections).toBe(0);await page.getByRole("button",{name:"Load saved HTTPS selections"}).click();expect(selections).toBe(1);expect(reviews).toBe(0);
+ // Reading the saved targets sends no request, so it needs no click. A review still does.
+ await expect(page.getByLabel("Saved HTTPS target",{exact:true})).toHaveValue(selected);await expect(page.getByRole("button",{name:/^Load saved/})).toHaveCount(0);
+ expect(selections).toBeGreaterThan(0);expect(reviews).toBe(0);expect(decisions).toHaveLength(0);
  await page.getByRole("button",{name:"Review one-shot HTTPS check"}).click();
  const review=page.getByLabel("HTTPS check review");await expect(review).toContainText("TLS 1.2–TLS 1.3");await expect(review.locator("pre code")).toHaveText(JSON.stringify(request));
  await expect(review).toContainText("Operator sees request");expect(decisions).toHaveLength(0);
