@@ -109,9 +109,10 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
     const cycleAt = status.last_cycle_at === undefined ? undefined : Date.parse(status.last_cycle_at);
     const resolver = cycleAt === undefined ? undefined : resolverRuns.runs.find((run) =>
       run.approval === "automatic" && Math.abs(Date.parse(run.measurement?.started_at ?? run.last_audit_at) - cycleAt) <= lastCycleSlackMS);
-    // The controller keeps the last cycle in memory, so after it restarts
-    // there is none to name until the next one runs.
-    if (cycleAt === undefined) lines.push("DNS: no cycle has run since the controller started.");
+    // The controller reports the last cycle of the current approval, and
+    // keeps it in memory. There is none after a new approval, and none after
+    // the controller restarts, until the next cycle runs.
+    if (cycleAt === undefined) lines.push("DNS: no cycle has run yet for this approval since the controller started.");
     else if (status.last_cycle?.resolver !== "ran") lines.push("DNS: the check did not complete in the last cycle.");
     else if (resolver === undefined) lines.push(resolverRuns.partial ? "DNS: the last cycle's check is not among the most recent saved checks." : "DNS: the last cycle's check is not in the saved list.");
     else {

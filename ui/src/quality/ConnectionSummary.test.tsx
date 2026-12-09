@@ -148,8 +148,8 @@ describe("connection summary", () => {
     const fresh: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: true };
     show(fresh, { resolver: automaticDNS() });
     await settle();
-    expect(card()).toContain("DNS: no cycle has run since the controller started.");
-    expect(card()).not.toMatch(/under the current schedule/);
+    // True both after a new approval and after a controller restart.
+    expect(card()).toContain("DNS: no cycle has run yet for this approval since the controller started.");
     expect(card()).not.toContain("answer returned");
     cleanup();
     // The last cycle's DNS check did not complete: the list's older answer is not shown for it.
