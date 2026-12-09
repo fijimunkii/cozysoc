@@ -7,7 +7,7 @@ Issue #13 owns the first user-facing setup journey. The guarded browser mutation
 Network authorization and Device Watch enablement are separate decisions.
 
 1. Cozy SOC reads the bounded `GET /api/networks` candidate list.
-2. No candidate is selected automatically.
+2. With several candidates, none is selected. With exactly one, it is selected, because there is nothing to choose between; selecting authorizes nothing. The selection follows the list as it is read: the person's own pick stands while it is listed, reviewing an interface counts as picking it, and a selection made for them does not carry over when a second candidate appears or the sole candidate is another one.
 3. The user selects one local interface and reviews its currently observed local prefixes.
    The review freezes the interface, index and prefixes shown. If a later network
    read changes or removes that candidate, authorization is disabled until the
@@ -17,7 +17,7 @@ Network authorization and Device Watch enablement are separate decisions.
    index or prefix mismatch before writing authorization. The native
    `network-enroll INTERFACE` command retains its separate interface-name-only
    contract. Enrollment records explicit scope authorization only.
-5. Device Watch remains disabled until the user separately chooses **Enable Device Watch**.
+5. Device Watch remains disabled until the user chooses to start it: with **Authorize and start Device Watch** on the review, which sends the enable request only after the enrollment succeeded, or later with **Enable Device Watch**. Enrollment by itself never starts monitoring, and **Authorize only** sends the enrollment alone.
 6. Enablement still passes through the controller lifecycle preflight; a browser button is not permission to bypass platform/scope/current-interface checks.
 7. The user verifies Device Watch coverage after enablement. Only a current `active-limited` report completes this setup step; it establishes limited passive neighbor evidence, not whole-network or traffic visibility.
 8. Disabling Device Watch preserves the enrolled network authorization. To change networks, the user must stop Device Watch, review the current authorization, and explicitly retire it. Retirement does not delete historical evidence or authorize a replacement. A new network requires fresh enrollment and separate enablement.
@@ -48,10 +48,10 @@ requires a fresh read and review rather than an optimistic UI update.
 The Overview setup card represents these states explicitly:
 
 - **Network setup unavailable** — setup-specific enumeration failed, while already-loaded device/coverage evidence remains usable.
-- **Choose network** — eligible interfaces are shown with no default selection.
-- **Review authorization** — the selected interface/prefix scope is shown again before mutation.
+- **Choose network** — eligible interfaces are shown. With one eligible interface it is already selected, since there is nothing to choose between; with several, none is. Selecting authorizes nothing.
+- **Review authorization** — the selected interface/prefix scope is shown again before mutation. The review offers **Authorize and start Device Watch**, which sends the enrollment and then the Device Watch enable as two requests in that order, and **Authorize only**, which sends the enrollment alone. If the enrollment fails nothing is started; if only the enable fails, the network is authorized, monitoring is off, and setup shows the next state with that explanation.
 - **Network authorized / Device Watch off** — authorization succeeded but monitoring has not started.
-- **Awaiting coverage evidence** — Device Watch is enabled but a current coverage report is absent or unverified; setup remains at step three with a read-only refresh and a link to Coverage.
+- **Awaiting coverage evidence** — Device Watch is enabled but a current coverage report is absent or unverified; setup shows **Starting** with a read-only refresh and a link to Coverage.
 - **Current limited coverage** — Device Watch reports `active-limited`; setup shrinks to one line naming the watched interface and its prefixes, stating that Device Watch sees only what this Mac can see on that network, with **Pause Device Watch**. Overview's Coverage card links to the evidence time and gaps.
 - **Coverage needs review** — degraded, stale, disconnected, unavailable, or permission-required coverage never appears complete; the report's next step and Coverage view guide recovery.
 - **Setup paused** — session-only “Not now” state with an explicit Resume action.
