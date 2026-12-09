@@ -79,7 +79,7 @@ test("a controller pause is stated on Overview and Coverage without a network cl
   expect(pauseReads).toBe(1);
 
   // A refresh reads the record: the failed-read message goes and the gaps are stated.
-  await page.getByRole("button", { name: "Refresh evidence" }).press("Enter");
+  await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
   const title = "Cozy SOC recorded 2 gaps in its regular health checks, about 57 minutes in all";
   const notice = page.getByRole("region", { name: title });
   await expect(notice).toBeVisible();
@@ -115,11 +115,11 @@ test("a controller pause is stated on Overview and Coverage without a network cl
   await page.getByRole("button", { name: "Coverage", exact: true }).click();
   await expect(pauseStatus).toHaveText("");
   const coverageRegion = await pauseStatus.elementHandle();
-  await page.getByRole("button", { name: "Refresh evidence" }).press("Enter");
+  await page.getByRole("button", { name: "Refresh", exact: true }).press("Enter");
   await expect(pauseStatus).toContainText(failedRead);
   expect(await pauseStatus.evaluate((element, mounted) => element === mounted, coverageRegion)).toBe(true);
   await expect(page.getByRole("status").filter({ hasText: failedRead })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Refresh evidence" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeFocused();
   await expect(page.getByRole("region", { name: title })).toHaveCount(0);
   await expect(page.getByText("private controller diagnostic")).toHaveCount(0);
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();

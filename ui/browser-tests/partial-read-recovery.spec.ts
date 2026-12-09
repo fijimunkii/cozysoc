@@ -62,7 +62,7 @@ test("partial Activity and storage failures announce gaps and recover with a fre
   await expect(page.getByRole("heading", { name: "Device activity is not configured" })).toBeVisible();
   expect(activityReads).toBe(2);
   await page.getByRole("button", { name: "Tools", exact: true }).click();
-  await page.getByRole("button", { name: "Refresh evidence" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Tool information is temporarily unavailable" })).toBeVisible();
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Retry tools" }).press("Enter");

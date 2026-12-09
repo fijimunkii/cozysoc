@@ -49,7 +49,11 @@ function HistoryDetails({ data }: { data: GatewayHistory }) {
   return <>
     <p role="status" className="card-read-line">Saved results from <HistoryTime value={data.since} /> to <HistoryTime value={data.as_of} /> · up to 20 shown.</p>
     {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 ? <p>No gateway checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
-    {data.truncated || data.scan_truncated ? <p role="note" className="gateway-history-warning">The history list is incomplete: {data.truncated ? "the 20-run limit was reached. " : ""}{data.scan_truncated ? "the record read limit was reached. " : ""}More retained checks may exist.</p> : null}
+    {/* More than 20 saved checks is the normal case with automatic checks on,
+        so it is a plain line. A read that stopped at its record limit may have
+        missed runs inside the list's own period, which is worth a warning. */}
+    {data.scan_truncated ? <p role="note" className="gateway-history-warning">This list may be missing checks: the record read limit was reached{data.truncated ? ", and so was the 20-run limit" : ""}. More retained checks may exist.</p>
+      : data.truncated ? <p role="note" className="card-read-line">Only the 20 most recent are listed: the 20-run limit was reached. More retained checks may exist.</p> : null}
     {data.runs.length > 0 ? <ul className="gateway-history-list">{data.runs.map((run) => <li key={run.run_id}><RunDetails run={run} /></li>)}</ul> : null}
     <HistoryExport data={data} label="gateway" filename="cozysoc-gateway-history.json" serialize={gatewayHistoryExportJSON} privacy="The file can include private target and source IP addresses, interface details and run references." />
   </>;

@@ -1,0 +1,108 @@
+import { useCallback } from "react";
+
+import { useAutoRead } from "../auto-read";
+import { loadAutomaticStatusFromWeb, type AutomaticStatus, type AutomaticStatusLoader } from "./automatic-checks";
+import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader, type HistoryRun } from "./gateway-history";
+import { loadResolverHistoryFromWeb, type ResolverEvidence, type ResolverHistoryLoader, type ResolverHistoryRun } from "./resolver-history";
+
+interface Summary {
+  status: AutomaticStatus;
+  // The saved runs, newest first. undefined: not read, because nothing is
+  // scheduled that would save one. null: the read failed.
+  gateway?: HistoryRun[] | null;
+  resolver?: ResolverHistoryRun[] | null;
+}
+
+const resolverCopy: Partial<Record<ResolverEvidence, string>> = {
+  answer: "answer returned", nxdomain: "name does not exist", "no-data": "no data for this name", refused: "refused",
+  "server-failure": "server failure", timeout: "no answer in time", "transport-failure": "could not be sent or received",
+};
+
+// The Overview's one-card answer to "what did the last check find?". It reads
+// what the controller has saved: the automatic-check schedule, then the newest
+// saved gateway run and, when a DNS check is part of the schedule, the newest
+// saved DNS run. It reports those checks and their times, never the state of
+// the connection now.
+export function ConnectionSummary({ mode, loadStatus = loadAutomaticStatusFromWeb, loadGateway = loadGatewayHistoryFromWeb, loadResolver = loadResolverHistoryFromWeb, onOpen }: {
+  mode: "live" | "demo";
+  loadStatus?: AutomaticStatusLoader;
+  loadGateway?: GatewayHistoryLoader;
+  loadResolver?: ResolverHistoryLoader;
+  onOpen: () => void;
+}) {
+  if (mode === "demo") return <article className="overview-card" aria-label="Network checks">
+    <span>Network checks</span><strong>Not in the demo</strong>
+    <p>The synthetic demo runs no checks and shows no saved results.</p>
+  </article>;
+  return <LiveSummary loadStatus={loadStatus} loadGateway={loadGateway} loadResolver={loadResolver} onOpen={onOpen} />;
+}
+
+function LiveSummary({ loadStatus, loadGateway, loadResolver, onOpen }: { loadStatus: AutomaticStatusLoader; loadGateway: GatewayHistoryLoader; loadResolver: ResolverHistoryLoader; onOpen: () => void }) {
+  const load = useCallback(async (signal: AbortSignal): Promise<Summary> => {
+    const status = await loadStatus(signal);
+    if (status.state === "off") return { status };
+    const [gateway, resolver] = await Promise.all([
+      loadGateway(signal).then((history) => history.runs, () => null),
+      status.resolver_included ? loadResolver(signal).then((history) => history.runs, () => null) : undefined,
+    ]);
+    return resolver === undefined ? { status, gateway } : { status, gateway, resolver };
+  }, [loadStatus, loadGateway, loadResolver]);
+  const { state, reading } = useAutoRead(load);
+
+  const copy = state.kind === "ready" ? describe(state.data) : state.kind === "loading"
+    ? { headline: "Reading…", lines: ["Reading the saved results of the latest checks."] }
+    : { headline: "Checks unavailable", lines: ["The saved check results could not be read. They are read again with the next refresh."] };
+  return <article className="overview-card" aria-label="Network checks" aria-busy={reading}>
+    <span>Network checks</span>
+    <strong role="status">{copy.headline}</strong>
+    {copy.lines.map((line) => <p key={line}>{line}</p>)}
+    <button type="button" onClick={onOpen}>{state.kind === "ready" && state.data.status.state === "off" && !state.data.status.reason ? "Set up automatic checks" : "View network checks"}</button>
+  </article>;
+}
+
+function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summary): { headline: string; lines: string[] } {
+  if (status.state === "off") {
+    return status.reason === "unavailable"
+      ? { headline: "Not available", lines: ["This controller cannot run automatic checks."] }
+      : { headline: "Off", lines: ["No check runs by itself. Turn on automatic checks to check your gateway every 15 minutes."] };
+  }
+  const lines: string[] = [];
+  const gateway = gatewayRuns?.[0];
+  let headline: string;
+  if (gatewayRuns === null || gatewayRuns === undefined) {
+    headline = "Result unavailable";
+    lines.push("The saved gateway checks could not be read.");
+  } else if (gateway === undefined) {
+    headline = "No check yet";
+    lines.push("No gateway check is saved yet. The first one runs about a minute after checks are turned on.");
+  } else {
+    headline = gateway.evidence === "all-replied" ? "Gateway answered"
+      : gateway.evidence === "some-replies" ? "Gateway answered some requests"
+      : gateway.evidence === "no-replies" ? "Gateway did not answer"
+      : "Last check has no result";
+    const m = gateway.measurement;
+    const counted = m?.complete ? `${m.replies} of ${m.accepted_requests} replies${m.mean_rtt_ns !== undefined ? ` · ${(m.mean_rtt_ns / 1_000_000).toFixed(1)} ms` : ""} · ` : "";
+    lines.push(`${gateway.target}: ${counted}${shortTime(m?.started_at ?? gateway.last_audit_at)}`);
+  }
+  if (resolverRuns === null) lines.push("DNS: the saved checks could not be read.");
+  else if (resolverRuns !== undefined) {
+    const resolver = resolverRuns[0];
+    if (resolver === undefined) lines.push("DNS: no check saved yet.");
+    else {
+      const result = resolverCopy[resolver.evidence] ?? "no usable result";
+      const expected = resolver.expectation_matched === false ? ", not what you expected" : "";
+      lines.push(`DNS: ${result}${expected} · ${shortTime(resolver.measurement?.started_at ?? resolver.last_audit_at)}`);
+    }
+  }
+  if (status.state === "paused") lines.push(status.reason === "not-attached" ? "Paused: this Mac is not on the approved network." : "Paused: the last cycle did not run.");
+  else if (status.state === "stopped") lines.push("Stopped: turning checks off has not finished.");
+  else lines.push("Runs every 15 minutes on the approved network.");
+  return { headline, lines };
+}
+
+// A time today reads as a time; any other day carries its date.
+export function shortTime(value: string, now: Date = new Date()): string {
+  const at = new Date(value);
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate();
+  return new Intl.DateTimeFormat(undefined, sameDay ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" }).format(at);
+}

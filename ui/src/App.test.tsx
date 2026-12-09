@@ -40,7 +40,7 @@ describe("App product navigation", () => {
     render(<App loadData={loadData} />);
     await screen.findByRole("status", { name: "Live controller data" });
     expect(screen.getByText("Unavailable", { selector: "strong" })).toBeTruthy();
-    expect(screen.getByText(/Current presence is unknown; coverage is shown separately/)).toBeTruthy();
+    expect(screen.getByText(/The device read failed, so current presence is unknown/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Device status is unavailable" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Pause Device Watch" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
@@ -105,7 +105,7 @@ describe("App product navigation", () => {
     expect(heading.textContent).toBe("What Cozy SOC has actually seen");
     expect(document.activeElement).toBe(heading);
 
-    const refresh = screen.getByRole("button", { name: "Refresh evidence" });
+    const refresh = screen.getByRole("button", { name: "Refresh" });
     refresh.focus();
     fireEvent.click(refresh);
     expect(await screen.findByText("device.two")).toBeTruthy();
@@ -149,7 +149,7 @@ describe("App product navigation", () => {
     render(<App loadData={loadData} />);
     await screen.findByRole("status", { name: "Live controller data" });
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(screen.getByText("Living Room TV")).toBeTruthy();
     await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
     await act(async () => { rejectRefresh(new Error("private controller diagnostic")); });
@@ -197,9 +197,9 @@ describe("App product navigation", () => {
     render(<App loadData={async () => liveData} />);
     expect(await screen.findByRole("status", { name: "Live controller data" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your home at a glance" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Device Watch is reporting current evidence" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
     expect(screen.getByText("Unsigned developer build")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Review coverage evidence" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review coverage" }));
     expect(screen.getByRole("heading", { name: "Know what is visible. Know what is not." })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(screen.getByText("1 visible now")).toBeTruthy();
@@ -313,7 +313,7 @@ describe("App product navigation", () => {
         expect(pauseStatus()).toEqual([]);
       }
       fireEvent.click(screen.getByRole("button", { name: "Overview" }));
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
       await act(async () => { rejectRefresh(new Error("offline")); });
       // A stale view hides the pause with the rest of the live evidence.
@@ -372,7 +372,7 @@ describe("App product navigation", () => {
       expect(status.textContent).toBe("");
       expect(screen.getByRole("region", { name: title })).toBeTruthy();
 
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByRole("alert", { name: "Live evidence out of date" });
       // Stale: the pause is withheld, and the region stays, silent.
       expect(screen.queryByRole("region", { name: title })).toBeNull();
@@ -396,14 +396,14 @@ describe("App product navigation", () => {
 
       // The refresh keeps the page mounted, so the message lands in the status
       // region that was already there and is announced without moving focus.
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
       await waitFor(() => expect(status.textContent).toMatch(failedRead));
       expect(onlyPauseStatus()).toBe(status);
       expect(screen.queryByRole("region", { name: title })).toBeNull();
       expect(screen.getByText("1 visible now")).toBeTruthy();
 
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByRole("region", { name: title });
       expect(onlyPauseStatus()).toBe(status);
       expect(status.textContent).toBe("");
@@ -421,9 +421,9 @@ describe("App product navigation", () => {
 
       // The second refresh starts while the first is still waiting, as it does
       // when the first one's pause read is inside its grace.
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
-      fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByRole("region", { name: title });
       expect(loadData).toHaveBeenCalledTimes(3);
 
@@ -475,7 +475,7 @@ describe("App product navigation", () => {
 
         // A refresh has read a pause record with no gap in it and is still
         // waiting on another read when the computer sleeps.
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
         awayAndBack(visibility);
         expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
@@ -510,7 +510,7 @@ describe("App product navigation", () => {
         const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
         render(<App loadData={loadData} />);
         await screen.findByRole("status", { name: "Live controller data" });
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
 
         // The page returns and the read in flight answers before anything
@@ -541,7 +541,7 @@ describe("App product navigation", () => {
         const loadData = vi.fn().mockResolvedValueOnce(noGap).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load).mockImplementationOnce(last.load);
         render(<App loadData={loadData} />);
         await screen.findByRole("status", { name: "Live controller data" });
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
 
         for (let i = 0; i < 6; i++) {
@@ -599,7 +599,7 @@ describe("App product navigation", () => {
         const loadData = vi.fn().mockResolvedValueOnce(liveData).mockImplementationOnce(earlier.load).mockImplementationOnce(later.load);
         render(<App loadData={loadData} />);
         await screen.findByRole("status", { name: "Live controller data" });
-        fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
+        fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
         await waitFor(() => expect(loadData).toHaveBeenCalledTimes(2));
         hide(visibility);
         await act(async () => { earlier.finish(paused); });
@@ -781,6 +781,7 @@ describe("App product navigation", () => {
   it("keeps core evidence live when only a requested local sample fails", async () => {
     render(<App loadData={async () => liveData} loadLocalQuality={async () => { throw new Error("private-source-error"); }} />);
     await screen.findByRole("status", { name: "Live controller data" });
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
     fireEvent.click(screen.getByRole("button", { name: "Read local interface" }));
     expect(await screen.findByText(/Local sample unavailable/)).toBeTruthy();
     expect(screen.queryByText(/private-source-error/)).toBeNull();
@@ -796,6 +797,7 @@ describe("App product navigation", () => {
     render(<App loadData={async () => { throw new Error("offline"); }} loadLocalQuality={async () => { reads++; return { enrolled: false, as_of: "2026-09-10T12:00:00Z" }; }} />);
     await screen.findByRole("alert", { name: "Live monitoring unavailable" });
     fireEvent.click(screen.getByRole("button", { name: "Use synthetic demo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
     expect(screen.getByText(/Synthetic demo: no local interface sample/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Read local interface" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
