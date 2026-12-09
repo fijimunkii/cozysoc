@@ -6,7 +6,7 @@ import type { NetworkInterface, SetupClient } from "./setup";
 import { SetupRequestError } from "./setup";
 import "./setup.css";
 
-type SetupAction = "enroll" | "retire" | "enable" | "disable";
+type SetupAction = "enroll" | "retire" | "enable" | "disable" | "enroll-and-enable";
 
 export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data: AppData; client: SetupClient; onChanged: () => void; onReviewCoverage: () => void }) {
   const [dismissed, setDismissed] = useState(false);
@@ -54,6 +54,41 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
   useEffect(() => {
     if (enrolled !== undefined && reviewedNetwork !== null) setReviewedNetwork(null);
   }, [enrolled, reviewedNetwork]);
+
+  // With one eligible interface there is nothing to choose between, so it is
+  // already selected. Nothing is authorized until the review is confirmed.
+  const onlyCandidate = data.networks.candidates.length === 1 ? data.networks.candidates[0]!.interface_name : undefined;
+  useEffect(() => {
+    if (onlyCandidate !== undefined) setSelected((current) => current === "" ? onlyCandidate : current);
+  }, [onlyCandidate]);
+
+  // Authorizes the reviewed network and then starts Device Watch, as the one
+  // step most people want. The two changes stay separate requests: if the
+  // second fails the network is authorized, monitoring is off, and the panel
+  // says so at the step where Device Watch can be started again.
+  async function authorizeAndStart(network: NetworkInterface): Promise<void> {
+    setPending("enroll-and-enable");
+    setError(null);
+    try {
+      await client.enrollNetwork(network);
+    } catch (error: unknown) {
+      setError({ action: "enroll", message: setupErrorMessage("enroll", error) });
+      if (error instanceof SetupRequestError && error.code === "precondition_failed") {
+        setReviewInvalidated(true);
+        onChanged();
+      }
+      setPending(null);
+      return;
+    }
+    try {
+      await client.enableDeviceWatch();
+    } catch (error: unknown) {
+      setError({ action: "enable", message: setupErrorMessage("enable", error) });
+    } finally {
+      setPending(null);
+      onMutationChanged();
+    }
+  }
 
   useEffect(() => {
     if (previousPanel.current === panel) return;
@@ -110,9 +145,9 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           <div>
             <p className="eyebrow">First-time setup</p>
             <h2 ref={heading} id="setup-title" tabIndex={-1}>Choose the home network to authorize</h2>
-            <p>Cozy SOC will not select a network automatically. Authorization only records the scope you choose; Device Watch stays off until you enable it separately. This choice and resulting device evidence stay on this machine by default; no account or router change is required.</p>
+            <p>Cozy SOC watches only the network you authorize, and nothing is authorized until you confirm it on the next step. What it sees stays on this machine; no account or router change is required.</p>
           </div>
-          <span className="setup-step">Step 1 of 3</span>
+          <span className="setup-step">Step 1 of 2</span>
         </header>
 
         {error ? <SetupErrorView error={error} onDismiss={() => setError(null)} /> : null}
@@ -121,12 +156,12 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           <div className="setup-confirmation">
             <p className="setup-kicker">Review authorization</p>
             <h3 ref={enrollmentReviewHeading} tabIndex={-1}>Authorize {reviewedNetwork.interface_name}?</h3>
-            <p>This authorizes Device Watch to use this interface and its currently observed local prefixes as the home-network scope. It does not start monitoring yet.</p>
+            <p>Authorizing records this interface and its current local prefixes as your home network. Starting Device Watch then lists the devices this Mac hears from on it. It only listens: nothing is sent to the network, and no account or router change is needed.</p>
             <NetworkDetail network={reviewedNetwork} />
             {!canAuthorize ? <p role="alert">The interface or local prefixes changed since this review. Go Back and review the current network before authorizing.</p> : null}
             <div className="setup-actions">
               <button type="button" className="secondary-action" disabled={pending !== null} onClick={() => setReviewedNetwork(null)}>Back</button>
-              <button type="button" className="primary-action" disabled={pending !== null || !canAuthorize} onClick={() => {
+              <button type="button" className="secondary-action" disabled={pending !== null || !canAuthorize} onClick={() => {
                 if (!canAuthorize) return;
                 void run("enroll", () => client.enrollNetwork(reviewedNetwork), setPending, setError, onMutationChanged, (error) => {
                   if (error instanceof SetupRequestError && error.code === "precondition_failed") {
@@ -135,7 +170,10 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
                   }
                 });
               }}>
-                {pending === "enroll" ? "Authorizing…" : "Authorize this network"}
+                {pending === "enroll" ? "Authorizing…" : "Authorize only"}
+              </button>
+              <button type="button" className="primary-action" disabled={pending !== null || !canAuthorize} onClick={() => { if (canAuthorize) void authorizeAndStart(reviewedNetwork); }}>
+                {pending === "enroll-and-enable" ? "Starting…" : "Authorize and start Device Watch"}
               </button>
             </div>
           </div>
@@ -191,7 +229,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
             <h2 ref={heading} id="setup-title" tabIndex={-1}>Enable Device Watch when you are ready</h2>
             <p>{enrolled.interface.interface_name} is authorized, but monitoring is still off. Enabling starts passive Device Watch only after controller preflight succeeds.</p>
           </div>
-          <span className="setup-step">Step 2 of 3</span>
+          <span className="setup-step">Step 2 of 2</span>
         </header>
         <div className="setup-body">
           <NetworkDetail network={enrolled.interface} />
@@ -276,7 +314,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           <h2 ref={heading} id="setup-title" tabIndex={-1}>{awaitingEvidence ? "Verify Device Watch coverage" : "Device Watch coverage needs review"}</h2>
           <p>{enrolled.interface.interface_name} is authorized and Device Watch is enabled. Enabled intent does not establish current visibility; check the reported evidence and gaps before relying on it.</p>
         </div>
-        <span className="setup-step">{awaitingEvidence ? "Step 3 of 3" : "Coverage needs review"}</span>
+        <span className="setup-step">{awaitingEvidence ? "Starting" : "Coverage needs review"}</span>
       </header>
       <div className="setup-body">
         <NetworkDetail network={enrolled.interface} />

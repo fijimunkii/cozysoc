@@ -73,13 +73,29 @@ test("live setup keeps keyboard focus and accessible names through explicit auth
   await page.getByRole("button", { name: "Back" }).press("Enter");
   await expect(review).toBeFocused();
   await review.press("Enter");
-  await page.getByRole("button", { name: "Authorize this network" }).press("Enter");
+  await page.getByRole("button", { name: "Authorize only" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Enable Device Watch when you are ready" })).toBeFocused();
   expect(state.enrollmentRequests).toEqual([{ interface_name: "en0", expected: candidate }]);
 
   await page.getByRole("button", { name: "Enable Device Watch" }).press("Enter");
   await expect(page.getByRole("heading", { name: "Watching en0" })).toBeFocused();
   await expectNoWCAGViolations(page);
+});
+
+test("one reviewed step authorizes the only network and starts Device Watch", async ({ page }) => {
+  const state = await mockLiveSetup(page);
+  await page.goto("/");
+  // The only eligible interface is already selected; nothing is authorized yet.
+  await expect(page.getByRole("radio", { name: /en0/ })).toBeChecked();
+  expect(state.enrollmentRequests).toEqual([]);
+  await page.getByRole("button", { name: "Review selection" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Authorize en0?" })).toBeFocused();
+  expect(state.enrolled).toBe(false);
+  await expectNoWCAGViolations(page);
+  await page.getByRole("button", { name: "Authorize and start Device Watch" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Watching en0" })).toBeFocused();
+  expect(state.enrollmentRequests).toEqual([{ interface_name: "en0", expected: candidate }]);
+  expect(state.enabled).toBe(true);
 });
 
 test("narrow, enlarged, reduced-motion layout keeps setup controls available", async ({ page }) => {

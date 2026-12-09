@@ -149,12 +149,13 @@ describe("SetupPanel", () => {
     fireEvent.click(review);
     expect(screen.getByRole("heading", { name: "Authorize en0?" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Authorize en0?" }));
-    expect(screen.getByText(/does not start monitoring yet/i)).toBeTruthy();
+    expect(screen.getByText(/It only listens: nothing is sent to the network/i)).toBeTruthy();
+    expect(setup.enrollNetwork).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review selection" }));
     fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Authorize this network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize only" }));
     await waitFor(() => expect(setup.enrollNetwork).toHaveBeenCalledWith(candidate));
     expect(changed).toHaveBeenCalledTimes(1);
   });
@@ -174,13 +175,13 @@ describe("SetupPanel", () => {
     rerender(<SetupPanel data={data({ candidates })} client={setup} onChanged={changed} onReviewCoverage={reviewCoverage} />);
     expect(screen.getByText("192.168.1.0/24")).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(/review the current network/i);
-    const authorize = screen.getByRole("button", { name: "Authorize this network" });
+    const authorize = screen.getByRole("button", { name: "Authorize only" });
     expect(authorize.hasAttribute("disabled")).toBe(true);
     fireEvent.click(authorize);
     expect(setup.enrollNetwork).not.toHaveBeenCalled();
 
     rerender(<SetupPanel data={data()} client={setup} onChanged={changed} onReviewCoverage={reviewCoverage} />);
-    expect(screen.getByRole("button", { name: "Authorize this network" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Authorize only" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("requires a fresh review of changed local prefixes before enrollment", async () => {
@@ -197,7 +198,7 @@ describe("SetupPanel", () => {
     expect(screen.getByText("192.168.0.0/16")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
     expect(screen.getByText("192.168.0.0/16")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Authorize this network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize only" }));
     await waitFor(() => expect(setup.enrollNetwork).toHaveBeenCalledWith({ ...candidate, prefixes: ["192.168.0.0/16"] }));
     expect(changed).toHaveBeenCalledTimes(1);
   });
@@ -222,7 +223,7 @@ describe("SetupPanel", () => {
 
     fireEvent.click(screen.getByRole("radio", { name: /en0/i }));
     fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
-    fireEvent.click(screen.getByRole("button", { name: "Authorize this network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize only" }));
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
     rerender(<SetupPanel data={data({ enrolled: true })} client={setup} onChanged={changed} onReviewCoverage={reviewCoverage} />);
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Enable Device Watch when you are ready" }));
@@ -274,6 +275,72 @@ describe("SetupPanel", () => {
     expect(screen.queryByText(/sees only what this Mac can see/)).toBeNull();
   });
 
+  it("selects the only eligible interface, and none when there is a choice to make", () => {
+    const { unmount } = render(<SetupPanel data={data({ candidates: [candidate] })} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect((screen.getByRole("radio", { name: /en0/i }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Review selection" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.queryByRole("heading", { name: "Authorize en0?" })).toBeNull();
+    unmount();
+    render(<SetupPanel data={data()} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    for (const radio of screen.getAllByRole("radio")) expect((radio as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Review selection" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("authorizes and starts Device Watch in one reviewed step, as two requests in order", async () => {
+    const calls: string[] = [];
+    const setup = client({
+      enrollNetwork: vi.fn(async () => { calls.push("enroll"); return undefined as never; }),
+      enableDeviceWatch: vi.fn(async () => { calls.push("enable"); return undefined as never; }),
+    });
+    const changed = vi.fn();
+    const { rerender } = render(<SetupPanel data={data({ candidates: [candidate] })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(calls).toEqual(["enroll", "enable"]);
+    expect(setup.enrollNetwork).toHaveBeenCalledWith(candidate);
+    rerender(<SetupPanel data={data({ enabled: true })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Watching en0" }));
+  });
+
+  it("starts nothing when authorization fails, and says monitoring is off when only the start fails", async () => {
+    const refused = client({ enrollNetwork: vi.fn(async () => { throw new SetupRequestError("controller_unavailable", "unavailable", 503); }) });
+    const changed = vi.fn();
+    const first = render(<SetupPanel data={data({ candidates: [candidate] })} client={refused} onChanged={changed} onReviewCoverage={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("could not complete this change");
+    expect(refused.enableDeviceWatch).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    first.unmount();
+
+    const half = client({ enableDeviceWatch: vi.fn(async () => { throw new SetupRequestError("precondition_failed", "required prerequisites are not satisfied", 412); }) });
+    const { rerender } = render(<SetupPanel data={data({ candidates: [candidate] })} client={half} onChanged={changed} onReviewCoverage={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(half.enrollNetwork).toHaveBeenCalledTimes(1);
+    rerender(<SetupPanel data={data({ enrolled: true, candidates: [candidate] })} client={half} onChanged={changed} onReviewCoverage={() => undefined} />);
+    expect(screen.getByRole("heading", { name: "Enable Device Watch when you are ready" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("The network remains authorized, but monitoring was not enabled");
+    expect(screen.getByRole("button", { name: "Enable Device Watch" })).toBeTruthy();
+  });
+
+  it("does not start Device Watch when the reviewed network changed before authorization", async () => {
+    const setup = client({ enrollNetwork: vi.fn(async () => { throw new SetupRequestError("precondition_failed", "scope changed", 412); }) });
+    const changed = vi.fn();
+    render(<SetupPanel data={data({ candidates: [candidate] })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(setup.enableDeviceWatch).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Authorize and start Device Watch" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Authorize only" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getAllByRole("alert").some((alert) => /No authorization was recorded/.test(alert.textContent ?? ""))).toBe(true);
+  });
+
   it("does not move focus when a setup step changes outside a user mutation", () => {
     const setup = client();
     const changed = vi.fn();
@@ -309,11 +376,11 @@ describe("SetupPanel", () => {
     render(<SetupPanel data={data()} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
     fireEvent.click(screen.getByRole("radio", { name: /en0/i }));
     fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
-    fireEvent.click(screen.getByRole("button", { name: "Authorize this network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize only" }));
     const failure = await screen.findByText(/local scope changed before enrollment/i);
     expect(failure.textContent).toMatch(/no authorization was recorded/i);
     expect(changed).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Authorize this network" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Authorize only" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("requires confirmation before disabling and keeps network authorization explicit", async () => {
@@ -374,7 +441,7 @@ describe("SetupPanel", () => {
     const changed = vi.fn();
     const reviewCoverage = vi.fn();
     render(<SetupPanel data={enabledDataWithCoverage(state)} client={client()} onChanged={changed} onReviewCoverage={reviewCoverage} />);
-    expect(screen.getByText("Step 3 of 3")).toBeTruthy();
+    expect(screen.getByText("Starting")).toBeTruthy();
     expect(screen.getByText("Waiting for current coverage evidence")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Watching en0" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
