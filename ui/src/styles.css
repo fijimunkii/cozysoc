@@ -232,9 +232,18 @@ select {
 }
 
 .scope-group li {
-  display: grid;
-  grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr) auto;
+  flex-wrap: wrap;
   align-items: baseline;
+  justify-content: flex-start;
+}
+
+.scope-group li > span:first-child {
+  flex: 0 1 8rem;
+}
+
+.scope-group li > strong {
+  flex: 1 1 8rem;
+  min-width: 0;
 }
 
 .scope-group li strong {
@@ -242,6 +251,7 @@ select {
 }
 
 .scope-group .scope-status {
+  margin-left: auto;
   font-size: 0.78rem;
   text-align: right;
 }

@@ -48,10 +48,13 @@ export function coveragePointTitle(point: CoverageObservationPoint): string {
   return pointTitles[point.kind] ?? humanizeToken(point.kind);
 }
 
-export function coverageDimensionPresentation(dimension: CoverageDimension): { label: string; value: string } {
+// soleNetwork: the dimension is the only network the report names, so its
+// scope identifier can be called "Your enrolled network". With more than one,
+// each keeps its identifier so they stay apart.
+export function coverageDimensionPresentation(dimension: CoverageDimension, soleNetwork = false): { label: string; value: string } {
   return {
     label: dimensionLabels[dimension.kind],
-    value: humanizeDimensionValue(dimension),
+    value: humanizeDimensionValue(dimension, soleNetwork),
   };
 }
 
@@ -77,10 +80,10 @@ export function coverageEvidencePresentation(point: CoverageObservationPoint): s
   return `Latest trusted evidence: ${ended}. Freshness boundary: ${formatTimestamp(point.window.fresh_until)}.`;
 }
 
-function humanizeDimensionValue(dimension: CoverageDimension): string {
-  // A scope identifier means nothing to a person; it names the network
-  // Device Watch was authorized for.
-  if (dimension.kind === "network") return dimension.value.startsWith("scope.") ? "Your enrolled network" : dimension.value;
+function humanizeDimensionValue(dimension: CoverageDimension, soleNetwork: boolean): string {
+  // A scope identifier means nothing to a person; when it is the only one,
+  // it names the network Device Watch was authorized for.
+  if (dimension.kind === "network") return soleNetwork && dimension.value.startsWith("scope.") ? "Your enrolled network" : dimension.value;
   if (dimension.kind === "address-family") return dimension.value === "ipv4" ? "IPv4" : dimension.value === "ipv6" ? "IPv6" : dimension.value.toUpperCase();
   if (dimension.kind === "wireless-band") return dimension.value.replace("-ghz", " GHz");
   return dimension.value;
@@ -104,10 +107,11 @@ function formatDuration(milliseconds: number): string {
   return `${milliseconds} ms`;
 }
 
-// Times are shown in the viewer's own time zone, like every other page.
+// Times are shown in the viewer's own time zone, like every other page, with
+// the zone named so an hour repeated when clocks fall back stays in order.
 function formatTimestamp(value: string): string {
   return new Intl.DateTimeFormat(undefined, {
     dateStyle: "medium",
-    timeStyle: "short",
+    timeStyle: "long",
   }).format(new Date(value));
 }

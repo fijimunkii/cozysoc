@@ -70,6 +70,22 @@ describe("CoveragePanel", () => {
     expect(screen.getByText("Technical source status").closest("details")?.open).toBe(false);
   });
 
+  it("keeps two networks apart and says when evidence found an item nobody configured", () => {
+    const report = structuredClone(parseCoverageReport(demoCoverageRaw));
+    const point = report.observation_points[0];
+    if (point === undefined) throw new Error("demo point missing");
+    point.scope.configured = [{ kind: "network", value: "scope.home" }];
+    point.scope.verified = [{ kind: "network", value: "scope.home" }, { kind: "address-family", value: "ipv4" }];
+    point.scope.expected_unverified = [{ kind: "network", value: "scope.guest" }];
+    render(<CoveragePanel report={report} />);
+    const covers = screen.getByRole("group", { name: "What it covers" });
+    expect(covers.textContent).not.toContain("Your enrolled network");
+    expect(within(covers).getByText("scope.home").closest("li")!.textContent).toContain("Verified now");
+    expect(within(covers).getByText("scope.guest").closest("li")!.textContent).toContain("Expected, not verified, found but not configured");
+    expect(within(covers).getByText("IPv4").closest("li")!.textContent).toContain("Verified now, found but not configured");
+    expect(within(covers).getByRole("list")).toBeTruthy();
+  });
+
   it("renders network-derived text as text rather than executable markup", () => {
     const report = structuredClone(parseCoverageReport(demoCoverageRaw));
     const point = report.observation_points[0];

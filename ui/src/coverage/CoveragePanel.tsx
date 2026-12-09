@@ -141,19 +141,23 @@ function ObservationPointCard({ point, repeatsReport = false }: { point: Coverag
 // verified or only as expected is listed too.
 function ScopeList({ point }: { point: CoverageObservationPoint }) {
   const key = (dimension: CoverageDimension) => `${dimension.kind}:${dimension.value}`;
+  const configured = new Set(point.scope.configured.map(key));
   const verified = new Set(point.scope.verified.map(key));
   const unverified = new Set(point.scope.expected_unverified.map(key));
   const all = new Map<string, CoverageDimension>();
   for (const dimension of [...point.scope.configured, ...point.scope.verified, ...point.scope.expected_unverified]) all.set(key(dimension), dimension);
   if (all.size === 0) return <p className="empty-copy">No covered scope was reported.</p>;
+  const soleNetwork = [...all.values()].filter((dimension) => dimension.kind === "network").length === 1;
   return (
     <div className="scope-group" role="group" aria-label="What it covers">
       <h4>What it covers</h4>
-      <ul>
+      <ul role="list">
         {[...all.values()].map((dimension) => {
-          const item = coverageDimensionPresentation(dimension);
+          const item = coverageDimensionPresentation(dimension, soleNetwork);
           const id = key(dimension);
-          const status = verified.has(id) && !unverified.has(id) ? "Verified now" : unverified.has(id) ? "Expected, not verified" : "Not verified now";
+          // Evidence can find items nobody configured; those say so.
+          const found = configured.has(id) ? "" : ", found but not configured";
+          const status = (verified.has(id) && !unverified.has(id) ? "Verified now" : unverified.has(id) ? "Expected, not verified" : "Not verified now") + found;
           return (
             <li key={id}>
               <span>{item.label}</span>
