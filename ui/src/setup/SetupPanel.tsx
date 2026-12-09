@@ -10,7 +10,8 @@ type SetupAction = "enroll" | "retire" | "enable" | "disable" | "enroll-and-enab
 
 export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data: AppData; client: SetupClient; onChanged: () => void; onReviewCoverage: () => void }) {
   const [dismissed, setDismissed] = useState(false);
-  const [selected, setSelected] = useState("");
+  // The interface the person picked, if any.
+  const [chosen, setSelected] = useState("");
   const [reviewedNetwork, setReviewedNetwork] = useState<NetworkInterface | null>(null);
   const [reviewInvalidated, setReviewInvalidated] = useState(false);
   const [confirmingDisable, setConfirmingDisable] = useState(false);
@@ -20,6 +21,13 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
 
   const enrolled = data.networks.enrolled;
   const enabled = enrolled !== undefined && data.devices?.configured === true;
+  // The selection follows the list as it is now. A pick that is still listed
+  // stands. Without one, a sole eligible interface is selected, since there is
+  // nothing to choose between; as soon as there is a choice to make, or the
+  // sole interface is another one, nothing chosen before carries over.
+  // Selecting authorizes nothing: that takes the review.
+  const onlyCandidate = data.networks.candidates.length === 1 ? data.networks.candidates[0]!.interface_name : undefined;
+  const selected = chosen !== "" && data.networks.candidates.some((candidate) => candidate.interface_name === chosen) ? chosen : onlyCandidate ?? "";
   const selectedNetwork = data.networks.candidates.find((candidate) => candidate.interface_name === selected);
   const reviewMatches = reviewedNetwork !== null && selectedNetwork !== undefined && sameNetwork(reviewedNetwork, selectedNetwork);
   const canAuthorize = reviewMatches && !reviewInvalidated && data.network_error === undefined && data.devices !== null;
@@ -55,13 +63,6 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
     if (enrolled !== undefined && reviewedNetwork !== null) setReviewedNetwork(null);
   }, [enrolled, reviewedNetwork]);
 
-  // With one eligible interface there is nothing to choose between, so it is
-  // already selected. Nothing is authorized until the review is confirmed.
-  const onlyCandidate = data.networks.candidates.length === 1 ? data.networks.candidates[0]!.interface_name : undefined;
-  useEffect(() => {
-    if (onlyCandidate !== undefined) setSelected((current) => current === "" ? onlyCandidate : current);
-  }, [onlyCandidate]);
-
   // Authorizes the reviewed network and then starts Device Watch, as the one
   // step most people want. The two changes stay separate requests: if the
   // second fails the network is authorized, monitoring is off, and the panel
@@ -80,6 +81,9 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
       setPending(null);
       return;
     }
+    // The network is authorized now. A refresh may show the next step before
+    // the enable answers; focus follows the step whenever it changes.
+    focusAfterMutation.current = true;
     try {
       await client.enableDeviceWatch();
     } catch (error: unknown) {

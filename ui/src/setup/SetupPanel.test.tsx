@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AppData } from "../app-data";
@@ -284,6 +284,42 @@ describe("SetupPanel", () => {
     render(<SetupPanel data={data()} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
     for (const radio of screen.getAllByRole("radio")) expect((radio as HTMLInputElement).checked).toBe(false);
     expect(screen.getByRole("button", { name: "Review selection" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("lets the selection follow the list: a sole interface that gains a rival is no longer selected, and one that is replaced gives way", () => {
+    const setup = client();
+    const { rerender } = render(<SetupPanel data={data({ candidates: [candidate] })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect((screen.getByRole("radio", { name: /en0/i }) as HTMLInputElement).checked).toBe(true);
+    // A second interface appears: there is now a choice, and none was made.
+    rerender(<SetupPanel data={data({ candidates: [candidate, otherCandidate] })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    for (const radio of screen.getAllByRole("radio")) expect((radio as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Review selection" }).hasAttribute("disabled")).toBe(true);
+    // The person's own pick stands while it is listed.
+    fireEvent.click(screen.getByRole("radio", { name: /en1/i }));
+    rerender(<SetupPanel data={data({ candidates: [otherCandidate, candidate] })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect((screen.getByRole("radio", { name: /en1/i }) as HTMLInputElement).checked).toBe(true);
+    // The only interface is replaced by another: that one is selected.
+    rerender(<SetupPanel data={data({ candidates: [candidate] })} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
+    expect((screen.getByRole("radio", { name: /en0/i }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Review selection" }).hasAttribute("disabled")).toBe(false);
+    expect(setup.enrollNetwork).not.toHaveBeenCalled();
+  });
+
+  it("moves focus to the next step when a refresh shows the authorization before a refused start answers", async () => {
+    let refuse!: (error: Error) => void;
+    const setup = client({ enableDeviceWatch: vi.fn(() => new Promise<never>((_resolve, reject) => { refuse = reject; })) });
+    const changed = vi.fn();
+    const { rerender } = render(<SetupPanel data={data({ candidates: [candidate] })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review selection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Authorize and start Device Watch" }));
+    await waitFor(() => expect(setup.enableDeviceWatch).toHaveBeenCalledTimes(1));
+    // The page's own refresh sees the authorization while the start is pending.
+    rerender(<SetupPanel data={data({ enrolled: true, candidates: [candidate] })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
+    const heading = screen.getByRole("heading", { name: "Enable Device Watch when you are ready" });
+    expect(document.activeElement).toBe(heading);
+    await act(async () => { refuse(new SetupRequestError("precondition_failed", "required prerequisites are not satisfied", 412)); });
+    expect(screen.getByRole("alert").textContent).toContain("monitoring was not enabled");
+    expect(changed).toHaveBeenCalledTimes(1);
   });
 
   it("authorizes and starts Device Watch in one reviewed step, as two requests in order", async () => {

@@ -7,7 +7,7 @@ Issue #13 owns the first user-facing setup journey. The guarded browser mutation
 Network authorization and Device Watch enablement are separate decisions.
 
 1. Cozy SOC reads the bounded `GET /api/networks` candidate list.
-2. With several candidates, none is selected. With exactly one, it is selected, because there is nothing to choose between; selecting authorizes nothing.
+2. With several candidates, none is selected. With exactly one, it is selected, because there is nothing to choose between; selecting authorizes nothing. The selection follows the list as it is read: the person's own pick stands while it is listed, and a selection made for them does not carry over when a second candidate appears or the sole candidate is another one.
 3. The user selects one local interface and reviews its currently observed local prefixes.
    The review freezes the interface, index and prefixes shown. If a later network
    read changes or removes that candidate, authorization is disabled until the
