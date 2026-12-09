@@ -18,7 +18,7 @@ var webHardwareAddressPattern = regexp.MustCompile(`^[0-9a-f]{2}(?::[0-9a-f]{2})
 // and an IPv6 address.) Anything else is an answer this build does not
 // understand, and the read fails. An empty or null array is the same as an
 // absent one and is not forwarded.
-func webDeviceAddressesValid(devices []api.DevicePresence) bool {
+func webDeviceAddressesValid(devices []api.ListedDevice) bool {
 	for _, device := range devices {
 		if len(device.IPAddresses) > api.MaxDeviceListAddresses || len(device.HardwareAddresses) > api.MaxDeviceListAddresses {
 			return false

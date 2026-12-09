@@ -52,8 +52,8 @@ func (testHandler) Devices(context.Context) (api.DeviceList, error) {
 		Configured: true,
 		ScopeID:    "scope.home",
 		AsOf:       time.Unix(2, 0).UTC(),
-		Devices: []api.DevicePresence{
-			{ID: "device.one", FirstSeen: time.Unix(1, 0).UTC(), LastSeen: time.Unix(2, 0).UTC(), State: "visible"},
+		Devices: []api.ListedDevice{
+			{DevicePresence: api.DevicePresence{ID: "device.one", FirstSeen: time.Unix(1, 0).UTC(), LastSeen: time.Unix(2, 0).UTC(), State: "visible"}},
 		},
 	}, nil
 }

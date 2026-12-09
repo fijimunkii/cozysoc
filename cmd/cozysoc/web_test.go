@@ -474,13 +474,13 @@ func testDeviceList() api.DeviceList {
 		Configured: true,
 		ScopeID:    "scope.home",
 		AsOf:       time.Date(2026, 9, 10, 1, 0, 0, 0, time.UTC),
-		Devices: []api.DevicePresence{{
+		Devices: []api.ListedDevice{{DevicePresence: api.DevicePresence{
 			ID:        "device.one",
 			UserLabel: "Living Room TV",
 			FirstSeen: time.Date(2026, 9, 9, 20, 0, 0, 0, time.UTC),
 			LastSeen:  time.Date(2026, 9, 10, 0, 59, 0, 0, time.UTC),
 			State:     "visible",
-		}},
+		}}},
 		Truncated: false,
 	}
 }

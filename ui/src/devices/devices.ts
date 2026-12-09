@@ -100,7 +100,18 @@ export async function loadDevicesFromWeb(): Promise<DeviceList> {
   return parseDeviceList(payload);
 }
 
+// A row of the device list, with its address label.
 export function parseDevicePresence(input: unknown): DevicePresence {
+  return parsePresence(input, true);
+}
+
+// The device of a detail read, which never carries the list's address label:
+// the two fields are not read at all, whatever they hold.
+export function parseDetailDevicePresence(input: unknown): DevicePresence {
+  return parsePresence(input, false);
+}
+
+function parsePresence(input: unknown, listAddresses: boolean): DevicePresence {
   const value = objectValue(input, "device");
   const id = identifierValue(value.id, "device id");
   const firstSeen = timestampValue(value.first_seen, `device ${id} first_seen`);
@@ -108,8 +119,8 @@ export function parseDevicePresence(input: unknown): DevicePresence {
   if (Date.parse(firstSeen) > Date.parse(lastSeen)) throw new DeviceLoadError(`device ${id} first_seen is after last_seen`);
   if (value.state !== "visible" && value.state !== "uncertain") throw new DeviceLoadError(`device ${id} has an invalid presence state`);
   const label = optionalText(value.user_label, `device ${id} user_label`, maxLabelLength);
-  const ipAddresses = optionalAddresses(value.ip_addresses, `device ${id} ip_addresses`, isListedIPAddress);
-  const hardwareAddresses = optionalAddresses(value.hardware_addresses, `device ${id} hardware_addresses`, (text) => hardwareAddressPattern.test(text));
+  const ipAddresses = listAddresses ? optionalAddresses(value.ip_addresses, `device ${id} ip_addresses`, isListedIPAddress) : undefined;
+  const hardwareAddresses = listAddresses ? optionalAddresses(value.hardware_addresses, `device ${id} hardware_addresses`, (text) => hardwareAddressPattern.test(text)) : undefined;
   const device: DevicePresence = { id, first_seen: firstSeen, last_seen: lastSeen, state: value.state };
   if (label !== undefined) device.user_label = label;
   if (ipAddresses !== undefined) device.ip_addresses = ipAddresses;
