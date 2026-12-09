@@ -46,6 +46,26 @@ describe("device display", () => {
     expect(addressHints(undefined).size).toBe(0);
   });
 
+  it("shows the controller's own addresses for a device: its newest IPv4 one, or its newest IPv6 one when it has no IPv4", () => {
+    const hints = new Map([["device.tv", { address: "198.51.100.9", hardware_address: "02:00:00:00:00:09" }]]);
+    // Newest first, as the controller lists them: IPv6 seen last, IPv4 before it.
+    expect(deviceSubtitle({ id: "device.tv", ip_addresses: ["fe80::1", "192.0.2.10", "192.0.2.9"], hardware_addresses: ["00:11:22:33:44:55", "00:11:22:33:44:66"] }, hints))
+      .toBe("192.0.2.10 · 00:11:22:33:44:55");
+    expect(deviceSubtitle({ id: "device.tv", ip_addresses: ["fe80::2", "2001:db8::34"], hardware_addresses: ["ba:af:9e:53:1a:ad"] }))
+      .toBe("fe80::2 · ba:af:9e:53:1a:ad (private address)");
+    // Only one kind is listed.
+    expect(deviceSubtitle({ id: "device.tv", ip_addresses: ["192.0.2.10"] })).toBe("192.0.2.10");
+    expect(deviceSubtitle({ id: "device.tv", hardware_addresses: ["00:11:22:33:44:55"] })).toBe("00:11:22:33:44:55");
+  });
+
+  it("falls back to the activity window only for a device the controller lists no addresses for, then to the reference", () => {
+    const hints = new Map([["device.tv", { address: "198.51.100.9", hardware_address: "02:00:00:00:00:09" }]]);
+    expect(deviceSubtitle({ id: "device.tv" }, hints)).toBe("198.51.100.9 · 02:00:00:00:00:09 (private address)");
+    expect(deviceSubtitle({ id: "device.tv", ip_addresses: ["192.0.2.10"], hardware_addresses: ["00:11:22:33:44:55"] }, hints)).toBe("192.0.2.10 · 00:11:22:33:44:55");
+    expect(deviceSubtitle({ id: "device.other" }, hints)).toBe("Ref ce.other");
+    expect(deviceOptionLabel({ id: "device.dw.aaaa11111111", ip_addresses: ["fe80::1", "192.0.2.10"], hardware_addresses: ["ba:af:9e:53:1a:ad"] })).toBe("Unnamed device · 192.0.2.10 · ba:af:9e:53:1a:ad · Ref 11111111");
+  });
+
   it("keeps two records apart in a list to choose from, even when they share an address and a hardware address", () => {
     // One device was separated into two records: both were last seen the same way.
     const hints = new Map([
