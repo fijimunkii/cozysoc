@@ -342,3 +342,91 @@
 .retention-hint {
   color: #62675e;
 }
+
+/* Every card on this page has the same inset, whichever panel renders it. */
+.tools-stack > .product-card {
+  min-width: 0;
+  padding: 26px;
+  overflow-wrap: anywhere;
+}
+
+.tools-stack > .product-card > h2 {
+  margin: 5px 0 12px;
+  font-size: clamp(1.45rem, 3vw, 2rem);
+}
+
+.tools-stack > .product-card p {
+  max-width: 760px;
+  color: #62675e;
+  line-height: 1.55;
+}
+
+.tools-storage > .tools-facts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* Secondary detail a person opens when they want it. */
+.tools-more,
+.adguard-filter-sources {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #e5e2d9;
+}
+
+.tools-more summary,
+.adguard-filter-sources summary {
+  cursor: pointer;
+  color: #4e6651;
+  font-size: .88rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tools-more summary:focus-visible,
+.adguard-filter-sources summary:focus-visible {
+  outline: 3px solid #262923;
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.tools-more > h3 {
+  margin: 18px 0 10px;
+  font-size: 1rem;
+}
+
+.tools-more .tool-list,
+.adguard-filter-sources .tool-list {
+  margin-top: 12px;
+}
+
+.capability-more .capability-sections {
+  margin-top: 14px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.tools-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0 4px;
+}
+
+.tools-actions :is(button, a) {
+  max-width: 100%;
+  min-height: 40px;
+  white-space: normal;
+  text-decoration: none;
+}
+
+@media (max-width: 820px) {
+  .tools-storage > .tools-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .tools-storage > .tools-facts {
+    grid-template-columns: 1fr;
+  }
+}

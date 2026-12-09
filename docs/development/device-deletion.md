@@ -249,12 +249,14 @@ read, is an unknown outcome, as in the CLI.
 - The app keeps the last eight outcomes while the page is open, so an outcome
   that settles after the person leaves Devices is shown when they return. A
   reload of the page forgets them; the Tools status still lists the deletion.
-- **Device deletions** on the Tools page reads the same status on request.
+- **Device deletions** on the Tools page reads the same status when the page
+  is opened and again with each refresh of the page (once a minute while it is
+  visible, or when the person refreshes).
   Each record is shown as in progress, stuck with a plain-language reason
   (evidence it could not safely read, its work budget ran out, or the database
   stayed busy or could not be written), its failed attempts and next retry, or
   complete with the counts it removed. A stuck deletion is never shown as
-  complete. There is no background polling.
+  complete.
 
 Labels, IDs and addresses are rendered as text. The synthetic demo has no
 delete action.
