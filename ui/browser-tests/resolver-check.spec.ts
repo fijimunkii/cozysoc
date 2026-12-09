@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { demoCapabilitiesRaw, demoStatusRaw } from "../src/demo/tools";
 
-test("saved DNS check reveals private selection on request and needs a separate approval", async ({ page }) => {
+test("saved DNS check lists its saved target without a click and needs a separate approval", async ({ page }) => {
   const decisions: unknown[] = [];
   let selections = 0, reviews = 0;
   const selected = `selection.${"a".repeat(32)}`;
@@ -31,9 +31,10 @@ test("saved DNS check reveals private selection on request and needs a separate 
   });
   await page.setViewportSize({width:320,height:740});await page.goto("/");
   await expect(page.getByRole("status",{name:"Live controller data"})).toBeVisible();
-  expect(selections).toBe(0);
-  await page.getByRole("button",{name:"Load saved resolver selections"}).click();
-  expect(selections).toBe(1);expect(reviews).toBe(0);
+  // Reading the saved targets sends no query, so it needs no click. A review still does.
+  await expect(page.getByLabel("Saved DNS target",{exact:true})).toHaveValue(selected);
+  await expect(page.getByRole("button",{name:/^Load saved/})).toHaveCount(0);
+  expect(selections).toBeGreaterThan(0);expect(reviews).toBe(0);expect(decisions).toHaveLength(0);
   await page.getByRole("button",{name:"Review one-shot DNS check"}).click();
   await expect(page.getByLabel("DNS resolver check review")).toContainText("A example.invalid.; expected answer");
   await expect(page.getByLabel("DNS resolver check review")).toContainText("may forward this exact query upstream");

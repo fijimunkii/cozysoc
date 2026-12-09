@@ -96,8 +96,9 @@ retirement. Inspecting retained results sends no new query and restores no conse
 
 ## Local browser review and approval
 
-The authenticated local browser can load saved selections on explicit request, then
-review one selected check. Its fixed API routes are `GET /api/network-quality/resolver/selections`,
+The authenticated local browser reads the saved selections by itself, when the
+check card appears and with each page refresh, and reviews one selected check
+only on request. Its fixed API routes are `GET /api/network-quality/resolver/selections`,
 `POST /api/network-quality/resolver/review` and `POST /api/network-quality/resolver/run`.
 The selection list projects only the opaque ID and saved endpoint/question settings;
 it does not expose native credentials, scope IDs, controller tickets or challenges.
