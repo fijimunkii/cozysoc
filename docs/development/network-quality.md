@@ -181,8 +181,8 @@ already-collected evidence from matching device/scope/interface/time contexts.
 It preserves DNS expectations and explicit collection discontinuities, keeps
 address families separate, and explains selected-check associations without an
 internet-wide or root-cause verdict. The [native retained diagnosis](retained-quality-diagnosis.md)
-now selects gateway, resolver and HTTPS runs from one read-only snapshot. Overview
-exposes that historical comparison through a manual, typed read-only card. At
+now selects gateway, resolver and HTTPS runs from one read-only snapshot. The browser
+shows that historical comparison in a typed read-only card that reads by itself. At
 least two comparable layers are required; selected HTTPS evidence remains
 endpoint-specific, not an internet-wide verdict.
 

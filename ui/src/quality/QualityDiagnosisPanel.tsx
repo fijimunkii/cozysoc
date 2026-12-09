@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useAutoRead } from "../auto-read";
 import { type DiagnosisCycleLayer, loadQualityDiagnosisFromWeb, type QualityDiagnosis, type QualityDiagnosisLoader, type DiagnosisConclusion, type DiagnosisControllerGap, type DiagnosisRun } from "./quality-diagnosis";
 import "./local-quality.css";
 import "./gateway-history.css";
-type View = { kind: "idle" | "loading" | "error" } | { kind: "history"; data: QualityDiagnosis };
 const copy: Record<DiagnosisConclusion, { title: string; explanation: string; next: string }> = {
   "not-enrolled": { title: "No network selected", explanation: "No enrolled network was available for this historical read.", next: "Review enrollment. Enrolling a network and enabling monitoring are separate choices; neither approves a check." },
   "history-incomplete": { title: "History is incomplete", explanation: "The bounded history read reached a limit. No comparison is made from this incomplete list.", next: "Inspect individual retained runs. Missing history does not prove that nothing was sent." },
@@ -21,54 +20,30 @@ const copy: Record<DiagnosisConclusion, { title: string; explanation: string; ne
   "mixed-or-limited-evidence": { title: "Evidence remains limited", explanation: "The selected checks can be compared, but their results do not support a wider explanation. A DNS reply may be truncated, a referral or unclassified.", next: "Inspect the individual observations before choosing a separately authorized follow-up." },
 };
 export function QualityDiagnosisPanel({ mode, load = loadQualityDiagnosisFromWeb }: { mode: "live" | "demo"; load?: QualityDiagnosisLoader }) {
-  if (mode === "demo") return <section className="product-card gateway-history quality-diagnosis" aria-labelledby="quality-diagnosis-title"><p className="eyebrow">Network quality · historical comparison</p><h2 id="quality-diagnosis-title">What earlier checks suggest</h2><p>Synthetic demo: historical diagnosis is not loaded. Return to live data to read this controller's saved evidence.</p></section>;
+  if (mode === "demo") return <section className="product-card gateway-history quality-diagnosis" aria-labelledby="quality-diagnosis-title"><p className="eyebrow">Network checks · summary</p><h2 id="quality-diagnosis-title">What earlier checks suggest</h2><p>Synthetic demo: historical diagnosis is not loaded. Return to live data to read this controller's saved evidence.</p></section>;
   return <LiveDiagnosisPanel load={load} />;
 }
 function LiveDiagnosisPanel({ load }: { load: QualityDiagnosisLoader }) {
-  const [view, setView] = useState<View>({ kind: "idle" });
-  const request = useRef<AbortController | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    setView({ kind: "idle" });
-    return () => {
-      request.current?.abort(); request.current = null;
-      if (timer.current !== null) clearTimeout(timer.current);
-      timer.current = null;
-    };
-  }, [load]);
-  async function readDiagnosis() {
-    if (request.current !== null) return;
-    const controller = new AbortController(); request.current = controller;
-    setView({ kind: "loading" });
-    timer.current = setTimeout(() => {
-      if (request.current !== controller) return;
-      controller.abort(); request.current = null; timer.current = null;
-      setView({ kind: "error" });
-    }, 6000);
-    try {
-      const data = await load(controller.signal);
-      if (!controller.signal.aborted && request.current === controller) setView({ kind: "history", data });
-    } catch {
-      if (!controller.signal.aborted && request.current === controller) setView({ kind: "error" });
-    } finally {
-      if (request.current === controller) {
-        request.current = null;
-        if (timer.current !== null) clearTimeout(timer.current);
-        timer.current = null;
-      }
-    }
-  }
+  const { state, reading, reload } = useAutoRead(load);
+  const data = state.kind === "ready" ? state.data : null;
   return <section className="product-card gateway-history quality-diagnosis" aria-labelledby="quality-diagnosis-title">
-    <p className="eyebrow">Network quality · historical comparison</p><h2 id="quality-diagnosis-title">What earlier checks suggest</h2>
-    <p>Compare the latest saved gateway, DNS and HTTPS checks. At least two layers are needed. This read sends no probes and grants no approval to repeat a check.</p>
-    <div aria-busy={view.kind === "loading"}>
-      {view.kind === "idle" ? <p>No comparison has been read yet. There is no background polling.</p> : null}
-      {view.kind === "loading" ? <p role="status">Reading historical comparison…</p> : null}
-      {view.kind === "error" ? <p role="alert">Historical comparison is unavailable. Retry the read; if the browser session expired, reopen the authenticated local Cozy SOC URL. The individual history views remain available.</p> : null}
-      {view.kind === "history" ? <DiagnosisDetails data={view.data} /> : null}
+    <p className="eyebrow">Network checks · summary</p><h2 id="quality-diagnosis-title">What earlier checks suggest</h2>
+    <p>A comparison of the latest saved gateway, DNS and HTTPS checks.</p>
+    <div aria-busy={reading}>
+      {state.kind === "loading" ? <p role="status">Reading the comparison of saved checks…</p> : null}
+      {state.kind === "error" ? <>
+        <p role="alert">The comparison of saved checks could not be read. If the browser session expired, reopen Cozy SOC from the menu bar.</p>
+        <button type="button" className="primary-action" onClick={reload}>Try again</button>
+      </> : null}
+      {data ? <DiagnosisDetails data={data} /> : null}
     </div>
-    <button type="button" className="primary-action" disabled={view.kind === "loading"} onClick={() => { void readDiagnosis(); }}>{view.kind === "error" ? "Retry comparison read" : view.kind === "history" ? "Refresh comparison" : "Read historical comparison"}</button>
-    <p className="gateway-history-limits">This interpretation describes retained evidence, not current connectivity. Nearby times do not prove the same route or a shared cause. Saved runs do not provide a complete sleep, offline or network-change timeline. No local-link measurement is included. HTTPS describes only its selected endpoint and request, not general internet availability.</p>
+    <details className="card-limits">
+      <summary>What this shows and what it does not</summary>
+      <p>This interpretation describes retained evidence, not current connectivity. Nearby times do not prove the same route or a shared cause. Saved runs do not provide a complete sleep, offline or network-change timeline. No local-link measurement is included. HTTPS describes only its selected endpoint and request, not general internet availability.</p>
+      <p>At least two of the gateway, DNS and HTTPS layers are needed for a comparison. This reads stored evidence: it sends no probes, never replaces the original sample times, and grants no approval to repeat a check.</p>
+      {data ? <p>History window: <HistoryTime value={data.since} /> to <HistoryTime value={data.read_at} />. Each layer's history read is limited to 20 runs and 256 audit records. Samples must remain within the fixed 30-second comparison policy at the original comparison time.</p> : null}
+      {data?.confidence === "limited" ? <p>The controller recorded no pause, restart or clock reset between the earliest and latest stamped records of the compared checks. Pauses are recorded when more than six seconds pass between the controller's health ticks, so a shorter interruption may not be. Nothing is known about other times.</p> : null}
+    </details>
   </section>;
 }
 const cycleLayerCopy: Record<DiagnosisCycleLayer, string> = { ran: "completed", skipped: "did not complete", disabled: "disabled in this controller", unknown: "unknown" };
@@ -77,6 +52,7 @@ function DiagnosisDetails({ data }: { data: QualityDiagnosis }) {
   return <>
     <h3>{text.title}</h3><p>{text.explanation}</p>
     {data.controller_gap ? <p role="note">{controllerGapText(data.controller_gap)}</p> : null}
+    {data.truncated || data.scan_truncated ? <p role="note" className="gateway-history-warning">Comparison withheld: {data.truncated ? "a run limit was reached. " : ""}{data.scan_truncated ? "an audit read limit was reached. " : ""}More retained evidence may exist.</p> : null}
     <p><strong>Next step:</strong> {text.next}</p>
     <dl className="local-quality-facts">
       <div><dt>Confidence</dt><dd>{data.confidence === "limited" ? "Limited to the selected historical checks" : "Unknown — no supported comparison"}</dd></div>
@@ -88,11 +64,7 @@ function DiagnosisDetails({ data }: { data: QualityDiagnosis }) {
       {data.assessment_at ? <div><dt>Original comparison time</dt><dd><HistoryTime value={data.assessment_at} /></dd></div> : null}
       {data.evidence_start && data.evidence_end ? <div><dt>Compared evidence window</dt><dd><HistoryTime value={data.evidence_start} /> to <HistoryTime value={data.evidence_end} /></dd></div> : null}
     </dl>
-    <p>History window: <HistoryTime value={data.since} /> to <HistoryTime value={data.read_at} />. Each layer's history read is limited to 20 runs and 256 audit records. Samples must remain within the fixed 30-second comparison policy at the original comparison time.</p>
-    {data.confidence === "limited" ? <p>The controller recorded no pause, restart or clock reset between the earliest and latest stamped records of the compared checks. Pauses are recorded when more than six seconds pass between the controller's health ticks, so a shorter interruption may not be. Nothing is known about other times.</p> : null}
-    {data.truncated || data.scan_truncated ? <p role="note" className="gateway-history-warning">Comparison withheld: {data.truncated ? "a run limit was reached. " : ""}{data.scan_truncated ? "an audit read limit was reached. " : ""}More retained evidence may exist.</p> : null}
     {data.selected.length ? <ul className="gateway-history-list">{data.selected.map((run) => <li key={`${run.kind}-${run.run_id}`}><RunDetails run={run} compared={data.compared.some((ref) => ref.kind === run.kind && ref.run_id === run.run_id)} /></li>)}</ul> : null}
-    <p>Refreshing reads stored evidence. It never replaces the original sample times or repeats a query.</p>
   </>;
 }
 function RunDetails({ run, compared }: { run: DiagnosisRun; compared: boolean }) {

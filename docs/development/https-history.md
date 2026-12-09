@@ -66,8 +66,10 @@ are rejected. Its Go projection revalidates the latest retained phase and derive
 the historical result again at the original time, excluding native prose, reasons,
 scope/sensor IDs and private target settings.
 
-The Recent HTTPS checks card loads only on request, with no polling, focus refresh,
-execution action or demo-mode network access. Reads have a six-second timeout,
+The Recent HTTPS checks card reads when it is shown and again with the page's
+refresh (once a minute while the tab is visible, or when the user refreshes the
+page's evidence). The read sends no traffic and renews no approval. The card has
+no focus refresh, execution action or demo-mode network access. Reads have a six-second timeout,
 abort on unmount/mode changes and ignore late results. The TypeScript parser
 rejects incompatible phases, status/timing/expectation combinations, malformed
 references, invalid original times and oversized payloads. Zero timing, false

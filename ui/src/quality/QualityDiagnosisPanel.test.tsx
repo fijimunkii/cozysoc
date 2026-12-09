@@ -1,21 +1,36 @@
 import { httpsDiagnosisFixture } from "./diagnosis-fixtures.test-helper";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { RefreshTick } from "../auto-read";
 import { QualityDiagnosisPanel } from "./QualityDiagnosisPanel";
 import type { DiagnosisConclusion, QualityDiagnosis } from "./quality-diagnosis";
 import { diagnosisFixture } from "./diagnosis-fixtures.test-helper";
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
-async function read(name = "Read historical comparison") { await act(async () => fireEvent.click(screen.getByRole("button", { name }))); }
-it("reads manually and preserves historical times without probes or focus polling", async () => {
+// The panel reads by itself when it appears; this lets that read settle.
+async function read() { await act(async () => { await Promise.resolve(); }); }
+it("reads by itself once, leads with the conclusion and preserves historical times without probes or focus polling", async () => {
   const load = vi.fn(async () => diagnosisFixture()); const { container } = render(<QualityDiagnosisPanel mode="live" load={load} />);
-  expect(load).not.toHaveBeenCalled(); await read();
-  expect(screen.getByText("Selected checks met their expectations")).toBeTruthy(); expect(screen.getByText("NXDOMAIN")).toBeTruthy();
+  await read(); expect(load).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("heading", { level: 3, name: "Selected checks met their expectations" })).toBeTruthy(); expect(screen.getByText("NXDOMAIN")).toBeTruthy();
   expect(container.querySelector('time[datetime="2026-09-12T11:59:55Z"]')).toBeTruthy();
   expect(screen.getByText("Original comparison time")).toBeTruthy(); expect(screen.getByText("History read at")).toBeTruthy();
   act(() => { vi.advanceTimersByTime(120000); window.dispatchEvent(new Event("focus")); }); expect(load).toHaveBeenCalledTimes(1);
-  await read("Refresh comparison"); expect(load).toHaveBeenCalledTimes(2);
-  expect(screen.queryByRole("button", { name: /approve|run|enable/i })).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByText(/it sends no probes, never replaces the original sample times, and grants no approval to repeat a check/)).toBeTruthy();
+  expect(screen.getByText(/limited to 20 runs and 256 audit records/)).toBeTruthy();
+});
+it("reads again with the app's refresh, without clearing what is shown", async () => {
+  let resolve!: (v: QualityDiagnosis) => void;
+  const load = vi.fn<(signal: AbortSignal) => Promise<QualityDiagnosis>>().mockResolvedValueOnce(diagnosisFixture()).mockReturnValueOnce(new Promise((r) => { resolve = r; }));
+  const { rerender } = render(<RefreshTick.Provider value={0}><QualityDiagnosisPanel mode="live" load={load} /></RefreshTick.Provider>);
+  await read();
+  rerender(<RefreshTick.Provider value={1}><QualityDiagnosisPanel mode="live" load={load} /></RefreshTick.Provider>);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("Selected checks met their expectations")).toBeTruthy();
+  await act(async () => resolve(diagnosisFixture("not-enrolled")));
+  expect(screen.getByText("No network selected")).toBeTruthy();
+  expect(screen.queryByText("Selected checks met their expectations")).toBeNull();
 });
 it("shows unknowns, context mismatches and cross-layer problems distinctly", async () => {
   for (const [conclusion, title] of [["not-enrolled", "No network selected"], ["history-incomplete", "History is incomplete"], ["latest-run-unmeasured", "Latest result cannot be compared"], ["observation-context-mismatch", "Checks came from different contexts"], ["icmp-misses-with-responses", "ICMP misses alongside other replies"], ["problems-across-selected-layers", "Several selected checks recorded problems"]] satisfies [DiagnosisConclusion, string][]) {
@@ -57,21 +72,28 @@ it("states what the controller's stamps showed only for a comparison", async () 
 it("contains errors and retries only the read", async () => {
   const load = vi.fn().mockRejectedValueOnce(new Error("private-secret")).mockResolvedValue(diagnosisFixture());
   render(<QualityDiagnosisPanel mode="live" load={load} />); await read(); expect(screen.getByRole("alert")).toBeTruthy(); expect(screen.queryByText(/private-secret/)).toBeNull();
-  await read("Retry comparison read"); expect(screen.getByText("Selected checks met their expectations")).toBeTruthy();
+  // No data-specific method note is shown while there is no comparison.
+  expect(screen.queryByText(/History window:/)).toBeNull();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+  expect(screen.getByText("Selected checks met their expectations")).toBeTruthy(); expect(load).toHaveBeenCalledTimes(2);
 });
 it("bounds a hanging read and ignores a late result", async () => {
   let resolve!: (v: QualityDiagnosis) => void, signal!: AbortSignal;
   const load = vi.fn((s: AbortSignal) => { signal = s; return new Promise<QualityDiagnosis>(r => { resolve = r; }); });
-  render(<QualityDiagnosisPanel mode="live" load={load} />); await read(); await read(); expect(load).toHaveBeenCalledTimes(1);
+  render(<QualityDiagnosisPanel mode="live" load={load} />); await read(); expect(load).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Reading the comparison of saved checks…")).toBeTruthy();
   act(() => vi.advanceTimersByTime(6000)); expect(signal.aborted).toBe(true); await act(async () => resolve(diagnosisFixture())); expect(screen.getByRole("alert")).toBeTruthy();
+  expect(screen.queryByText("Selected checks met their expectations")).toBeNull();
 });
-it("aborts on demo transition and never loads live data in demo", async () => {
+it("aborts on demo transition, never loads live data in demo, and reads afresh when live returns", async () => {
   let resolve!: (v: QualityDiagnosis) => void, signal!: AbortSignal;
   const load = vi.fn((s: AbortSignal) => { signal = s; return new Promise<QualityDiagnosis>(r => { resolve = r; }); });
   const { rerender } = render(<QualityDiagnosisPanel mode="live" load={load} />); await read();
   rerender(<QualityDiagnosisPanel mode="demo" load={load} />); expect(signal.aborted).toBe(true); await act(async () => resolve(diagnosisFixture()));
   expect(screen.queryByRole("button")).toBeNull(); expect(screen.getByText(/Synthetic demo: historical diagnosis is not loaded/)).toBeTruthy();
-  rerender(<QualityDiagnosisPanel mode="live" load={load} />); expect(screen.getByText(/No comparison has been read yet/)).toBeTruthy(); expect(load).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenCalledTimes(1);
+  rerender(<QualityDiagnosisPanel mode="live" load={load} />); await read();
+  expect(screen.getByText("Reading the comparison of saved checks…")).toBeTruthy(); expect(load).toHaveBeenCalledTimes(2);
 });
 
 it("shows original HTTP status and expectation with separate execution and phase provenance", async () => {
@@ -90,14 +112,17 @@ it("says which runs it compared", async () => {
   const oneShot = diagnosisFixture();
   const cycle: QualityDiagnosis = { ...diagnosisFixture(), basis: "automatic-cycle", cycle: { started_at: "2026-09-12T11:59:50Z", finished: true, gateway: "ran", resolver: "skipped" } };
   const unfinished: QualityDiagnosis = { ...diagnosisFixture("insufficient-evidence"), basis: "automatic-cycle", cycle: { started_at: "2026-09-12T11:59:50Z", finished: false, gateway: "unknown", resolver: "unknown" } };
-  const load = vi.fn().mockResolvedValueOnce(oneShot).mockResolvedValueOnce(cycle).mockResolvedValueOnce(unfinished);
-  const { container } = render(<QualityDiagnosisPanel mode="live" load={load} />);
+  render(<QualityDiagnosisPanel mode="live" load={async () => oneShot} />);
   await read(); expect(screen.getByText(/latest check that a person approved\. Automatic checks are left out/)).toBeTruthy();
-  await read("Refresh comparison");
+  cleanup();
+  const { container } = render(<QualityDiagnosisPanel mode="live" load={async () => cycle} />);
+  await read();
   expect(screen.getByText(/The automatic cycle that started at/)).toBeTruthy();
   expect(container.querySelector('time[datetime="2026-09-12T11:59:50Z"]')).toBeTruthy();
   expect(screen.getByText("Gateway: completed · DNS: did not complete")).toBeTruthy();
-  await read("Refresh comparison");
+  cleanup();
+  render(<QualityDiagnosisPanel mode="live" load={async () => unfinished} />);
+  await read();
   expect(screen.getByText(/has not finished; its missing checks are unknown/)).toBeTruthy();
   expect(screen.queryByText("What the cycle ran")).toBeNull();
 });
