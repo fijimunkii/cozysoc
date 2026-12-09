@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useAutoRead, type ExternalConnection } from "../auto-read";
+import { useContext, useState } from "react";
+import { TabReturns, useAutoRead, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
@@ -26,12 +26,18 @@ export interface ToolsPageProps {
 }
 
 export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetryStorage, onNavigate, loadDeletions, retentionClient, loadRetention }: ToolsPageProps) {
+  // Cards that offer an action or hold an answer about another service start
+  // over when the tab comes back; the rest of the page stays as it is.
+  const returns = useContext(TabReturns);
   // The retention control first appears with the storage overview. Once shown
   // it stays, so a failed overview re-read after a change does not take its
   // result or unknown-outcome notice with it.
-  const [retentionShown, setRetentionShown] = useState(false);
+  // That holds within one return to the tab: after the tab was away the
+  // storage overview has to be read successfully again first.
+  const [retentionShownAt, setRetentionShownAt] = useState<number | null>(null);
+  const retentionShown = retentionShownAt === returns;
   const showRetention = mode === "live" && retentionClient !== undefined && loadRetention !== undefined && (storage != null || retentionShown);
-  if (showRetention && !retentionShown) setRetentionShown(true);
+  if (showRetention && !retentionShown) setRetentionShownAt(returns);
   // Raised when an approved router collection answers, so the saved router
   // reports below are read again without waiting for the page's refresh.
   const [routerCollections, setRouterCollections] = useState(0);
@@ -61,15 +67,15 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
           <p role={mode === "live" ? "alert" : undefined}>{storageError ?? "Live storage information is unavailable in this view."}</p>
           {mode === "live" && onRetryStorage ? <button type="button" className="primary-action" onClick={onRetryStorage}>Retry storage read</button> : null}
         </>}
-        {showRetention ? <RetentionSettingsPanel client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
+        {showRetention ? <RetentionSettingsPanel key={`retention-${returns}`} client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
       </section>
 
       {mode === "live" ? <DeviceDeletionsCard load={loadDeletions ?? loadDeviceDeletionsFromWeb} /> : null}
 
-      <AdGuardStatusPanel mode={mode} connection={externalConnection(tools, "adguard-home")} />
-      <OPNsenseStatusPanel mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} />
+      <AdGuardStatusPanel key={`adguard-${returns}`} mode={mode} connection={externalConnection(tools, "adguard-home")} />
+      <OPNsenseStatusPanel key={`opnsense-${returns}`} mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} />
       <OPNsenseNeighborHistoryPanel mode={mode} collected={routerCollections} />
-      <DiagnosticsPanel mode={mode} />
+      <DiagnosticsPanel key={`diagnostics-${returns}`} mode={mode} />
 
       {tools.capabilities.length === 0 ? (
         <section className="product-card empty-product-state">

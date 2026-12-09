@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { SetupRequestError, type DeviceLabelClient } from "../setup/setup";
+import { TabReturns } from "../auto-read";
+import { SetupRequestError, type DeviceCorrectionClient, type DeviceLabelClient } from "../setup/setup";
 import { DevicesPage } from "./DevicesPage";
 import { parseDeviceList } from "./devices";
 
@@ -16,6 +17,27 @@ const devices = parseDeviceList({
 function client(labelDevice: DeviceLabelClient["labelDevice"]): DeviceLabelClient {
   return { labelDevice };
 }
+
+describe("DevicesPage on a return to the tab", () => {
+  it("starts an open label edit and the correction lists over, and keeps the list itself", async () => {
+    const loadMerges = vi.fn(async () => ({ configured: true as const, scope_id: "scope.home", merges: [] }));
+    const correction = { mergeDevices: vi.fn(), unmergeDevices: vi.fn() } as unknown as DeviceCorrectionClient;
+    const page = (returns: number) => <TabReturns.Provider value={returns}>
+      <DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={() => undefined} />
+    </TabReturns.Provider>;
+    const { rerender } = render(page(0));
+    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(1));
+    const table = screen.getByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
+    expect(screen.getByLabelText("Device label for Living Room TV")).toBeTruthy();
+    rerender(page(1));
+    // The half-made edit is gone and the corrections are read again.
+    expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull();
+    expect(screen.getByRole("button", { name: "Rename Living Room TV" })).toBeTruthy();
+    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("table")).toBe(table);
+  });
+});
 
 describe("DevicesPage labels", () => {
   it("renames a device and asks the parent to reload live state", async () => {

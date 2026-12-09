@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { TabReturns } from "../auto-read";
 import { DevicesPage } from "./DevicesPage";
 import { parseDeviceDetail } from "./detail";
 import { parseDeviceList } from "./devices";
@@ -9,6 +10,23 @@ const detail = parseDeviceDetail({ scope_id: "scope.home", as_of: "2026-09-10T13
 const otherScope = parseDeviceList({ configured: true, scope_id: "scope.other", as_of: "2026-09-10T13:01:00Z", truncated: false, devices: [{ ...devices.devices[0]!, user_label: "New scope device" }] });
 
 describe("Devices evidence navigation", () => {
+  it("goes back to the list after the tab was away, instead of showing evidence read before it", async () => {
+    const loadDetail = vi.fn(async () => detail);
+    const page = (returns: number) => <TabReturns.Provider value={returns}><DevicesPage devices={devices} loadDetail={loadDetail} /></TabReturns.Provider>;
+    const { rerender } = render(page(0));
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    await screen.findByRole("heading", { name: "Speaker" });
+    rerender(page(1));
+    expect(screen.queryByRole("button", { name: "Back to devices" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Devices on your network" })).toBeTruthy();
+    // Nothing is read again until the person opens the evidence.
+    expect(loadDetail).toHaveBeenCalledTimes(1);
+    // Opening it right away works: the old view being set aside does not undo it.
+    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    expect(await screen.findByRole("heading", { name: "Speaker" })).toBeTruthy();
+    expect(loadDetail).toHaveBeenCalledTimes(2);
+  });
+
   it("loads device detail only when explicitly opened and returns to the list", async () => {
     const loadDetail = vi.fn(async () => detail);
     render(<DevicesPage devices={devices} loadDetail={loadDetail} />);

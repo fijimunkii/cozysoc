@@ -1,12 +1,18 @@
-import { useEffect, useState } from "react";
+import { useContext, useState } from "react";
+
+import { TabReturns } from "../auto-read";
 import { activityHistoryExportJSON, type DeviceActivityItem, type DeviceActivityList } from "./activity";
 import { isPrivateHardwareAddress } from "../devices/display";
 import { shortTime } from "../quality/ConnectionSummary";
 import "./activity.css";
 
 export function ActivityPage({ activity, mode }: { activity: DeviceActivityList; mode: "live" | "demo" }) {
-  const [exportJSON, setExportJSON] = useState<string | null>(null);
-  useEffect(() => setExportJSON(null), [activity, mode]);
+  // A preview belongs to the activity read and the return to the tab it was
+  // made in; it is not offered for another.
+  const returns = useContext(TabReturns);
+  const [preview, setPreview] = useState<{ json: string; of: DeviceActivityList; returns: number } | null>(null);
+  const exportJSON = preview !== null && preview.of === activity && preview.returns === returns && mode === "live" ? preview.json : null;
+  const setExportJSON = (json: string | null) => setPreview(json === null ? null : { json, of: activity, returns });
   const saveExport = () => {
     if (exportJSON === null || mode !== "live") return;
     const url = URL.createObjectURL(new Blob([exportJSON], { type: "application/json" }));

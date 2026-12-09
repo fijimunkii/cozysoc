@@ -5,6 +5,16 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 // refresh control and its one-minute refresh cover every panel on screen.
 export const RefreshTick = createContext(0);
 
+// How many times a view kept on screen across a return to the tab has gone
+// live again. The page keeps what it showed while it refreshes after a
+// return, so a card is no longer started afresh just by being put back. A
+// card that offers an action, or holds an open review or an answer about
+// another service, is keyed by this instead: once the fresh read has landed
+// it starts over, exactly as when it first appears, while cards that only
+// show evidence stay where they are. During the refresh itself the old cards
+// are still there, inert.
+export const TabReturns = createContext(0);
+
 export type AutoRead<T> = { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: T };
 
 // A doubt is raised when a change's outcome is unknown: the controller may or
@@ -98,10 +108,15 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
   const [request, setRequest] = useState(0);
   const lastLoad = useRef(load);
   const abandon = useRef<() => void>(() => undefined);
+  // The refresh this card last began a read for. From the render that sees a
+  // newer one, a read is owed: the card counts as reading at once, before
+  // the effect below has started it, so nothing is offered from what is shown.
+  const tickRead = useRef(tick);
 
   useEffect(() => {
     const controller = new AbortController();
     let settled = false;
+    tickRead.current = tick;
     const beganAt = doubt.count();
     const sameLoader = lastLoad.current === load;
     lastLoad.current = load;
@@ -166,7 +181,7 @@ export function useAutoRead<T>(load: (signal: AbortSignal) => Promise<T>, option
 
   const doubted = doubtedHere || answered.current !== raised;
   inDoubt.current = doubted;
-  return { state, reading, doubted, reload, distrust, show, answeredRaise };
+  return { state, reading: reading || tickRead.current !== tick, doubted, reload, distrust, show, answeredRaise };
 }
 
 // Whether a connection to an external service is set up, as the capability

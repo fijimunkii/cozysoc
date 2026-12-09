@@ -49,6 +49,24 @@ describe("useAutoRead", () => {
     expect(text()).toBe("second");
   });
 
+  it("counts as reading from the very render that sees the app's refresh, before the read has started", async () => {
+    const load = vi.fn<Loader>().mockResolvedValueOnce("first").mockReturnValueOnce(new Promise(() => undefined));
+    const seen: string[] = [];
+    function Recorder({ tick }: { tick: number }) {
+      const { state, reading } = useAutoRead(load);
+      seen.push(`${tick}:${state.kind === "ready" ? state.data : state.kind}:${reading ? "reading" : "idle"}`);
+      return null;
+    }
+    const tree = (tick: number) => <RefreshTick.Provider value={tick}><Recorder tick={tick} /></RefreshTick.Provider>;
+    const { rerender } = render(tree(0));
+    await flush();
+    expect(seen[seen.length - 1]).toBe("0:first:idle");
+    rerender(tree(1));
+    // No render under the new refresh ever shows the old data as settled.
+    expect(seen.filter((entry) => entry.startsWith("1:"))).not.toContain("1:first:idle");
+    expect(seen[seen.length - 1]).toBe("1:first:reading");
+  });
+
   it("does not read on its own between refreshes", async () => {
     const load = vi.fn(async () => "first");
     render(<Host initial={load} />);
