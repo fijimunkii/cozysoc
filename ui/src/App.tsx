@@ -10,7 +10,7 @@ import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
 import { DevicesPage, emptyDeviceDeletionMemory, type DeviceDeletionMemory } from "./devices/DevicesPage";
 import { loadDeviceDetailFromWeb } from "./devices/detail";
-import { addressHints } from "./devices/display";
+import { addressHints, devicesByID } from "./devices/display";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionClient, type DeviceDeletionStatusLoader } from "./devices/deletion";
 import { parseDeviceList } from "./devices/devices";
 import { demoCoverageRaw } from "./demo/coverage";
@@ -307,6 +307,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // The addresses each device was last seen with, from the same read as the
   // device list, so rows can show an address where there is no name.
   const hints = useMemo(() => addressHints(activeData?.activity), [activeData?.activity]);
+  const deviceMap = useMemo(() => devicesByID(activeData?.devices?.devices), [activeData?.devices]);
   const copy = pageCopy[page];
   // The gateway the automatic checks were approved for is the address a
   // person would otherwise type into the one-off check. It only fills the
@@ -392,9 +393,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "activity" ? (
           activeData.activity === null
             ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
-            : <ActivityPage activity={activeData.activity} mode={quality} />
+            : <ActivityPage activity={activeData.activity} mode={quality} devices={deviceMap} />
         ) : null}
-        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} load={loadFindings} /> : null}
+        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} devices={deviceMap} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
           <section className="product-card empty-product-state"><h2>No coverage reports yet</h2><p>The controller is reachable, but no capability has reported a coverage contract.</p></section>
         ) : null}

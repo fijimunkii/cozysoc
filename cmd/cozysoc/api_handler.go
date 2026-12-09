@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -115,6 +117,7 @@ type controllerAPIHandler struct {
 	checkOptIns            *checkOptInControl   // nil unless serve resolved the opt-ins
 	restarter              *controllerRestarter // nil unless serve can stop itself
 	now                    func() time.Time
+	ownHardware            func(context.Context) string
 }
 
 func newControllerAPIHandler(controller *core.Controller, store controllerStore, deviceWatch deviceWatchAPIControl) (*controllerAPIHandler, error) {
@@ -254,7 +257,7 @@ func (h *controllerAPIHandler) ArrivalFindings(ctx context.Context) (api.Arrival
 		out.Items = append(out.Items, api.ArrivalFindingItem{
 			ID: finding.ID, ScopeID: finding.ScopeID, ObservedAt: finding.ObservedAt,
 			RecordedAt: finding.RecordedAt, EvidenceObservationID: finding.EvidenceObservationID,
-			EvidenceRetained: finding.EvidenceRetained, AcknowledgedAt: finding.AcknowledgedAt,
+			EvidenceRetained: finding.EvidenceRetained, AcknowledgedAt: finding.AcknowledgedAt, DeviceID: finding.DeviceID,
 		})
 	}
 	return out, nil
@@ -304,12 +307,20 @@ func (h *controllerAPIHandler) Devices(ctx context.Context) (api.DeviceList, err
 	result.ScopeID = presence.ScopeID
 	result.Truncated = presence.NextID != ""
 	result.Devices = make([]api.ListedDevice, 0, len(presence.Devices))
+	// This Mac's own hardware address on the enrolled interface, read from
+	// the local interface table; it marks the Mac's own row.
+	own := h.ownHardwareAddress(ctx)
 	for _, device := range presence.Devices {
 		var routerName *api.DeviceRouterName
 		if device.RouterName != nil {
 			routerName = &api.DeviceRouterName{Name: device.RouterName.Name, LearnedAt: device.RouterName.ObservedAt.UTC()}
 		}
+		thisMac := false
+		for _, hardware := range device.HardwareAddresses {
+			thisMac = thisMac || (own != "" && hardware == own)
+		}
 		result.Devices = append(result.Devices, api.ListedDevice{
+			ThisMac:    thisMac,
 			RouterName: routerName,
 			DevicePresence: api.DevicePresence{
 				ID:        device.ID,
@@ -947,4 +958,28 @@ func networkInterface(binding devicewatch.ScopeBinding) api.NetworkInterface {
 		InterfaceIndex: binding.InterfaceIndex,
 		Prefixes:       append([]string(nil), binding.Prefixes...),
 	}
+}
+
+// ownHardwareAddress is this Mac's hardware address on the enrolled
+// interface, or "" when it cannot be read. Tests replace ownHardware.
+func (h *controllerAPIHandler) ownHardwareAddress(ctx context.Context) string {
+	if h.ownHardware != nil {
+		return h.ownHardware(ctx)
+	}
+	binding, _, err := h.enrolledGatewayBinding(ctx)
+	if err != nil {
+		return ""
+	}
+	own, _ := interfaceHardwareAddress(binding.InterfaceName)
+	return own
+}
+
+// interfaceHardwareAddress returns an interface's hardware address in the
+// device list's canonical form, or "" when it has none.
+var interfaceHardwareAddress = func(name string) (string, error) {
+	iface, err := net.InterfaceByName(name)
+	if err != nil || len(iface.HardwareAddr) == 0 {
+		return "", err
+	}
+	return strings.ToLower(iface.HardwareAddr.String()), nil
 }

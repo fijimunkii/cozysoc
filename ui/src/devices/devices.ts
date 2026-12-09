@@ -30,6 +30,9 @@ export interface DevicePresence {
   // The newest name the router reported for the device (ADR 0013): one host
   // label, untrusted, never a user label. Only the device list carries it.
   router_name?: { name: string; learned_at: string };
+  // This Mac's own row: its hardware address is the Mac's own on the
+  // enrolled interface. Only the device list carries it.
+  this_mac?: true;
 }
 
 // One host label, as the controller keeps a router name.
@@ -132,6 +135,10 @@ function parsePresence(input: unknown, listAddresses: boolean): DevicePresence {
   if (ipAddresses !== undefined) device.ip_addresses = ipAddresses;
   if (hardwareAddresses !== undefined) device.hardware_addresses = hardwareAddresses;
   if (listAddresses && value.router_name !== undefined) device.router_name = routerNameValue(value.router_name, `device ${id} router_name`);
+  if (listAddresses && value.this_mac !== undefined) {
+    if (value.this_mac !== true) throw new DeviceLoadError(`device ${id} this_mac is invalid`);
+    device.this_mac = true;
+  }
   return device;
 }
 

@@ -10,6 +10,9 @@ export interface ArrivalFindingItem {
   evidence_observation_id: string;
   evidence_retained: boolean;
   acknowledged_at?: string;
+  // The device the finding belongs to as the device list shows it, when
+  // that is one device for certain.
+  device_id?: string;
 }
 
 export interface ArrivalFindingList {
@@ -31,9 +34,10 @@ export function parseArrivalFindings(raw: unknown): ArrivalFindingList {
     const recordedAt = timestamp(item.recorded_at);
     const evidenceID = identifier(item.evidence_observation_id);
     const acknowledgedAt = item.acknowledged_at === undefined ? undefined : timestamp(item.acknowledged_at);
+    const deviceID = item.device_id === undefined ? undefined : identifier(item.device_id);
     if (typeof item.evidence_retained !== "boolean" || Date.parse(recordedAt) > Date.parse(asOf) || seen.has(id)) throw new Error("Arrival finding is invalid.");
     seen.add(id);
-    return { id, scope_id: scopeID, observed_at: observedAt, recorded_at: recordedAt, evidence_observation_id: evidenceID, evidence_retained: item.evidence_retained, ...(acknowledgedAt === undefined ? {} : { acknowledged_at: acknowledgedAt }) };
+    return { id, scope_id: scopeID, observed_at: observedAt, recorded_at: recordedAt, evidence_observation_id: evidenceID, evidence_retained: item.evidence_retained, ...(acknowledgedAt === undefined ? {} : { acknowledged_at: acknowledgedAt }), ...(deviceID === undefined ? {} : { device_id: deviceID }) };
   });
   for (let i = 1; i < items.length; i++) {
     if (Date.parse(items[i - 1]!.recorded_at) < Date.parse(items[i]!.recorded_at)) throw new Error("Arrival findings are not newest first.");

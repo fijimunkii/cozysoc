@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { DeviceActivityItem, DeviceActivityList } from "../activity/activity";
 import { createDoubt, useAutoRead, useDoubtPending } from "../auto-read";
-import { isPrivateHardwareAddress } from "../devices/display";
+import { deviceName, deviceSubtitle, isPrivateHardwareAddress } from "../devices/display";
+import type { DevicePresence } from "../devices/devices";
 import { shortTime } from "../quality/ConnectionSummary";
 import { acknowledgeArrivalFinding, loadArrivalFindings, type ArrivalFindingItem, type ArrivalFindingList } from "./arrivals";
 import "./arrivals.css";
@@ -13,8 +14,11 @@ import "./arrivals.css";
 // review is pending and coming back does not lift it.
 export const findingsDoubt = createDoubt();
 
-export function ArrivalFindingsPage({ mode, onNavigate, activity, load = loadArrivalFindings, acknowledge = acknowledgeArrivalFinding }: {
+export function ArrivalFindingsPage({ mode, onNavigate, activity, devices, load = loadArrivalFindings, acknowledge = acknowledgeArrivalFinding }: {
   mode: "live" | "demo";
+  // The device list, by ID: a finding whose device it lists is named and
+  // addressed as the device list does.
+  devices?: ReadonlyMap<string, DevicePresence>;
   onNavigate: (page: "devices" | "activity") => void;
   // The current activity window. A finding whose source observation is still
   // in it can be shown with the device's name and addresses.
@@ -23,12 +27,13 @@ export function ArrivalFindingsPage({ mode, onNavigate, activity, load = loadArr
   acknowledge?: (findingID: string) => Promise<string>;
 }) {
   if (mode === "demo") return <section className="product-card empty-product-state"><h2>Arrival findings are live evidence only</h2><p>The synthetic demo has no findings. Connect to a local controller to read retained Device Watch arrivals.</p></section>;
-  return <LiveFindings onNavigate={onNavigate} activity={activity ?? null} load={load} acknowledge={acknowledge} />;
+  return <LiveFindings onNavigate={onNavigate} activity={activity ?? null} devices={devices} load={load} acknowledge={acknowledge} />;
 }
 
-function LiveFindings({ onNavigate, activity, load, acknowledge }: {
+function LiveFindings({ onNavigate, activity, devices, load, acknowledge }: {
   onNavigate: (page: "devices" | "activity") => void;
   activity: DeviceActivityList | null;
+  devices: ReadonlyMap<string, DevicePresence> | undefined;
   load: (signal: AbortSignal) => Promise<ArrivalFindingList>;
   acknowledge: (findingID: string) => Promise<string>;
 }) {
@@ -95,7 +100,7 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
         {data !== null ? <>
           {data.truncated ? <p role="status">Older arrival findings are outside this bounded view.</p> : null}
           {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> :
-            <ol className="arrival-findings-list">{data.items.map((item) => <FindingRow key={item.id} item={item} device={item.evidence_retained ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol>}
+            <ol className="arrival-findings-list">{data.items.map((item) => <FindingRow key={item.id} item={item} listed={item.device_id === undefined ? undefined : devices?.get(item.device_id)} device={item.evidence_retained ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol>}
         </> : null}
       </div>
       <div className="arrival-findings-actions"><button type="button" className="quiet-button" onClick={() => onNavigate("devices")}>Review devices</button><button type="button" className="quiet-button" onClick={() => onNavigate("activity")}>Review activity</button></div>
@@ -109,13 +114,15 @@ function LiveFindings({ onNavigate, activity, load, acknowledge }: {
   </div>;
 }
 
-function FindingRow({ item, device, pending, disabled, onReview }: { item: ArrivalFindingItem; device: DeviceActivityItem | undefined; pending: boolean; disabled: boolean; onReview: () => void }) {
-  const title = device === undefined ? "New device" : `${device.user_label ?? "Unnamed device"} · ${device.address}`;
+function FindingRow({ item, listed, device, pending, disabled, onReview }: { item: ArrivalFindingItem; listed: DevicePresence | undefined; device: DeviceActivityItem | undefined; pending: boolean; disabled: boolean; onReview: () => void }) {
+  // The device list names the device now; its first sighting in the activity
+  // window says where it was first seen.
+  const title = listed !== undefined ? deviceName(listed) : device === undefined ? "New device" : `${device.user_label ?? "Unnamed device"} · ${device.address}`;
   return <li>
     <div className="arrival-finding-main">
       <h3>{title}</h3>
-      <p>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{device ? <> · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</p>
-      {device === undefined ? <p className="arrival-finding-note">{item.evidence_retained ? "Its first sighting is not in the activity this page has read, so its addresses are not shown here." : "The source observation has expired or is unavailable; this finding remains historical."}</p> : null}
+      <p>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{listed ? <> · {deviceSubtitle(listed)}</> : device ? <> · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</p>
+      {device === undefined && listed === undefined ? <p className="arrival-finding-note">{item.evidence_retained ? "Its first sighting is not in the activity this page has read, so its addresses are not shown here." : "The source observation has expired or is unavailable; this finding remains historical."}</p> : null}
       <details className="arrival-finding-reference">
         <summary>Reference</summary>
         <dl><div><dt>Finding</dt><dd><code>{item.id}</code></dd></div><div><dt>Network scope</dt><dd><code>{item.scope_id}</code></dd></div><div><dt>Source observation</dt><dd><code>{item.evidence_observation_id}</code></dd></div><div><dt>Recorded</dt><dd><time dateTime={item.recorded_at}>{shortTime(item.recorded_at)}</time></dd></div></dl>

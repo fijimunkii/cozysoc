@@ -11,13 +11,20 @@ export type AddressHints = ReadonlyMap<string, AddressHint>;
 // shown only shortened, as a reference.
 // A label the user set comes first, then the name the router reported
 // (ADR 0013), which is the router's word, not a verified identity.
-export function deviceName(device: Pick<DevicePresence, "user_label" | "router_name">): string {
-  return device.user_label ?? device.router_name?.name ?? "Unnamed device";
+// This Mac's own row is named for it unless the user named it.
+export function deviceName(device: Pick<DevicePresence, "user_label" | "router_name" | "this_mac">): string {
+  return device.user_label ?? (device.this_mac ? "This Mac" : undefined) ?? device.router_name?.name ?? "Unnamed device";
 }
 
 // Whether the shown name is the router's: such a name is marked as one.
-export function namedByRouter(device: Pick<DevicePresence, "user_label" | "router_name">): boolean {
-  return device.user_label === undefined && device.router_name !== undefined;
+export function namedByRouter(device: Pick<DevicePresence, "user_label" | "router_name" | "this_mac">): boolean {
+  return device.user_label === undefined && !device.this_mac && device.router_name !== undefined;
+}
+
+// Devices by ID, for pages that refer to a device and name it as the device
+// list does.
+export function devicesByID(devices: readonly DevicePresence[] | undefined): ReadonlyMap<string, DevicePresence> {
+  return new Map((devices ?? []).map((device) => [device.id, device]));
 }
 
 type Addressed = Pick<DevicePresence, "id" | "ip_addresses" | "hardware_addresses">;
@@ -55,7 +62,7 @@ export function deviceSubtitle(device: Addressed, hints?: AddressHints): string 
 // How a device is named in a list to choose from. Two records can share an
 // address and a hardware address, which is exactly when someone is choosing
 // between them, so the short reference is always part of the option.
-export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label" | "router_name">, hints?: AddressHints): string {
+export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label" | "router_name" | "this_mac">, hints?: AddressHints): string {
   const addresses = addressText(shownAddresses(device, hints), false);
   // A name from the router is the router's word: an identity correction
   // chosen by it says whose name it is.

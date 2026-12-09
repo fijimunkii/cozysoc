@@ -2,11 +2,12 @@ import { useContext, useState } from "react";
 
 import { TabReturns } from "../auto-read";
 import { activityHistoryExportJSON, type DeviceActivityItem, type DeviceActivityList } from "./activity";
-import { isPrivateHardwareAddress } from "../devices/display";
+import { deviceName, isPrivateHardwareAddress, namedByRouter } from "../devices/display";
+import type { DevicePresence } from "../devices/devices";
 import { shortTime } from "../quality/ConnectionSummary";
 import "./activity.css";
 
-export function ActivityPage({ activity, mode }: { activity: DeviceActivityList; mode: "live" | "demo" }) {
+export function ActivityPage({ activity, mode, devices }: { activity: DeviceActivityList; mode: "live" | "demo"; devices?: ReadonlyMap<string, DevicePresence> }) {
   // A preview belongs to the activity read and the return to the tab it was
   // made in; it is not offered for another.
   const returns = useContext(TabReturns);
@@ -35,7 +36,6 @@ export function ActivityPage({ activity, mode }: { activity: DeviceActivityList;
         <header className="section-header">
           <div>
             <h2 id="activity-title">Changes in the last 24 hours</h2>
-            <p>Devices seen for the first time and addresses that changed. A device that goes quiet is never reported as gone.</p>
           </div>
           <span className="as-of-label">Through {formatTimestamp(activity.as_of)}</span>
         </header>
@@ -44,12 +44,12 @@ export function ActivityPage({ activity, mode }: { activity: DeviceActivityList;
           : changes.length === 0 ? <div className="empty-list-state">{activity.truncated
             ? <><strong>No new devices or address changes among the items shown</strong><p>Only the most recent 100 items of this window are here. An earlier change in the window may not be among them.</p></>
             : <><strong>No new devices or address changes</strong><p>Devices were seen in this window, but none for the first time and none with a changed address.</p></>}</div>
-          : <ol className="activity-list">{changes.map((item) => <ActivityItemView key={item.id} item={item} />)}</ol>}
+          : <ol className="activity-list">{changes.map((item) => <ActivityItemView key={item.id} item={item} device={devices?.get(item.device_id)} />)}</ol>}
       </div>
       {sightings.length > 0 ? <details className="product-card activity-fold">
         <summary>Other recent sightings ({sightings.length})</summary>
         <p className="activity-fold-note">The most recent sighting of each device, where that sighting is not already listed above as a change.</p>
-        <ol className="activity-list">{sightings.map((item) => <ActivityItemView key={item.id} item={item} />)}</ol>
+        <ol className="activity-list">{sightings.map((item) => <ActivityItemView key={item.id} item={item} device={devices?.get(item.device_id)} />)}</ol>
       </details> : null}
       {mode === "live" ? <details className="product-card activity-fold activity-export">
         <summary>Save this activity window as a file</summary>
@@ -64,13 +64,16 @@ export function ActivityPage({ activity, mode }: { activity: DeviceActivityList;
   );
 }
 
-function ActivityItemView({ item }: { item: DeviceActivityItem }) {
+// A device the device list has is named as it names it: the user's label,
+// This Mac, or the router's name; otherwise the label the activity carries.
+function ActivityItemView({ item, device }: { item: DeviceActivityItem; device: DevicePresence | undefined }) {
+  const name = device ? deviceName(device) : item.user_label ?? "Unnamed device";
   return <li className={`activity-item activity-item--${item.kind}`}>
     <div className="activity-marker" aria-hidden="true" />
     <div className="activity-content">
-      <div className="activity-heading"><div><span className="activity-kind">{kindLabel(item.kind)}</span><h3>{item.user_label ?? "Unnamed device"}</h3></div><time dateTime={item.at}>{shortTime(item.at)}</time></div>
+      <div className="activity-heading"><div><span className="activity-kind">{kindLabel(item.kind)}</span><h3>{name}</h3></div><time dateTime={item.at}>{shortTime(item.at)}</time></div>
       <p>{eventCopy(item)}</p>
-      <p className="activity-meta"><code>{item.hardware_address}</code>{isPrivateHardwareAddress(item.hardware_address) ? " (private address)" : ""} · {sourceLabel(item)}</p>
+      <p className="activity-meta">{device && namedByRouter(device) ? "Name from your router · " : ""}<code>{item.hardware_address}</code>{isPrivateHardwareAddress(item.hardware_address) ? " (private address)" : ""} · {sourceLabel(item)}</p>
     </div>
   </li>;
 }
