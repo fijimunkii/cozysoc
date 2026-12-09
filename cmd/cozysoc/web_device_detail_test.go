@@ -18,7 +18,8 @@ func TestWebDeviceDetailIsAuthenticatedAndScopeFree(t *testing.T) {
 	var got string
 	h.loadDeviceDetail = func(_ context.Context, deviceID string) (api.DeviceDetail, error) {
 		got = deviceID
-		return api.DeviceDetail{ScopeID: "scope.home", AsOf: time.Unix(2, 0).UTC(), Device: api.DevicePresence{ID: deviceID, FirstSeen: time.Unix(1, 0).UTC(), LastSeen: time.Unix(2, 0).UTC(), State: "visible"}, Evidence: []api.DeviceIdentityEvidence{}}, nil
+		return api.DeviceDetail{ScopeID: "scope.home", AsOf: time.Unix(2, 0).UTC(), Device: api.DevicePresence{ID: deviceID, FirstSeen: time.Unix(1, 0).UTC(), LastSeen: time.Unix(2, 0).UTC(), State: "visible",
+			IPAddresses: []string{"192.0.2.1"}, HardwareAddresses: []string{"02:00:00:00:00:01"}}, Evidence: []api.DeviceIdentityEvidence{}}, nil
 	}
 
 	unauth := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9000/api/devices/detail?device_id=device.one", nil)
@@ -36,6 +37,11 @@ func TestWebDeviceDetailIsAuthenticatedAndScopeFree(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK || got != "device.one" || !strings.Contains(rr.Body.String(), `"scope_id":"scope.home"`) {
 		t.Fatalf("status=%d got=%q body=%s", rr.Code, got, rr.Body.String())
+	}
+	// The address label belongs to the device list: a detail answer carries
+	// addresses only as evidence rows, whatever the controller sent.
+	if strings.Contains(rr.Body.String(), "addresses") || strings.Contains(rr.Body.String(), "192.0.2.1") {
+		t.Fatalf("the detail response carried the list's address label: %s", rr.Body.String())
 	}
 
 	for _, raw := range []string{

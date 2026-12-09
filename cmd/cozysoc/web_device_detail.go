@@ -68,5 +68,8 @@ func (h *webHandler) handleDeviceDetail(w http.ResponseWriter, r *http.Request) 
 		writeWebError(w, http.StatusServiceUnavailable, "controller_unavailable", "live device evidence is unavailable")
 		return
 	}
+	// The address label belongs to the device list. The detail's own evidence
+	// rows are its addresses, so a controller answer cannot add others here.
+	detail.Device.IPAddresses, detail.Device.HardwareAddresses = nil, nil
 	writeWebJSON(w, http.StatusOK, detail)
 }

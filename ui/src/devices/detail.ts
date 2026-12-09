@@ -65,6 +65,10 @@ export function parseDeviceDetail(input: unknown): DeviceDetail {
   const scopeID = idValue(value.scope_id, "scope_id");
   const asOf = timestampValue(value.as_of, "as_of");
   const device = parseDevicePresence(value.device);
+  // The address label belongs to the device list. The detail projection and
+  // its export carry addresses only as evidence rows.
+  delete device.ip_addresses;
+  delete device.hardware_addresses;
   if (Date.parse(device.last_seen) > Date.parse(asOf)) throw new DeviceLoadError("device detail last_seen is after as_of");
   if (!Array.isArray(value.evidence) || value.evidence.length > maxEvidence) throw new DeviceLoadError("device detail has an invalid evidence collection");
   if (typeof value.truncated !== "boolean") throw new DeviceLoadError("device detail has an invalid truncated flag");

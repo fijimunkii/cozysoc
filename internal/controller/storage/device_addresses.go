@@ -250,8 +250,6 @@ type deviceListRead struct {
 	confirmed map[string]map[int64]deviceAddressTimes
 	// Per device, the finished address list of its original evidence.
 	addresses map[string][]DeviceAddress
-	// Per device changed by a split, the address list of its corrected evidence.
-	split map[string][]DeviceAddress
 }
 
 func newDeviceListRead() *deviceListRead {
@@ -259,7 +257,6 @@ func newDeviceListRead() *deviceListRead {
 		budget:    deviceAddressBatchBudget,
 		confirmed: map[string]map[int64]deviceAddressTimes{},
 		addresses: map[string][]DeviceAddress{},
-		split:     map[string][]DeviceAddress{},
 	}
 }
 
@@ -512,11 +509,14 @@ func confirmBatchDeviceAddressGroup(ctx context.Context, tx *sql.Tx, now time.Ti
 	}
 }
 
-// addOriginalDeviceAddresses fills the addresses of devices sorted by ID from
-// both retained representations, before identity corrections. It reads only
-// the given devices' evidence, in the caller's snapshot. A corrupt batch
-// fails the read like any other list evidence; an exhausted budget does not,
-// because a row's addresses are a bounded label and never a complete record.
+// addOriginalDeviceAddresses reads the addresses of the given devices from
+// both retained representations, before identity corrections, into
+// read.addresses. It reads only those devices' evidence, in the caller's
+// snapshot, with one legacy query and one route query for all of them, and
+// spends the decode budget in the order given. Evidence that fails
+// verification fails the read, as it fails that device's detail read; an
+// exhausted budget or route limit does not, because a row's addresses are a
+// bounded label and never a complete record.
 func (s *MixedIdentitySnapshot) addOriginalDeviceAddresses(ctx context.Context, q DeviceEvidenceQuery, devices []DeviceEvidenceSummary, read *deviceListRead) error {
 	if read == nil {
 		return nil
@@ -570,18 +570,75 @@ func (s *MixedIdentitySnapshot) addOriginalDeviceAddresses(ctx context.Context, 
 			read.addresses[id] = times.list()
 		}
 	}
+	return nil
+}
+
+// addListedDeviceAddresses fills the addresses of the rows a list read
+// returns. A row without corrections lists its own evidence. A merge target
+// also lists every source's, as its evidence detail does. A device changed by
+// a split has links that moved to or from it, so its addresses cannot come
+// from the routes of its own batches: it lists those of its corrected detail.
+func (s *MixedIdentitySnapshot) addListedDeviceAddresses(ctx context.Context, q DeviceEvidenceQuery, devices []DeviceEvidenceSummary, read *deviceListRead) error {
+	if len(devices) == 0 {
+		return nil
+	}
+	merges, err := loadDeviceMerges(ctx, s.legacy.tx, q.ScopeID)
+	if err != nil {
+		return err
+	}
+	splits, err := loadDeviceSplits(ctx, s.legacy.tx, q.ScopeID)
+	if err != nil {
+		return err
+	}
+	split := func(id string) bool { return len(splits.bySource[id]) != 0 || len(splits.byTarget[id]) != 0 }
+	// Rows and, right after each merge target, its sources: the budget is
+	// spent in page order.
+	var original []DeviceEvidenceSummary
+	for _, summary := range devices {
+		id := summary.Device.ID
+		if split(id) {
+			continue
+		}
+		original = append(original, DeviceEvidenceSummary{Device: domain.Device{ID: id}})
+		for _, source := range merges.sourcesByTarget[id] {
+			original = append(original, DeviceEvidenceSummary{Device: domain.Device{ID: source}})
+		}
+	}
+	if err := s.addOriginalDeviceAddresses(ctx, q, original, read); err != nil {
+		return err
+	}
 	for i := range devices {
-		devices[i].Addresses = read.addresses[devices[i].Device.ID]
+		id := devices[i].Device.ID
+		if split(id) {
+			if devices[i].Addresses, err = s.splitDeviceAddresses(ctx, q, id); err != nil {
+				return err
+			}
+			continue
+		}
+		addresses := read.addresses[id]
+		for _, source := range merges.sourcesByTarget[id] {
+			addresses = mergeDeviceAddresses(addresses, read.addresses[source])
+		}
+		devices[i].Addresses = addresses
 	}
 	return nil
 }
 
-// originalDeviceAddresses returns one device's addresses from its own
-// evidence, for a merge source that the corrected list folds into its target.
-func (s *MixedIdentitySnapshot) originalDeviceAddresses(ctx context.Context, q DeviceEvidenceQuery, deviceID string, read *deviceListRead) ([]DeviceAddress, error) {
-	one := []DeviceEvidenceSummary{{Device: domain.Device{ID: deviceID}}}
-	if err := s.addOriginalDeviceAddresses(ctx, q, one, read); err != nil {
+// splitDeviceAddresses lists the addresses of a split device's corrected
+// evidence as a full detail read returns it: the newest
+// MaxDeviceDetailEvidence items. That read is apart from the one that formed
+// the row. If it runs out of its batch budget, the row keeps the addresses of
+// the newest evidence item, which is what the row was formed from.
+func (s *MixedIdentitySnapshot) splitDeviceAddresses(ctx context.Context, q DeviceEvidenceQuery, id string) ([]DeviceAddress, error) {
+	detail, err := s.getCorrectedDeviceEvidenceDetail(ctx, DeviceEvidenceDetailQuery{ScopeID: q.ScopeID, DeviceID: id, AsOf: q.AsOf, Limit: MaxDeviceDetailEvidence})
+	if errors.Is(err, ErrEvidenceBatchQueryLimit) {
+		detail, err = s.getCorrectedDeviceEvidenceDetail(ctx, DeviceEvidenceDetailQuery{ScopeID: q.ScopeID, DeviceID: id, AsOf: q.AsOf, Limit: 1})
+	}
+	if errors.Is(err, ErrDeviceEvidenceNotFound) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	return one[0].Addresses, nil
+	return deviceAddressesFromEvidence(detail.Evidence), nil
 }

@@ -169,9 +169,16 @@ func TestDeviceListAddressesOfOneSampleSettleWithoutReadingEveryGroup(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := newDeviceListRead()
-	page, err := snapshot.listCorrectedDeviceEvidence(context.Background(), DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now}, read)
+	q, err := normalizeDeviceEvidenceQuery(DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now}, now)
 	if err != nil {
+		t.Fatal(err)
+	}
+	read := newDeviceListRead()
+	page, err := snapshot.listCorrectedDeviceEvidence(context.Background(), q, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshot.addListedDeviceAddresses(context.Background(), q, page.Devices, read); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := deviceAddresses(t, page, "device.fixture"), []string{
@@ -646,5 +653,61 @@ func TestSplitDeviceAddressReadNeverChangesOrFailsItsRow(t *testing.T) {
 	}
 	if got, want := deviceAddresses(t, page, target), []string{"ipv4 192.168.50.40", "mac 02:00:00:00:00:02"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("split target got %v want %v", got, want)
+	}
+}
+
+func TestDeviceListAddressesNeverReadADeviceThatIsNotReturned(t *testing.T) {
+	s, db := batchSQLFixture(t)
+	ctx := context.Background()
+	base := batchRecordFixture().Claims[0].Claim.ObservedAt
+	for _, id := range []string{"device.a", "device.b", "device.y", "device.z"} {
+		if err := s.CreateDevice(ctx, domain.Device{ID: id, CreatedAt: base}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, record := range []EvidenceBatchRecord{
+		addressRecord(1, "device.a", time.Minute, "02:00:00:00:00:01", "192.168.50.1"),
+		addressRecord(2, "device.b", 0, "02:00:00:00:00:02", "192.168.50.2"),
+		addressRecord(3, "device.b", time.Minute, "02:00:00:00:00:02", "192.168.50.3"),
+		addressRecord(4, "device.y", time.Minute, "02:00:00:00:00:04", "192.168.50.4"),
+		addressRecord(5, "device.z", time.Minute, "02:00:00:00:00:05", "192.168.50.5"),
+	} {
+		if ok, err := batchSQLAppend(t, db, record); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	now := base.Add(2 * time.Minute)
+	s.now = func() time.Time { return now }
+	// A merge elsewhere makes the list scan more rows than it returns.
+	if changed, err := s.MergeDevices(ctx, "scope.fixture", "device.y", "device.z"); err != nil || !changed {
+		t.Fatal("merge", changed, err)
+	}
+	// device.b's older address group no longer verifies. Its row is formed
+	// from its newest batch, so only an address read would notice.
+	if _, err := db.ExecContext(ctx, `UPDATE evidence_batches SET last_claim_ns=last_claim_ns-1 WHERE id=(SELECT MIN(b.id) FROM evidence_batches b JOIN evidence_batch_identity_routes r ON r.group_id=b.identity_group WHERE r.device_id='device.b')`); err != nil {
+		t.Fatal(err)
+	}
+	first, err := readMixedDevices(t, db, now, DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now, Limit: 1})
+	if err != nil || len(first.Devices) != 1 || first.Devices[0].Device.ID != "device.a" || first.NextID != "device.a" {
+		t.Fatal("a device that is not on the page failed or changed the page", first, err)
+	}
+	if got, want := deviceAddresses(t, first, "device.a"), []string{"ipv4 192.168.50.1", "mac 02:00:00:00:00:01"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("device.a got %v want %v", got, want)
+	}
+	// The page that returns device.b reads its addresses and fails closed,
+	// as that device's evidence detail does.
+	if got, err := readMixedDevices(t, db, now, DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now, AfterID: "device.a", Limit: 1}); !errors.Is(err, ErrEvidenceBatchData) || !reflect.DeepEqual(got, DeviceEvidencePage{}) {
+		t.Fatal("an unverified batch supplied a list address", got, err)
+	}
+	if _, err := readMixedDetail(t, db, now, DeviceEvidenceDetailQuery{ScopeID: "scope.fixture", DeviceID: "device.b", AsOf: now}); !errors.Is(err, ErrEvidenceBatchData) {
+		t.Fatal("the detail read accepted the unverified batch", err)
+	}
+	// The merge target past it lists its own and its source's addresses.
+	last, err := readMixedDevices(t, db, now, DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now, AfterID: "device.b", Limit: 1})
+	if err != nil || len(last.Devices) != 1 {
+		t.Fatal(last, err)
+	}
+	if got, want := deviceAddresses(t, last, "device.z"), []string{"ipv4 192.168.50.4", "ipv4 192.168.50.5", "mac 02:00:00:00:00:04", "mac 02:00:00:00:00:05"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("device.z got %v want %v", got, want)
 	}
 }

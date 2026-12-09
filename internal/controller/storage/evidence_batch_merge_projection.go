@@ -22,7 +22,6 @@ func mergedDeviceSummary(previous, next DeviceEvidenceSummary) DeviceEvidenceSum
 	if next.LastSeen.After(previous.LastSeen) {
 		previous.LastSeen = next.LastSeen
 	}
-	previous.Addresses = mergeDeviceAddresses(previous.Addresses, next.Addresses)
 	return previous
 }
 
@@ -54,8 +53,6 @@ func loadMergeTargetDevice(ctx context.Context, tx *sql.Tx, id string, _ time.Ti
 // from an original page; scanning that many extra original IDs plus one lookahead
 // is sufficient to form one corrected page. Source summaries are checked by the
 // existing exact-evidence reader before they can contribute to a target.
-// A target's row carries the addresses of its own evidence and of every merged
-// source, as its evidence detail does.
 func (s *MixedIdentitySnapshot) listMergedDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery, read *deviceListRead) (DeviceEvidencePage, error) {
 	if s == nil || s.legacy == nil {
 		return DeviceEvidencePage{}, ErrEvidenceBatchData
@@ -91,9 +88,6 @@ func (s *MixedIdentitySnapshot) listMergedDeviceEvidence(ctx context.Context, qu
 			}
 			summary := detail.Summary
 			summary.Device = target
-			if summary.Addresses, err = s.originalDeviceAddresses(ctx, q, sourceID, read); err != nil {
-				return DeviceEvidencePage{}, err
-			}
 			byID[targetID] = mergedDeviceSummary(byID[targetID], summary)
 		}
 	}

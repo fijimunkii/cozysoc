@@ -18,10 +18,28 @@ const evidenceBatchDeviceListMaxCandidates = 1024
 // snapshot. It preserves device-ID pagination and derives last-seen from original
 // claims, never a routing bound or an inferred continuous presence interval.
 //
-// Each row also carries a bounded set of the device's addresses: see
-// MaxDeviceListAddresses and addOriginalDeviceAddresses.
+// Each returned row also carries a bounded set of the device's addresses: see
+// MaxDeviceListAddresses and addListedDeviceAddresses. The page is formed
+// first, exactly as it would be without them; addresses are then read for the
+// returned rows only, so evidence of a device that is not on the page is never
+// read for an address and can neither fail nor change the page.
 func (s *MixedIdentitySnapshot) ListDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery) (DeviceEvidencePage, error) {
-	return s.listCorrectedDeviceEvidence(ctx, query, newDeviceListRead())
+	if s == nil || s.legacy == nil {
+		return DeviceEvidencePage{}, ErrEvidenceBatchData
+	}
+	q, err := normalizeDeviceEvidenceQuery(query, s.legacy.now)
+	if err != nil {
+		return DeviceEvidencePage{}, err
+	}
+	read := newDeviceListRead()
+	page, err := s.listCorrectedDeviceEvidence(ctx, q, read)
+	if err != nil {
+		return DeviceEvidencePage{}, err
+	}
+	if err := s.addListedDeviceAddresses(ctx, q, page.Devices, read); err != nil {
+		return DeviceEvidencePage{}, err
+	}
+	return page, nil
 }
 
 func (s *MixedIdentitySnapshot) listOriginalDeviceEvidence(ctx context.Context, query DeviceEvidenceQuery, read *deviceListRead) (DeviceEvidencePage, error) {
@@ -55,11 +73,7 @@ func (s *MixedIdentitySnapshot) listOriginalDeviceEvidence(ctx context.Context, 
 		devices = append(devices, item)
 	}
 	sort.Slice(devices, func(i, j int) bool { return devices[i].Device.ID < devices[j].Device.ID })
-	page := deviceEvidencePage(devices, q.Limit)
-	if err := s.addOriginalDeviceAddresses(ctx, q, page.Devices, read); err != nil {
-		return DeviceEvidencePage{}, err
-	}
-	return page, nil
+	return deviceEvidencePage(devices, q.Limit), nil
 }
 
 // Keep devices before routes and batches in the SQLite join order. Otherwise
@@ -83,7 +97,8 @@ const batchDeviceListCandidateSQL = `SELECT d.id,d.user_label,d.created_at_ns,d.
 // requireValidity selects scope membership, whose legacy contract includes both
 // claim and link presence intervals. History summaries deliberately omit them.
 // A device-list read passes its working state so the addresses in each batch
-// decoded here are not decoded again; scope membership passes none.
+// decoded here need not be decoded again for a returned row; scope membership
+// passes none.
 func listBatchDeviceCandidates(ctx context.Context, tx *sql.Tx, now time.Time, q DeviceEvidenceQuery, throughID string, requireValidity bool, read *deviceListRead) ([]DeviceEvidenceSummary, error) {
 	devices := make([]DeviceEvidenceSummary, 0, q.Limit+1)
 	cursorDevice := q.AfterID

@@ -340,14 +340,18 @@ func listLegacyDeviceEvidence(ctx context.Context, reader identityQueryReader, n
 // row's addresses, read in the same statement as the page.
 func listLegacyDeviceEvidenceWithAddresses(ctx context.Context, reader identityQueryReader, now time.Time, query DeviceEvidenceQuery) ([]DeviceEvidenceSummary, error) {
 	pageSQL, args := legacyDeviceEvidencePageSQL(now, query)
+	args = append(args, query.Limit)
 	args = append(args, legacyDeviceAddressArgs(query.ScopeID, query.AsOf, now)...)
 	args = append(args, MaxDeviceListAddresses)
-	rows, err := reader.QueryContext(ctx, `WITH page AS (`+pageSQL+`), `+legacyDeviceAddressCTEs+`
-		SELECT page.id, page.user_label, page.created_at_ns, page.retired_at_ns, page.last_seen_ns,
+	// lookahead holds the page with its extra row, which only proves that
+	// another page follows; addresses are ranked for the returned rows alone.
+	rows, err := reader.QueryContext(ctx, `WITH lookahead AS (`+pageSQL+`),
+		page AS (SELECT id FROM lookahead ORDER BY id ASC LIMIT ?), `+legacyDeviceAddressCTEs+`
+		SELECT lookahead.id, lookahead.user_label, lookahead.created_at_ns, lookahead.retired_at_ns, lookahead.last_seen_ns,
 			ranked.kind, ranked.value, ranked.at_ns
-		FROM page
-		LEFT JOIN ranked ON ranked.device_id = page.id AND ranked.position <= ?
-		ORDER BY page.id ASC, ranked.position ASC`, args...)
+		FROM lookahead
+		LEFT JOIN ranked ON ranked.device_id = lookahead.id AND ranked.position <= ?
+		ORDER BY lookahead.id ASC, ranked.position ASC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list device evidence: %w", err)
 	}
