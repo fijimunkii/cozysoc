@@ -10,6 +10,7 @@ import (
 
 	"github.com/fijimunkii/cozysoc/internal/controller/attachment"
 	"github.com/fijimunkii/cozysoc/internal/controller/checkroute"
+	"github.com/fijimunkii/cozysoc/internal/controller/devicewatch"
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverudp"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
@@ -31,7 +32,7 @@ const (
 // ADR 0008 guard; the first fault ends the layer.
 func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAuthorization, b nq.GatewayPlanBinding, iface attachment.Interface, deadline time.Duration, summary map[string]string) {
 	n := a.deps.Names
-	if n == nil || n.Source == nil || n.Devices == nil || n.Times == nil || n.Record == nil || n.Lookup == nil || n.Now == nil {
+	if n == nil || n.Source == nil || n.Devices == nil || n.Times == nil || n.Record == nil || n.Lookup == nil || n.Usable == nil || n.Now == nil {
 		summary[routerNamesLayer] = layerDisabled
 		return
 	}
@@ -52,9 +53,19 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 	asked, named, none, noAnswer := 0, 0, 0, 0
 	completed := true
 	for _, pair := range pairs {
+		// A device deleted since the list was read is never asked about.
+		if usable, err := n.Usable(ctx, auth.ScopeID, pair.DeviceID); err != nil {
+			completed = false
+			break
+		} else if !usable {
+			continue
+		}
 		runCtx, release, ok := a.admit(ctx, auth, deadline, resolverudp.NameOperationTimeout)
 		if !ok {
-			break // out of time or stopped; the rest wait for a later cycle
+			// Out of time or stopped: the rest wait for a later cycle, and
+			// the layer did not finish.
+			completed = false
+			break
 		}
 		lookupCtx, cancel := context.WithTimeout(runCtx, resolverudp.NameOperationTimeout)
 		answer, err := n.Lookup(lookupCtx, resolverudp.NameLookup{Source: source, Interface: iface.Index, Router: auth.Gateway, Address: pair.Address, Guard: guard})
@@ -93,15 +104,19 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 	summary[namesNoAnswer] = strconv.Itoa(noAnswer)
 }
 
-// routerNameCandidates picks the pairs a cycle asks about: the newest IPv4
-// address of each device visible now, if it is inside the enrolled IPv4
-// prefixes, is not a prefix's network or broadcast address, and is not this
-// Mac's own address; and only pairs not asked within the lookup interval. A
-// device not seen recently is not asked about: the router may have given its
-// old address to another device. When two visible devices list the same
-// address, only the one seen most recently is asked about it. Pairs never
-// asked come first, in list order, then the oldest. A pair whose last ask is
-// later than now, after a clock step, is due.
+// routerNameAddressFresh is how recently a device must have been seen at an
+// address for the router's answer about it to be the device's.
+const routerNameAddressFresh = 10 * time.Minute
+
+// routerNameCandidates picks the pairs a cycle asks about: each device's
+// newest IPv4 address, if the device was seen at that address within
+// routerNameAddressFresh, it is inside the enrolled IPv4 prefixes, is not a
+// prefix's network or broadcast address, and is not this Mac's own address;
+// and only pairs not asked within the lookup interval. An address last seen
+// earlier may since belong to another device. When two devices were seen at
+// the same address, only the one seen there most recently is asked about it.
+// Pairs never asked come first, in list order, then the oldest. A pair whose
+// last ask is later than now, after a clock step, is due.
 func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNamePair]time.Time, prefixes []netip.Prefix, source netip.Addr, now time.Time, limit int) []storage.RouterNamePair {
 	type due struct {
 		pair  storage.RouterNamePair
@@ -109,20 +124,31 @@ func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNa
 		order int
 	}
 	var picked []due
-	// The device seen most recently holds each address.
-	holder := map[netip.Addr]int{}
+	// The device seen at an address most recently holds it.
+	type held struct {
+		index int
+		at    time.Time
+	}
+	holder := map[netip.Addr]held{}
+	newest := make([]routerNameAddress, len(devices))
 	for i, d := range devices {
-		address, ok := newestIPv4(d.Addresses)
-		if !ok || !d.Visible {
+		a, ok := newestIPv4(d.Addresses)
+		if !ok {
 			continue
 		}
-		if j, taken := holder[address]; !taken || d.LastSeen.After(devices[j].LastSeen) {
-			holder[address] = i
+		newest[i] = a
+		address := netip.MustParseAddr(a.Address)
+		if h, taken := holder[address]; !taken || a.SeenAt.After(h.at) {
+			holder[address] = held{index: i, at: a.SeenAt}
 		}
 	}
 	for i, d := range devices {
-		address, ok := newestIPv4(d.Addresses)
-		if !ok || !d.Visible || holder[address] != i || address == source || !hostInPrefixes(address, prefixes) {
+		if newest[i].Address == "" {
+			continue
+		}
+		address := netip.MustParseAddr(newest[i].Address)
+		age := now.Sub(newest[i].SeenAt)
+		if age < 0 || age > routerNameAddressFresh || holder[address].index != i || address == source || !hostInPrefixes(address, prefixes) {
 			continue
 		}
 		pair := storage.RouterNamePair{DeviceID: d.ID, Address: address}
@@ -151,14 +177,16 @@ func routerNameCandidates(devices []routerNameDevice, times map[storage.RouterNa
 	return out
 }
 
-func newestIPv4(addresses []string) (netip.Addr, bool) {
-	for _, s := range addresses {
-		a, err := netip.ParseAddr(s)
-		if err == nil && a.Is4() {
-			return a, true
+// newestIPv4 returns the first IPv4 address of a newest-first list, in
+// canonical form.
+func newestIPv4(addresses []routerNameAddress) (routerNameAddress, bool) {
+	for _, a := range addresses {
+		parsed, err := netip.ParseAddr(a.Address)
+		if err == nil && parsed.Is4() {
+			return routerNameAddress{Address: parsed.String(), SeenAt: a.SeenAt}, true
 		}
 	}
-	return netip.Addr{}, false
+	return routerNameAddress{}, false
 }
 
 // hostInPrefixes reports whether a is a host address of one of the IPv4
@@ -187,6 +215,7 @@ func hostInPrefixes(a netip.Addr, prefixes []netip.Prefix) bool {
 
 // routerNameStore is the storage the router-names layer uses.
 type routerNameStore interface {
+	RouterNameDeviceUsable(context.Context, string, string) (bool, error)
 	RouterNameLookupTimes(context.Context, string) (map[storage.RouterNamePair]time.Time, error)
 	RecordRouterNameLookup(context.Context, storage.RouterNameLookup) error
 }
@@ -225,19 +254,31 @@ func (h *controllerAPIHandler) routerNameDeps(store automaticStore) *routerNameD
 			return e.Source, nil
 		},
 		Devices: func(ctx context.Context) (string, []routerNameDevice, error) {
-			list, err := h.Devices(ctx)
-			if err != nil || !list.Configured {
+			scopeID, configured, err := h.deviceWatch.Current()
+			if err != nil || !configured {
 				return "", nil, errAutomaticUnavailable
 			}
-			out := make([]routerNameDevice, 0, len(list.Devices))
-			for _, d := range list.Devices {
-				out = append(out, routerNameDevice{ID: d.ID, Addresses: d.IPAddresses, Visible: d.State == "visible", LastSeen: d.LastSeen})
+			presence, err := devicewatch.ListPresence(ctx, h.store, scopeID, h.now().UTC(), "", storage.MaxQueryLimit)
+			if err != nil {
+				return "", nil, err
 			}
-			return list.ScopeID, out, nil
+			out := make([]routerNameDevice, 0, len(presence.Devices))
+			for _, d := range presence.Devices {
+				if len(d.IPAddressSeenAt) != len(d.IPAddresses) {
+					return "", nil, errAutomaticUnavailable
+				}
+				device := routerNameDevice{ID: d.ID}
+				for i, a := range d.IPAddresses {
+					device.Addresses = append(device.Addresses, routerNameAddress{Address: a, SeenAt: d.IPAddressSeenAt[i]})
+				}
+				out = append(out, device)
+			}
+			return presence.ScopeID, out, nil
 		},
 		Times:  names.RouterNameLookupTimes,
 		Record: names.RecordRouterNameLookup,
 		Lookup: sender.Lookup,
+		Usable: names.RouterNameDeviceUsable,
 		Now:    time.Now,
 	}
 }

@@ -24,7 +24,7 @@ describe("router names on device rows", () => {
     expect(deviceName({ ...routerNamed, user_label: "TV" })).toBe("TV");
     expect(namedByRouter({ ...routerNamed, user_label: "TV" })).toBe(false);
     expect(deviceName({})).toBe("Unnamed device");
-    expect(deviceOptionLabel({ id: "device.abcdefgh12345678", ...routerNamed })).toBe("Living-Room · Ref 12345678");
+    expect(deviceOptionLabel({ id: "device.abcdefgh12345678", ...routerNamed })).toBe("Living-Room (name from router) · Ref 12345678");
   });
 });
 

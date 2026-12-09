@@ -125,16 +125,23 @@ type routerNameDeps struct {
 	Times   func(context.Context, string) (map[storage.RouterNamePair]time.Time, error)
 	Record  func(context.Context, storage.RouterNameLookup) error
 	Lookup  func(context.Context, resolverudp.NameLookup) (resolverudp.NameAnswer, error)
-	Now     func() time.Time
+	// Usable reports whether a device can still be asked about: it exists, is
+	// not retired and has no deletion record. It is checked before each
+	// question.
+	Usable func(context.Context, string, string) (bool, error)
+	Now    func() time.Time
 }
 
-// routerNameDevice is a listed device, its IP addresses, newest first, and
-// whether it is visible now and when it was last seen.
+// routerNameDevice is a listed device and its IP addresses, newest first,
+// each with when it was last observed.
 type routerNameDevice struct {
 	ID        string
-	Addresses []string
-	Visible   bool
-	LastSeen  time.Time
+	Addresses []routerNameAddress
+}
+
+type routerNameAddress struct {
+	Address string
+	SeenAt  time.Time
 }
 
 // AutomaticReview is a disclosure the user approves with its token.
@@ -339,6 +346,10 @@ func (a *automaticChecks) guard(auth storage.AutomaticAuthorization, iface attac
 		if err != nil {
 			return err
 		}
+		// The reads above can span a sleep; the deadline holds after them too.
+		if now, ok := a.deps.Elapsed(); !ok || now >= deadline {
+			return errors.New("automatic cycle deadline passed")
+		}
 		for _, hop := range []checkroute.Hop{unscoped, scoped} {
 			if hop.InterfaceName != iface.Name || hop.InterfaceIndex != iface.Index {
 				return checkroute.ErrMismatch
@@ -391,7 +402,12 @@ func (a *automaticChecks) Review(ctx context.Context, resolverID string, names, 
 	} else if ok && !replace {
 		return AutomaticReview{}, errAutomaticActive
 	} else if ok {
-		replaces = active.ID
+		// A replacement keeps the DNS check of the authorization it replaces,
+		// read here with it; the caller names none.
+		if resolverID != "" {
+			return AutomaticReview{}, errAutomaticUnavailable
+		}
+		replaces, resolverID = active.ID, active.ResolverSelectionID
 	} else if replace {
 		return AutomaticReview{}, errAutomaticNotActive
 	}
@@ -531,6 +547,7 @@ func (a *automaticChecks) replaceLocked(ctx context.Context, replaced string, ne
 	}
 	done := a.stopLocked()
 	if done != nil {
+		stops := a.stops
 		a.retiring++
 		a.mu.Unlock()
 		select {
@@ -539,7 +556,9 @@ func (a *automaticChecks) replaceLocked(ctx context.Context, replaced string, ne
 		}
 		a.mu.Lock()
 		a.retiring--
-		if ctx.Err() != nil {
+		// A turn-off or retirement that began while the run drained wins:
+		// it invalidated this review, so nothing is committed.
+		if ctx.Err() != nil || a.stops != stops || a.stopped || a.retiring > 0 {
 			return storage.AutomaticAuthorization{}, errAutomaticChanged
 		}
 	}

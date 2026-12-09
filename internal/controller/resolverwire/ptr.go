@@ -98,15 +98,15 @@ func (q PTRQuery) MatchPTR(peer netip.AddrPort, packet []byte) (PTROutcome, stri
 	if flags&0x0200 != 0 {
 		return PTRNoAnswer, "", nil
 	}
-	labels, err = framedLabels(packet, total)
-	if err != nil {
+	if _, err = framedLabels(packet, total, true); err != nil {
 		return invalid()
 	}
 	offset := questionEnd + 4
 	ptrs, aliased, target := 0, false, -1
 	for i := 0; i < total; i++ {
+		// Framing already validated every record; this pass only reads them.
 		start := offset
-		after, err := nameEnd(packet, offset, len(packet), labels)
+		after, err := skipName(packet, offset)
 		if err != nil || after+10 > len(packet) {
 			return invalid()
 		}
@@ -117,13 +117,6 @@ func (q PTRQuery) MatchPTR(peer netip.AddrPort, packet []byte) (PTROutcome, stri
 		end := data + size
 		if end > len(packet) || class != dnsmessage.ClassINET || kind == dnsmessage.TypeOPT {
 			return invalid()
-		}
-		if kind == dnsmessage.TypePTR {
-			// validateFraming leaves PTR data opaque; it must be exactly
-			// one name.
-			if e, err := nameEnd(packet, data, end, labels); err != nil || e != end {
-				return invalid()
-			}
 		}
 		if i < answers {
 			name, ok := decodeName(packet, start)
@@ -149,6 +142,11 @@ func (q PTRQuery) MatchPTR(peer netip.AddrPort, packet []byte) (PTROutcome, stri
 		return PTRNoAnswer, "", nil
 	case ptrs == 0:
 		return PTRNoName, "", nil
+	}
+	// The whole target must expand within DNS bounds, not only its first
+	// label.
+	if !expands(packet, target) {
+		return invalid()
 	}
 	label, ok := firstLabel(packet, target)
 	if !ok {
@@ -184,6 +182,65 @@ func restatesAddress(label string, address netip.Addr) bool {
 	for _, sep := range []string{"-", "_"} {
 		if strings.Contains(lower, strings.Join(parts, sep)) || strings.Contains(lower, strings.Join(reversed, sep)) {
 			return true
+		}
+	}
+	return false
+}
+
+// skipName returns the offset after the encoded name at offset: past its
+// labels up to the root, or past the first pointer.
+func skipName(packet []byte, offset int) (int, error) {
+	for offset < len(packet) {
+		size := int(packet[offset])
+		switch size & 0xc0 {
+		case 0:
+			if size == 0 {
+				return offset + 1, nil
+			}
+			offset += 1 + size
+		case 0xc0:
+			if offset+1 >= len(packet) {
+				return 0, ErrResponse
+			}
+			return offset + 2, nil
+		default:
+			return 0, ErrResponse
+		}
+	}
+	return 0, ErrResponse
+}
+
+// expands reports whether the name at offset expands to at most 255 bytes,
+// following at most 64 backward pointers, whatever bytes its labels hold.
+func expands(packet []byte, offset int) bool {
+	length := 0
+	for hops := 0; hops <= 64; {
+		if offset < 0 || offset >= len(packet) {
+			return false
+		}
+		size := int(packet[offset])
+		switch size & 0xc0 {
+		case 0:
+			length += 1 + size
+			if length > 255 || offset+1+size > len(packet) {
+				return false
+			}
+			if size == 0 {
+				return true
+			}
+			offset += 1 + size
+		case 0xc0:
+			if offset+1 >= len(packet) {
+				return false
+			}
+			next := (size&0x3f)<<8 | int(packet[offset+1])
+			if next >= offset {
+				return false
+			}
+			offset = next
+			hops++
+		default:
+			return false
 		}
 	}
 	return false

@@ -54,7 +54,7 @@ func (v *CanonicalEvidenceView) ListDeviceEvidence(ctx context.Context, query De
 		if asOf.IsZero() {
 			asOf = v.now().UTC()
 		}
-		if err := attachRouterNames(ctx, snapshot.legacy.tx, query.ScopeID, asOf.Add(-standard), page.Devices); err != nil {
+		if err := attachRouterNames(ctx, snapshot.legacy.tx, query.ScopeID, asOf.Add(-standard), asOf, page.Devices); err != nil {
 			return DeviceEvidencePage{}, err
 		}
 		return page, nil

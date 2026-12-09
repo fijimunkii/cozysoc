@@ -503,8 +503,10 @@ CREATE TABLE check_opt_ins (
 `
 
 // Router names (ADR 0013). device_router_names keeps the newest name the
-// approved router reported for each device and address it was asked about;
-// rows older than the standard retention are pruned and never read.
+// approved router reported for each device and address it was asked about,
+// with the standard-retention expiry it was written with; a row is read only
+// before that expiry and within the current standard retention, so a
+// shortened retention applies at once and a longer one only to new names.
 // router_name_lookups keeps when each pair was last asked, for 24 hours, only
 // to space lookups. Both follow the device row: completing a deletion removes
 // them. An automatic-checks authorization records whether it includes router
@@ -516,10 +518,12 @@ CREATE TABLE device_router_names (
  address TEXT NOT NULL CHECK (length(address) BETWEEN 7 AND 15),
  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 63 AND name NOT GLOB '*[^A-Za-z0-9_-]*'),
  observed_at_ns INTEGER NOT NULL CHECK (observed_at_ns > 0),
+ expires_at_ns INTEGER NOT NULL CHECK (expires_at_ns > observed_at_ns),
  PRIMARY KEY (device_id, address)
 ) STRICT;
 CREATE INDEX device_router_names_scope ON device_router_names(scope_id, observed_at_ns);
 CREATE INDEX device_router_names_observed ON device_router_names(observed_at_ns);
+CREATE INDEX device_router_names_expiry ON device_router_names(expires_at_ns);
 CREATE TABLE router_name_lookups (
  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
  scope_id TEXT NOT NULL REFERENCES network_scopes(id) ON DELETE RESTRICT,

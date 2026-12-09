@@ -30,9 +30,9 @@ func TestWebAutomaticStatusProjectsRouterNames(t *testing.T) {
 		t.Fatalf("skipped without counts: %+v %v", out, err)
 	}
 	bad := []map[string]string{
-		{"gateway": "ran", "resolver": "not-included"},                                  // names missing
-		{"gateway": "ran", "resolver": "not-included", "names": "ran"},                  // ran without counts
-		{"gateway": "ran", "resolver": "not-included", "names": "not-included"},         // wrong value
+		{"gateway": "ran", "resolver": "not-included"},                          // names missing
+		{"gateway": "ran", "resolver": "not-included", "names": "ran"},          // ran without counts
+		{"gateway": "ran", "resolver": "not-included", "names": "not-included"}, // wrong value
 		{"gateway": "ran", "resolver": "not-included", "names": "ran", "names_asked": "1", "names_named": "1", "names_no_name": "1", "names_no_answer": "0"}, // more outcomes than asked
 		{"gateway": "ran", "resolver": "not-included", "names": "ran", "names_asked": "9", "names_named": "0", "names_no_name": "0", "names_no_answer": "0"}, // over the limit
 		{"gateway": "ran", "resolver": "not-included", "names": "ran", "names_asked": "1", "names_named": "x", "names_no_name": "0", "names_no_answer": "0"},
@@ -77,11 +77,23 @@ func TestWebAutomaticReviewWithNamesReplacesAndKeepsTheDNSCheck(t *testing.T) {
 	review.RouterNames, review.Replaces = true, true
 	review.Resolver = &api.AutomaticResolverDisclosure{SelectionID: "selection.0123456789abcdef0123456789abcdef", Endpoint: "192.168.1.1:53", Name: "example.com.", QueryType: "A", MayForwardUpstream: true}
 	fake.review = review
+	// A disclosure that misdescribes the endpoint is refused.
+	for _, bad := range []api.AutomaticResolverDisclosure{
+		{SelectionID: review.Resolver.SelectionID, Endpoint: "8.8.8.8:53", Name: "example.com.", QueryType: "A", MayForwardUpstream: true},
+		{SelectionID: review.Resolver.SelectionID, Endpoint: "192.168.1.1:53", Name: "example.com.", QueryType: "A", OutsideEnrolledPrefixes: true, MayForwardUpstream: true},
+		{SelectionID: review.Resolver.SelectionID, Endpoint: "192.168.1.1:53", Name: "example.com.", QueryType: "A"},
+	} {
+		r := review
+		r.Resolver = &bad
+		if _, err := projectWebAutomaticReview(r, api.AutomaticReviewParams{RouterNames: true, Replace: true}, time.Now()); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
 	w := automaticPost(t, h, "review", `{"router_names":true}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body)
 	}
-	if len(fake.asked) != 1 || fake.asked[0] != (api.AutomaticReviewParams{RouterNames: true, Replace: true, ResolverSelectionID: "selection.0123456789abcdef0123456789abcdef"}) {
+	if len(fake.asked) != 1 || fake.asked[0] != (api.AutomaticReviewParams{RouterNames: true, Replace: true}) {
 		t.Fatalf("asked %+v", fake.asked)
 	}
 	var got webAutomaticReview

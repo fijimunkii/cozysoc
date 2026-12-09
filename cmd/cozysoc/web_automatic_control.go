@@ -99,12 +99,14 @@ func configureWebAutomaticControl(h *webHandler, stateDir string) {
 // projectWebAutomaticReview accepts only a review the controller could have
 // issued for what was asked: a private gateway inside the enrolled prefixes,
 // the fixed interval, an expiry no later than the review lifetime, router
-// names exactly as asked, and a DNS check only in a replacing review that
-// was asked to keep one.
+// names exactly as asked, and a DNS check only in a replacing review, which
+// keeps the one of the authorization it replaces. A DNS check's disclosure
+// must match its endpoint: outside the enrolled prefixes exactly when its
+// endpoint is, and always forwardable upstream.
 func projectWebAutomaticReview(r api.AutomaticReview, asked api.AutomaticReviewParams, now time.Time) (webAutomaticReview, error) {
 	invalid := errors.New("invalid automatic-check review")
-	if r.RouterNames != asked.RouterNames || r.Replaces != asked.Replace || (r.Resolver != nil) != (asked.ResolverSelectionID != "") ||
-		(r.Resolver != nil && r.Resolver.SelectionID != asked.ResolverSelectionID) {
+	if r.RouterNames != asked.RouterNames || r.Replaces != asked.Replace || asked.ResolverSelectionID != "" || (r.Resolver != nil && !r.Replaces) ||
+		(r.Resolver != nil && !localapi.ValidResolverSelectionID(r.Resolver.SelectionID)) {
 		return webAutomaticReview{}, invalid
 	}
 	var resolver *webAutomaticResolver
@@ -113,7 +115,16 @@ func projectWebAutomaticReview(r api.AutomaticReview, asked api.AutomaticReviewP
 		if err != nil || !endpoint.Addr().Is4() || endpoint.String() != r.Resolver.Endpoint {
 			return webAutomaticReview{}, invalid
 		}
-		if _, err := resolverwire.NewQuery(endpoint, r.Resolver.Name, networkquality.DNSQueryType(r.Resolver.QueryType), 0); err != nil {
+		if _, err := resolverwire.NewQuery(endpoint, r.Resolver.Name, networkquality.DNSQueryType(r.Resolver.QueryType), 0); err != nil || !r.Resolver.MayForwardUpstream {
+			return webAutomaticReview{}, invalid
+		}
+		inside := false
+		for _, raw := range r.Prefixes {
+			if prefix, err := netip.ParsePrefix(raw); err == nil && prefix.Contains(endpoint.Addr()) {
+				inside = true
+			}
+		}
+		if r.Resolver.OutsideEnrolledPrefixes == inside {
 			return webAutomaticReview{}, invalid
 		}
 		resolver = &webAutomaticResolver{Endpoint: r.Resolver.Endpoint, Name: r.Resolver.Name, QueryType: r.Resolver.QueryType,
@@ -175,27 +186,24 @@ func (h *webHandler) handleAutomaticReview(w http.ResponseWriter, r *http.Reques
 	ctx, cancel := context.WithTimeout(r.Context(), webRequestTimeout)
 	defer cancel()
 	params := api.AutomaticReviewParams{RouterNames: input.RouterNames != nil && *input.RouterNames}
-	// While an authorization is active, the review replaces it and keeps its
-	// DNS check. The status is read again here, never taken from the browser.
+	// While an authorization is active, the review replaces it; the
+	// controller keeps the DNS check of the one it replaces, read with it.
+	// The status is read here, never taken from the browser.
 	if input.RouterNames != nil && h.loadAutomaticStatus != nil {
 		current, err := h.loadAutomaticStatus(ctx)
 		if err != nil {
 			writeWebError(w, http.StatusServiceUnavailable, "unavailable", "automatic-check review is unavailable")
 			return
 		}
-		if current.AuthorizationID != "" {
-			if current.ResolverSelectionID != "" && !localapi.ValidResolverSelectionID(current.ResolverSelectionID) {
-				writeWebError(w, http.StatusServiceUnavailable, "unavailable", "automatic-check review is unavailable")
-				return
-			}
-			params.Replace, params.ResolverSelectionID = true, current.ResolverSelectionID
-		}
+		params.Replace = current.AuthorizationID != ""
 	}
 	review, err := h.loadAutomaticReview(ctx, params)
 	if err != nil || ctx.Err() != nil {
 		switch automaticErrorCode(err) {
 		case localapi.AutomaticNotAttached:
 			writeWebError(w, http.StatusPreconditionFailed, "not_attached", "this Mac is not attached to the enrolled network through a router macOS identifies")
+		case localapi.AutomaticNotOn:
+			writeWebError(w, http.StatusConflict, "not_on", "automatic checks are not on; review again")
 		case localapi.AutomaticAlreadyOn:
 			writeWebError(w, http.StatusConflict, "already_on", "automatic checks are already on; turn them off first")
 		case localapi.AutomaticUnsupported:

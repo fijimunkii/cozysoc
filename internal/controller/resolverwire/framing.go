@@ -11,13 +11,15 @@ import (
 // to known name-label starts, which its general parser does not enforce. It never
 // expands names or interprets records. All work is bounded by 512 bytes/32 RRs.
 func validateFraming(packet []byte, total int) error {
-	_, err := framedLabels(packet, total)
+	_, err := framedLabels(packet, total, false)
 	return err
 }
 
 // framedLabels validates framing as validateFraming does and returns the
-// offsets of every label start it walked.
-func framedLabels(packet []byte, total int) (map[int]bool, error) {
+// offsets of every label start it walked. With ptr, PTR data must also be
+// exactly one name, and its labels may be pointed to; without it, PTR data
+// stays opaque, as the A/AAAA check has always treated it.
+func framedLabels(packet []byte, total int, ptr bool) (map[int]bool, error) {
 	names := make(map[int]bool)
 	offset, err := nameEnd(packet, 12, len(packet), names)
 	if err != nil {
@@ -52,6 +54,13 @@ func framedLabels(packet []byte, total int) (map[int]bool, error) {
 			after, e := nameEnd(packet, offset, end, names)
 			if e != nil || after != end {
 				return nil, ErrResponse
+			}
+		case dnsmessage.TypePTR:
+			if ptr {
+				after, e := nameEnd(packet, offset, end, names)
+				if e != nil || after != end {
+					return nil, ErrResponse
+				}
 			}
 		case dnsmessage.TypeSOA:
 			after, e := nameEnd(packet, offset, end, names)

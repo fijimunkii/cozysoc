@@ -3,6 +3,7 @@ package resolverwire
 import (
 	"encoding/binary"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -200,6 +201,43 @@ func TestHostLabel(t *testing.T) {
 	for _, bad := range []string{"", "localhost", "a.b", "a b", "ü", "abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij1234"} {
 		if HostLabel(bad) {
 			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+func TestMatchPTRCompressionAroundTheTarget(t *testing.T) {
+	q := ptrQuery(t)
+	// An additional A record whose owner is the PTR target, compressed to
+	// point at the target's labels, is a valid reply.
+	m := ptrReply(q, ptrRR(q.name, "tv.lan."))
+	m.Additionals = []dnsmessage.Resource{rr("tv.lan.", &dnsmessage.AResource{A: [4]byte{192, 168, 1, 161}})}
+	outcome, label, err := q.MatchPTR(router, pack(t, m))
+	if err != nil || outcome != PTRName || label != "tv" {
+		t.Fatalf("compressed additional: %v %q %v", outcome, label, err)
+	}
+	// A target whose suffix expands past 255 bytes is malformed even though
+	// its first label is fine.
+	long := "tv."
+	for i := 0; i < 5; i++ {
+		long += strings.Repeat("x", 60) + "."
+	}
+	if _, err := dnsmessage.NewName(long); err == nil {
+		t.Fatal("test name should be too long for the encoder")
+	}
+	good := pack(t, ptrReply(q, ptrRR(q.name, "tv.lan.")))
+	// Rewrite the target's suffix ("lan") into one long label chain by hand.
+	at := len(good) - len("tv.lan.") - 1
+	target := []byte{2, 't', 'v'}
+	for i := 0; i < 5; i++ {
+		target = append(target, 60)
+		target = append(target, []byte(strings.Repeat("x", 60))...)
+	}
+	target = append(target, 0)
+	bad := append(append([]byte(nil), good[:at]...), target...)
+	binary.BigEndian.PutUint16(bad[at-2:], uint16(len(target)))
+	if len(bad) <= MaxReplyBytes {
+		if _, _, err := q.MatchPTR(router, bad); err == nil {
+			t.Fatal("accepted a target longer than 255 bytes")
 		}
 	}
 }

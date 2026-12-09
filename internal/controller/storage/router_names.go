@@ -79,8 +79,15 @@ func (s *Store) RecordRouterNameLookup(ctx context.Context, l RouterNameLookup) 
 	default:
 		return ErrRouterNameLookup
 	}
+	// A name carries a standard-retention expiry; a retention change waits
+	// for this write.
+	defer s.holdRetention()()
 	now := s.now().Round(0).UTC()
 	if now.IsZero() || !time.Unix(0, now.UnixNano()).Equal(now) {
+		return ErrRouterNameLookup
+	}
+	expires, err := s.expiry(domain.RetentionStandard)
+	if err != nil || expires <= now.UnixNano() {
 		return ErrRouterNameLookup
 	}
 	tx, err := s.conn.BeginTx(ctx, nil)
@@ -88,14 +95,11 @@ func (s *Store) RecordRouterNameLookup(ctx context.Context, l RouterNameLookup) 
 		return wrapWrite("begin router name lookup", err)
 	}
 	defer tx.Rollback()
-	var usable int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM devices d
- JOIN network_scopes n ON n.id = ?2 AND n.retired_at_ns IS NULL
- WHERE d.id = ?1 AND d.retired_at_ns IS NULL AND NOT EXISTS (SELECT 1 FROM device_deletions x WHERE x.device_id = d.id)`,
-		l.DeviceID, l.ScopeID).Scan(&usable); err != nil {
+	usable, err := routerNameDeviceUsable(ctx, tx, l.ScopeID, l.DeviceID)
+	if err != nil {
 		return wrapWrite("check router name device", err)
 	}
-	if usable != 1 {
+	if !usable {
 		return ErrRouterNameLookup
 	}
 	address := l.Address.String()
@@ -105,13 +109,40 @@ func (s *Store) RecordRouterNameLookup(ctx context.Context, l RouterNameLookup) 
 		return wrapWrite("record router name lookup", err)
 	}
 	if l.Outcome == RouterNameFound {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO device_router_names (device_id, scope_id, address, name, observed_at_ns) VALUES (?, ?, ?, ?, ?)
- ON CONFLICT (device_id, address) DO UPDATE SET scope_id = excluded.scope_id, name = excluded.name, observed_at_ns = excluded.observed_at_ns`,
-			l.DeviceID, l.ScopeID, address, l.Name, now.UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO device_router_names (device_id, scope_id, address, name, observed_at_ns, expires_at_ns) VALUES (?, ?, ?, ?, ?, ?)
+ ON CONFLICT (device_id, address) DO UPDATE SET scope_id = excluded.scope_id, name = excluded.name, observed_at_ns = excluded.observed_at_ns,
+ expires_at_ns = excluded.expires_at_ns`,
+			l.DeviceID, l.ScopeID, address, l.Name, now.UnixNano(), expires); err != nil {
 			return wrapWrite("record router name", err)
 		}
 	}
 	return wrapWrite("commit router name lookup", tx.Commit())
+}
+
+type rowQueryer interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func routerNameDeviceUsable(ctx context.Context, q rowQueryer, scopeID, deviceID string) (bool, error) {
+	var usable int
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM devices d
+ JOIN network_scopes n ON n.id = ?2 AND n.retired_at_ns IS NULL
+ WHERE d.id = ?1 AND d.retired_at_ns IS NULL AND NOT EXISTS (SELECT 1 FROM device_deletions x WHERE x.device_id = d.id)`,
+		deviceID, scopeID).Scan(&usable); err != nil {
+		return false, err
+	}
+	return usable == 1, nil
+}
+
+// RouterNameDeviceUsable reports whether a device may be asked about: it
+// exists, is not retired, has no deletion record, and its scope is active.
+func (s *Store) RouterNameDeviceUsable(ctx context.Context, scopeID, deviceID string) (bool, error) {
+	if s == nil || s.gatewayHistoryDB == nil || scopeID == "" || deviceID == "" || len(scopeID) > 128 || len(deviceID) > 128 {
+		return false, ErrRouterNameLookup
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	return routerNameDeviceUsable(ctx, s.gatewayHistoryDB, scopeID, deviceID)
 }
 
 // RouterNameLookupTimes returns when each pair in the scope was last asked,
@@ -152,10 +183,11 @@ func (s *Store) RouterNameLookupTimes(ctx context.Context, scopeID string) (map[
 }
 
 // attachRouterNames sets each listed device's router name: the newest name
-// kept for the device or a device merged into it, observed after since, at an
+// kept for the device or a device merged into it, observed after since and
+// no later than asOf, not expired at asOf, at an
 // IPv4 address the row still lists. A name asked at an address the device no
 // longer lists, as after a split moved it, is not shown.
-func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since time.Time, devices []DeviceEvidenceSummary) error {
+func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since, asOf time.Time, devices []DeviceEvidenceSummary) error {
 	if len(devices) == 0 {
 		return nil
 	}
@@ -164,7 +196,7 @@ func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since ti
 		return err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT device_id, address, name, observed_at_ns FROM device_router_names
- WHERE scope_id = ? AND observed_at_ns > ?`, scopeID, since.UnixNano())
+ WHERE scope_id = ? AND observed_at_ns > ? AND observed_at_ns <= ? AND expires_at_ns > ?`, scopeID, since.UnixNano(), asOf.UnixNano(), asOf.UnixNano())
 	if err != nil {
 		return err
 	}
@@ -224,6 +256,7 @@ func pruneRouterNames(ctx context.Context, writer identityQueryWriter, now time.
 		before        time.Time
 	}{
 		{"device_router_names", "observed_at_ns", now.Add(-standard)},
+		{"device_router_names", "expires_at_ns", now},
 		{"router_name_lookups", "asked_at_ns", now.Add(-RouterNameLookupInterval)},
 	} {
 		result, err := writer.ExecContext(ctx, `DELETE FROM `+step.table+` WHERE rowid IN (SELECT rowid FROM `+step.table+

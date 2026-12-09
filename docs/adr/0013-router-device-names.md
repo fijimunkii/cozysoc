@@ -63,11 +63,11 @@ a name the router reported.
   running.
 - Adding or removing router names changes what was approved, so it needs a
   new review. While checks are on, a review can **replace** the active
-  authorization: the review records which authorization was active, and
-  confirming it stops that authorization's runs, then revokes it and commits
-  the new one in one transaction. If the active authorization changed or was
-  revoked since the review, confirmation fails as a changed review. The DNS
-  check selection carries over unless the user changes it.
+  authorization: the review records which authorization was active and keeps
+  its DNS check, read with it. Confirming stops that authorization's runs,
+  then revokes it and commits the new one in one transaction. If the active
+  authorization changed, or checks were turned off or a scope or selection was
+  retired while the runs drained, confirmation fails as a changed review.
 - Turning automatic checks off stops router names with them. Names already
   learned stay as evidence until they expire (section 4).
 

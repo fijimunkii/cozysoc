@@ -277,3 +277,37 @@ func TestReplaceAutomaticAuthorizationIsAtomic(t *testing.T) {
 		t.Fatalf("creation audit: %v %v", included, err)
 	}
 }
+
+func TestRouterNamesKeepTheExpiryTheyWereWrittenWith(t *testing.T) {
+	s, at, now := routerNameFixture(t)
+	ctx := context.Background()
+	week := 7 * 24 * time.Hour
+	s.limits.policy.standard.Store(int64(week))
+	if err := s.RecordRouterNameLookup(ctx, lookup("device.tv", "192.168.50.10", RouterNameFound, "TV")); err != nil {
+		t.Fatal(err)
+	}
+	// Raising the retention later does not extend a name already written.
+	s.limits.policy.standard.Store(int64(30 * 24 * time.Hour))
+	later := now.Add(week + time.Hour)
+	at(later)
+	tx, err := s.gatewayHistoryDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	devices := []DeviceEvidenceSummary{{Device: domain.Device{ID: "device.tv"}, Addresses: []DeviceAddress{{Kind: domain.ClaimIPv4, Value: "192.168.50.10"}}}}
+	if err := attachRouterNames(ctx, tx, "scope.fixture", later.Add(-30*24*time.Hour), later, devices); err != nil {
+		t.Fatal(err)
+	}
+	if devices[0].RouterName != nil {
+		t.Fatalf("a raised retention extended a name: %+v", devices[0].RouterName)
+	}
+	// Lowering it applies at once.
+	devices[0].RouterName = nil
+	if err := attachRouterNames(ctx, tx, "scope.fixture", now.Add(time.Minute), now.Add(2*time.Minute), devices); err != nil {
+		t.Fatal(err)
+	}
+	if devices[0].RouterName != nil {
+		t.Fatal("a name older than the current retention was read")
+	}
+}

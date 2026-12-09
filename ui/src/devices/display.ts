@@ -57,7 +57,10 @@ export function deviceSubtitle(device: Addressed, hints?: AddressHints): string 
 // between them, so the short reference is always part of the option.
 export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label" | "router_name">, hints?: AddressHints): string {
   const addresses = addressText(shownAddresses(device, hints), false);
-  return `${deviceName(device)}${addresses === undefined ? "" : ` · ${addresses}`} · Ref ${shortDeviceRef(device.id)}`;
+  // A name from the router is the router's word: an identity correction
+  // chosen by it says whose name it is.
+  const name = namedByRouter(device) ? `${deviceName(device)} (name from router)` : deviceName(device);
+  return `${name}${addresses === undefined ? "" : ` · ${addresses}`} · Ref ${shortDeviceRef(device.id)}`;
 }
 
 // The last eight characters of the identifier: enough to tell two unnamed

@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
+	"github.com/fijimunkii/cozysoc/internal/controller/attachment"
 	"github.com/fijimunkii/cozysoc/internal/controller/checkroute"
+	"github.com/fijimunkii/cozysoc/internal/controller/gatewayrun"
 	nq "github.com/fijimunkii/cozysoc/internal/controller/networkquality"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverudp"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
@@ -32,6 +34,7 @@ type fakeNames struct {
 	asked     []resolverudp.NameLookup
 	recorded  []storage.RouterNameLookup
 	now       time.Time
+	deleted   map[string]bool
 }
 
 func (f *fakeNames) deps() *routerNameDeps {
@@ -52,6 +55,7 @@ func (f *fakeNames) deps() *routerNameDeps {
 			f.recorded = append(f.recorded, l)
 			return nil
 		},
+		Usable: func(_ context.Context, _ string, id string) (bool, error) { return !f.deleted[id], nil },
 		Lookup: func(ctx context.Context, l resolverudp.NameLookup) (resolverudp.NameAnswer, error) {
 			f.mu.Lock()
 			f.asked = append(f.asked, l)
@@ -77,12 +81,13 @@ func (f *fakeNames) deps() *routerNameDeps {
 func namesFixture(t *testing.T) (*automaticFixture, *fakeNames) {
 	t.Helper()
 	f := newAutomaticFixture(t)
+	fresh := time.Date(2026, 12, 9, 11, 59, 0, 0, time.UTC)
 	n := &fakeNames{source: netip.MustParseAddr("192.168.1.218"), scope: "scope.home", now: time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC),
 		devices: []routerNameDevice{
-			{ID: "device.tv", Addresses: []string{"192.168.1.161", "fe80::1"}, Visible: true},
-			{ID: "device.phone", Addresses: []string{"fe80::2", "192.168.1.207"}, Visible: true},
-			{ID: "device.self", Addresses: []string{"192.168.1.218"}, Visible: true},
-			{ID: "device.away", Addresses: []string{"192.168.1.99"}},
+			{ID: "device.tv", Addresses: []routerNameAddress{{"192.168.1.161", fresh}, {"fe80::1", fresh}}},
+			{ID: "device.phone", Addresses: []routerNameAddress{{"fe80::2", fresh}, {"192.168.1.207", fresh}}},
+			{ID: "device.self", Addresses: []routerNameAddress{{"192.168.1.218", fresh}}},
+			{ID: "device.away", Addresses: []routerNameAddress{{"192.168.1.99", fresh.Add(-time.Hour)}}},
 		},
 		answers: map[netip.Addr]resolverudp.NameAnswer{
 			netip.MustParseAddr("192.168.1.161"): {Sent: true, Outcome: resolverwire.PTRName, Label: "Living-Room"},
@@ -192,8 +197,15 @@ func TestRouterNameCandidates(t *testing.T) {
 	prefixes := []netip.Prefix{netip.MustParsePrefix("192.168.1.0/24")}
 	source := netip.MustParseAddr("192.168.1.218")
 	seen := now.Add(-time.Minute)
+	at := func(t time.Time, addresses ...string) []routerNameAddress {
+		var out []routerNameAddress
+		for _, a := range addresses {
+			out = append(out, routerNameAddress{Address: a, SeenAt: t})
+		}
+		return out
+	}
 	v := func(id string, addresses ...string) routerNameDevice {
-		return routerNameDevice{ID: id, Addresses: addresses, Visible: true, LastSeen: seen}
+		return routerNameDevice{ID: id, Addresses: at(seen, addresses...)}
 	}
 	devices := []routerNameDevice{
 		v("a", "192.168.1.10"),
@@ -205,10 +217,12 @@ func TestRouterNameCandidates(t *testing.T) {
 		v("g", "192.168.1.218"),              // this Mac
 		v("h", "fe80::1"),                    // no IPv4
 		v("i", "192.168.2.9", "192.168.1.9"), // newest IPv4 is outside: not asked about an older one
-		{ID: "j", Addresses: []string{"192.168.1.10"}, Visible: true, LastSeen: seen.Add(-time.Hour)}, // same address as a, seen earlier
+		{ID: "j", Addresses: at(seen.Add(-5*time.Minute), "192.168.1.10")}, // same address as a, seen there earlier
 		v("k", "192.168.1.14"),
-		{ID: "l", Addresses: []string{"192.168.1.15"}, LastSeen: seen}, // not visible now
-		{ID: "m", Addresses: []string{"192.168.1.16"}, Visible: true, LastSeen: seen.Add(-time.Hour)},
+		{ID: "l", Addresses: at(seen.Add(-time.Hour), "192.168.1.15")}, // address not seen recently
+		{ID: "m", Addresses: at(seen.Add(-5*time.Minute), "192.168.1.16")},
+		// Seen just now, but over IPv6: its IPv4 address is stale.
+		{ID: "o", Addresses: append(at(now, "fe80::9"), at(now.Add(-time.Hour), "192.168.1.15")...)},
 		v("n", "192.168.1.16"), // seen more recently than m at the same address
 	}
 	pair := func(id, a string) storage.RouterNamePair {
@@ -264,7 +278,10 @@ func TestReviewReplacesTheActiveAuthorizationAndKeepsItsChecks(t *testing.T) {
 	if _, err := f.checks.Review(context.Background(), "selection.dns", true, false); !errors.Is(err, errAutomaticActive) {
 		t.Fatalf("a review without replace while on: %v", err)
 	}
-	second := f.approveNames(t, "selection.dns", true)
+	if _, err := f.checks.Review(context.Background(), "selection.dns", true, true); !errors.Is(err, errAutomaticUnavailable) {
+		t.Fatalf("a replacement that names its own DNS check: %v", err)
+	}
+	second := f.approveNames(t, "", true)
 	if second.ID == first.ID || second.ResolverSelectionID != "selection.dns" {
 		t.Fatalf("second = %+v", second)
 	}
@@ -328,4 +345,99 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+// onCancel is a gateway coordinator that blocks until its run is canceled,
+// then calls hook before it returns.
+type onCancel struct {
+	*fakeGatewayCoordinator
+	started chan struct{}
+	hook    func()
+}
+
+func (o onCancel) RunAutomatic(ctx context.Context, _ gatewayrun.Ticket, _ gatewayrun.Automatic, _ func(context.Context) error) (gatewayrun.Result, error) {
+	close(o.started)
+	<-ctx.Done()
+	o.hook()
+	return gatewayrun.Result{Outcome: "canceled"}, ctx.Err()
+}
+
+func TestTurningOffWhileAReplacementWaitsWins(t *testing.T) {
+	ctx := context.Background()
+	f, _ := namesFixture(t)
+	f.approve(t, "")
+	started := make(chan struct{})
+	revoked := make(chan error, 1)
+	f.checks.deps.Gateway = func() (gatewayCoordinator, error) {
+		return onCancel{fakeGatewayCoordinator: f.gateway, started: started, hook: func() {
+			go func() { revoked <- f.checks.Revoke(context.Background()) }()
+			time.Sleep(50 * time.Millisecond) // lets the turn-off stop admission first
+		}}, nil
+	}
+	f.checks.tick(ctx)
+	*f.elapsed += storage.AutomaticCheckInterval + time.Minute
+	r, err := f.checks.Review(ctx, "", true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycleDone := make(chan struct{})
+	go func() { f.checks.tick(ctx); close(cycleDone) }()
+	<-started
+	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticChanged) {
+		t.Fatalf("a replacement overtook a turn-off: %v", err)
+	}
+	<-cycleDone
+	if err := <-revoked; err != nil {
+		t.Fatal(err)
+	}
+	if a, ok, _ := f.store.ActiveAutomaticAuthorization(ctx); ok {
+		t.Fatalf("an authorization is active after turning off: %+v", a)
+	}
+}
+
+func TestAutomaticNamesSkipDeletedDevicesAndReportACutShortLayer(t *testing.T) {
+	f, n := namesFixture(t)
+	f.approveNames(t, "", false)
+	n.deleted = map[string]bool{"device.tv": true}
+	f.runDue()
+	if len(n.asked) != 1 || n.asked[0].Address != netip.MustParseAddr("192.168.1.207") {
+		t.Fatalf("asked %+v", n.asked)
+	}
+	// No time left for a question: the layer did not finish, whatever was due.
+	n.asked, n.recorded, n.deleted = nil, nil, nil
+	n.times = map[storage.RouterNamePair]time.Time{}
+	f.checks.deps.Names.Source = func(context.Context, nq.GatewayPlanBinding, netip.Addr) (netip.Addr, error) {
+		*f.elapsed += automaticCycleDeadline
+		return n.source, nil
+	}
+	f.runDue()
+	var summary map[string]string
+	_ = json.Unmarshal(f.store.cycles[len(f.store.cycles)-1].Summary, &summary)
+	if summary["names"] != layerSkipped || summary["names_asked"] != "0" || len(n.asked) != 0 {
+		t.Fatalf("summary %v, asked %d", summary, len(n.asked))
+	}
+}
+
+// sleepyAttachment advances the suspend-aware clock while it reads, as a
+// sleep during the read would.
+type sleepyAttachment struct {
+	*fakeAttachment
+	elapsed *time.Duration
+	by      time.Duration
+}
+
+func (s sleepyAttachment) Read(ctx context.Context, i attachment.Interface) (attachment.Evidence, error) {
+	*s.elapsed += s.by
+	return s.fakeAttachment.Read(ctx, i)
+}
+
+func TestGuardRechecksTheDeadlineAfterItsReads(t *testing.T) {
+	f := newAutomaticFixture(t)
+	a := f.approve(t, "")
+	iface, _ := interfaceOf(gatewayPlanFixture().Binding)
+	deadline := *f.elapsed + time.Second
+	f.checks.deps.Attachment = sleepyAttachment{fakeAttachment: f.attach, elapsed: f.elapsed, by: 2 * time.Second}
+	if err := f.checks.guard(a, iface, autoRouter, true, deadline)(context.Background()); err == nil {
+		t.Fatal("the guard passed after a sleep carried it past the deadline")
+	}
 }
