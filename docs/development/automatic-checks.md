@@ -117,7 +117,8 @@ Every 15 minutes, by the suspend-aware clock:
 4. If the gateway check completed, it does the same for the resolver check.
 5. If the approval includes router names and the gateway check completed, it
    asks the router for the names of up to eight devices
-   ([router names](router-names.md)).
+   ([router names](router-names.md)). Replacing an approval to add or remove
+   them keeps the schedule: the next cycle is due when it already was.
 6. It records which layers ran or were skipped, and why.
 
 Before every datagram, and once more before a result counts, each run checks

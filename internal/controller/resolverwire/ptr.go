@@ -158,7 +158,7 @@ func (q PTRQuery) MatchPTR(peer netip.AddrPort, packet []byte) (PTROutcome, stri
 	if !ok {
 		return PTRNoAnswer, "", nil
 	}
-	if !HostLabel(label) || restatesAddress(label, q.address) {
+	if !HostLabel(label) || restatesAddress(label, q.address) || restatesDotted(packet, target, q.address) {
 		return PTRNoName, "", nil
 	}
 	return PTRName, label, nil
@@ -250,6 +250,21 @@ func expands(packet []byte, offset int) bool {
 		}
 	}
 	return false
+}
+
+// restatesDotted reports whether the target begins with the address in
+// dotted form, in either octet order ("192.168.1.5.lan."), whose first label
+// would otherwise look like a name.
+func restatesDotted(packet []byte, offset int, address netip.Addr) bool {
+	name, ok := decodeName(packet, offset)
+	if !ok {
+		return false
+	}
+	o := address.As4()
+	parts := []string{strconv.Itoa(int(o[0])), strconv.Itoa(int(o[1])), strconv.Itoa(int(o[2])), strconv.Itoa(int(o[3]))}
+	forward := strings.Join(parts, ".") + "."
+	reverse := parts[3] + "." + parts[2] + "." + parts[1] + "." + parts[0] + "."
+	return strings.HasPrefix(name, forward) || strings.HasPrefix(name, reverse)
 }
 
 // decodeName returns the lowercase presentation form of the name at offset,

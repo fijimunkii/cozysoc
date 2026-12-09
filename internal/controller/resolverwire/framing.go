@@ -73,6 +73,12 @@ func framedLabels(packet []byte, total int, ptr bool) (map[int]bool, error) {
 			}
 		case dnsmessage.TypeOPT:
 			return nil, ErrResponse // No EDNS request was sent.
+		default:
+			// A reverse-lookup reply has no reason to carry other types, whose
+			// data this pass cannot check exactly.
+			if ptr {
+				return nil, ErrResponse
+			}
 		}
 		offset = end
 	}

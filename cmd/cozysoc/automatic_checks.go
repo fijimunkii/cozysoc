@@ -528,6 +528,10 @@ func (a *automaticChecks) Confirm(ctx context.Context, token string) (AutomaticS
 		if auth, err = a.replaceLocked(ctx, p.replaces, next); err != nil {
 			return AutomaticStatus{}, err
 		}
+		// A replacement keeps the schedule: its first cycle is due when the
+		// replaced one's next was, 15 minutes after the last (ADR 0008 §4).
+		a.stopped, a.paused = false, ""
+		return a.statusLocked(auth, true), nil
 	}
 	a.stopped, a.paused, a.haveDue = false, "", false
 	return a.statusLocked(auth, true), nil
@@ -544,7 +548,7 @@ func (a *automaticChecks) replaceLocked(ctx context.Context, replaced string, ne
 	}
 	// A turn-off that has not finished saving its revocation stays in force
 	// until it is retried; a replacement never restarts checks over it.
-	if !ok || active.ID != replaced || a.stopped {
+	if !ok || active.ID != replaced || a.stopped || a.markedStopped(ctx, active) {
 		return storage.AutomaticAuthorization{}, errAutomaticChanged
 	}
 	done := a.stopLocked()

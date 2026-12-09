@@ -80,6 +80,12 @@ reader sees them.
 
 ## Not yet covered
 
+- The device list keeps a device's four newest IP addresses. A device seen
+  at a reused IPv4 address and then at four newer IPv6 addresses within three
+  minutes no longer lists the IPv4 one, so an older device that still lists
+  it can be asked about it.
+- The retention preview does not count router names a shortening expires.
+
 - No other source names a device yet: Bonjour service names and manufacturer
   names are tracked in #335.
 - A router that names devices only through classless reverse delegation

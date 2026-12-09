@@ -476,3 +476,44 @@ func TestReplacementNeverRestartsChecksOverAnUnfinishedTurnOff(t *testing.T) {
 		t.Fatalf("status = %+v", s)
 	}
 }
+
+func TestReplacementKeepsTheCycleSchedule(t *testing.T) {
+	ctx := context.Background()
+	f, _ := namesFixture(t)
+	f.approve(t, "")
+	f.runDue()
+	cycles := len(f.store.cycles)
+	f.checks.mu.Lock()
+	due := f.checks.nextDue
+	f.checks.mu.Unlock()
+	*f.elapsed += time.Minute
+	f.approveNames(t, "", true)
+	*f.elapsed += 2 * time.Minute
+	f.checks.tick(ctx)
+	if len(f.store.cycles) != cycles {
+		t.Fatal("replacing the approval ran a cycle before the schedule's next one")
+	}
+	f.checks.mu.Lock()
+	kept := f.checks.nextDue
+	f.checks.mu.Unlock()
+	if kept != due {
+		t.Fatalf("next cycle moved from %v to %v", due, kept)
+	}
+}
+
+func TestReplacementHonorsASavedStopMarker(t *testing.T) {
+	ctx := context.Background()
+	f, _ := namesFixture(t)
+	a := f.approve(t, "")
+	if err := f.checks.writeMarker(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	// As after a restart: nothing in memory says checks are stopped.
+	r, err := f.checks.Review(ctx, "", true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.checks.Confirm(ctx, r.Token); !errors.Is(err, errAutomaticChanged) {
+		t.Fatalf("a replacement bypassed a saved stop: %v", err)
+	}
+}

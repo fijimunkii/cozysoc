@@ -50,10 +50,21 @@ func (a *automaticChecks) runNames(ctx context.Context, auth storage.AutomaticAu
 		return
 	}
 	pairs := routerNameCandidates(devices, times, iface.Prefixes, source, n.Now().UTC(), routerNamesPerCycle)
+	seenAt := map[storage.RouterNamePair]time.Time{}
+	for _, d := range devices {
+		if a, ok := newestIPv4(d.Addresses); ok {
+			seenAt[storage.RouterNamePair{DeviceID: d.ID, Address: netip.MustParseAddr(a.Address)}] = a.SeenAt
+		}
+	}
 	guard := a.guard(auth, iface, auth.Gateway, true, deadline)
 	asked, named, none, noAnswer := 0, 0, 0, 0
 	completed := true
 	for _, pair := range pairs {
+		// An earlier question took long enough that this sighting is no
+		// longer recent: it waits for a later cycle.
+		if age := n.Now().UTC().Sub(seenAt[pair]); age < 0 || age > routerNameAddressFresh {
+			continue
+		}
 		// A device deleted since the list was read is never asked about.
 		if usable, err := n.Usable(ctx, auth.ScopeID, pair.DeviceID); err != nil {
 			completed = false

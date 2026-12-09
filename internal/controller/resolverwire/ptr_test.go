@@ -265,3 +265,17 @@ func TestMatchPTRRejectsAMalformedRecordElsewhere(t *testing.T) {
 		t.Fatal("a reply with an over-long authority name supplied a name")
 	}
 }
+
+func TestMatchPTRDottedRestatementAndUnexpectedTypes(t *testing.T) {
+	q := ptrQuery(t)
+	for _, target := range []string{"192.168.1.161.lan.", "161.1.168.192.in-addr.arpa."} {
+		if outcome, label, err := q.MatchPTR(router, pack(t, ptrReply(q, ptrRR(q.name, target)))); err != nil || outcome != PTRNoName || label != "" {
+			t.Errorf("%s: %v %q %v", target, outcome, label, err)
+		}
+	}
+	m := ptrReply(q, ptrRR(q.name, "tv."))
+	m.Additionals = []dnsmessage.Resource{rr("tv.", &dnsmessage.MXResource{Pref: 1, MX: name("mail.")})}
+	if _, _, err := q.MatchPTR(router, pack(t, m)); err == nil {
+		t.Fatal("accepted a reverse-lookup reply carrying an MX record")
+	}
+}
