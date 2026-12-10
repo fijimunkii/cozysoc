@@ -10,14 +10,16 @@ export interface OPNsenseNeighborHistoryPanelProps {
   load?: HistoryLoader;
   /** Changes when a collection may have saved new reports; the saved reports are then read again. */
   collected?: number;
+  /** Told whether the saved reports could not be read. */
+  onReadFailed?: ((failed: boolean) => void) | undefined;
 }
 
-export function OPNsenseNeighborHistoryPanel({ mode, load = loadOPNsenseNeighborHistory, collected = 0 }: OPNsenseNeighborHistoryPanelProps) {
+export function OPNsenseNeighborHistoryPanel({ mode, load = loadOPNsenseNeighborHistory, collected = 0, onReadFailed }: OPNsenseNeighborHistoryPanelProps) {
   return <section className="product-card" aria-labelledby="opnsense-neighbors-title">
     <p className="eyebrow">Router evidence</p>
     <h2 id="opnsense-neighbors-title">Recent OPNsense neighbor reports</h2>
     <p>Router ARP/NDP entries saved from collections you approved, from the last 24 hours.</p>
-    {mode === "demo" ? <p>Connect to the local controller to inspect retained router reports.</p> : <LiveNeighborHistory load={load} collected={collected} />}
+    {mode === "demo" ? <p>Connect to the local controller to inspect retained router reports.</p> : <LiveNeighborHistory load={load} collected={collected} onReadFailed={onReadFailed} />}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>These are locally retained router table entries captured when you approved a collection, not verified device identity, current presence, or monitoring coverage. Reading this list contacts no router.</p>
@@ -28,8 +30,10 @@ export function OPNsenseNeighborHistoryPanel({ mode, load = loadOPNsenseNeighbor
 
 // These reports are already stored on this computer, so the list reads when
 // the card appears and again with each refresh of the page.
-function LiveNeighborHistory({ load, collected }: { load: HistoryLoader; collected: number }) {
+function LiveNeighborHistory({ load, collected, onReadFailed }: { load: HistoryLoader; collected: number; onReadFailed: ((failed: boolean) => void) | undefined }) {
   const { state, reading, reload } = useAutoRead(load);
+  const failed = state.kind === "error";
+  useEffect(() => { onReadFailed?.(failed); }, [onReadFailed, failed]);
   const seen = useRef(collected);
   useEffect(() => {
     if (seen.current === collected) return;

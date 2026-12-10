@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useAskedRead, type ExternalConnection } from "../auto-read";
 import { shortTime } from "../quality/ConnectionSummary";
@@ -9,12 +9,16 @@ import { createWebAdGuardCollectionClient, type AdGuardCollectionClient, type Ad
 const defaultCollectionClient = createWebAdGuardCollectionClient();
 type StatusLoader = (signal: AbortSignal) => Promise<AdGuardStatus>;
 
-export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAdGuardStatus, collection = defaultCollectionClient, webHostname = window.location.hostname }: { mode: "live" | "demo"; connection?: ExternalConnection; load?: StatusLoader; collection?: AdGuardCollectionClient; webHostname?: string }) {
+// Told what the latest status check found: connected or not, "failed", or
+// null before a check.
+export type ServiceCheck = { connected: boolean } | "failed" | null;
+
+export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAdGuardStatus, collection = defaultCollectionClient, webHostname = window.location.hostname, onChecked }: { mode: "live" | "demo"; connection?: ExternalConnection; load?: StatusLoader; collection?: AdGuardCollectionClient; webHostname?: string; onChecked?: ((check: ServiceCheck) => void) | undefined }) {
   return <section className="product-card" aria-labelledby="adguard-status-title">
     <p className="eyebrow">External resolver</p>
     <h2 id="adguard-status-title">AdGuard Home</h2>
     {mode === "demo" ? <p>Connect to the local controller to read a real AdGuard Home connection.</p> :
-      <LiveAdGuardStatus connection={connection} load={load} collection={collection} webHostname={webHostname} />}
+      <LiveAdGuardStatus connection={connection} load={load} collection={collection} webHostname={webHostname} onChecked={onChecked} />}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>This asks the connected instance for its service state. It does not read DNS query history, change its settings, or prove any client is using it.</p>
@@ -25,8 +29,10 @@ export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAd
   </section>;
 }
 
-function LiveAdGuardStatus({ connection, load, collection, webHostname }: { connection: ExternalConnection; load: StatusLoader; collection: AdGuardCollectionClient; webHostname: string }) {
+function LiveAdGuardStatus({ connection, load, collection, webHostname, onChecked }: { connection: ExternalConnection; load: StatusLoader; collection: AdGuardCollectionClient; webHostname: string; onChecked: ((check: ServiceCheck) => void) | undefined }) {
   const { state, reading, ask: reload } = useAskedRead(load, connection !== "not-connected");
+  const checked = state.kind === "error" ? "failed" : state.kind === "ready" ? state.data.connected : null;
+  useEffect(() => { onChecked?.(checked === "failed" || checked === null ? checked : { connected: checked }); }, [onChecked, checked]);
   const [review, setReview] = useState<AdGuardCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<AdGuardCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");

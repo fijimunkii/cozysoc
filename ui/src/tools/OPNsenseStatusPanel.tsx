@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { ServiceCheck } from "./AdGuardStatusPanel";
 
 import { useAskedRead, type ExternalConnection } from "../auto-read";
 import { shortTime } from "../quality/ConnectionSummary";
@@ -19,14 +20,16 @@ export interface OPNsenseStatusPanelProps {
   connection?: ExternalConnection;
   /** Called after an approved collection answers, so saved router reports can be read again. */
   onCollected?: (() => void) | undefined;
+  /** Told what the latest status check found. */
+  onChecked?: ((check: ServiceCheck) => void) | undefined;
 }
 
-export function OPNsenseStatusPanel({ mode, connection = "unknown", load = loadOPNsenseStatus, collection = defaultCollectionClient, webHostname = window.location.hostname, onCollected }: OPNsenseStatusPanelProps) {
+export function OPNsenseStatusPanel({ mode, connection = "unknown", load = loadOPNsenseStatus, collection = defaultCollectionClient, webHostname = window.location.hostname, onCollected, onChecked }: OPNsenseStatusPanelProps) {
   return <section className="product-card" aria-labelledby="opnsense-status-title">
     <p className="eyebrow">External router</p>
     <h2 id="opnsense-status-title">OPNsense</h2>
     {mode === "demo" ? <p>Connect to the local controller to read a real OPNsense connection.</p> :
-      <LiveOPNsenseStatus connection={connection} load={load} collection={collection} webHostname={webHostname} onCollected={onCollected} />}
+      <LiveOPNsenseStatus connection={connection} load={load} collection={collection} webHostname={webHostname} onCollected={onCollected} onChecked={onChecked} />}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>This asks the saved router connection for its API version. A version response confirms this API read only; it does not prove network coverage or device presence.</p>
@@ -36,8 +39,10 @@ export function OPNsenseStatusPanel({ mode, connection = "unknown", load = loadO
   </section>;
 }
 
-function LiveOPNsenseStatus({ connection, load, collection, webHostname, onCollected }: { connection: ExternalConnection; load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined }) {
+function LiveOPNsenseStatus({ connection, load, collection, webHostname, onCollected, onChecked }: { connection: ExternalConnection; load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined; onChecked: ((check: ServiceCheck) => void) | undefined }) {
   const { state, reading, ask: reload } = useAskedRead(load, connection !== "not-connected");
+  const checked = state.kind === "error" ? "failed" : state.kind === "ready" ? state.data.connected : null;
+  useEffect(() => { onChecked?.(checked === "failed" || checked === null ? checked : { connected: checked }); }, [onChecked, checked]);
   const [review, setReview] = useState<OPNsenseCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<OPNsenseCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");

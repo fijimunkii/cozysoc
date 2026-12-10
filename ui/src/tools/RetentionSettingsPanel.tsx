@@ -33,12 +33,16 @@ export interface RetentionSettingsPanelProps {
   load: RetentionSettingsLoader;
   /** Called after a change, or an unknown outcome, so the storage overview is read again. */
   onChanged?: (() => void) | undefined;
+  /** Told whether the setting could not be read. */
+  onReadFailed?: ((failed: boolean) => void) | undefined;
 }
 
-export function RetentionSettingsPanel({ client, load, onChanged }: RetentionSettingsPanelProps) {
+export function RetentionSettingsPanel({ client, load, onChanged, onReadFailed }: RetentionSettingsPanelProps) {
   // The setting is read when the card appears and again with each refresh of
   // the page, so a change being applied shows its progress without a click.
   const { state, reading, doubted, reload, show } = useAutoRead(load, { doubt: retentionDoubt });
+  const failed = state.kind === "error";
+  useEffect(() => { onReadFailed?.(failed); }, [onReadFailed, failed]);
   // The person's own choice. Until they make one, the current setting is the
   // one selected, so a refresh never moves a choice they are reviewing.
   const [picked, setPicked] = useState<number | null>(null);

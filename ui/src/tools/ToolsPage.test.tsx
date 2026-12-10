@@ -59,7 +59,8 @@ describe("ToolsPage tiles", () => {
     expect(badge("Storage")).toBe("Couldn't read");
     expect(badge("Device deletions")).toBe("Couldn't read");
     expect(badge("AdGuard Home")).toBe("Unknown");
-    expect(badge("OPNsense")).toBe("Unknown");
+    // The router's saved reports could not be read either (nothing answers here).
+    expect(badge("OPNsense")).toBe("Reports couldn't be read");
   });
 
   it("open one at a time, and close by tile, button or Escape, returning focus to the tile", () => {
@@ -99,6 +100,31 @@ describe("ToolsPage tiles", () => {
     await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: "Find device names automatically" })));
     expect(setDeviceNames).toHaveBeenCalledWith(false);
     expect(badge("Device names")).toBe("Off");
+  });
+
+  it("say what a check or a read in a card found: a service no longer connected, unreadable reports or retention", async () => {
+    const answers: Record<string, unknown> = {
+      "/api/opnsense/status": { connected: false },
+      "/api/opnsense/neighbors": { scope_enrolled: false, as_of: "2026-09-25T12:00:00Z", reports: [], truncated: false },
+    };
+    const fetched = vi.fn((input: string) => input in answers
+      ? Promise.resolve(new Response(JSON.stringify(answers[input]), { headers: { "Content-Type": "application/json" } }))
+      : Promise.reject(new Error("unavailable")));
+    vi.stubGlobal("fetch", fetched);
+    try {
+      const client = { previewRetention: vi.fn(), applyRetention: vi.fn() };
+      await act(async () => {
+        render(<ToolsPage tools={withServices("disabled", "enabled")} storage={parseStorageOverview(storageRaw())} mode="live" retentionClient={client}
+          loadRetention={async () => { throw new Error("private"); }} loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
+      });
+      expect(badge("Storage")).toBe("Retention couldn't be read");
+      expect(badge("OPNsense")).toBe("Connected · verified");
+      openTool("OPNsense");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check OPNsense status" })));
+      expect(badge("OPNsense")).toBe("Not connected");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("announce a closed tool that needs a look, and call a volume of unknown space unknown", async () => {

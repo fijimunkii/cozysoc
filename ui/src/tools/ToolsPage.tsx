@@ -1,9 +1,9 @@
-import { useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { TabReturns, useAutoRead, type AutoReadResult, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
-import { AdGuardStatusPanel } from "./AdGuardStatusPanel";
+import { AdGuardStatusPanel, type ServiceCheck } from "./AdGuardStatusPanel";
 import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
 import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
@@ -49,6 +49,12 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   // What the device-names card shows of its setting, so the tile says the
   // same, a change made in the card included.
   const [namesShown, setNamesShown] = useState<DeviceNamesSetting | null | "error">(null);
+  // What the cards below found that their tiles should say too: a read that
+  // failed, or a status check that answered.
+  const [retentionFailed, setRetentionFailed] = useState(false);
+  const [reportsFailed, setReportsFailed] = useState(false);
+  const [adguardCheck, setAdguardCheck] = useState<ServiceCheck>(null);
+  const [opnsenseCheck, setOpnsenseCheck] = useState<ServiceCheck>(null);
   const capabilityCard = (id: string) => {
     const capability = tools.capabilities.find((item) => item.id === id);
     return capability ? <CapabilityCard key={capability.id} capability={capability} onNavigate={onNavigate} /> : null;
@@ -59,7 +65,7 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
     ...(mode === "live" && deviceNames ? [{ id: "device-names", name: "Device names", icon: "names" as const, status: namesStatus(namesShown),
       detail: "From devices and your router",
       panel: <DeviceNamesSettingPanel key={`device-names-${returns}`} load={deviceNames.load} client={deviceNames.client} control={deviceNames.control} onShown={setNamesShown} /> }] : []),
-    { id: "storage", name: "Storage", icon: "storage", status: storageStatus(storage, mode),
+    { id: "storage", name: "Storage", icon: "storage", status: storageStatus(storage, mode, showRetention && retentionFailed),
       detail: storage ? `${formatBytes(storage.used_bytes)} of ${formatBytes(storage.max_bytes)}` : "Database and retention",
       panel: <section className="product-card tools-storage" aria-labelledby="storage-title">
         <p className="eyebrow">Local data</p>
@@ -68,16 +74,16 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
           <p role={mode === "live" ? "alert" : undefined}>{storageError ?? "Live storage information is unavailable in this view."}</p>
           {mode === "live" && onRetryStorage ? <button type="button" className="primary-action" onClick={onRetryStorage}>Retry storage read</button> : null}
         </>}
-        {showRetention ? <RetentionSettingsPanel key={`retention-${returns}`} client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
+        {showRetention ? <RetentionSettingsPanel key={`retention-${returns}`} client={retentionClient} load={loadRetention} onChanged={onRetryStorage} onReadFailed={setRetentionFailed} /> : null}
       </section> },
     ...(mode === "live" ? [{ id: "deletions", name: "Device deletions", icon: "deletions" as const, status: deletionsStatus(deletions), detail: "Removing deleted devices",
       panel: <DeviceDeletionsCard read={deletions} /> }] : []),
-    { id: "adguard", name: "AdGuard Home", icon: "shield", status: serviceStatus(tools, "adguard-home"), detail: "DNS filtering reports",
-      panel: <><AdGuardStatusPanel key={`adguard-${returns}`} mode={mode} connection={externalConnection(tools, "adguard-home")} />{capabilityCard("adguard-home")}</> },
-    { id: "opnsense", name: "OPNsense", icon: "router", status: serviceStatus(tools, "opnsense"), detail: "Router reports",
+    { id: "adguard", name: "AdGuard Home", icon: "shield", status: serviceStatus(tools, "adguard-home", adguardCheck), detail: "DNS filtering reports",
+      panel: <><AdGuardStatusPanel key={`adguard-${returns}`} mode={mode} connection={externalConnection(tools, "adguard-home")} onChecked={setAdguardCheck} />{capabilityCard("adguard-home")}</> },
+    { id: "opnsense", name: "OPNsense", icon: "router", status: withReports(serviceStatus(tools, "opnsense", opnsenseCheck), reportsFailed), detail: "Router reports",
       panel: <>
-        <OPNsenseStatusPanel key={`opnsense-${returns}`} mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} />
-        <OPNsenseNeighborHistoryPanel mode={mode} collected={routerCollections} />
+        <OPNsenseStatusPanel key={`opnsense-${returns}`} mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} onChecked={setOpnsenseCheck} />
+        <OPNsenseNeighborHistoryPanel mode={mode} collected={routerCollections} onReadFailed={setReportsFailed} />
         {capabilityCard("opnsense")}
       </> },
     ...tools.capabilities.filter((item) => item.id !== "opnsense" && item.id !== "adguard-home").map((capability) => ({
@@ -115,6 +121,10 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
   const close = (id: string) => { setOpen(null); tileRefs.current.get(id)?.focus(); };
   const attention = tiles.filter((tile) => tile.status.tone === "warn" || (tile.status.tone === "unknown" && tile.status.text !== "Reading…"))
     .map((tile) => `${tile.name}: ${tile.status.text}.`).join(" ");
+  // Filled after the region is on the page, so what it already holds when the
+  // page opens is announced too.
+  const [announced, setAnnounced] = useState("");
+  useEffect(() => { setAnnounced(attention); }, [attention]);
   return <>
     <ul className="tool-tiles" aria-label="Tools">
       {tiles.map((tile) => <li key={tile.id}>
@@ -129,7 +139,7 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
         </button>
       </li>)}
     </ul>
-    <p className="visually-hidden" role="status">{attention}</p>
+    <p className="visually-hidden" role="status">{announced}</p>
     {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} className="tool-panel" role="region" aria-label={tile.name} hidden={open !== tile.id}
       onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(tile.id); } }}>
       <div className="tool-panel__bar"><button type="button" className="quiet-button" onClick={() => close(tile.id)}>Close {tile.name}</button></div>
@@ -148,13 +158,14 @@ function namesStatus(shown: DeviceNamesSetting | null | "error"): TileStatus {
   return shown.enabled ? { text: "On", tone: "good" } : { text: "Off", tone: "neutral" };
 }
 
-function storageStatus(storage: StorageOverview | null | undefined, mode: "live" | "demo"): TileStatus {
+function storageStatus(storage: StorageOverview | null | undefined, mode: "live" | "demo", retentionFailed: boolean): TileStatus {
   if (!storage) return mode === "live" ? { text: "Couldn't read", tone: "unknown" } : { text: "Not in the demo", tone: "unknown" };
   if (storage.quota_state === "at-quota" || storage.filesystem_state === "full") return { text: "Full", tone: "warn" };
   if (storage.retention_apply.state === "stuck") return { text: "Needs attention", tone: "warn" };
   if (storage.quota_state === "pressure" || storage.filesystem_state === "pressure") return { text: "Low space", tone: "warn" };
   // Within quota, but the volume's free space is not known.
   if (!storage.filesystem_supported || storage.filesystem_state !== "current") return { text: "Volume space unknown", tone: "unknown" };
+  if (retentionFailed) return { text: "Retention couldn't be read", tone: "unknown" };
   return { text: "Within quota", tone: "good" };
 }
 
@@ -173,12 +184,21 @@ function deletionsStatus({ state }: AutoReadResult<DeviceDeletionList>): TileSta
 
 // Whether a service is connected comes from its capability's intent; whether
 // it works, only from that capability's own verification.
-function serviceStatus(tools: ToolsSnapshot, id: string): TileStatus {
+// A check made in its card answers for now, until the card starts over.
+function serviceStatus(tools: ToolsSnapshot, id: string, check: ServiceCheck): TileStatus {
   const capability = tools.capabilities.find((item) => item.id === id);
-  if (capability === undefined) return { text: "Unknown", tone: "unknown" };
+  if (check === "failed") return { text: "Check failed", tone: "unknown" };
+  if (check !== null && !check.connected) return { text: "Not connected", tone: "neutral" };
+  if (capability === undefined) return check !== null ? { text: "Connected", tone: "neutral" } : { text: "Unknown", tone: "unknown" };
   if (capability.state.desired !== "enabled") return { text: "Not set up", tone: "neutral" };
   if (capability.state.verification === "degraded" || capability.state.verification === "stale") return { text: "Needs attention", tone: "warn" };
   return capability.state.verification === "verified" ? { text: "Connected · verified", tone: "good" } : { text: "Connected", tone: "neutral" };
+}
+
+// The router's retained reports are part of its tile: a failed read of them
+// shows unless the tile already says something needs a look.
+function withReports(status: TileStatus, failed: boolean): TileStatus {
+  return failed && status.tone !== "warn" ? { text: "Reports couldn't be read", tone: "unknown" } : status;
 }
 
 function capabilityStatus(capability: ToolCapability): TileStatus {
