@@ -298,7 +298,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
                 layout stays; what it says follows the coverage. */}
             <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? "Watching your home network" : "Device Watch is on"}</h2>
             <p>{verified
-              ? "Cozy SOC lists the devices this Mac can hear on your home network. It only listens."
+              ? "Cozy SOC lists the devices this Mac can hear on your home network."
               : `What it can see is not confirmed yet: ${coverage?.label ?? "no report yet"}. Coverage has the details.`}</p>
             <details className="setup-network-details">
               <summary>Network details</summary>
