@@ -1,12 +1,14 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 
 // The rendered width of an element, followed as it resizes. Before layout,
-// and where ResizeObserver is missing (as in tests), it is `fallback`.
+// and where ResizeObserver is missing (as in tests), it is `fallback`. The
+// returned ref is a callback, so an element that appears later (as when a
+// chart first renders empty) is measured too.
 export function useWidth<T extends HTMLElement>(fallback: number) {
-  const ref = useRef<T>(null);
+  const [element, setElement] = useState<T | null>(null);
   const [width, setWidth] = useState(fallback);
+  const ref = useCallback((node: T | null) => setElement(node), []);
   useLayoutEffect(() => {
-    const element = ref.current;
     if (element === null) return;
     const measure = () => {
       const next = Math.round(element.getBoundingClientRect().width);
@@ -17,6 +19,6 @@ export function useWidth<T extends HTMLElement>(fallback: number) {
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [element]);
   return [ref, width] as const;
 }

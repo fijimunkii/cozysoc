@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-import { fittingTicks, formatMs, fullTime, linear, niceTicks, timeLabel, timeTicks } from "./scale";
+import { fittingTicks, formatMs, fullTime, linear, niceTicks, tickLabel, timeLabel, timeTicks } from "./scale";
 import { useWidth } from "./useWidth";
 import "./charts.css";
 
@@ -62,14 +62,20 @@ export function TimeSeriesChart({ title, valueLabel, missingLabel, attentionLabe
   const area = (seg: SeriesPoint[]) => `${line(seg)}L${x(seg[seg.length - 1]!.at).toFixed(1)},${plotBottom}L${x(seg[0]!.at).toFixed(1)},${plotBottom}Z`;
 
   const summary = describeSeries(sorted, valueLabel, missingLabel, attentionLabel, windowLabel);
-  const nearest = (px: number) => {
+  // The run nearest the pointer across; among runs at the same place, the
+  // one whose mark is nearest up or down (a lane mark or a point).
+  const markY = (p: SeriesPoint) => p.value === undefined ? plotBottom + lane / 2 : y(p.value);
+  const nearest = (px: number, py: number) => {
     let best = 0;
-    sorted.forEach((p, i) => { if (Math.abs(x(p.at) - px) < Math.abs(x(sorted[best]!.at) - px)) best = i; });
+    sorted.forEach((p, i) => {
+      const dx = Math.abs(x(p.at) - px), bx = Math.abs(x(sorted[best]!.at) - px);
+      if (dx < bx - 0.5 || (Math.abs(dx - bx) <= 0.5 && Math.abs(markY(p) - py) < Math.abs(markY(sorted[best]!) - py))) best = i;
+    });
     return best;
   };
   const onPointer = (event: PointerEvent<SVGRectElement>) => {
     const box = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
-    if (box && sorted.length) setActive(nearest(event.clientX - box.left));
+    if (box && sorted.length) setActive(nearest(event.clientX - box.left, event.clientY - box.top));
   };
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!sorted.length) return;
@@ -91,7 +97,7 @@ export function TimeSeriesChart({ title, valueLabel, missingLabel, attentionLabe
         <svg width={width} height={height} aria-hidden="true" className="chart-svg">
           {ticks.map((t) => <g key={t}>
             <line className="chart-grid" x1={margin.left} x2={width - margin.right} y1={y(t)} y2={y(t)} />
-            <text className="chart-tick" x={margin.left - 6} y={y(t)} textAnchor="end" dominantBaseline="middle">{t === 0 ? "0" : formatMs(t).replace(" ms", "")}</text>
+            <text className="chart-tick" x={margin.left - 6} y={y(t)} textAnchor="end" dominantBaseline="middle">{tickLabel(t, ticks[1] ?? 1)}</text>
           </g>)}
           <text className="chart-tick" x={4} y={margin.top - 2} dominantBaseline="hanging">ms</text>
           <line className="chart-axis" x1={margin.left} x2={width - margin.right} y1={plotBottom} y2={plotBottom} />
@@ -113,7 +119,7 @@ export function TimeSeriesChart({ title, valueLabel, missingLabel, attentionLabe
           <span>{fullTime(focus.at)}</span>
           <span>{focus.detail}</span>
         </div> : null}
-        <p className="visually-hidden" aria-live="polite">{focus ? `${fullTime(focus.at)}: ${focus.value === undefined ? missingLabel : formatMs(focus.value)}. ${focus.detail}` : ""}</p>
+        <p className="visually-hidden" aria-live="polite">{focus ? `Run ${active! + 1} of ${sorted.length}, ${fullTime(focus.at)}: ${focus.value === undefined ? missingLabel : formatMs(focus.value)}. ${focus.detail}` : ""}</p>
       </div>
       <ul className="chart-legend" aria-label="Legend">
         <li><svg width="18" height="10" aria-hidden="true"><line className="chart-line" x1="1" x2="17" y1="5" y2="5" /></svg>{valueLabel} (ms)</li>

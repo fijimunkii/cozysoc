@@ -56,7 +56,26 @@ export function fullTime(at: number): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(at));
 }
 
-// Milliseconds with a precision that suits their size.
+// Milliseconds with a precision that suits their size: two significant
+// digits below 10 ms, so a sub-millisecond time never reads as zero.
 export function formatMs(ms: number): string {
-  return `${ms < 10 ? ms.toFixed(1) : Math.round(ms).toLocaleString()} ms`;
+  if (ms === 0) return "0 ms";
+  if (ms < 10) return `${Number(ms.toPrecision(2))} ms`;
+  return `${Math.round(ms).toLocaleString()} ms`;
+}
+
+// An axis tick at the precision of the axis' step, so distinct ticks never
+// print alike.
+export function tickLabel(value: number, step: number): string {
+  if (value === 0) return "0";
+  const mantissa = step / 10 ** Math.floor(Math.log10(step) + 1e-9);
+  const decimals = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9) + (Math.abs(mantissa - 2.5) < 1e-6 ? 1 : 0));
+  return value.toFixed(Math.min(decimals, 6));
+}
+
+// A time with its zone's short name, for text that must not be ambiguous
+// across a daylight-saving change.
+export function zonedTime(at: number): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(at)) + " " +
+    (new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(new Date(at)).find((p) => p.type === "timeZoneName")?.value ?? "");
 }

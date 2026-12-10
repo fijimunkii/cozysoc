@@ -84,7 +84,7 @@ test("network, activity and overview lead with charts of the saved data", async 
   await expect(router.locator("[aria-live]")).toContainText("ms");
   await expect(router.locator(".chart-tooltip")).toBeVisible();
   const dns = page.getByRole("group", { name: /^DNS response time\./ });
-  await expect(dns).toHaveAttribute("aria-label", /16 runs\..*1 no reply\. 1 not the expected reply\./);
+  await expect(dns).toHaveAttribute("aria-label", /16 runs\..*1 no time\. 1 not the expected reply\./);
   expect(await axe(page)).toEqual([]);
   if (shots) {
     await page.locator("figure.chart").filter({ has: router }).screenshot({ path: `${shots}/network-router-latency.png` });

@@ -1,6 +1,6 @@
 import { useId, useState, type KeyboardEvent } from "react";
 
-import { fittingTicks, fullTime, linear, niceTicks, timeLabel, timeTicks } from "./scale";
+import { fittingTicks, fullTime, linear, niceTicks, timeLabel, timeTicks, zonedTime } from "./scale";
 import { useWidth } from "./useWidth";
 import "./charts.css";
 
@@ -20,11 +20,14 @@ export interface TimeBucket {
 // Bucket events into `count` equal spans of [from, to), by series key.
 // Events outside the window are left out.
 export function bucketEvents(events: readonly { at: number; series: string }[], from: number, to: number, count: number): TimeBucket[] {
-  const span = (to - from) / count;
-  const buckets: TimeBucket[] = Array.from({ length: count }, (_, i) => ({ from: from + i * span, to: from + (i + 1) * span, counts: {} }));
+  const n = Math.max(1, Math.floor(count));
+  const span = (to - from) / n;
+  const buckets: TimeBucket[] = Array.from({ length: n }, (_, i) => ({ from: from + i * span, to: from + (i + 1) * span, counts: {} }));
   for (const e of events) {
     if (!(e.at >= from && e.at <= to)) continue;
-    const bucket = buckets[Math.min(count - 1, Math.floor((e.at - from) / span))]!;
+    // A zero-width window puts everything in its one place.
+    const index = span > 0 ? Math.min(n - 1, Math.floor((e.at - from) / span)) : 0;
+    const bucket = buckets[index]!;
     bucket.counts[e.series] = (bucket.counts[e.series] ?? 0) + 1;
   }
   return buckets;
@@ -63,7 +66,11 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
     setActive(next);
   };
   const focus = active === null ? undefined : buckets[active];
-  const describe = (b: TimeBucket) => `${fullTime(b.from)} to ${new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(b.to))}: ${series.map((s) => `${b.counts[s.key] ?? 0} ${s.label.toLowerCase()}`).join(", ")}`;
+  // An hour wholly before the list's oldest item is unknown, not zero; one
+  // that holds that moment counts at least what is shown.
+  const coverage = (b: TimeBucket): "unknown" | "partial" | "full" => unknownBefore === undefined || b.from >= unknownBefore ? "full" : b.to <= unknownBefore ? "unknown" : "partial";
+  const countsText = (b: TimeBucket) => coverage(b) === "unknown" ? unknownLabel : series.map((s) => `${coverage(b) === "partial" ? "at least " : ""}${b.counts[s.key] ?? 0} ${s.label.toLowerCase()}`).join(", ");
+  const describe = (b: TimeBucket, i: number) => `Hour ${i + 1} of ${buckets.length}, from ${zonedTime(b.from)}: ${countsText(b)}`;
 
   return <figure className="chart" aria-labelledby={titleID}>
     <figcaption id={titleID} className="chart-title">{title} <span className="chart-window">· {windowLabel}</span></figcaption>
@@ -86,9 +93,12 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
           const stack = series.flatMap((s) => {
             const n = b.counts[s.key] ?? 0;
             if (n === 0) return [];
-            const top = y(below + n), bottom = y(below) - (below > 0 ? 2 : 0);
+            // The gap is left out where it would hide a small segment: a
+            // nonzero count always shows.
+            const top = y(below + n), full = y(below) - top;
+            const bottom = y(below) - (below > 0 && full >= 4 ? 2 : 0);
             below += n;
-            return [{ s, y: top, h: Math.max(0, bottom - top) }];
+            return [{ s, y: top, h: Math.max(1.5, bottom - top) }];
           });
           return <g key={i} className={active === i ? "chart-bar chart-bar--active" : "chart-bar"}>
             {stack.map((seg, j) => <path key={seg.s.key} className={`chart-fill-${seg.s.slot}`}
@@ -99,10 +109,10 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
         })}
       </svg>
       {focus ? <div className="chart-tooltip" style={{ left: Math.min(Math.max((x(focus.from) + x(focus.to)) / 2, 100), width - 100) }} aria-hidden="true">
-        {series.map((s) => <span key={s.key} className="chart-tooltip-row"><svg width="12" height="10"><rect className={`chart-fill-${s.slot}`} x="0" y="1" width="12" height="8" rx="2" /></svg><strong>{focus.counts[s.key] ?? 0}</strong> {s.label.toLowerCase()}</span>)}
-        <span>{fullTime(focus.from)}</span>
+        {coverage(focus) === "unknown" ? <strong>{unknownLabel}</strong> : series.map((s) => <span key={s.key} className="chart-tooltip-row"><svg width="12" height="10"><rect className={`chart-fill-${s.slot}`} x="0" y="1" width="12" height="8" rx="2" /></svg><strong>{coverage(focus) === "partial" ? "≥ " : ""}{focus.counts[s.key] ?? 0}</strong> {s.label.toLowerCase()}</span>)}
+        <span>{zonedTime(focus.from)}</span>
       </div> : null}
-      <p className="visually-hidden" aria-live="polite">{focus ? describe(focus) : ""}</p>
+      <p className="visually-hidden" aria-live="polite">{focus ? describe(focus, active!) : ""}</p>
     </div>
     <ul className="chart-legend" aria-label="Legend">
       {series.map((s) => <li key={s.key}><svg width="12" height="10" aria-hidden="true"><rect className={`chart-fill-${s.slot}`} x="0" y="1" width="12" height="8" rx="2" /></svg>{s.label}</li>)}
@@ -111,7 +121,7 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
     <div className="visually-hidden"><table>
       <caption>{title}</caption>
       <thead><tr><th>Hour</th>{series.map((s) => <th key={s.key}>{s.label}</th>)}</tr></thead>
-      <tbody>{buckets.map((b, i) => <tr key={i}><td>{fullTime(b.from)}</td>{series.map((s) => <td key={s.key}>{b.counts[s.key] ?? 0}</td>)}</tr>)}</tbody>
+      <tbody>{buckets.map((b, i) => <tr key={i}><td>{zonedTime(b.from)}</td>{series.map((s) => <td key={s.key}>{coverage(b) === "unknown" ? unknownLabel : `${coverage(b) === "partial" ? "at least " : ""}${b.counts[s.key] ?? 0}`}</td>)}</tr>)}</tbody>
     </table></div>
   </figure>;
 }
