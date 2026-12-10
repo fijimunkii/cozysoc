@@ -159,7 +159,7 @@ func TestCheckOptInsMigrationFromSchema10(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if version, err := s.SchemaVersion(ctx); err != nil || version != schemaVersion || schemaVersion != 13 {
+	if version, err := s.SchemaVersion(ctx); err != nil || version != schemaVersion || schemaVersion != 14 {
 		t.Fatal(version, err)
 	}
 	for name, row := range optInStates(t, s) {

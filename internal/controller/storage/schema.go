@@ -1,6 +1,6 @@
 package storage
 
-const schemaVersion = 13
+const schemaVersion = 14
 
 const migrationV1 = `
 CREATE TABLE network_scopes (
@@ -567,4 +567,22 @@ CREATE TABLE router_names_setting (
  changed_at_ns INTEGER CHECK (changed_at_ns IS NULL OR changed_at_ns > 0)
 ) STRICT;
 INSERT INTO router_names_setting (id, enabled) VALUES (1, 1);
+`
+
+// Announced names (ADR 0014): the name a device announced for its own
+// address over multicast DNS, heard passively, one row per device and
+// address, kept and read like router names (schema 12).
+const migrationV14 = `
+CREATE TABLE device_announced_names (
+ device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+ scope_id TEXT NOT NULL REFERENCES network_scopes(id) ON DELETE RESTRICT,
+ address TEXT NOT NULL CHECK (length(address) BETWEEN 7 AND 15),
+ name TEXT NOT NULL CHECK (length(CAST(name AS BLOB)) BETWEEN 1 AND 63),
+ observed_at_ns INTEGER NOT NULL CHECK (observed_at_ns > 0),
+ expires_at_ns INTEGER NOT NULL CHECK (expires_at_ns > observed_at_ns),
+ PRIMARY KEY (device_id, address)
+) STRICT;
+CREATE INDEX device_announced_names_scope ON device_announced_names(scope_id, observed_at_ns);
+CREATE INDEX device_announced_names_observed ON device_announced_names(observed_at_ns);
+CREATE INDEX device_announced_names_expiry ON device_announced_names(expires_at_ns);
 `

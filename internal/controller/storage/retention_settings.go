@@ -586,6 +586,10 @@ func (s *Store) ApplyRetentionChange(ctx context.Context, class domain.Retention
 			WHERE expires_at_ns > observed_at_ns + ?`, int64(duration), int64(duration)); err != nil {
 			return RetentionChange{}, wrapWrite("clamp router names", err)
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE device_announced_names SET expires_at_ns = observed_at_ns + ?
+			WHERE expires_at_ns > observed_at_ns + ?`, int64(duration), int64(duration)); err != nil {
+			return RetentionChange{}, wrapWrite("clamp announced names", err)
+		}
 	}
 	appliesTo := "new-records"
 	if change.Clamping {

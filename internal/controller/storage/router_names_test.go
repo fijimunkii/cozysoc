@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -358,5 +359,68 @@ func TestDeviceNamesSettingIsOnUntilTurnedOff(t *testing.T) {
 	}
 	if _, err := s.conn.ExecContext(ctx, `INSERT INTO router_names_setting (id, enabled) VALUES (2, 1)`); err == nil {
 		t.Fatal("a second setting row was accepted")
+	}
+}
+
+func announcedNameOf(t *testing.T, s *Store, now time.Time, id string) *RouterName {
+	t.Helper()
+	view, err := NewCanonicalEvidenceView(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := view.ListDeviceEvidence(context.Background(), DeviceEvidenceQuery{ScopeID: "scope.fixture", AsOf: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range page.Devices {
+		if d.Device.ID == id {
+			return d.AnnouncedName
+		}
+	}
+	t.Fatalf("device %s is not listed", id)
+	return nil
+}
+
+func TestAnnouncedNamesAreKeptListedPacedAndRefused(t *testing.T) {
+	s, at, now := routerNameFixture(t)
+	ctx := context.Background()
+	addr := netip.MustParseAddr("192.168.50.10")
+	if wrote, err := s.RecordAnnouncedName(ctx, "scope.fixture", "device.tv", addr, "Meross Smart Plug"); err != nil || !wrote {
+		t.Fatal(wrote, err)
+	}
+	if got := announcedNameOf(t, s, now, "device.tv"); got == nil || got.Name != "Meross Smart Plug" || got.Address != "192.168.50.10" {
+		t.Fatalf("got %+v", got)
+	}
+	// The same name again within the refresh interval writes nothing.
+	at(now.Add(time.Minute))
+	if wrote, err := s.RecordAnnouncedName(ctx, "scope.fixture", "device.tv", addr, "Meross Smart Plug"); err != nil || wrote {
+		t.Fatalf("repeat wrote %v %v", wrote, err)
+	}
+	// A new name is written at once.
+	if wrote, err := s.RecordAnnouncedName(ctx, "scope.fixture", "device.tv", addr, "Lamp"); err != nil || !wrote {
+		t.Fatal(wrote, err)
+	}
+	for _, bad := range []string{"", "tab\tname", "a\x00b", strings.Repeat("x", 64)} {
+		if _, err := s.RecordAnnouncedName(ctx, "scope.fixture", "device.tv", addr, bad); !errors.Is(err, ErrAnnouncedName) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if _, err := s.RecordAnnouncedName(ctx, "scope.fixture", "device.missing", addr, "Lamp"); !errors.Is(err, ErrAnnouncedName) {
+		t.Fatalf("unknown device: %v", err)
+	}
+	if _, err := s.conn.ExecContext(ctx, `INSERT INTO device_announced_names (device_id, scope_id, address, name, observed_at_ns, expires_at_ns)
+ VALUES ('device.dup', 'scope.fixture', '192.168.50.20', ?, 1, 2)`, strings.Repeat("é", 32)); err == nil {
+		t.Fatal("stored a name over 63 bytes")
+	}
+	// A shortened retention clamps announced names too.
+	if _, err := s.ApplyRetentionChange(ctx, domain.RetentionStandard, 7*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	var expires, observed int64
+	if err := s.conn.QueryRowContext(ctx, `SELECT expires_at_ns, observed_at_ns FROM device_announced_names WHERE device_id = 'device.tv'`).Scan(&expires, &observed); err != nil {
+		t.Fatal(err)
+	}
+	if time.Duration(expires-observed) != 7*24*time.Hour {
+		t.Fatalf("expiry %v", time.Duration(expires-observed))
 	}
 }

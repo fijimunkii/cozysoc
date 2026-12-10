@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { DeviceActivityItem, DeviceActivityList } from "../activity/activity";
 import { createDoubt, useAutoRead, useDoubtPending } from "../auto-read";
-import { deviceName, deviceSubtitle, isPrivateHardwareAddress, namedByRouter } from "../devices/display";
+import { deviceName, deviceSubtitle, isPrivateHardwareAddress, nameSourcePrefix } from "../devices/display";
 import type { DevicePresence } from "../devices/devices";
 import { shortTime } from "../quality/ConnectionSummary";
 import { acknowledgeArrivalFinding, loadArrivalFindings, type ArrivalFindingItem, type ArrivalFindingList } from "./arrivals";
@@ -129,7 +129,7 @@ function FindingRow({ item, listed, device, pending, disabled, onReview }: { ite
     <div className="arrival-finding-main">
       <h3>{title}</h3>
       <p>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{device ? <> at {device.address} · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</p>
-      {listed ? <p>Now: {namedByRouter(listed) ? "Name from your router · " : ""}{deviceSubtitle(listed)}</p> : null}
+      {listed ? <p>Now: {nameSourcePrefix(listed)}{deviceSubtitle(listed)}</p> : null}
       {device === undefined && listed === undefined ? <p className="arrival-finding-note">{item.evidence_retained ? "Its first sighting is not in the activity this page has read, so its addresses are not shown here." : "The source observation has expired or is unavailable; this finding remains historical."}</p> : null}
       <details className="arrival-finding-reference">
         <summary>Reference</summary>

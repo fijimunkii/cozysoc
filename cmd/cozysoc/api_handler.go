@@ -311,17 +311,21 @@ func (h *controllerAPIHandler) Devices(ctx context.Context) (api.DeviceList, err
 	// the local interface table; it marks the Mac's own row.
 	own := h.ownHardwareAddress(ctx)
 	for _, device := range presence.Devices {
-		var routerName *api.DeviceRouterName
+		var routerName, announcedName *api.DeviceRouterName
 		if device.RouterName != nil {
 			routerName = &api.DeviceRouterName{Name: device.RouterName.Name, LearnedAt: device.RouterName.ObservedAt.UTC()}
+		}
+		if device.AnnouncedName != nil {
+			announcedName = &api.DeviceRouterName{Name: device.AnnouncedName.Name, LearnedAt: device.AnnouncedName.ObservedAt.UTC()}
 		}
 		thisMac := false
 		for _, hardware := range device.HardwareAddresses {
 			thisMac = thisMac || (own != "" && hardware == own)
 		}
 		result.Devices = append(result.Devices, api.ListedDevice{
-			ThisMac:    thisMac,
-			RouterName: routerName,
+			ThisMac:       thisMac,
+			RouterName:    routerName,
+			AnnouncedName: announcedName,
 			DevicePresence: api.DevicePresence{
 				ID:        device.ID,
 				UserLabel: device.UserLabel,

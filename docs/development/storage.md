@@ -183,6 +183,10 @@ reader ever sees them:
   settings backup.
 - Schema 13 adds `router_names_setting`, one row holding the device-names
   setting, on by default; changing it writes a `router-names-setting` audit.
+- Schema 14 adds `device_announced_names`
+  ([ADR 0014](../adr/0014-announced-device-names.md)): the name a device
+  announced for its own address over multicast DNS, kept, read, pruned,
+  clamped and deleted like router names, with a name of 1 to 63 bytes.
 
 ## Retention, database quota, and host-volume capacity
 

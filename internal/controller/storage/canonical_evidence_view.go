@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
+	"github.com/fijimunkii/cozysoc/internal/controller/bonjournames"
 	"github.com/fijimunkii/cozysoc/internal/controller/domain"
 )
 
@@ -55,6 +56,10 @@ func (v *CanonicalEvidenceView) ListDeviceEvidence(ctx context.Context, query De
 			asOf = v.now().UTC()
 		}
 		if err := attachRouterNames(ctx, snapshot.legacy.tx, query.ScopeID, asOf.Add(-standard), asOf, page.Devices); err != nil {
+			return DeviceEvidencePage{}, err
+		}
+		if err := attachKeptNames(ctx, snapshot.legacy.tx, "device_announced_names", bonjournames.ValidName, query.ScopeID, asOf.Add(-standard), asOf, page.Devices,
+			func(d *DeviceEvidenceSummary, n *RouterName) { d.AnnouncedName = n }); err != nil {
 			return DeviceEvidencePage{}, err
 		}
 		return page, nil

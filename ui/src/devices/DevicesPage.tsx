@@ -9,7 +9,7 @@ import { DeviceDeletionStatus } from "./DeviceDeletionPanel";
 import type { DeviceDeleteResult, DeviceDeletionClient, DeviceDeletionStatusLoader } from "./deletion";
 import type { DeviceDetail } from "./detail";
 import { SetupRequestError, validateDeviceLabelInput } from "../setup/setup";
-import { deviceName, namedByRouter, deviceSubtitle, type AddressHints } from "./display";
+import { deviceName, nameSourcePrefix, deviceSubtitle, type AddressHints } from "./display";
 import { shortTime } from "../quality/ConnectionSummary";
 import { RefreshTick, TabReturns } from "../auto-read";
 import "./devices.css";
@@ -224,7 +224,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const subtitle = deviceSubtitle(device, hints);
   // What a screen reader hears for this row's controls: the user's name for
   // the device, or the addresses or reference that tell it from the others.
-  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : `device ${subtitle}`);
+  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : device.announced_name ? `${device.announced_name.name} (name the device announced), ${subtitle}` : `device ${subtitle}`);
   const bytes = new TextEncoder().encode(draft).length;
 
   useEffect(() => {
@@ -273,7 +273,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
             </div>
           </form>
         ) : (
-          <><strong>{deviceName(device)}</strong><span className="device-subtitle">{namedByRouter(device) ? "Name from your router · " : ""}{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
+          <><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
         )}
         {error ? <div className="device-label-error" role="alert">{error}</div> : null}
       </td>

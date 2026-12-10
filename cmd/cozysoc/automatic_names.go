@@ -311,28 +311,7 @@ func (h *controllerAPIHandler) routerNameDeps(store automaticStore) *routerNameD
 			}
 			return e.Source, nil
 		},
-		Devices: func(ctx context.Context) (string, []routerNameDevice, error) {
-			scopeID, configured, err := h.deviceWatch.Current()
-			if err != nil || !configured {
-				return "", nil, errAutomaticUnavailable
-			}
-			presence, err := devicewatch.ListPresence(ctx, h.store, scopeID, h.now().UTC(), "", storage.MaxQueryLimit)
-			if err != nil {
-				return "", nil, err
-			}
-			out := make([]routerNameDevice, 0, len(presence.Devices))
-			for _, d := range presence.Devices {
-				if len(d.IPAddressSeenAt) != len(d.IPAddresses) {
-					return "", nil, errAutomaticUnavailable
-				}
-				device := routerNameDevice{ID: d.ID}
-				for i, a := range d.IPAddresses {
-					device.Addresses = append(device.Addresses, routerNameAddress{Address: a, SeenAt: d.IPAddressSeenAt[i]})
-				}
-				out = append(out, device)
-			}
-			return presence.ScopeID, out, nil
-		},
+		Devices: h.routerNameDevices,
 		Times:   names.RouterNameLookupTimes,
 		Record:  names.RecordRouterNameLookup,
 		Lookup:  sender.Lookup,
@@ -340,4 +319,29 @@ func (h *controllerAPIHandler) routerNameDeps(store automaticStore) *routerNameD
 		Enabled: names.RouterNamesEnabled,
 		Now:     time.Now,
 	}
+}
+
+// routerNameDevices reads the device list with when each IPv4 address was
+// last seen, for attributing a name to the device holding an address.
+func (h *controllerAPIHandler) routerNameDevices(ctx context.Context) (string, []routerNameDevice, error) {
+	scopeID, configured, err := h.deviceWatch.Current()
+	if err != nil || !configured {
+		return "", nil, errAutomaticUnavailable
+	}
+	presence, err := devicewatch.ListPresence(ctx, h.store, scopeID, h.now().UTC(), "", storage.MaxQueryLimit)
+	if err != nil {
+		return "", nil, err
+	}
+	out := make([]routerNameDevice, 0, len(presence.Devices))
+	for _, d := range presence.Devices {
+		if len(d.IPAddressSeenAt) != len(d.IPAddresses) {
+			return "", nil, errAutomaticUnavailable
+		}
+		device := routerNameDevice{ID: d.ID}
+		for i, a := range d.IPAddresses {
+			device.Addresses = append(device.Addresses, routerNameAddress{Address: a, SeenAt: d.IPAddressSeenAt[i]})
+		}
+		out = append(out, device)
+	}
+	return presence.ScopeID, out, nil
 }

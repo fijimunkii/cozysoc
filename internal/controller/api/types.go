@@ -215,6 +215,9 @@ type ListedDevice struct {
 	// RouterName is the newest name the approved router reported for the
 	// device, and when (ADR 0013). It is untrusted text from the network.
 	RouterName *DeviceRouterName `json:"router_name,omitempty"`
+	// AnnouncedName is the newest name the device announced for its own
+	// address over multicast DNS, and when (ADR 0014). Untrusted.
+	AnnouncedName *DeviceRouterName `json:"announced_name,omitempty"`
 	// ThisMac marks the device whose hardware address is this Mac's own on
 	// the enrolled interface.
 	ThisMac bool `json:"this_mac,omitempty"`

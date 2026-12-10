@@ -109,11 +109,11 @@ describe("device-names setting", () => {
     const c = automatic();
     render(<DeviceNamesSettingPanel load={async () => setting} client={client} control={c} />);
     await read();
-    const box = screen.getByRole("checkbox", { name: "Ask the router for device names" }) as HTMLInputElement;
+    const box = screen.getByRole("checkbox", { name: "Find device names automatically" }) as HTMLInputElement;
     expect(box.checked).toBe(true);
     await act(async () => fireEvent.click(box));
     expect(client.setDeviceNames).toHaveBeenCalledWith(false);
-    expect((screen.getByRole("checkbox", { name: "Ask the router for device names" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Find device names automatically" }) as HTMLInputElement).checked).toBe(false);
     expect(c.reviewAutomatic).not.toHaveBeenCalled();
   });
 

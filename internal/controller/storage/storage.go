@@ -539,7 +539,7 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version == schemaVersion {
 		return nil
 	}
-	if version < 0 || version > 12 {
+	if version < 0 || version > 13 {
 		return fmt.Errorf("no migration path from storage schema version %d", version)
 	}
 	tx, err := s.conn.BeginTx(ctx, nil)
@@ -610,6 +610,11 @@ func (s *Store) migrate(ctx context.Context) error {
 	if version < 13 {
 		if _, err := tx.ExecContext(ctx, migrationV13); err != nil {
 			return fmt.Errorf("apply storage schema v13: %w", err)
+		}
+	}
+	if version < 14 {
+		if _, err := tx.ExecContext(ctx, migrationV14); err != nil {
+			return fmt.Errorf("apply storage schema v14: %w", err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", schemaVersion)); err != nil {

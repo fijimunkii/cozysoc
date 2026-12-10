@@ -193,6 +193,15 @@ func (s *Store) RouterNameLookupTimes(ctx context.Context, scopeID string) (map[
 // IPv4 address the row still lists. A name asked at an address the device no
 // longer lists, as after a split moved it, is not shown.
 func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since, asOf time.Time, devices []DeviceEvidenceSummary) error {
+	return attachKeptNames(ctx, tx, "device_router_names", resolverwire.HostLabel, scopeID, since, asOf, devices,
+		func(d *DeviceEvidenceSummary, n *RouterName) { d.RouterName = n })
+}
+
+// attachKeptNames reads one name table (router names or announced names)
+// and sets, through set, each listed device's newest name that the device or
+// a device merged into it has at an IPv4 address the row still lists. table
+// is one of the package's own constant table names.
+func attachKeptNames(ctx context.Context, tx *sql.Tx, table string, valid func(string) bool, scopeID string, since, asOf time.Time, devices []DeviceEvidenceSummary, set func(*DeviceEvidenceSummary, *RouterName)) error {
 	if len(devices) == 0 {
 		return nil
 	}
@@ -200,7 +209,7 @@ func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since, a
 	if err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT device_id, address, name, observed_at_ns FROM device_router_names
+	rows, err := tx.QueryContext(ctx, `SELECT device_id, address, name, observed_at_ns FROM `+table+`
  WHERE scope_id = ? AND observed_at_ns > ? AND observed_at_ns <= ? AND expires_at_ns > ?`, scopeID, since.UnixNano(), asOf.UnixNano(), asOf.UnixNano())
 	if err != nil {
 		return err
@@ -215,7 +224,7 @@ func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since, a
 		if err := rows.Scan(&device, &address, &name, &observed); err != nil {
 			return err
 		}
-		if a, err := netip.ParseAddr(address); err != nil || a.String() != address || !resolverwire.HostLabel(name) {
+		if a, err := netip.ParseAddr(address); err != nil || a.String() != address || !valid(name) {
 			continue // a malformed row names nothing
 		}
 		byDevice[device] = append(byDevice[device], RouterName{Name: name, Address: address, ObservedAt: time.Unix(0, observed).UTC()})
@@ -245,7 +254,7 @@ func attachRouterNames(ctx context.Context, tx *sql.Tx, scopeID string, since, a
 				best = &c
 			}
 		}
-		devices[i].RouterName = best
+		set(&devices[i], best)
 	}
 	return nil
 }
@@ -263,6 +272,8 @@ func pruneRouterNames(ctx context.Context, writer identityQueryWriter, now time.
 		{"device_router_names", "observed_at_ns", now.Add(-standard)},
 		{"device_router_names", "expires_at_ns", now},
 		{"router_name_lookups", "asked_at_ns", now.Add(-RouterNameLookupInterval)},
+		{"device_announced_names", "observed_at_ns", now.Add(-standard)},
+		{"device_announced_names", "expires_at_ns", now},
 	} {
 		result, err := writer.ExecContext(ctx, `DELETE FROM `+step.table+` WHERE rowid IN (SELECT rowid FROM `+step.table+
 			` WHERE `+step.column+` <= ? ORDER BY `+step.column+` LIMIT ?)`, unixNanos(step.before), maxRows)
