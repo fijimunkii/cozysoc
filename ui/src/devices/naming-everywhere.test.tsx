@@ -59,15 +59,18 @@ describe("one name for a device on every page", () => {
 });
 
 describe("names a device announced for itself", () => {
-  it("come after the router's name and are marked", async () => {
+  it("come before the router's name and are marked", async () => {
     const { nameSourcePrefix, deviceOptionLabel } = await import("./display");
     const plug = row({ id: "device.plug", ip_addresses: ["192.168.1.171"], announced_name: { name: "Meross Smart Plug-2", learned_at: "2026-12-09T15:00:00Z" } });
     expect(deviceName(plug)).toBe("Meross Smart Plug-2");
-    expect(nameSourcePrefix(plug)).toBe("Name the device announced · ");
-    expect(deviceOptionLabel(plug)).toContain("Meross Smart Plug-2 (name the device announced)");
+    expect(nameSourcePrefix(plug)).toBe("Name from the device · ");
+    expect(deviceOptionLabel(plug)).toContain("Meross Smart Plug-2 (name from the device)");
     const both = { ...plug, router_name: { name: "plug-6703", learned_at: "2026-12-09T15:00:00Z" } };
-    expect(deviceName(both)).toBe("plug-6703");
-    expect(nameSourcePrefix(both)).toBe("Name from your router · ");
+    expect(deviceName(both)).toBe("Meross Smart Plug-2");
+    expect(nameSourcePrefix(both)).toBe("Name from the device · ");
+    const { announced_name: _, ...routerOnly } = both;
+    expect(deviceName(routerOnly)).toBe("plug-6703");
+    expect(nameSourcePrefix(routerOnly)).toBe("Name from your router · ");
     expect(deviceName({ ...plug, user_label: "Lamp" })).toBe("Lamp");
     expect(nameSourcePrefix({ ...plug, user_label: "Lamp" })).toBe("");
   });

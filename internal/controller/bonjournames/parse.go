@@ -1,6 +1,8 @@
-// Package bonjournames reads the names devices announce for themselves over
-// multicast DNS (ADR 0014). It is passive: it parses datagrams the Mac
-// receives on the enrolled network and never sends one.
+// Package bonjournames reads the names devices give for themselves over
+// multicast DNS: names they announce, heard passively (ADR 0014), and the
+// answer to one question about their own address (ADR 0015). The package
+// never sends: its listener only receives, and a Question is sent by the
+// caller's bound socket.
 package bonjournames
 
 import (

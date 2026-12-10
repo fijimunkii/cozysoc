@@ -224,7 +224,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const subtitle = deviceSubtitle(device, hints);
   // What a screen reader hears for this row's controls: the user's name for
   // the device, or the addresses or reference that tell it from the others.
-  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : device.announced_name ? `${device.announced_name.name} (name the device announced), ${subtitle}` : `device ${subtitle}`);
+  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.announced_name ? `${device.announced_name.name} (name from the device), ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : `device ${subtitle}`);
   const bytes = new TextEncoder().encode(draft).length;
 
   useEffect(() => {

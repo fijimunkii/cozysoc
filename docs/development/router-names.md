@@ -1,8 +1,9 @@
 # Router names
 
-Devices the router cannot name may still be named by what they announce for
-themselves over Bonjour, heard passively under the same setting; see
-[ADR 0014](../adr/0014-announced-device-names.md).
+Devices also give their own names over Bonjour, heard passively
+([ADR 0014](../adr/0014-announced-device-names.md)) and asked for directly
+about once a day ([ADR 0015](../adr/0015-ask-devices-for-their-names.md)),
+under the same setting. A device's own name is shown before the router's.
 
 Router names let the device list name devices the user has not labeled, with
 the name the approved router reports for each device's address. The decision,

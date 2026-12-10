@@ -149,7 +149,7 @@ describe("SetupPanel", () => {
     fireEvent.click(review);
     expect(screen.getByRole("heading", { name: "Authorize en0?" })).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Authorize en0?" }));
-    expect(screen.getByText(/It only listens: nothing is sent to the network/i)).toBeTruthy();
+    expect(screen.getByText(/asks each device for its own name about once a day with one short Bonjour question; you can turn that off/i)).toBeTruthy();
     expect(setup.enrollNetwork).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Review selection" }));

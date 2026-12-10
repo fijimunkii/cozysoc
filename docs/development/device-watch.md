@@ -175,7 +175,7 @@ Each in-scope neighbor becomes a `device-neighbor-seen` observation containing o
 - source method (`arp-cache` or `ndp-cache`); and
 - bounded source state when available.
 
-Device Watch performs no hostname lookup, manufacturer lookup, packet payload inspection, or service scan. Names the router reports come from a separate, approved part of automatic checks ([router names](router-names.md)), and names devices announce for themselves are heard by a separate passive listener ([ADR 0014](../adr/0014-announced-device-names.md)); neither enters Device Watch's identity evidence.
+Device Watch performs no hostname lookup, manufacturer lookup, packet payload inspection, or service scan. Names the router reports come from a separate, approved part of automatic checks ([router names](router-names.md)), and names devices give for themselves are heard by a separate passive listener ([ADR 0014](../adr/0014-announced-device-names.md)) or asked for once a day ([ADR 0015](../adr/0015-ask-devices-for-their-names.md)); none enters Device Watch's identity evidence.
 
 Neighbor observations use a deterministic one-minute source bucket. Repeated snapshots of the same `(scope, sensor, interface, method, IP, MAC)` within that bucket replay as the same source event and are deduplicated by the #10 storage contract. A later bucket creates fresh presence evidence for first/last-seen history.
 
