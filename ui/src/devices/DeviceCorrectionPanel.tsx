@@ -7,8 +7,10 @@ import type { DevicePresence } from "./devices";
 type Review = { action: "merge" | "undo"; sourceID: string; targetID: string };
 type MergesState = { status: "loading" | "ready" | "error"; list?: DeviceMergeList; message?: string };
 
-export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, onChanged, hints }: {
+export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, onChanged, hints, initialSourceID = "" }: {
   hints?: AddressHints | undefined;
+  // The record the panel was opened from, chosen as the one to group.
+  initialSourceID?: string;
   scopeID: string;
   devices: DevicePresence[];
   client: DeviceCorrectionClient;
@@ -16,7 +18,7 @@ export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, on
   onChanged: () => void;
 }) {
   const [merges, setMerges] = useState<MergesState>({ status: "loading" });
-  const [sourceID, setSourceID] = useState("");
+  const [sourceID, setSourceID] = useState(initialSourceID);
   const [targetID, setTargetID] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState(false);

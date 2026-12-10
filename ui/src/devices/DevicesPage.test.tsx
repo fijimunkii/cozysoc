@@ -19,25 +19,77 @@ function client(labelDevice: DeviceLabelClient["labelDevice"]): DeviceLabelClien
 }
 
 describe("DevicesPage on a return to the tab", () => {
-  it("starts an open label edit and the correction lists over, and keeps the list itself", async () => {
+  it("starts an open label edit and an open record fix over, and keeps the list itself", async () => {
     const loadMerges = vi.fn(async () => ({ configured: true as const, scope_id: "scope.home", merges: [] }));
     const correction = { mergeDevices: vi.fn(), unmergeDevices: vi.fn() } as unknown as DeviceCorrectionClient;
     const page = (returns: number) => <TabReturns.Provider value={returns}>
       <DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={() => undefined} />
     </TabReturns.Provider>;
     const { rerender } = render(page(0));
-    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(1));
+    // Corrections are read only when a record's fix is opened.
+    expect(loadMerges).not.toHaveBeenCalled();
     const table = screen.getByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    expect(screen.getByRole("dialog", { name: "Group duplicate devices" })).toBeTruthy();
+    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(1));
+    rerender(page(1));
+    // The open fix is gone after a return to the tab.
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
     expect(screen.getByLabelText("Device label for Living Room TV")).toBeTruthy();
-    rerender(page(1));
-    // The half-made edit is gone and the corrections are read again.
+    rerender(page(2));
+    // The half-made edit is gone.
     expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull();
     expect(screen.getByRole("button", { name: "Rename Living Room TV" })).toBeTruthy();
-    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("table")).toBe(table);
   });
 });
+
+describe("DevicesPage record menu", () => {
+  const correction = { mergeDevices: vi.fn(), unmergeDevices: vi.fn() } as unknown as DeviceCorrectionClient;
+  const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+
+  it("opens from the ⋯ button or a right-click, moves with arrow keys and closes with Escape", () => {
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.contextMenu(screen.getByText("Living Room TV").closest("tr")!);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Clear label", "Group with another record…"]);
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("opens a record's fix in a dialog with that record chosen, and returns focus when closed", async () => {
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    const dialog = screen.getByRole("dialog", { name: "Group duplicate devices" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    await waitFor(() => expect((screen.getByLabelText("Earlier device to group") as HTMLSelectElement).value).toBe("device.one"));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("has no menu when nothing can be changed", () => {
+    render(<DevicesPage devices={devices} />);
+    expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
+  });
+});
+
+function openClearLabel(): void {
+  fireEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
+}
 
 describe("DevicesPage labels", () => {
   it("renames a device and asks the parent to reload live state", async () => {
@@ -55,12 +107,12 @@ describe("DevicesPage labels", () => {
     const labelDevice = vi.fn(async (deviceID: string, label: string) => ({ device_id: deviceID, user_label: label, changed: true }));
     const onChanged = vi.fn();
     render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={onChanged} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Clear label/ }));
+    openClearLabel();
     expect(labelDevice).not.toHaveBeenCalled();
     expect(screen.getByRole("group", { name: "Clear label review" }).textContent).toContain("older audit entries may still contain past label text");
     fireEvent.click(screen.getByRole("button", { name: "Keep label" }));
     expect(labelDevice).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /^Clear label/ }));
+    openClearLabel();
     fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
     await waitFor(() => expect(labelDevice).toHaveBeenCalledWith("device.one", ""));
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -69,7 +121,7 @@ describe("DevicesPage labels", () => {
   it("rejects a stale clear review after the label changes", () => {
     const labelDevice = vi.fn();
     const { rerender } = render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Clear label/ }));
+    openClearLabel();
     const changed = parseDeviceList({ ...devices, devices: [{ ...devices.devices[0]!, user_label: "Kitchen TV" }] });
     rerender(<DevicesPage devices={changed} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));

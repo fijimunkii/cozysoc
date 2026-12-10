@@ -9,8 +9,10 @@ type Review = { action: "split"; sourceID: string; observationID: string; target
 type SplitsState = { status: "loading" | "ready" | "error"; list?: DeviceSplitList; message?: string };
 type DetailState = { status: "idle" | "loading" | "ready" | "error"; detail?: DeviceDetail; message?: string };
 
-export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDetail, onChanged, hints }: {
+export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDetail, onChanged, hints, initialSourceID = "" }: {
   hints?: AddressHints | undefined;
+  // The record the panel was opened from, chosen as the one to separate from.
+  initialSourceID?: string;
   scopeID: string;
   devices: DevicePresence[];
   client: DeviceSplitClient;
@@ -19,7 +21,7 @@ export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDet
   onChanged: () => void;
 }) {
   const [splits, setSplits] = useState<SplitsState>({ status: "loading" });
-  const [sourceID, setSourceID] = useState("");
+  const [sourceID, setSourceID] = useState(initialSourceID);
   const [detail, setDetail] = useState<DetailState>({ status: "idle" });
   const [observationID, setObservationID] = useState("");
   const [targetID, setTargetID] = useState("");
