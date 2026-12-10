@@ -231,7 +231,7 @@ describe("SetupPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Enable Device Watch" }));
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(2));
     rerender(<SetupPanel data={data({ enabled: true })} client={setup} onChanged={changed} onReviewCoverage={reviewCoverage} />);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Watching en0" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Watching your home network" }));
 
     const pause = screen.getByRole("button", { name: "Pause Device Watch" });
     pause.focus();
@@ -258,7 +258,7 @@ describe("SetupPanel", () => {
     expect(setup.disableDeviceWatch).not.toHaveBeenCalled();
     // Closing the review shows the layout for the coverage as it now is.
     fireEvent.click(back);
-    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Watching your home network" })).toBeTruthy();
   });
 
   it("stops saying it is watching when coverage stops being verified under an open disable review, and keeps focus", () => {
@@ -269,10 +269,10 @@ describe("SetupPanel", () => {
     back.focus();
     rerender(<SetupPanel data={enabledDataWithCoverage("degraded")} client={setup} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
     expect(document.activeElement).toBe(back);
-    expect(screen.queryByRole("heading", { name: "Watching en0" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "Device Watch is on for en0" })).toBeTruthy();
-    expect(screen.getByText(/Current coverage is not verified/)).toBeTruthy();
-    expect(screen.queryByText(/sees only what this Mac can see/)).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Watching your home network" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Device Watch is on" })).toBeTruthy();
+    expect(screen.getByText(/What it can see is not confirmed yet/)).toBeTruthy();
+    expect(screen.queryByText(/lists the devices this Mac can hear/)).toBeNull();
   });
 
   it("selects the only eligible interface, and none when there is a choice to make", () => {
@@ -373,7 +373,7 @@ describe("SetupPanel", () => {
     expect(calls).toEqual(["enroll", "enable"]);
     expect(setup.enrollNetwork).toHaveBeenCalledWith(candidate);
     rerender(<SetupPanel data={data({ enabled: true })} client={setup} onChanged={changed} onReviewCoverage={() => undefined} />);
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Watching en0" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Watching your home network" }));
   });
 
   it("starts nothing when authorization fails, and says monitoring is off when only the start fails", async () => {
@@ -501,8 +501,11 @@ describe("SetupPanel", () => {
 
   it("shrinks to one line once current limited coverage is verified, and keeps the limit in it", () => {
     render(<SetupPanel data={data({ enabled: true })} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
-    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
-    expect(screen.getByText(/192\.168\.1\.0\/24 · Device Watch is on and sees only what this Mac can see on this network/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Watching your home network" })).toBeTruthy();
+    expect(screen.getByText(/lists the devices this Mac can hear on your home network/)).toBeTruthy();
+    // The interface and its addresses are one click away, not in the line.
+    expect(screen.getByText("Network details")).toBeTruthy();
+    expect(screen.getByText(/Interface en0 · addresses 192\.168\.1\.0\/24/)).toBeTruthy();
     expect(screen.queryByText(/Step \d of 3/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Review coverage evidence" })).toBeNull();
     expect(screen.getByRole("button", { name: "Pause Device Watch" })).toBeTruthy();
@@ -514,7 +517,7 @@ describe("SetupPanel", () => {
     render(<SetupPanel data={enabledDataWithCoverage(state)} client={client()} onChanged={changed} onReviewCoverage={reviewCoverage} />);
     expect(screen.getByText("Starting")).toBeTruthy();
     expect(screen.getByText("Waiting for current coverage evidence")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Watching en0" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Watching your home network" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh evidence" }));
     expect(changed).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Review coverage evidence" }));
@@ -525,6 +528,6 @@ describe("SetupPanel", () => {
     render(<SetupPanel data={enabledDataWithCoverage("degraded")} client={client()} onChanged={() => undefined} onReviewCoverage={() => undefined} />);
     expect(screen.getByText("Coverage needs review")).toBeTruthy();
     expect(screen.getByText("Review ingestion health.")).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Watching en0" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Watching your home network" })).toBeNull();
   });
 });

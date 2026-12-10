@@ -32,12 +32,12 @@ function show(status: AutomaticStatus | Error, options: { gateway?: ReturnType<t
 }
 
 describe("connection summary", () => {
-  it("shows the newest saved gateway result without a click, with its count, time and target", async () => {
+  it("shows the newest saved router result without a click, with its count and time, and no address", async () => {
     const { loadStatus, loadGateway, loadResolver } = show(on);
     expect(headline()).toBe("Reading…");
     await settle();
-    expect(headline()).toBe("192.168.50.1 answered");
-    expect(card()).toContain(`Approved gateway address 192.168.50.1: 3 of 3 replies · 0.0 ms · ${shortTime("2026-09-12T11:59:56Z")}`);
+    expect(headline()).toBe("Your router answered");
+    expect(card()).toContain(`Router: 3 of 3 replies · 0.0 ms · ${shortTime("2026-09-12T11:59:56Z")}`);
     expect(card()).toContain("Runs every 15 minutes on the approved network.");
     expect(card()).not.toContain("DNS");
     expect(loadStatus).toHaveBeenCalledTimes(1);
@@ -67,7 +67,7 @@ describe("connection summary", () => {
     // A one-off DNS check that answered, and no automatic one.
     show(withDNS, { gateway: history, resolver: resolverHistoryFixture() });
     await settle();
-    expect(headline()).toBe("192.168.50.1 did not answer");
+    expect(headline()).toBe("Your router did not answer");
     expect(card()).not.toContain("192.168.50.44");
     expect(card()).toContain("DNS: the last cycle's check is not in the saved list.");
     expect(card()).not.toContain("answer returned");
@@ -77,7 +77,7 @@ describe("connection summary", () => {
     show(on, { gateway: unrelated });
     await settle();
     expect(headline()).toBe("No recent check");
-    expect(card()).toContain("No check of 192.168.50.1 is saved from the last 24 hours.");
+    expect(card()).toContain("No check of your router is saved from the last 24 hours.");
     expect(card()).not.toMatch(/answered|saved yet|first one runs/);
   });
 
@@ -89,7 +89,7 @@ describe("connection summary", () => {
       show(withDNS, { gateway: crowded, resolver: dns });
       await settle();
       expect(headline()).toBe("Not in the recent list");
-      expect(card()).toContain("No check of 192.168.50.1 is among the most recent saved checks. Older ones may be saved.");
+      expect(card()).toContain("No check of your router is among the most recent saved checks. Older ones may be saved.");
       expect(card()).toContain("DNS: the last cycle's check is not among the most recent saved checks.");
       expect(card()).not.toMatch(/saved yet|answered/);
       cleanup();
@@ -100,16 +100,16 @@ describe("connection summary", () => {
     show(on, { gateway: historyFixture("no-measurement") });
     await settle();
     expect(headline()).toBe("Last check has no result");
-    expect(card()).toContain("Approved gateway address 192.168.50.1: ");
+    expect(card()).toContain("Router: ");
   });
 
   it("never words a missing or partial answer as an outage or as health", async () => {
-    for (const [evidence, text] of [["no-replies", "192.168.50.1 did not answer"], ["some-replies", "192.168.50.1 answered some requests"],
+    for (const [evidence, text] of [["no-replies", "Your router did not answer"], ["some-replies", "Your router answered some requests"],
       ["incomplete", "Last check has no result"], ["no-measurement", "Last check has no result"], ["missing-terminal", "Last check has no result"]] as const) {
       show(on, { gateway: historyFixture(evidence) });
       await settle();
       expect(headline()).toBe(text);
-      expect(card()).not.toMatch(/internet|offline|outage|healthy|secure|protected|your gateway (answered|did)/i);
+      expect(card()).not.toMatch(/internet|offline|outage|healthy|secure|protected/i);
       cleanup();
     }
   });
@@ -178,7 +178,7 @@ describe("connection summary", () => {
   it("says why checks are paused or stopped beside the last saved result", async () => {
     show({ ...on, state: "paused", reason: "not-attached" });
     await settle();
-    expect(headline()).toBe("192.168.50.1 answered");
+    expect(headline()).toBe("Your router answered");
     expect(card()).toContain("Paused: the controller could not confirm this Mac is on the approved network.");
     expect(card()).not.toContain("is not on the approved network");
     cleanup();
@@ -201,7 +201,7 @@ describe("connection summary", () => {
     expect(card()).not.toContain("private-detail");
     rerender(tree(1));
     await settle();
-    expect(headline()).toBe("192.168.50.1 answered");
+    expect(headline()).toBe("Your router answered");
     expect(loadStatus).toHaveBeenCalledTimes(2);
   });
 
@@ -210,7 +210,7 @@ describe("connection summary", () => {
     const loadStatus = vi.fn<() => Promise<AutomaticStatus>>().mockResolvedValueOnce(on).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     render(<ConnectionSummary mode="live" loadStatus={loadStatus} loadGateway={async () => historyFixture()} onOpen={() => undefined} />);
     await settle();
-    expect(headline()).toBe("192.168.50.1 answered");
+    expect(headline()).toBe("Your router answered");
     act(() => automaticDoubt.raise());
     expect(headline()).toBe("Reading…");
     expect(card()).not.toContain("Runs every 15 minutes");

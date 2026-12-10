@@ -316,7 +316,7 @@ describe("App product navigation", () => {
     render(<App loadData={async () => liveData} />);
     expect(await screen.findByRole("status", { name: "Live controller data" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Your home at a glance" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Watching en0" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Watching your home network" })).toBeTruthy();
     expect(screen.getByText("Unsigned developer build")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Review coverage" }));
     expect(screen.getByRole("heading", { name: "Know what is visible. Know what is not." })).toBeTruthy();
@@ -910,7 +910,7 @@ describe("App product navigation", () => {
       loadHTTPSHistory={loadHTTPSHistory} loadQualityDiagnosis={loadQualityDiagnosis} loadLocalQuality={loadLocalQuality} loadArrivalFindings={async () => ({ as_of: "2026-09-10T01:00:00Z", items: [], truncated: false })} />);
     await screen.findByRole("status", { name: "Live controller data" });
     const summary = screen.getByRole("article", { name: "Network checks" });
-    await waitFor(() => expect(summary.textContent).toContain("192.168.50.1 answered"));
+    await waitFor(() => expect(summary.textContent).toContain("Your router answered"));
     expect(summary.textContent).toContain("DNS: answer returned");
     // Overview carries the answer, not the forms and lists behind it.
     for (const name of ["Automatic checks", "Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks", "Local connection", "Check a selected gateway"]) expect(screen.queryByRole("heading", { name })).toBeNull();
