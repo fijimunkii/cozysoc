@@ -170,7 +170,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         </header>
 
         {devices.truncated ? <div className="inline-notice" role="status">This is a bounded subset of the known device list.</div> : null}
-        {onNavigate && devices.devices.length > 0 && devices.devices.every((device) => device.user_label === undefined && device.router_name === undefined) ? <p className="quiet-note">
+        {onNavigate && devices.devices.length > 0 && devices.devices.every((device) => device.user_label === undefined && device.router_name === undefined && device.announced_name === undefined && !device.this_mac) ? <p className="quiet-note">
           No device has a name yet. Your router usually knows them: <button type="button" className="quiet-button" onClick={() => onNavigate("network")}>ask it from Automatic checks</button>, or name a device yourself.
         </p> : null}
 
@@ -224,7 +224,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const subtitle = deviceSubtitle(device, hints);
   // What a screen reader hears for this row's controls: the user's name for
   // the device, or the addresses or reference that tell it from the others.
-  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : device.announced_name ? `${device.announced_name.name} (name the device announced), ${subtitle}` : `device ${subtitle}`);
+  const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.announced_name ? `${device.announced_name.name} (name from the device), ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : `device ${subtitle}`);
   const bytes = new TextEncoder().encode(draft).length;
 
   useEffect(() => {

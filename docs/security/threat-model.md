@@ -90,7 +90,7 @@ Installed application/helper/engine/rule artifacts must have known provenance an
 
 | ID | Actor | Capabilities assumed |
 | --- | --- | --- |
-| T1 | Hostile LAN device | Can send crafted protocol traffic, names, discovery responses, high event volume, spoofable identity hints, and connection attempts. A device can announce any name for itself over multicast DNS; Cozy SOC keeps such a name only for the announcing address and shows it as the device's own ([ADR 0014](../adr/0014-announced-device-names.md)). |
+| T1 | Hostile LAN device | Can send crafted protocol traffic, names, discovery responses, high event volume, spoofable identity hints, and connection attempts. A device can announce any name for itself over multicast DNS; Cozy SOC keeps such a name, announced or given in answer to its daily question, only for the device's own address and shows it as the device's own ([ADR 0014](../adr/0014-announced-device-names.md), [ADR 0015](../adr/0015-ask-devices-for-their-names.md)). |
 | T2 | Malicious website/browser content | Can attempt localhost/LAN requests, navigation tricks, CSRF, origin confusion, and social engineering. |
 | T3 | Unprivileged local process or another local user | Can attempt local IPC/socket access, inspect world-readable files/logs, race predictable paths, and invoke exposed local services. |
 | T4 | Compromised renderer | Can issue any command exposed through its native bridge and supply malicious arguments. |

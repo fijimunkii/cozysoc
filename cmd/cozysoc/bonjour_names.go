@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/bonjournames"
+	"github.com/fijimunkii/cozysoc/internal/controller/resolverudp"
 	"github.com/fijimunkii/cozysoc/internal/controller/storage"
 )
 
@@ -210,26 +211,27 @@ func (h *controllerAPIHandler) startBonjourNames(ctx context.Context) func() {
 	if runtime.GOOS != "darwin" || !ok {
 		return func() {}
 	}
+	where := func(ctx context.Context) (bonjourListening, bool) {
+		if _, on, err := h.deviceWatch.Current(); err != nil || !on {
+			return bonjourListening{}, false
+		}
+		if enabled, err := names.RouterNamesEnabled(ctx); err != nil || !enabled {
+			return bonjourListening{}, false
+		}
+		binding, _, err := h.enrolledGatewayBinding(ctx)
+		if err != nil {
+			return bonjourListening{}, false
+		}
+		where := bonjourListening{scopeID: binding.ScopeID, iface: binding.InterfaceIndex, ifaceName: binding.InterfaceName}
+		for _, raw := range binding.Prefixes {
+			if p, err := netip.ParsePrefix(raw); err == nil && p.Addr().Is4() && !p.Addr().IsLinkLocalUnicast() {
+				where.prefixes = append(where.prefixes, p)
+			}
+		}
+		return where, len(where.prefixes) > 0
+	}
 	b := &bonjourNames{deps: bonjourNameDeps{
-		Where: func(ctx context.Context) (bonjourListening, bool) {
-			if _, on, err := h.deviceWatch.Current(); err != nil || !on {
-				return bonjourListening{}, false
-			}
-			if enabled, err := names.RouterNamesEnabled(ctx); err != nil || !enabled {
-				return bonjourListening{}, false
-			}
-			binding, _, err := h.enrolledGatewayBinding(ctx)
-			if err != nil {
-				return bonjourListening{}, false
-			}
-			where := bonjourListening{scopeID: binding.ScopeID, iface: binding.InterfaceIndex, ifaceName: binding.InterfaceName}
-			for _, raw := range binding.Prefixes {
-				if p, err := netip.ParsePrefix(raw); err == nil && p.Addr().Is4() && !p.Addr().IsLinkLocalUnicast() {
-					where.prefixes = append(where.prefixes, p)
-				}
-			}
-			return where, len(where.prefixes) > 0
-		},
+		Where:   where,
 		Devices: h.routerNameDevices,
 		Record:  names.RecordAnnouncedName,
 		Listen: func(ctx context.Context, index int, receive func(bonjournames.Datagram)) error {
@@ -241,8 +243,14 @@ func (h *controllerAPIHandler) startBonjourNames(ctx context.Context) func() {
 		},
 		Now: time.Now,
 	}}
+	questions := &deviceNameQuestions{deps: deviceAskDeps{
+		Where: where, Devices: h.routerNameDevices, Source: interfaceSource,
+		Ask: askDevice(resolverudp.NewNameSender()), Record: names.RecordAnnouncedName, Now: time.Now,
+	}}
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() { defer close(done); b.Run(ctx) }()
-	return func() { cancel(); <-done }
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); b.Run(ctx) }()
+	go func() { defer wg.Done(); questions.Run(ctx) }()
+	return func() { cancel(); wg.Wait() }
 }

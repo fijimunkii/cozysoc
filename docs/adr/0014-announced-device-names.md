@@ -49,8 +49,9 @@ address.
    standard retention and before its stored expiry, and clamped when the
    retention shortens. Not part of a settings backup.
 7. **Display.** A device is named by the user's label, then **This Mac**,
-   then its router name, then its announced name, which is marked
-   **Name the device announced**. Announced names, like router names, are
+   then its announced name, then its router name (order as amended by
+   [ADR 0015](0015-ask-devices-for-their-names.md)); an announced name is
+   marked **Name from the device**. Announced names, like router names, are
    untrusted text: shown as text only, and never used to match, merge or
    split devices, in findings, or in coverage.
 

@@ -115,13 +115,108 @@ func (s *NameSender) Lookup(ctx context.Context, l NameLookup) (answer NameAnswe
 	if e != nil {
 		return answer, ErrBinding
 	}
-	packet := query.Bytes()
 	port := uint16(49152) + (binary.BigEndian.Uint16(entropy[2:]) & 16383)
+	return s.exchange(ctx, deadline, l.Source, l.Interface, query.Endpoint(), query.Bytes(), port, guard, l.Current, query.MatchPTR)
+}
+
+// DeviceQuestion is one admitted question to a device about its own name
+// (ADR 0015): a unicast multicast-DNS question sent to the device's own
+// address, port 5353, from an ephemeral port. Every field is required.
+type DeviceQuestion struct {
+	// Source is this Mac's address on the enrolled interface.
+	Source netip.Addr
+	// Interface is the enrolled interface's index.
+	Interface int
+	// Endpoint is the device's address and port 5353.
+	Endpoint netip.AddrPort
+	// Packet is the question, sent exactly as given.
+	Packet []byte
+	// Match reads one reply datagram: the name, or answered false for a
+	// conclusive reply without one; an error for a datagram that is not
+	// this question's reply.
+	Match func(peer netip.AddrPort, packet []byte) (name string, answered bool, err error)
+	// Guard runs before the question is sent and again before any outcome
+	// counts.
+	Guard func(context.Context) error
+	// Current reports whether the question is still wanted; the socket
+	// checks it immediately before its send.
+	Current func() bool
+}
+
+// DeviceAnswer is what one question learned. Sent reports whether a send was
+// attempted; it is not proof of delivery.
+type DeviceAnswer struct {
+	Sent     bool
+	Accepted bool
+	// Name is the device's name for itself, empty when it gave none.
+	Name string
+}
+
+// Ask sends one question to a device about its own name. A guard failure,
+// cancellation or transport fault ends it with an error and no name; a reply
+// that never arrives leaves Name empty.
+func (s *NameSender) Ask(ctx context.Context, q DeviceQuestion) (DeviceAnswer, error) {
+	var answer DeviceAnswer
+	if e := contextError(ctx); e != nil {
+		return answer, e
+	}
+	deadline, ok := ctx.Deadline()
+	usable := func(a netip.Addr) bool {
+		return a.Is4() && !a.IsUnspecified() && !a.IsMulticast() && !a.IsLoopback() && a != netip.AddrFrom4([4]byte{255, 255, 255, 255})
+	}
+	if !ok || !usable(q.Source) || !usable(q.Endpoint.Addr()) || q.Endpoint.Port() != 5353 || q.Endpoint.Addr() == q.Source ||
+		q.Interface <= 0 || len(q.Packet) == 0 || len(q.Packet) > 512 || q.Match == nil || q.Guard == nil || q.Current == nil {
+		return answer, ErrBinding
+	}
+	if s == nil || s.open == nil || s.now == nil || s.wait == nil || s.random == nil {
+		return answer, ErrUnavailable
+	}
+	if !s.busy.CompareAndSwap(false, true) {
+		return answer, ErrBusy
+	}
+	defer s.busy.Store(false)
+	guard := func() error {
+		if e := q.Guard(ctx); e != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return ErrBinding
+		}
+		return contextError(ctx)
+	}
+	var entropy [2]byte
+	if _, e := io.ReadFull(s.random, entropy[:]); e != nil {
+		return answer, ErrUnavailable
+	}
+	// An ephemeral source port, never 5353, asks for a plain unicast reply.
+	port := uint16(49152) + (binary.BigEndian.Uint16(entropy[:]) & 16383)
+	match := func(peer netip.AddrPort, data []byte) (resolverwire.PTROutcome, string, error) {
+		name, answered, err := q.Match(peer, data)
+		switch {
+		case err != nil:
+			return resolverwire.PTRNoAnswer, "", err
+		case !answered:
+			return resolverwire.PTRNoName, "", nil
+		}
+		return resolverwire.PTRName, name, nil
+	}
+	got, err := s.exchange(ctx, deadline, q.Source, q.Interface, q.Endpoint, append([]byte(nil), q.Packet...), port, guard, q.Current, match)
+	answer = DeviceAnswer{Sent: got.Sent, Accepted: got.Accepted}
+	if err == nil && got.Outcome == resolverwire.PTRName {
+		answer.Name = got.Label
+	}
+	return answer, err
+}
+
+// exchange sends packet once from port on the bound interface to endpoint
+// and reads replies until match accepts one or NameExchangeTimeout passes.
+func (s *NameSender) exchange(ctx context.Context, deadline time.Time, source netip.Addr, index int, endpoint netip.AddrPort, packet []byte, port uint16,
+	guard func() error, current func() bool, match func(netip.AddrPort, []byte) (resolverwire.PTROutcome, string, error)) (answer NameAnswer, err error) {
 	if e := guard(); e != nil {
 		return answer, e
 	}
-	conn, e := s.open(ctx, binding{source: l.Source, index: l.Interface, endpoint: query.Endpoint(),
-		current: func() bool { return time.Now().Before(deadline) && l.Current() },
+	conn, e := s.open(ctx, binding{source: source, index: index, endpoint: endpoint,
+		current: func() bool { return time.Now().Before(deadline) && current() },
 		allow:   func(b []byte) bool { return bytes.Equal(b, packet) }}, port)
 	if e != nil {
 		return answer, safeError(e)
@@ -186,10 +281,10 @@ func (s *NameSender) Lookup(ctx context.Context, l NameLookup) (answer NameAnswe
 		if s.now().Sub(sentAt) >= NameExchangeTimeout {
 			continue
 		}
-		if d.truncated || d.local != l.Source || d.index != l.Interface {
+		if d.truncated || d.local != source || d.index != index {
 			continue
 		}
-		outcome, label, e := query.MatchPTR(d.peer, d.data)
+		outcome, label, e := match(d.peer, d.data)
 		if e != nil {
 			continue
 		}

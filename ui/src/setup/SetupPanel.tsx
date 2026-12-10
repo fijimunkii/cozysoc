@@ -166,7 +166,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           <div className="setup-confirmation">
             <p className="setup-kicker">Review authorization</p>
             <h3 ref={enrollmentReviewHeading} tabIndex={-1}>Authorize {reviewedNetwork.interface_name}?</h3>
-            <p>Authorizing records this interface and its current local prefixes as your home network. Starting Device Watch then lists the devices this Mac hears from on it. It only listens: nothing is sent to the network, and no account or router change is needed.</p>
+            <p>Authorizing records this interface and its current local prefixes as your home network. Starting Device Watch then lists the devices this Mac hears from on it. To name them, it also asks each device for its own name about once a day with one short Bonjour question; you can turn that off under device names in Settings. Nothing else is sent, and no account or router change is needed.</p>
             <NetworkDetail network={reviewedNetwork} />
             {!canAuthorize ? <p role="alert">The interface or local prefixes changed since this review. Go Back and review the current network before authorizing.</p> : null}
             <div className="setup-actions">
@@ -298,7 +298,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
                 layout stays; what it says follows the coverage. */}
             <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? "Watching your home network" : "Device Watch is on"}</h2>
             <p>{verified
-              ? "Cozy SOC lists the devices this Mac can hear on your home network. It only listens."
+              ? "Cozy SOC lists the devices this Mac can hear on your home network."
               : `What it can see is not confirmed yet: ${coverage?.label ?? "no report yet"}. Coverage has the details.`}</p>
             <details className="setup-network-details">
               <summary>Network details</summary>
