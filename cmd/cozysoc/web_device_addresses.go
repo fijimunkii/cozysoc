@@ -5,6 +5,7 @@ import (
 	"regexp"
 
 	"github.com/fijimunkii/cozysoc/internal/controller/api"
+	"github.com/fijimunkii/cozysoc/internal/controller/bonjournames"
 	"github.com/fijimunkii/cozysoc/internal/controller/resolverwire"
 )
 
@@ -42,6 +43,10 @@ func webDeviceAddressesValid(devices []api.ListedDevice) bool {
 		// A router name (ADR 0013) is one host label, as the controller keeps
 		// it, learned at a plausible time.
 		if n := device.RouterName; n != nil && (!resolverwire.HostLabel(n.Name) || !webHistoryTime(n.LearnedAt)) {
+			return false
+		}
+		// An announced name (ADR 0014) is readable text of at most 63 bytes.
+		if n := device.AnnouncedName; n != nil && (!bonjournames.ValidName(n.Name) || !webHistoryTime(n.LearnedAt)) {
 			return false
 		}
 	}

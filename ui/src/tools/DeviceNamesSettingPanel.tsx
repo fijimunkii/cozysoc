@@ -68,12 +68,12 @@ export function DeviceNamesSettingPanel({ load, client, control }: DeviceNamesSe
     {state.kind === "loading" || doubted ? <p role="status">Reading the device-names setting…</p> : null}
     {state.kind === "error" && !doubted ? <><p role="alert">The device-names setting could not be read.</p><button type="button" onClick={reload}>Try again</button></> : null}
     {setting ? <>
-      <p><label><input type="checkbox" checked={setting.enabled} disabled={busy} onChange={(event) => { void toggle(event.target.checked); }} /> Ask the router for device names</label></p>
+      <p><label><input type="checkbox" checked={setting.enabled} disabled={busy} onChange={(event) => { void toggle(event.target.checked); }} /> Find device names automatically</label></p>
       <p className="card-read-line">{setting.enabled
-        ? setting.included ? "On: automatic checks ask your router about each visible device about once a day."
-          : setting.approval_on ? "On, but your current automatic-checks approval was made before device names and does not cover them yet."
-          : "On: device names are included when you turn on automatic checks on the Network page."
-        : "Off: the router is not asked, and new approvals leave device names out."}</p>
+        ? setting.included ? "On: Cozy SOC listens for the names devices announce, and automatic checks ask your router about each visible device about once a day."
+          : setting.approval_on ? "On: Cozy SOC listens for the names devices announce. Your automatic-checks approval was made before device names, so the router is not asked yet."
+          : "On: Cozy SOC listens for the names devices announce. The router is asked too once you turn on automatic checks on the Network page."
+        : "Off: Cozy SOC does not listen for names or ask the router, and new approvals leave device names out."}</p>
       {needsReview && !review ? <button type="button" className="primary-action" disabled={busy} onClick={() => { void startReview(); }}>Review to include device names</button> : null}
     </> : null}
     {review ? <>
@@ -84,7 +84,8 @@ export function DeviceNamesSettingPanel({ load, client, control }: DeviceNamesSe
     {notice ? <p role={notice.alert ? "alert" : "status"}>{notice.text}</p> : null}
     <details className="card-limits">
       <summary>What this does</summary>
-      <p>Names are what your router reports for each device's address, usually the name the device gave itself when it joined. They are not verified, are shown as names from your router, and never change which records are the same device. A name you give a device always comes first. Turning this off stops the questions at once; names already learned stay until they expire.</p>
+      <p>Names come from two places. Many devices announce their own name on your network (Bonjour); Cozy SOC only listens for that, sends nothing, and keeps a name only from the device it names. Your router also knows names, usually the one a device gave when it joined, and automatic checks can ask it.</p>
+      <p>Neither is verified. Each is shown as the router's or the device's own, and never changes which records are the same device. A name you give a device always comes first, then the router's, then the one the device announced. Turning this off stops both at once; names already learned stay until they expire.</p>
     </details>
   </section>;
 }

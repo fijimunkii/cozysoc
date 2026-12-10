@@ -11,14 +11,32 @@ export type AddressHints = ReadonlyMap<string, AddressHint>;
 // shown only shortened, as a reference.
 // A label the user set comes first, then the name the router reported
 // (ADR 0013), which is the router's word, not a verified identity.
-// This Mac's own row is named for it unless the user named it.
-export function deviceName(device: Pick<DevicePresence, "user_label" | "router_name" | "this_mac">): string {
-  return device.user_label ?? (device.this_mac ? "This Mac" : undefined) ?? device.router_name?.name ?? "Unnamed device";
+type Named = Pick<DevicePresence, "user_label" | "router_name" | "this_mac" | "announced_name">;
+
+// A device's name: the user's label; This Mac for the Mac's own row; the
+// name the router reported (ADR 0013); the name the device announced for
+// itself (ADR 0014); otherwise none.
+export function deviceName(device: Named): string {
+  return device.user_label ?? (device.this_mac ? "This Mac" : undefined) ?? device.router_name?.name ?? device.announced_name?.name ?? "Unnamed device";
 }
 
-// Whether the shown name is the router's: such a name is marked as one.
-export function namedByRouter(device: Pick<DevicePresence, "user_label" | "router_name" | "this_mac">): boolean {
-  return device.user_label === undefined && !device.this_mac && device.router_name !== undefined;
+// Where a shown name came from, when it is a report rather than the user's
+// or this Mac's: such a name is always marked.
+export function nameSource(device: Named): "router" | "announced" | undefined {
+  if (device.user_label !== undefined || device.this_mac) return undefined;
+  if (device.router_name !== undefined) return "router";
+  return device.announced_name !== undefined ? "announced" : undefined;
+}
+
+// Whether the shown name is the router's.
+export function namedByRouter(device: Named): boolean {
+  return nameSource(device) === "router";
+}
+
+// The words that mark a reported name, ready to lead a line of text.
+export function nameSourcePrefix(device: Named): string {
+  const source = nameSource(device);
+  return source === "router" ? "Name from your router · " : source === "announced" ? "Name the device announced · " : "";
 }
 
 // Devices by ID, for pages that refer to a device and name it as the device
@@ -62,11 +80,12 @@ export function deviceSubtitle(device: Addressed, hints?: AddressHints): string 
 // How a device is named in a list to choose from. Two records can share an
 // address and a hardware address, which is exactly when someone is choosing
 // between them, so the short reference is always part of the option.
-export function deviceOptionLabel(device: Addressed & Pick<DevicePresence, "user_label" | "router_name" | "this_mac">, hints?: AddressHints): string {
+export function deviceOptionLabel(device: Addressed & Named, hints?: AddressHints): string {
   const addresses = addressText(shownAddresses(device, hints), false);
   // A name from the router is the router's word: an identity correction
   // chosen by it says whose name it is.
-  const name = namedByRouter(device) ? `${deviceName(device)} (name from router)` : deviceName(device);
+  const source = nameSource(device);
+  const name = source === "router" ? `${deviceName(device)} (name from router)` : source === "announced" ? `${deviceName(device)} (name the device announced)` : deviceName(device);
   return `${name}${addresses === undefined ? "" : ` · ${addresses}`} · Ref ${shortDeviceRef(device.id)}`;
 }
 

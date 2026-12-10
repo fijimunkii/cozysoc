@@ -22,6 +22,8 @@ type DeviceEvidenceSummary struct {
 	Addresses []DeviceAddress `json:"addresses,omitempty"`
 	// RouterName is filled only by the device list (ADR 0013).
 	RouterName *RouterName `json:"router_name,omitempty"`
+	// AnnouncedName is filled only by the device list (ADR 0014).
+	AnnouncedName *RouterName `json:"announced_name,omitempty"`
 }
 
 type DeviceEvidenceQuery struct {

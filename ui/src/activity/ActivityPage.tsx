@@ -2,7 +2,7 @@ import { useContext, useState } from "react";
 
 import { TabReturns } from "../auto-read";
 import { activityHistoryExportJSON, type DeviceActivityItem, type DeviceActivityList } from "./activity";
-import { deviceName, isPrivateHardwareAddress, namedByRouter } from "../devices/display";
+import { deviceName, isPrivateHardwareAddress, nameSourcePrefix } from "../devices/display";
 import type { DevicePresence } from "../devices/devices";
 import { shortTime } from "../quality/ConnectionSummary";
 import "./activity.css";
@@ -73,7 +73,7 @@ function ActivityItemView({ item, device }: { item: DeviceActivityItem; device: 
     <div className="activity-content">
       <div className="activity-heading"><div><span className="activity-kind">{kindLabel(item.kind)}</span><h3>{name}</h3></div><time dateTime={item.at}>{shortTime(item.at)}</time></div>
       <p>{eventCopy(item)}</p>
-      <p className="activity-meta">{device && namedByRouter(device) ? "Name from your router · " : ""}<code>{item.hardware_address}</code>{isPrivateHardwareAddress(item.hardware_address) ? " (private address)" : ""} · {sourceLabel(item)}</p>
+      <p className="activity-meta">{device && nameSourcePrefix(device)}<code>{item.hardware_address}</code>{isPrivateHardwareAddress(item.hardware_address) ? " (private address)" : ""} · {sourceLabel(item)}</p>
     </div>
   </li>;
 }

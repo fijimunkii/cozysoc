@@ -505,6 +505,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr *os.File) (err 
 	// first out), so no automatic run starts during shutdown.
 	stopAutomatic := apiHandler.startAutomaticChecks(ctx, dir)
 	defer stopAutomatic()
+	stopBonjour := apiHandler.startBonjourNames(ctx)
+	defer stopBonjour()
 
 	logger.Info("controller_started",
 		"version", controller.Version(),

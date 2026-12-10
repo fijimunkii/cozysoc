@@ -57,3 +57,25 @@ describe("one name for a device on every page", () => {
     expect(() => parseArrivalFindings({ as_of: "2026-12-09T17:00:00Z", truncated: false, items: [{ id: "finding.1", scope_id: "scope.home", observed_at: "2026-12-08T15:32:00Z", recorded_at: "2026-12-08T15:32:30Z", evidence_observation_id: "obs.old", evidence_retained: true, device_id: "not an id!" }] })).toThrow();
   });
 });
+
+describe("names a device announced for itself", () => {
+  it("come after the router's name and are marked", async () => {
+    const { nameSourcePrefix, deviceOptionLabel } = await import("./display");
+    const plug = row({ id: "device.plug", ip_addresses: ["192.168.1.171"], announced_name: { name: "Meross Smart Plug-2", learned_at: "2026-12-09T15:00:00Z" } });
+    expect(deviceName(plug)).toBe("Meross Smart Plug-2");
+    expect(nameSourcePrefix(plug)).toBe("Name the device announced · ");
+    expect(deviceOptionLabel(plug)).toContain("Meross Smart Plug-2 (name the device announced)");
+    const both = { ...plug, router_name: { name: "plug-6703", learned_at: "2026-12-09T15:00:00Z" } };
+    expect(deviceName(both)).toBe("plug-6703");
+    expect(nameSourcePrefix(both)).toBe("Name from your router · ");
+    expect(deviceName({ ...plug, user_label: "Lamp" })).toBe("Lamp");
+    expect(nameSourcePrefix({ ...plug, user_label: "Lamp" })).toBe("");
+  });
+  it("are refused unless they are readable text of at most 63 bytes", () => {
+    const at = "2026-12-09T15:00:00Z";
+    expect(row({ id: "device.a", announced_name: { name: "Harrison’s iPhone", learned_at: at } }).announced_name?.name).toBe("Harrison’s iPhone");
+    for (const name of ["", " ", "tab\there", "rtl‮override", "back\\slash", "x".repeat(64), "é".repeat(32), "localhost"]) {
+      expect(() => row({ id: "device.a", announced_name: { name, learned_at: at } })).toThrow();
+    }
+  });
+});

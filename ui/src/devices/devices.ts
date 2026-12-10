@@ -33,6 +33,9 @@ export interface DevicePresence {
   // This Mac's own row: its hardware address is the Mac's own on the
   // enrolled interface. Only the device list carries it.
   this_mac?: true;
+  // The newest name the device announced for itself over multicast DNS
+  // (ADR 0014): readable text, untrusted. Only the device list carries it.
+  announced_name?: { name: string; learned_at: string };
 }
 
 // One host label, as the controller keeps a router name.
@@ -135,11 +138,22 @@ function parsePresence(input: unknown, listAddresses: boolean): DevicePresence {
   if (ipAddresses !== undefined) device.ip_addresses = ipAddresses;
   if (hardwareAddresses !== undefined) device.hardware_addresses = hardwareAddresses;
   if (listAddresses && value.router_name !== undefined) device.router_name = routerNameValue(value.router_name, `device ${id} router_name`);
+  if (listAddresses && value.announced_name !== undefined) device.announced_name = announcedNameValue(value.announced_name, `device ${id} announced_name`);
   if (listAddresses && value.this_mac !== undefined) {
     if (value.this_mac !== true) throw new DeviceLoadError(`device ${id} this_mac is invalid`);
     device.this_mac = true;
   }
   return device;
+}
+
+// Readable text of at most 63 UTF-8 bytes, with no control or format
+// characters and no backslash, as the controller keeps it.
+function announcedNameValue(input: unknown, field: string): { name: string; learned_at: string } {
+  const value = objectValue(input, field);
+  const name = value.name;
+  if (Object.keys(value).some((key) => key !== "name" && key !== "learned_at") || typeof name !== "string" || name.trim() === "" ||
+    new TextEncoder().encode(name).length > 63 || /[\p{Cc}\p{Cf}\\\uFFFD]/u.test(name) || name.toLowerCase() === "localhost") throw new DeviceLoadError(`${field} is invalid`);
+  return { name, learned_at: timestampValue(value.learned_at, `${field} learned_at`) };
 }
 
 function routerNameValue(input: unknown, field: string): { name: string; learned_at: string } {

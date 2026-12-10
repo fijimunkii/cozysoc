@@ -33,6 +33,9 @@ type DevicePresence struct {
 	// RouterName is the newest name the approved router reported for the
 	// device (ADR 0013). It is the router's report, never identity evidence.
 	RouterName *storage.RouterName `json:"router_name,omitempty"`
+	// AnnouncedName is the newest name the device announced for itself over
+	// multicast DNS (ADR 0014); like a router name, a report, not identity.
+	AnnouncedName *storage.RouterName `json:"announced_name,omitempty"`
 	// IPAddressSeenAt holds, for each of IPAddresses in order, when that
 	// address was last observed. It stays inside the controller.
 	IPAddressSeenAt []time.Time `json:"-"`
@@ -87,12 +90,13 @@ func PresenceFromEvidence(summary storage.DeviceEvidenceSummary, asOf time.Time)
 		state = PresenceVisible
 	}
 	presence := DevicePresence{
-		ID:         summary.Device.ID,
-		UserLabel:  summary.Device.UserLabel,
-		FirstSeen:  summary.FirstSeen,
-		LastSeen:   summary.LastSeen,
-		State:      state,
-		RouterName: summary.RouterName,
+		ID:            summary.Device.ID,
+		UserLabel:     summary.Device.UserLabel,
+		FirstSeen:     summary.FirstSeen,
+		LastSeen:      summary.LastSeen,
+		State:         state,
+		RouterName:    summary.RouterName,
+		AnnouncedName: summary.AnnouncedName,
 	}
 	for _, address := range summary.Addresses {
 		switch address.Kind {
