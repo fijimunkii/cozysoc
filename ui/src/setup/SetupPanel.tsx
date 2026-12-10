@@ -296,10 +296,14 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
           <div>
             {/* Coverage can stop being verified while the review is open. The
                 layout stays; what it says follows the coverage. */}
-            <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? `Watching ${enrolled.interface.interface_name}` : `Device Watch is on for ${enrolled.interface.interface_name}`}</h2>
+            <h2 ref={heading} id="setup-title" tabIndex={-1}>{verified ? "Watching your home network" : "Device Watch is on"}</h2>
             <p>{verified
-              ? `${enrolled.interface.prefixes.join(", ")} · Device Watch is on and sees only what this Mac can see on this network.`
-              : `${enrolled.interface.prefixes.join(", ")} · Current coverage is not verified: ${coverage?.label ?? "no report yet"}. Coverage has the details.`}</p>
+              ? "Cozy SOC lists the devices this Mac can hear on your home network. It only listens."
+              : `What it can see is not confirmed yet: ${coverage?.label ?? "no report yet"}. Coverage has the details.`}</p>
+            <details className="setup-network-details">
+              <summary>Network details</summary>
+              <p>Interface {enrolled.interface.interface_name} · addresses {enrolled.interface.prefixes.join(", ")}</p>
+            </details>
           </div>
           {confirmingDisable ? null : <button ref={pauseDeviceWatchButton} type="button" className="secondary-action" onClick={() => { disableOpenedVerified.current = verified; setConfirmingDisable(true); }}>Pause Device Watch</button>}
         </div>
@@ -325,7 +329,7 @@ export function SetupPanel({ data, client, onChanged, onReviewCoverage }: { data
         <div>
           <p className="eyebrow">Device Watch</p>
           <h2 ref={heading} id="setup-title" tabIndex={-1}>{awaitingEvidence ? "Verify Device Watch coverage" : "Device Watch coverage needs review"}</h2>
-          <p>{enrolled.interface.interface_name} is authorized and Device Watch is enabled. Enabled intent does not establish current visibility; check the reported evidence and gaps before relying on it.</p>
+          <p>Your home network is authorized and Device Watch is on. Being on does not show what it can see yet; check what Coverage reports before relying on it.</p>
         </div>
         <span className="setup-step">{awaitingEvidence ? "Starting" : "Coverage needs review"}</span>
       </header>

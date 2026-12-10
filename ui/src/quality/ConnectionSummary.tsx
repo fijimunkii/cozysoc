@@ -72,11 +72,14 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
   if (status.state === "off") {
     return status.reason === "unavailable"
       ? { headline: "Not available", lines: ["This controller cannot run automatic checks."] }
-      : { headline: "Off", lines: ["No check runs by itself. Turn on automatic checks to check your gateway every 15 minutes."] };
+      : { headline: "Off", lines: ["No check runs by itself. Turn on automatic checks to check your router every 15 minutes."] };
   }
   const lines: string[] = [];
   // The saved list holds every gateway check, including one-off checks of
   // other addresses; only the approved address's own runs answer this card.
+  // Automatic checks run only while macOS reports that address as this
+  // network's router, so the card calls it the router rather than showing
+  // an address; the Network page has the address.
   const gateway = gatewayRuns?.runs.find((run) => run.target === status.gateway);
   let headline: string;
   if (gatewayRuns === null || gatewayRuns === undefined) {
@@ -86,19 +89,19 @@ function describe({ status, gateway: gatewayRuns, resolver: resolverRuns }: Summ
     // The saved list is bounded. Other checks can fill it, so a check of the
     // approved address may be saved and simply not be among those read.
     headline = "Not in the recent list";
-    lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is among the most recent saved checks. Older ones may be saved.`);
+    lines.push("No check of your router is among the most recent saved checks. Older ones may be saved.");
   } else if (gateway === undefined) {
     // The saved list covers the last 24 hours, not everything retained.
     headline = "No recent check";
-    lines.push(`No check of ${status.gateway ?? "the approved gateway address"} is saved from the last 24 hours.`);
+    lines.push("No check of your router is saved from the last 24 hours.");
   } else {
-    headline = gateway.evidence === "all-replied" ? `${gateway.target} answered`
-      : gateway.evidence === "some-replies" ? `${gateway.target} answered some requests`
-      : gateway.evidence === "no-replies" ? `${gateway.target} did not answer`
+    headline = gateway.evidence === "all-replied" ? "Your router answered"
+      : gateway.evidence === "some-replies" ? "Your router answered some requests"
+      : gateway.evidence === "no-replies" ? "Your router did not answer"
       : "Last check has no result";
     const m = gateway.measurement;
     const counted = m?.complete ? `${m.replies} of ${m.accepted_requests} replies${m.mean_rtt_ns !== undefined ? ` · ${(m.mean_rtt_ns / 1_000_000).toFixed(1)} ms` : ""} · ` : "";
-    lines.push(`Approved gateway address ${gateway.target}: ${counted}${shortTime(m?.started_at ?? gateway.last_audit_at)}`);
+    lines.push(`Router: ${counted}${shortTime(m?.started_at ?? gateway.last_audit_at)}`);
   }
   if (resolverRuns === null) lines.push("DNS: the saved checks could not be read.");
   else if (resolverRuns !== undefined) {

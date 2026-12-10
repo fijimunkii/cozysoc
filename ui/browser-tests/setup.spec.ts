@@ -78,7 +78,7 @@ test("live setup keeps keyboard focus and accessible names through explicit auth
   expect(state.enrollmentRequests).toEqual([{ interface_name: "en0", expected: candidate }]);
 
   await page.getByRole("button", { name: "Enable Device Watch" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Watching en0" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Watching your home network" })).toBeFocused();
   await expectNoWCAGViolations(page);
 });
 
@@ -93,7 +93,7 @@ test("one reviewed step authorizes the only network and starts Device Watch", as
   expect(state.enrolled).toBe(false);
   await expectNoWCAGViolations(page);
   await page.getByRole("button", { name: "Authorize and start Device Watch" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Watching en0" })).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Watching your home network" })).toBeFocused();
   expect(state.enrollmentRequests).toEqual([{ interface_name: "en0", expected: candidate }]);
   expect(state.enabled).toBe(true);
 });
