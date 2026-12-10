@@ -142,8 +142,8 @@
 .row-menu-button { min-width: 34px; height: 30px; padding: 0 8px; border: 1px solid #dedbd1; border-radius: 9px; background: #fffffc; color: #262923; font-size: 1.05rem; line-height: 1; cursor: pointer; }
 .row-menu-button:hover, .row-menu-button[aria-expanded="true"] { background: #f1efe7; }
 .row-menu-button:focus-visible { outline: 3px solid #262923; outline-offset: 2px; }
-.row-menu-list { position: fixed; z-index: 40; display: grid; min-width: 240px; padding: 6px; border: 1px solid #dedbd1; border-radius: 12px; background: #fffffc; box-shadow: 0 12px 30px rgba(38,41,35,.16); }
-.row-menu .row-menu-list > button[role="menuitem"] { min-height: 0; padding: 9px 12px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: #262923; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; white-space: nowrap; }
+.row-menu-list { position: fixed; z-index: 40; display: grid; min-width: min(240px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 6px; border: 1px solid #dedbd1; border-radius: 12px; background: #fffffc; box-shadow: 0 12px 30px rgba(38,41,35,.16); }
+.row-menu .row-menu-list > button[role="menuitem"] { min-height: 0; padding: 9px 12px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: #262923; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
 .row-menu .row-menu-list > button[role="menuitem"]:hover, .row-menu .row-menu-list > button[role="menuitem"]:focus-visible { background: #eef2ea; outline: none; }
 .row-menu .row-menu-list > button[role="menuitem"]:disabled { color: #9a9d94; cursor: default; }
 .fix-dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: rgba(38,41,35,.35); }
