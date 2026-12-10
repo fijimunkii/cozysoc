@@ -124,13 +124,14 @@ func (q *deviceNameQuestions) round(ctx context.Context) {
 		return nil
 	}
 	for _, c := range due {
-		if ctx.Err() != nil {
+		// Names turned off, or the network changed, ends the round.
+		if ctx.Err() != nil || guard(ctx) != nil {
 			return
 		}
 		askCtx, cancel := context.WithTimeout(ctx, resolverudp.NameOperationTimeout)
 		sent, name, err := q.deps.Ask(askCtx, source, at.iface, c.key.address, guard)
 		cancel()
-		if errors.Is(err, errDeviceAskStopped) || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		if sent {

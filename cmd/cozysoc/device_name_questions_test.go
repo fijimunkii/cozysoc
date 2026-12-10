@@ -114,3 +114,23 @@ func TestDeviceQuestionsAreBoundedPerRound(t *testing.T) {
 		t.Fatalf("asked %d in one round", len(*calls))
 	}
 }
+
+func TestDeviceQuestionsEndTheRoundWhenNamesTurnOff(t *testing.T) {
+	q, calls, _, _, on := askFixture(t)
+	inner := q.deps.Ask
+	q.deps.Ask = func(ctx context.Context, source netip.Addr, index int, device netip.Addr, guard func(context.Context) error) (bool, string, error) {
+		sent, name, err := inner(ctx, source, index, device, guard)
+		*on = false // turned off after the first question
+		return sent, name, err
+	}
+	where := 0
+	inner2 := q.deps.Where
+	q.deps.Where = func(ctx context.Context) (bonjourListening, bool) { where++; return inner2(ctx) }
+	q.round(context.Background())
+	if len(*calls) != 1 {
+		t.Fatalf("asked %d after names turned off", len(*calls))
+	}
+	if where > 4 {
+		t.Fatalf("kept checking after the round should have ended: %d", where)
+	}
+}
