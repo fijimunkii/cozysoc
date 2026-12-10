@@ -23,23 +23,35 @@ export function gatewayPoints(runs: readonly HistoryRun[]): SeriesPoint[] {
   });
 }
 
-const resolverWords: Partial<Record<ResolverEvidence, string>> = {
+// A run that did not complete says how it ended, whatever its evidence.
+const outcomeWords = { unknown: "Outcome unknown", completed: "Completed", blocked: "Blocked before execution", canceled: "Canceled", failed: "Failed", indeterminate: "Indeterminate" } as const;
+function ended(run: { terminal_retained: boolean; outcome: keyof typeof outcomeWords }, completed: string): string {
+  if (!run.terminal_retained) return "Outcome unknown";
+  return run.outcome === "completed" ? completed : `${outcomeWords[run.outcome]}${completed === outcomeWords.unknown ? "" : ` · ${completed}`}`;
+}
+
+const resolverWords: Record<ResolverEvidence, string> = {
   answer: "Answer", nxdomain: "Name does not exist", "no-data": "No data for this name", timeout: "No reply in time", "transport-failure": "Could not be sent or received",
   incomplete: "Incomplete sample", "not-measured": "Not measured", unknown: "Outcome unknown", refused: "Refused", "server-failure": "Server failure",
+  "format-error": "Format error", "not-implemented": "Not implemented", "other-response-error": "Error reply", referral: "Referral", truncated: "Truncated reply", "unclassified-response": "Unclassified reply",
 };
+// Replies that are an answer of some kind; any other reply needs a look even
+// when no expectation applies to it.
+const resolverAnswers: readonly ResolverEvidence[] = ["answer", "nxdomain", "no-data"];
 
 export function resolverPoints(runs: readonly ResolverHistoryRun[]): SeriesPoint[] {
   return runs.map((run) => {
     const m = run.measurement;
     const value = run.terminal_retained && m?.exchange === "response-received" && m.response_time_ns !== undefined ? m.response_time_ns / 1e6 : undefined;
     const expected = run.expectation_matched === undefined ? "" : run.expectation_matched ? " · as expected" : " · not the expected reply";
-    return { at: Date.parse(m?.started_at ?? run.last_audit_at), value, mark: value !== undefined && run.expectation_matched === false ? "attention" : undefined,
-      detail: `${run.terminal_retained ? resolverWords[run.evidence] ?? "Other reply" : "Outcome unknown"}${expected}` };
+    const attention = run.expectation_matched === false || !resolverAnswers.includes(run.evidence);
+    return { at: Date.parse(m?.started_at ?? run.last_audit_at), value, mark: value !== undefined && attention ? "attention" : undefined,
+      detail: `${ended(run, resolverWords[run.evidence])}${expected}` };
   });
 }
 
 const httpsWords: Record<HTTPSEvidence, string> = {
-  "status-response": "Response", "redirect-response": "Redirect", timeout: "No reply in time", "connection-failure": "Could not connect", "transport-failure": "Transport failure",
+  "status-response": "Response", "redirect-response": "Redirect", timeout: "Timed out", "connection-failure": "Could not connect", "transport-failure": "Transport failure",
   "tls-failure": "TLS failure", "protocol-failure": "Protocol failure", incomplete: "Incomplete sample", "not-measured": "Not measured", unknown: "Outcome unknown",
 };
 
@@ -49,7 +61,7 @@ export function httpsPoints(runs: readonly HTTPSHistoryRun[]): SeriesPoint[] {
     const value = run.terminal_retained && m?.exchange === "response-received" && m.response_time_ns !== undefined ? m.response_time_ns / 1e6 : undefined;
     const expected = run.expectation_matched === undefined ? "" : run.expectation_matched ? " · as expected" : " · not the expected status";
     return { at: Date.parse(m?.started_at ?? run.last_audit_at), value, mark: value !== undefined && run.expectation_matched === false ? "attention" : undefined,
-      detail: `${run.terminal_retained ? m?.status_code !== undefined ? `HTTP ${m.status_code}` : httpsWords[run.evidence] : "Outcome unknown"}${expected}` };
+      detail: `${ended(run, m?.status_code !== undefined ? `HTTP ${m.status_code}` : run.evidence === "timeout" && m?.stage ? `Timed out during ${m.stage === "tls" ? "TLS" : m.stage}` : httpsWords[run.evidence])}${expected}` };
   });
 }
 

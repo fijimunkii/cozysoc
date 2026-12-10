@@ -70,7 +70,7 @@ export function tickLabel(value: number, step: number): string {
   if (value === 0) return "0";
   const mantissa = step / 10 ** Math.floor(Math.log10(step) + 1e-9);
   const decimals = Math.max(0, Math.ceil(-Math.log10(step) - 1e-9) + (Math.abs(mantissa - 2.5) < 1e-6 ? 1 : 0));
-  return value.toFixed(Math.min(decimals, 6));
+  return value.toFixed(Math.min(decimals, 20));
 }
 
 // A time with its zone's short name, for text that must not be ambiguous

@@ -101,7 +101,7 @@ describe("stacked bars", () => {
     const { container } = render(<StackedTimeBars title="Changes per hour" windowLabel="last 24 hours" series={[{ key: "new", label: "First seen", slot: 1 }, { key: "moved", label: "Address changed", slot: 2 }]}
       buckets={buckets} unknownBefore={t0 + 500 * min} />);
     expect(container.querySelector("svg.chart-svg rect.chart-unknown")).not.toBeNull();
-    expect(screen.getByRole("group").getAttribute("aria-label")).toContain("last 24 hours: 1 first seen, 0 address changed. Before");
+    expect(screen.getByRole("group").getAttribute("aria-label")).toContain("last 24 hours: 1 first seen, 0 address changed. Up to");
     expect(container.querySelectorAll("svg.chart-svg path.chart-fill-1")).toHaveLength(1);
     expect(container.querySelectorAll("table tbody tr")).toHaveLength(24);
   });

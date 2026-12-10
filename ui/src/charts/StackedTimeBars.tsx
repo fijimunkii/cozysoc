@@ -1,6 +1,6 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
-import { fittingTicks, fullTime, linear, niceTicks, timeLabel, timeTicks, zonedTime } from "./scale";
+import { fittingTicks, linear, niceTicks, timeLabel, timeTicks, zonedTime } from "./scale";
 import { useWidth } from "./useWidth";
 import "./charts.css";
 
@@ -45,6 +45,7 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
   const [wrap, width] = useWidth<HTMLDivElement>(640);
   const [active, setActive] = useState<number | null>(null);
   const titleID = useId();
+  useEffect(() => setActive(null), [buckets]);
   if (buckets.length === 0) return null;
   const from = buckets[0]!.from, to = buckets[buckets.length - 1]!.to;
   const total = (b: TimeBucket) => series.reduce((n, s) => n + (b.counts[s.key] ?? 0), 0);
@@ -56,7 +57,7 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
   const barWidth = Math.max(2, Math.min(24, slot - 2));
   const integerTicks = ticks.filter((t) => Number.isInteger(t));
   const sums = series.map((s) => buckets.reduce((n, b) => n + (b.counts[s.key] ?? 0), 0));
-  const summary = `${windowLabel}: ${series.map((s, i) => `${sums[i]} ${s.label.toLowerCase()}`).join(", ")}.${unknownBefore !== undefined && unknownBefore > from ? ` Before ${fullTime(unknownBefore)} the list may be incomplete.` : ""}`;
+  const summary = `${windowLabel}: ${series.map((s, i) => `${sums[i]} ${s.label.toLowerCase()}`).join(", ")}.${unknownBefore !== undefined && unknownBefore > from ? ` Up to ${zonedTime(unknownBefore)} the list may be incomplete.` : ""}`;
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const last = buckets.length - 1;
     const next = event.key === "ArrowRight" ? Math.min(last, (active ?? -1) + 1) : event.key === "ArrowLeft" ? Math.max(0, (active ?? last + 1) - 1)
@@ -68,7 +69,7 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
   const focus = active === null ? undefined : buckets[active];
   // An hour wholly before the list's oldest item is unknown, not zero; one
   // that holds that moment counts at least what is shown.
-  const coverage = (b: TimeBucket): "unknown" | "partial" | "full" => unknownBefore === undefined || b.from >= unknownBefore ? "full" : b.to <= unknownBefore ? "unknown" : "partial";
+  const coverage = (b: TimeBucket): "unknown" | "partial" | "full" => unknownBefore === undefined || b.from > unknownBefore ? "full" : b.to <= unknownBefore ? "unknown" : "partial";
   const countsText = (b: TimeBucket) => coverage(b) === "unknown" ? unknownLabel : series.map((s) => `${coverage(b) === "partial" ? "at least " : ""}${b.counts[s.key] ?? 0} ${s.label.toLowerCase()}`).join(", ");
   const describe = (b: TimeBucket, i: number) => `Hour ${i + 1} of ${buckets.length}, from ${zonedTime(b.from)}: ${countsText(b)}`;
 
