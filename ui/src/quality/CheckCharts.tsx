@@ -91,7 +91,7 @@ export function ResolverChart({ data }: { data: ResolverHistory }) {
   if (data.runs.length === 0) return null;
   const points = resolverPoints(data.runs);
   const w = chartWindow(data, points, "checks");
-  return <TimeSeriesChart title="DNS response time" valueLabel="Response time" missingLabel="No time" attentionLabel="Not the expected reply" points={points} from={w.from} to={w.to} windowLabel={w.label} />;
+  return <TimeSeriesChart title="DNS response time" valueLabel="Response time" missingLabel="No time" attentionLabel="Error or unexpected reply" points={points} from={w.from} to={w.to} windowLabel={w.label} />;
 }
 
 export function HTTPSChart({ data }: { data: HTTPSHistory }) {

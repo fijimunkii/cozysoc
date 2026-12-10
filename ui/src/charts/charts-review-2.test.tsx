@@ -44,3 +44,15 @@ describe("chart regressions, second round", () => {
     expect(Number(tickLabel(0.00000025, 0.00000025))).toBeGreaterThan(0);
   });
 });
+
+describe("chart regressions, third round", () => {
+  it("treat a cutoff at the window's end as a lower bound on the last hour, and one at its start as a warning", () => {
+    const buckets = bucketEvents([{ at: t0 + 120 * min, series: "new" }], t0, t0 + 120 * min, 2);
+    render(<StackedTimeBars title="c" windowLabel="w" series={[{ key: "new", label: "First seen", slot: 1 }]} buckets={buckets} unknownBefore={t0 + 120 * min} />);
+    fireEvent.keyDown(screen.getByRole("group"), { key: "End" });
+    expect(live()).toContain("at least 1 first seen");
+    cleanup();
+    render(<StackedTimeBars title="c" windowLabel="w" series={[{ key: "new", label: "First seen", slot: 1 }]} buckets={buckets} unknownBefore={t0} />);
+    expect(screen.getByRole("group").getAttribute("aria-label")).toContain("the list may be incomplete");
+  });
+});

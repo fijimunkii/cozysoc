@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { fittingTicks, formatMs, linear, niceTicks, tickLabel, timeLabel, timeTicks, zonedTime } from "./scale";
 import { useWidth } from "./useWidth";
@@ -39,11 +39,13 @@ const lane = 18;
 // nothing marked below it. Hover or focus, then arrow keys, read one run.
 export function TimeSeriesChart({ title, valueLabel, missingLabel, attentionLabel = "Needs a look", points, from, to, windowLabel, height = 190 }: TimeSeriesChartProps) {
   const [wrap, width] = useWidth<HTMLDivElement>(640);
-  const [active, setActive] = useState<number | null>(null);
+  // A selection belongs to the runs it was made on: a new read drops it in
+  // the same render, so another run is never shown in its place.
+  const [selection, setSelection] = useState<{ of: readonly SeriesPoint[]; index: number } | null>(null);
+  const active = selection !== null && selection.of === points ? selection.index : null;
+  const setActive = (index: number | null) => setSelection(index === null ? null : { of: points, index });
   const titleID = useId();
   const sorted = useMemo(() => [...points].sort((a, b) => a.at - b.at), [points]);
-  // A new read may shift the runs: the selection does not carry over.
-  useEffect(() => setActive(null), [points]);
   const measured = sorted.filter((p) => p.value !== undefined);
   const missing = sorted.filter((p) => p.value === undefined);
   const hasLane = missing.length > 0;
