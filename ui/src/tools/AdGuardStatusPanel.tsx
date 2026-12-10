@@ -9,9 +9,10 @@ import { createWebAdGuardCollectionClient, type AdGuardCollectionClient, type Ad
 const defaultCollectionClient = createWebAdGuardCollectionClient();
 type StatusLoader = (signal: AbortSignal) => Promise<AdGuardStatus>;
 
-// Told what the latest status check found: connected or not, "failed", or
+// Told what the latest status check found: connected or not, "checking" while
+// one is under way, "failed", or
 // null before a check.
-export type ServiceCheck = { connected: boolean } | "failed" | null;
+export type ServiceCheck = { connected: boolean } | "checking" | "failed" | null;
 
 export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAdGuardStatus, collection = defaultCollectionClient, webHostname = window.location.hostname, onChecked }: { mode: "live" | "demo"; connection?: ExternalConnection; load?: StatusLoader; collection?: AdGuardCollectionClient; webHostname?: string; onChecked?: ((check: ServiceCheck) => void) | undefined }) {
   return <section className="product-card" aria-labelledby="adguard-status-title">
@@ -31,8 +32,8 @@ export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAd
 
 function LiveAdGuardStatus({ connection, load, collection, webHostname, onChecked }: { connection: ExternalConnection; load: StatusLoader; collection: AdGuardCollectionClient; webHostname: string; onChecked: ((check: ServiceCheck) => void) | undefined }) {
   const { state, reading, ask: reload } = useAskedRead(load, connection !== "not-connected");
-  const checked = state.kind === "error" ? "failed" : state.kind === "ready" ? state.data.connected : null;
-  useEffect(() => { onChecked?.(checked === "failed" || checked === null ? checked : { connected: checked }); }, [onChecked, checked]);
+  const checked = state.kind === "error" ? "failed" : state.kind === "loading" ? "checking" : state.kind === "ready" ? state.data.connected : null;
+  useEffect(() => { onChecked?.(typeof checked === "boolean" ? { connected: checked } : checked); }, [onChecked, checked]);
   const [review, setReview] = useState<AdGuardCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<AdGuardCollectionResult | null>(null);
   const [collectionState, setCollectionState] = useState<"idle" | "loading" | "error">("idle");

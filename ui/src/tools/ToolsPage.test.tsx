@@ -22,7 +22,9 @@ const storageRaw = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("ToolsPage tiles", () => {
-  const badge = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) }).querySelector(".tool-badge")?.textContent;
+  const tile = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
+  const badge = (name: string) => tile(name).querySelector(".tool-badge")?.textContent;
+  const flagged = (name: string) => [...tile(name).querySelectorAll(".tool-badge")].some((node) => node.textContent === "Alert in card");
   const withServices = (adguard: "enabled" | "disabled", router: "enabled" | "disabled", verification = "verified") => parseToolsSnapshot(demoStatusRaw, { ...demoCapabilitiesRaw, capabilities: [
     ...demoCapabilitiesRaw.capabilities,
     { ...demoCapabilitiesRaw.capabilities[0]!, id: "adguard-home", display_name: "AdGuard Home", state: { ...demoCapabilitiesRaw.capabilities[0]!.state, desired: adguard, verification } },
@@ -59,8 +61,10 @@ describe("ToolsPage tiles", () => {
     expect(badge("Storage")).toBe("Couldn't read");
     expect(badge("Device deletions")).toBe("Couldn't read");
     expect(badge("AdGuard Home")).toBe("Unknown");
-    // The router's saved reports could not be read either (nothing answers here).
-    expect(badge("OPNsense")).toBe("Reports couldn't be read");
+    expect(badge("OPNsense")).toBe("Unknown");
+    // The router's saved reports could not be read either (nothing answers
+    // here): the closed card's alert shows on its tile.
+    expect(flagged("OPNsense")).toBe(true);
   });
 
   it("open one at a time, and close by tile, button or Escape, returning focus to the tile", () => {
@@ -102,7 +106,7 @@ describe("ToolsPage tiles", () => {
     expect(badge("Device names")).toBe("Off");
   });
 
-  it("say what a check or a read in a card found: a service no longer connected, unreadable reports or retention", async () => {
+  it("say what a check or a read in a closed card found: a service no longer connected, an alert, and nothing stale after a return", async () => {
     const answers: Record<string, unknown> = {
       "/api/opnsense/status": { connected: false },
       "/api/opnsense/neighbors": { scope_enrolled: false, as_of: "2026-09-25T12:00:00Z", reports: [], truncated: false },
@@ -113,15 +117,24 @@ describe("ToolsPage tiles", () => {
     vi.stubGlobal("fetch", fetched);
     try {
       const client = { previewRetention: vi.fn(), applyRetention: vi.fn() };
-      await act(async () => {
-        render(<ToolsPage tools={withServices("disabled", "enabled")} storage={parseStorageOverview(storageRaw())} mode="live" retentionClient={client}
-          loadRetention={async () => { throw new Error("private"); }} loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
-      });
-      expect(badge("Storage")).toBe("Retention couldn't be read");
+      const page = (returns: number) => <TabReturns.Provider value={returns}><ToolsPage tools={withServices("disabled", "enabled")} storage={parseStorageOverview(storageRaw())} mode="live" retentionClient={client}
+        loadRetention={async () => { throw new Error("private"); }} loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} /></TabReturns.Provider>;
+      let view!: ReturnType<typeof render>;
+      await act(async () => { view = render(page(0)); });
+      // The retention setting could not be read: its closed card holds an alert.
+      expect(badge("Storage")).toBe("Within quota");
+      expect(flagged("Storage")).toBe(true);
+      const region = screen.getAllByRole("status").find((node) => node.classList.contains("visually-hidden"))!;
+      expect(region.textContent).toContain("Storage: its card has an alert.");
       expect(badge("OPNsense")).toBe("Connected · verified");
       openTool("OPNsense");
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check OPNsense status" })));
+      openTool("Diagnostics");
       expect(badge("OPNsense")).toBe("Not connected");
+      expect(region.textContent).toContain("OPNsense: Not connected.");
+      // After the tab was away the card starts over, and so does its tile.
+      await act(async () => { view.rerender(page(1)); });
+      expect(badge("OPNsense")).toBe("Connected · verified");
     } finally {
       vi.unstubAllGlobals();
     }
