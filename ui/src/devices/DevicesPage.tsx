@@ -46,6 +46,11 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const [detailView, setDetailView] = useState<DetailView | null>(null);
   // The record fix open in a dialog, for the tab visit it was opened in.
   const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined } | null>(null);
+  const [fixBusy, setFixBusy] = useState(false);
+  // An open fix is for the tab visit and network it was opened in; once
+  // either changes it is dropped, so it cannot come back by itself.
+  const fixOpen = fix !== null && fix.returns === returns && fix.scopeID === listed.scope_id;
+  useEffect(() => { if (fix !== null && !fixOpen && !fixBusy) setFix(null); }, [fix, fixOpen, fixBusy]);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const memory = deletionMemory ?? localDeletionMemory;
   const setMemory = setDeletionMemory ?? setLocalDeletionMemory;
@@ -196,7 +201,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
               </thead>
               <tbody>
                 {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
-                  onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
+                  listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
           </div>
@@ -209,13 +214,13 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         <button type="button" className="quiet-button" onClick={() => setFix({ kind: "all", deviceID: "", returns, scopeID: devices.scope_id })}>Review corrections</button>
       </p> : null}
       {/* An open fix is for the tab visit and the network it was opened in. */}
-      {fix !== null && fix.returns === returns && fix.scopeID === devices.scope_id && devices.scope_id !== undefined && onChanged !== undefined ? (
-        <FixDialog labelledBy={fix.kind === "split" ? "device-split-title" : "device-correction-title"} onClose={() => setFix(null)} fallback={listHeading}>
+      {fixOpen && fix !== null && devices.scope_id !== undefined && onChanged !== undefined ? (
+        <FixDialog labelledBy={fix.kind === "split" || (fix.kind === "all" && !canMerge) ? "device-split-title" : "device-correction-title"} onClose={() => setFix(null)} fallback={listHeading} busy={fixBusy}>
           {(fix.kind === "merge" || fix.kind === "all") && correctionClient !== undefined && loadMerges !== undefined
-            ? <DeviceCorrectionPanel key={`merge-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} initialSourceID={fix.deviceID} />
+            ? <DeviceCorrectionPanel key={`merge-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} initialSourceID={fix.deviceID} onBusy={setFixBusy} />
             : null}
           {(fix.kind === "split" || fix.kind === "all") && splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined
-            ? <DeviceSplitPanel key={`split-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} initialSourceID={fix.deviceID} />
+            ? <DeviceSplitPanel key={`split-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} initialSourceID={fix.deviceID} onBusy={setFixBusy} />
             : null}
         </FixDialog>
       ) : null}
@@ -223,8 +228,11 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   );
 }
 
-function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit }: { device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
+function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  // A new list can move this row: an open menu closes rather than stay
+  // beside another record.
+  useEffect(() => { setMenuOpen(false); }, [listVersion]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(device.user_label ?? "");
   const [pending, setPending] = useState(false);

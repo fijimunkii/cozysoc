@@ -36,7 +36,9 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
       const target = event.target as Node;
       if (!menu.current?.contains(target) && !trigger.current?.contains(target)) setOpen(false);
     };
-    const moved = () => setOpen(false);
+    // Scrolling the page or the table moves the button away from the menu,
+    // so it closes; scrolling inside the menu itself does not.
+    const moved = (event: Event) => { if (!(event.target instanceof Node && menu.current?.contains(event.target))) setOpen(false); };
     document.addEventListener("mousedown", outside);
     window.addEventListener("resize", moved);
     window.addEventListener("scroll", moved, true);
@@ -72,7 +74,10 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
 // A modal over the page for one record's fix. Escape or Close returns focus
 // to where it was opened from, or to fallback if that is gone; Tab stays
 // inside.
-export function FixDialog({ labelledBy, onClose, fallback, children }: { labelledBy: string; onClose: () => void; fallback?: RefObject<HTMLElement | null>; children: ReactNode }) {
+export function FixDialog({ labelledBy, onClose, fallback, busy = false, children }: { labelledBy: string; onClose: () => void; fallback?: RefObject<HTMLElement | null>; busy?: boolean; children: ReactNode }) {
+  // While a change is being applied the dialog stays open, so its outcome
+  // is shown where it was asked for.
+  const close = () => { if (!busy) onClose(); };
   const box = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
   useEffect(() => {
@@ -83,8 +88,18 @@ export function FixDialog({ labelledBy, onClose, fallback, children }: { labelle
       else fallback?.current?.focus();
     };
   }, [fallback]);
+  // Focus stays in the dialog: a control removed by a refresh would leave it
+  // on the page body, and the page behind must not take it.
+  useEffect(() => {
+    const keep = () => { if (box.current !== null && !box.current.contains(document.activeElement)) box.current.focus(); };
+    const observer = new MutationObserver(keep);
+    if (box.current !== null) observer.observe(box.current, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    const outside = (event: FocusEvent) => { if (event.target instanceof Node && !box.current?.contains(event.target)) keep(); };
+    document.addEventListener("focusin", outside);
+    return () => { observer.disconnect(); document.removeEventListener("focusin", outside); };
+  }, []);
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+    if (event.key === "Escape") { event.preventDefault(); close(); return; }
     if (event.key !== "Tab") return;
     const focusable = [...(box.current?.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex='0']") ?? [])];
     const first = focusable[0], last = focusable[focusable.length - 1];
@@ -96,10 +111,10 @@ export function FixDialog({ labelledBy, onClose, fallback, children }: { labelle
     else if (event.shiftKey && at === 0) { event.preventDefault(); last.focus(); }
     else if (!event.shiftKey && at === focusable.length - 1) { event.preventDefault(); first.focus(); }
   }
-  return <div className="fix-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div ref={box} className="fix-dialog" role="dialog" aria-modal="true" aria-labelledby={labelledBy} onKeyDown={onKeyDown}>
+  return <div className="fix-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <div ref={box} className="fix-dialog" role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1} onKeyDown={onKeyDown}>
       {children}
-      <button type="button" className="quiet-button fix-dialog-close" onClick={onClose}>Close</button>
+      <button type="button" className="quiet-button fix-dialog-close" disabled={busy} onClick={close}>Close</button>
     </div>
   </div>;
 }

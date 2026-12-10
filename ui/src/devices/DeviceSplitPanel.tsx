@@ -9,7 +9,9 @@ type Review = { action: "split"; sourceID: string; observationID: string; target
 type SplitsState = { status: "loading" | "ready" | "error"; list?: DeviceSplitList; message?: string };
 type DetailState = { status: "idle" | "loading" | "ready" | "error"; detail?: DeviceDetail; message?: string };
 
-export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDetail, onChanged, hints, initialSourceID = "" }: {
+export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDetail, onChanged, hints, initialSourceID = "", onBusy }: {
+  // Told when a change starts and ends being applied.
+  onBusy?: ((busy: boolean) => void) | undefined;
   hints?: AddressHints | undefined;
   // The record the panel was opened from, chosen as the one to separate from.
   initialSourceID?: string;
@@ -67,12 +69,15 @@ export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDet
   // "Create a separate device", and the review must not name it either.
   const targetListed = targetID === "" || devices.some((device) => device.id === targetID && device.id !== sourceID);
   useEffect(() => { if (!targetListed) { setTargetID(""); setReview(null); } }, [targetListed]);
-  const canReview = splits.status === "ready" && detail.status === "ready" && selected !== undefined && selected.length > 0 && sourceID !== targetID && targetListed;
+  // Likewise a source that left the list: its cached evidence is not offered.
+  const sourceListed = sourceID === "" || devices.some((device) => device.id === sourceID);
+  useEffect(() => { if (!sourceListed) { setSourceID(""); setObservationID(""); setReview(null); } }, [sourceListed]);
+  const canReview = splits.status === "ready" && detail.status === "ready" && selected !== undefined && selected.length > 0 && sourceID !== targetID && targetListed && sourceListed;
 
   async function apply(): Promise<void> {
     if (review === null || pending || splits.status !== "ready") return;
     if (review.action === "split" && (review.sourceID !== sourceID || review.observationID !== observationID || review.targetID !== targetID || !observations.has(review.observationID) ||
-      (review.targetID !== "" && !devices.some((device) => device.id === review.targetID)))) {
+      (review.targetID !== "" && !devices.some((device) => device.id === review.targetID)) || !devices.some((device) => device.id === review.sourceID))) {
       setError("The selected evidence changed. Refresh and review this observation again.");
       return;
     }
@@ -81,6 +86,7 @@ export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDet
       return;
     }
     setPending(true);
+    onBusy?.(true);
     setError(null);
     try {
       if (review.action === "split") await client.splitObservation(review.sourceID, review.observationID, review.targetID || undefined);
@@ -96,6 +102,7 @@ export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDet
       setError(splitError(cause));
     } finally {
       setPending(false);
+      onBusy?.(false);
     }
   }
 

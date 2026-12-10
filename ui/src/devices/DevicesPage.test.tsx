@@ -185,3 +185,38 @@ describe("DevicesPage corrections without a record", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("DevicesPage fix dialog while applying", () => {
+  it("cannot be closed while a merge is applied, and shows its failure", async () => {
+    const two = parseDeviceList({ ...devices, devices: [...devices.devices, { id: "device.two", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:58:00Z", state: "visible" }] });
+    let fail: (reason: unknown) => void = () => undefined;
+    const mergeDevices = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+    const correction = { mergeDevices, unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+    render(<DevicesPage devices={two} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    await waitFor(() => expect((screen.getByLabelText("Earlier device to group") as HTMLSelectElement).value).toBe("device.one"));
+    fireEvent.change(screen.getByLabelText("Device to keep"), { target: { value: "device.two" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm merge" }));
+    await waitFor(() => expect(mergeDevices).toHaveBeenCalled());
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    fail(new SetupRequestError("conflict", "conflict"));
+    expect(await screen.findByText(/conflicts with a current merge/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the menu open while it is scrolled, and closes it when the page scrolls", () => {
+    const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={async () => ({ configured: true as const, scope_id: "scope.home", merges: [] })} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.scroll(screen.getByRole("menu"));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});

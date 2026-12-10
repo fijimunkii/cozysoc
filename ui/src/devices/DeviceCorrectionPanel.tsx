@@ -7,7 +7,9 @@ import type { DevicePresence } from "./devices";
 type Review = { action: "merge" | "undo"; sourceID: string; targetID: string };
 type MergesState = { status: "loading" | "ready" | "error"; list?: DeviceMergeList; message?: string };
 
-export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, onChanged, hints, initialSourceID = "" }: {
+export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, onChanged, hints, initialSourceID = "", onBusy }: {
+  // Told when a change starts and ends being applied.
+  onBusy?: ((busy: boolean) => void) | undefined;
   hints?: AddressHints | undefined;
   // The record the panel was opened from, chosen as the one to group.
   initialSourceID?: string;
@@ -38,11 +40,17 @@ export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, on
       if (!active) return;
       if (!list.configured || list.scope_id !== scopeID) throw new SetupRequestError("invalid_response", "Device corrections belong to a different network. Refresh devices and try again.");
       setMerges({ status: "ready", list });
+      // A record others are already grouped into is offered as the one to
+      // keep, since it cannot itself be grouped away.
+      if (initialSourceID !== "" && list.merges.some((item) => item.target_device_id === initialSourceID)) {
+        setSourceID((current) => current === initialSourceID ? "" : current);
+        setTargetID((current) => current === "" ? initialSourceID : current);
+      }
     }).catch((cause: unknown) => {
       if (active) setMerges({ status: "error", message: correctionError(cause) });
     });
     return () => { active = false; };
-  }, [scopeID, loadMerges, loadVersion]);
+  }, [scopeID, loadMerges, loadVersion, initialSourceID]);
 
   const list = merges.list;
   const available = devices.filter((device) => !list?.merges.some((item) => item.target_device_id === device.id));
@@ -61,6 +69,7 @@ export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, on
       return;
     }
     setPending(true);
+    onBusy?.(true);
     setError(null);
     try {
       if (review.action === "merge") await client.mergeDevices(review.sourceID, review.targetID);
@@ -75,6 +84,7 @@ export function DeviceCorrectionPanel({ scopeID, devices, client, loadMerges, on
       setError(correctionError(cause));
     } finally {
       setPending(false);
+      onBusy?.(false);
     }
   }
 
