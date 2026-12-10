@@ -45,7 +45,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
   // The record fix open in a dialog, for the tab visit it was opened in.
-  const [fix, setFix] = useState<{ kind: "merge" | "split"; deviceID: string; returns: number } | null>(null);
+  const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined } | null>(null);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const memory = deletionMemory ?? localDeletionMemory;
   const setMemory = setDeletionMemory ?? setLocalDeletionMemory;
@@ -196,20 +196,26 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
               </thead>
               <tbody>
                 {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
-                  onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns }) : undefined} />)}
+                  onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
           </div>
         )}
       </div>
-      {/* Fixing a record is rare: it opens from that record's menu. */}
-      {fix !== null && fix.returns === returns && devices.scope_id !== undefined && onChanged !== undefined ? (
-        <FixDialog labelledBy={fix.kind === "merge" ? "device-correction-title" : "device-split-title"} onClose={() => setFix(null)}>
-          {fix.kind === "merge" && correctionClient !== undefined && loadMerges !== undefined
-            ? <DeviceCorrectionPanel scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} initialSourceID={fix.deviceID} />
+      {/* Fixing a record is rare: it opens from that record's menu. The
+          corrections in effect, with their undo, can be reviewed here even
+          when no device is listed. */}
+      {canMerge || canSplit ? <p className="device-corrections-link">
+        <button type="button" className="quiet-button" onClick={() => setFix({ kind: "all", deviceID: "", returns, scopeID: devices.scope_id })}>Review corrections</button>
+      </p> : null}
+      {/* An open fix is for the tab visit and the network it was opened in. */}
+      {fix !== null && fix.returns === returns && fix.scopeID === devices.scope_id && devices.scope_id !== undefined && onChanged !== undefined ? (
+        <FixDialog labelledBy={fix.kind === "split" ? "device-split-title" : "device-correction-title"} onClose={() => setFix(null)} fallback={listHeading}>
+          {(fix.kind === "merge" || fix.kind === "all") && correctionClient !== undefined && loadMerges !== undefined
+            ? <DeviceCorrectionPanel key={`merge-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} initialSourceID={fix.deviceID} />
             : null}
-          {fix.kind === "split" && splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined
-            ? <DeviceSplitPanel scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} initialSourceID={fix.deviceID} />
+          {(fix.kind === "split" || fix.kind === "all") && splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined
+            ? <DeviceSplitPanel key={`split-${devices.scope_id}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} initialSourceID={fix.deviceID} />
             : null}
         </FixDialog>
       ) : null}

@@ -20,9 +20,13 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
   useLayoutEffect(() => {
     if (!open || trigger.current === null) return;
     const at = trigger.current.getBoundingClientRect();
-    const height = menu.current?.offsetHeight ?? 0;
-    const below = at.bottom + 4 + height <= window.innerHeight;
-    setPlace({ position: "fixed", right: Math.max(8, window.innerWidth - at.right), ...(below ? { top: at.bottom + 4 } : { bottom: window.innerHeight - at.top + 4 }) });
+    const height = menu.current?.scrollHeight ?? 0;
+    const roomBelow = window.innerHeight - at.bottom - 12, roomAbove = at.top - 12;
+    // Below when it fits there or there is more room below; otherwise above.
+    // Where neither side fits it, it scrolls within the larger one.
+    const below = height <= roomBelow || roomBelow >= roomAbove;
+    setPlace({ position: "fixed", right: Math.max(8, window.innerWidth - at.right), maxHeight: Math.max(48, below ? roomBelow : roomAbove), overflowY: "auto",
+      ...(below ? { top: at.bottom + 4 } : { bottom: window.innerHeight - at.top + 4 }) });
   }, [open, trigger]);
 
   useEffect(() => {
@@ -66,28 +70,36 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
 }
 
 // A modal over the page for one record's fix. Escape or Close returns focus
-// to where it was opened from; Tab stays inside.
-export function FixDialog({ labelledBy, onClose, children }: { labelledBy: string; onClose: () => void; children: ReactNode }) {
+// to where it was opened from, or to fallback if that is gone; Tab stays
+// inside.
+export function FixDialog({ labelledBy, onClose, fallback, children }: { labelledBy: string; onClose: () => void; fallback?: RefObject<HTMLElement | null>; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const opener = useRef<Element | null>(null);
   useEffect(() => {
     opener.current = document.activeElement;
     box.current?.querySelector<HTMLElement>("h2[tabindex]")?.focus();
-    return () => { if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus(); };
-  }, []);
+    return () => {
+      if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
+      else fallback?.current?.focus();
+    };
+  }, [fallback]);
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
     if (event.key !== "Tab") return;
     const focusable = [...(box.current?.querySelectorAll<HTMLElement>("button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex='0']") ?? [])];
     const first = focusable[0], last = focusable[focusable.length - 1];
-    if (first === undefined || last === undefined) return;
-    if (event.shiftKey && (document.activeElement === first || !box.current?.contains(document.activeElement))) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    if (first === undefined || last === undefined) { event.preventDefault(); return; }
+    const at = focusable.indexOf(document.activeElement as HTMLElement);
+    // From a heading or other untabbable element, Tab goes to the first
+    // control and Shift+Tab to the last; at either end it wraps.
+    if (at === -1) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
+    else if (event.shiftKey && at === 0) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && at === focusable.length - 1) { event.preventDefault(); first.focus(); }
   }
   return <div className="fix-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
     <div ref={box} className="fix-dialog" role="dialog" aria-modal="true" aria-labelledby={labelledBy} onKeyDown={onKeyDown}>
-      <button type="button" className="quiet-button fix-dialog-close" onClick={onClose}>Close</button>
       {children}
+      <button type="button" className="quiet-button fix-dialog-close" onClick={onClose}>Close</button>
     </div>
   </div>;
 }

@@ -60,3 +60,20 @@ describe("DeviceSplitPanel", () => {
     expect(splitObservation).not.toHaveBeenCalled();
   });
 });
+
+describe("DeviceSplitPanel destination", () => {
+  it("forgets a destination that leaves the list, and never sends it", async () => {
+    const splitObservation = vi.fn(async (sourceID: string, observationID: string, targetID?: string) => ({ source_device_id: sourceID, observation_id: observationID, target_device_id: targetID ?? "device.created", changed: true }));
+    const loadSplits = async (): Promise<DeviceSplitList> => ({ configured: true, scope_id: "scope.home", splits: [] });
+    const { rerender } = render(<DeviceSplitPanel scopeID="scope.home" devices={devices} client={client(splitObservation)} loadSplits={loadSplits} loadDetail={async () => detail} onChanged={vi.fn()} initialSourceID="device.a" />);
+    await waitFor(() => expect(screen.getByLabelText("Observation to separate")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText("Observation to separate"), { target: { value: "obs.one" } });
+    fireEvent.change(screen.getByLabelText("Where it belongs"), { target: { value: "device.b" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review split" }));
+    expect(screen.getByRole("heading", { name: "Confirm observation split" })).toBeTruthy();
+    rerender(<DeviceSplitPanel scopeID="scope.home" devices={[devices[0]!]} client={client(splitObservation)} loadSplits={loadSplits} loadDetail={async () => detail} onChanged={vi.fn()} initialSourceID="device.a" />);
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Confirm observation split" })).toBeNull());
+    expect((screen.getByLabelText("Where it belongs") as HTMLSelectElement).value).toBe("");
+    expect(splitObservation).not.toHaveBeenCalled();
+  });
+});

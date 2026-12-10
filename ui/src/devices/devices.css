@@ -150,3 +150,5 @@
 .fix-dialog { position: relative; width: min(760px, 100%); max-height: calc(100vh - 48px); overflow: auto; border-radius: 20px; background: #fbfaf5; box-shadow: 0 24px 60px rgba(38,41,35,.25); }
 .fix-dialog > .product-card { margin: 0; border: 0; box-shadow: none; }
 .fix-dialog-close { position: absolute; top: 14px; right: 18px; z-index: 1; }
+.device-corrections-link { margin: 0; text-align: right; }
+.fix-dialog > .product-card + .product-card { border-top: 1px solid #e6e3da; border-radius: 0; }

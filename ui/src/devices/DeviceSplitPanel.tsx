@@ -63,11 +63,16 @@ export function DeviceSplitPanel({ scopeID, devices, client, loadSplits, loadDet
     observations.set(id, [...(observations.get(id) ?? []), item]);
   }
   const selected = observations.get(observationID);
-  const canReview = splits.status === "ready" && detail.status === "ready" && selected !== undefined && selected.length > 0 && sourceID !== targetID;
+  // A destination that left the list is no destination: the picker shows
+  // "Create a separate device", and the review must not name it either.
+  const targetListed = targetID === "" || devices.some((device) => device.id === targetID && device.id !== sourceID);
+  useEffect(() => { if (!targetListed) { setTargetID(""); setReview(null); } }, [targetListed]);
+  const canReview = splits.status === "ready" && detail.status === "ready" && selected !== undefined && selected.length > 0 && sourceID !== targetID && targetListed;
 
   async function apply(): Promise<void> {
     if (review === null || pending || splits.status !== "ready") return;
-    if (review.action === "split" && (review.sourceID !== sourceID || review.observationID !== observationID || review.targetID !== targetID || !observations.has(review.observationID))) {
+    if (review.action === "split" && (review.sourceID !== sourceID || review.observationID !== observationID || review.targetID !== targetID || !observations.has(review.observationID) ||
+      (review.targetID !== "" && !devices.some((device) => device.id === review.targetID)))) {
       setError("The selected evidence changed. Refresh and review this observation again.");
       return;
     }

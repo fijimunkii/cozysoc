@@ -162,3 +162,26 @@ describe("DevicesPage labels", () => {
     expect(screen.queryByRole("heading", { name: "Group duplicate devices" })).toBeNull();
   });
 });
+
+describe("DevicesPage corrections without a record", () => {
+  it("reviews the corrections in effect, with their undo, even when no device is listed", async () => {
+    const empty = parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T12:00:00Z", devices: [], truncated: false });
+    const loadMerges = vi.fn(async () => ({ configured: true as const, scope_id: "scope.home", merges: [{ source_device_id: "device.old", target_device_id: "device.new", created_at: "2026-09-10T11:00:00Z" }] }));
+    const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    render(<DevicesPage devices={empty} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review corrections" }));
+    expect(screen.getByRole("dialog", { name: "Group duplicate devices" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Review undo" })).toBeTruthy();
+  });
+
+  it("drops an open fix when the network changes", () => {
+    const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+    const { rerender } = render(<DevicesPage devices={devices} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review corrections" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    const moved = parseDeviceList({ ...devices, scope_id: "scope.other" });
+    rerender(<DevicesPage devices={moved} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
