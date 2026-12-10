@@ -45,7 +45,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
   // The record fix open in a dialog, for the tab visit it was opened in.
-  const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined } | null>(null);
+  const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined; applied?: true } | null>(null);
   // Each panel says when it is applying a change; the dialog stays as it is
   // until both are done.
   const [mergeBusy, setMergeBusy] = useState(false);
@@ -53,13 +53,13 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const fixBusy = mergeBusy || splitBusy;
   // An open fix is for the tab visit and network it was opened in; once
   // either changes it is dropped, so it cannot come back by itself.
-  // A change being applied keeps it open, so its outcome is shown.
-  const fixOpen = fix !== null && (fixBusy || (fix.returns === returns && fix.scopeID === listed.scope_id));
+  // Once a change has been applied in it, the dialog stays until it is
+  // closed, through returns to the tab, so its outcome stays in view; only
+  // a change of network drops it, and not while a change is applied.
+  const fixOpen = fix !== null && (fixBusy || (fix.scopeID === listed.scope_id && (fix.applied === true || fix.returns === returns)));
   useEffect(() => {
     if (fix === null) return;
-    // A return to the tab while a change is applied keeps the dialog for
-    // this visit, so the outcome stays in view.
-    if (fixBusy && fix.returns !== returns) setFix({ ...fix, returns });
+    if (fixBusy && fix.applied !== true) setFix({ ...fix, applied: true });
     else if (!fixOpen && !fixBusy) setFix(null);
   }, [fix, fixOpen, fixBusy, returns]);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);

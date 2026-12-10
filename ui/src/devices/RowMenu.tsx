@@ -25,7 +25,11 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
     // Below when it fits there or there is more room below; otherwise above.
     // Where neither side fits it, it scrolls within the larger one.
     const below = height <= roomBelow || roomBelow >= roomAbove;
-    setPlace({ position: "fixed", right: Math.max(8, window.innerWidth - at.right), maxHeight: Math.max(48, below ? roomBelow : roomAbove), overflowY: "auto",
+    // Its right edge meets the button's, unless that would push it past the
+    // window's left edge.
+    const width = menu.current?.offsetWidth ?? 0;
+    const across = at.right - width < 8 ? { left: 8 } : { right: Math.max(8, window.innerWidth - at.right) };
+    setPlace({ position: "fixed", ...across, maxHeight: Math.max(48, below ? roomBelow : roomAbove), overflowY: "auto",
       ...(below ? { top: at.bottom + 4 } : { bottom: window.innerHeight - at.top + 4 }) });
   }, [open, trigger]);
 
