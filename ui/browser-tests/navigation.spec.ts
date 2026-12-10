@@ -33,6 +33,7 @@ test("primary sections keep focus and pass automated accessibility checks", asyn
     await expect(page.getByRole("status", { name: "Synthetic demo data" })).toBeVisible();
     await checkPage(page, section.button);
   }
+  await page.getByRole("button", { name: /^Device Watch/ }).press("Enter");
   await page.getByRole("button", { name: "View devices" }).press("Enter");
   await expect(page.getByRole("heading", { name: sections[1].heading })).toBeFocused();
 });

@@ -30,21 +30,28 @@ test("live diagnostics load only on request while the other cards read by themse
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
+  const tile = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
+  // The cards that only read stored state or a saved connection have answered without a click.
+  await expect(tile("Device deletions")).toContainText("None pending");
+  await tile("Device Watch").click();
   await expect(page.getByRole("heading", { name: "What this capability collects" })).toBeVisible();
   await expect(page.getByText("Local macOS ARP and IPv6 neighbor caches for the enrolled network interface.")).toBeVisible();
   await expect(page.getByText("Packet payloads and browsing history.")).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Diagnostic preview" })).toBeVisible();
-  // The cards that only read stored state or a saved connection have answered without a click.
-  await expect(page.getByText("No device deletions are pending, stuck or recently completed.")).toBeVisible();
-  // The external services are asked nothing until the person checks.
-  await expect(page.getByRole("button", { name: "Check AdGuard Home status" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Check OPNsense status" })).toBeVisible();
-  await expect(page.getByText("No network scope is enrolled for router reports.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Read / })).toHaveCount(0);
   // Secondary capability detail is one disclosure away.
   await expect(page.getByText("Candidate; release validation is still pending.").first()).toBeHidden();
   await page.getByText("Platform support, resources and permissions").first().click();
   await expect(page.getByText("Candidate; release validation is still pending.").first()).toBeVisible();
+  await tile("Device deletions").click();
+  await expect(page.getByText("No device deletions are pending, stuck or recently completed.")).toBeVisible();
+  // The external services are asked nothing until the person checks.
+  await tile("AdGuard Home").click();
+  await expect(page.getByRole("button", { name: "Check AdGuard Home status" })).toBeVisible();
+  await tile("OPNsense").click();
+  await expect(page.getByRole("button", { name: "Check OPNsense status" })).toBeVisible();
+  await expect(page.getByText("No network scope is enrolled for router reports.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Read / })).toHaveCount(0);
+  await tile("Diagnostics").click();
+  await expect(page.getByRole("heading", { name: "Diagnostic preview" })).toBeVisible();
   expect(previewReads).toBe(0);
   await page.getByRole("button", { name: "Preview diagnostics" }).click();
   await expect(page.getByRole("button", { name: "Save preview as JSON" })).toBeVisible();

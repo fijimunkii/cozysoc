@@ -1,5 +1,5 @@
-import { useContext, useState } from "react";
-import { TabReturns, useAutoRead, type ExternalConnection } from "../auto-read";
+import { isValidElement, useContext, useRef, useState, type ReactNode } from "react";
+import { TabReturns, useAutoRead, type AutoReadResult, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
@@ -12,7 +12,7 @@ import type { DeviceNamesClient, DeviceNamesSettingLoader } from "../quality/dev
 import type { AutomaticControlClient } from "../quality/automatic-checks";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import { deletionRecordText } from "../devices/DeviceDeletionPanel";
-import { loadDeviceDeletionsFromWeb, type DeviceDeletionStatusLoader } from "../devices/deletion";
+import { loadDeviceDeletionsFromWeb, type DeviceDeletionList, type DeviceDeletionStatusLoader } from "../devices/deletion";
 import { controllerBuildLabel } from "../build-channel";
 import "./tools.css";
 
@@ -45,27 +45,20 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   // Raised when an approved router collection answers, so the saved router
   // reports below are read again without waiting for the page's refresh.
   const [routerCollections, setRouterCollections] = useState(0);
-  return (
-    <div className="tools-stack">
-      <section className="product-card tools-controller" aria-labelledby="controller-title">
-        <div>
-          <p className="eyebrow">Controller</p>
-          <h2 id="controller-title">Local Cozy SOC controller</h2>
-          <details className="card-limits">
-            <summary>What is left out here</summary>
-            <p>Runtime identity is intentionally minimized here. Process IDs and controller credentials never enter the browser.</p>
-          </details>
-        </div>
-        <dl className="tools-facts">
-          <Fact label="Build" value={`${tools.status.controller_version} · ${controllerBuildLabel(tools.status.build_channel)}`} />
-          <Fact label="Started" value={formatTimestamp(tools.status.started_at)} />
-          <Fact label="Config schema" value={`v${tools.status.config_schema_version}`} />
-          <Fact label="Management transport" value="Protected local Unix socket" />
-        </dl>
-      </section>
-
-      {mode === "live" && deviceNames ? <DeviceNamesSettingPanel key={`device-names-${returns}`} load={deviceNames.load} client={deviceNames.client} control={deviceNames.control} /> : null}
-      <section className="product-card tools-storage" aria-labelledby="storage-title">
+  const deletions = useAutoRead(mode === "live" ? loadDeletions ?? loadDeviceDeletionsFromWeb : noDeletions);
+  const capabilityCard = (id: string) => {
+    const capability = tools.capabilities.find((item) => item.id === id);
+    return capability ? <CapabilityCard key={capability.id} capability={capability} onNavigate={onNavigate} /> : null;
+  };
+  const tiles: ToolTile[] = [
+    { id: "controller", name: "Controller", icon: "controller", status: { text: "Running", tone: "good" }, detail: tools.status.controller_version,
+      panel: <ControllerCard tools={tools} /> },
+    ...(mode === "live" && deviceNames ? [{ id: "device-names", name: "Device names", icon: "names" as const, status: <DeviceNamesStatus load={deviceNames.load} />,
+      detail: "From devices and your router",
+      panel: <DeviceNamesSettingPanel key={`device-names-${returns}`} load={deviceNames.load} client={deviceNames.client} control={deviceNames.control} /> }] : []),
+    { id: "storage", name: "Storage", icon: "storage", status: storageStatus(storage, mode),
+      detail: storage ? `${formatBytes(storage.used_bytes)} of ${formatBytes(storage.max_bytes)}` : "Database and retention",
+      panel: <section className="product-card tools-storage" aria-labelledby="storage-title">
         <p className="eyebrow">Local data</p>
         <h2 id="storage-title">Storage and retention</h2>
         {storage ? <StorageFacts storage={storage} settingShown={showRetention} /> : <>
@@ -73,31 +66,167 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
           {mode === "live" && onRetryStorage ? <button type="button" className="primary-action" onClick={onRetryStorage}>Retry storage read</button> : null}
         </>}
         {showRetention ? <RetentionSettingsPanel key={`retention-${returns}`} client={retentionClient} load={loadRetention} onChanged={onRetryStorage} /> : null}
-      </section>
-
-      {mode === "live" ? <DeviceDeletionsCard load={loadDeletions ?? loadDeviceDeletionsFromWeb} /> : null}
-
-      <AdGuardStatusPanel key={`adguard-${returns}`} mode={mode} connection={externalConnection(tools, "adguard-home")} />
-      <OPNsenseStatusPanel key={`opnsense-${returns}`} mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} />
-      <OPNsenseNeighborHistoryPanel mode={mode} collected={routerCollections} />
-      <DiagnosticsPanel key={`diagnostics-${returns}`} mode={mode} />
-
+      </section> },
+    ...(mode === "live" ? [{ id: "deletions", name: "Device deletions", icon: "deletions" as const, status: deletionsStatus(deletions), detail: "Removing deleted devices",
+      panel: <DeviceDeletionsCard read={deletions} /> }] : []),
+    { id: "adguard", name: "AdGuard Home", icon: "shield", status: serviceStatus(tools, "adguard-home"), detail: "DNS filtering reports",
+      panel: <><AdGuardStatusPanel key={`adguard-${returns}`} mode={mode} connection={externalConnection(tools, "adguard-home")} />{capabilityCard("adguard-home")}</> },
+    { id: "opnsense", name: "OPNsense", icon: "router", status: serviceStatus(tools, "opnsense"), detail: "Router reports",
+      panel: <>
+        <OPNsenseStatusPanel key={`opnsense-${returns}`} mode={mode} connection={externalConnection(tools, "opnsense")} onCollected={() => setRouterCollections((value) => value + 1)} />
+        <OPNsenseNeighborHistoryPanel mode={mode} collected={routerCollections} />
+        {capabilityCard("opnsense")}
+      </> },
+    ...tools.capabilities.filter((item) => item.id !== "opnsense" && item.id !== "adguard-home").map((capability) => ({
+      id: `capability-${capability.id}`, name: capability.display_name, icon: capability.id === "device-watch" ? "watch" as const : "capability" as const,
+      status: capabilityStatus(capability), detail: ownershipLabel(capability.ownership), panel: capabilityCard(capability.id) })),
+    { id: "diagnostics", name: "Diagnostics", icon: "diagnostics", status: { text: "On request", tone: "neutral" }, detail: "A support report you review first",
+      panel: <DiagnosticsPanel key={`diagnostics-${returns}`} mode={mode} /> },
+  ];
+  return (
+    <div className="tools-stack">
+      <ToolTiles tiles={tiles} />
       {tools.capabilities.length === 0 ? (
         <section className="product-card empty-product-state">
           <h2>No capabilities are registered</h2>
           <p>The controller is reachable, but its validated capability catalog is empty.</p>
         </section>
-      ) : tools.capabilities.map((capability) => (
-        <CapabilityCard key={capability.id} capability={capability} onNavigate={onNavigate} />
-      ))}
+      ) : null}
     </div>
   );
 }
 
-// Deletions are stored on this computer, so their status reads when the card
-// appears and again with each refresh of the page.
-function DeviceDeletionsCard({ load }: { load: DeviceDeletionStatusLoader }) {
-  const { state, reading, reload } = useAutoRead(load);
+type Tone = "good" | "neutral" | "warn" | "unknown";
+interface TileStatus { text: string; tone: Tone }
+type TileIcon = "controller" | "names" | "storage" | "deletions" | "shield" | "router" | "watch" | "capability" | "diagnostics";
+interface ToolTile { id: string; name: string; icon: TileIcon; status: TileStatus | ReactNode; detail: string; panel: ReactNode }
+
+// The tools as a grid of tiles, each leading with its status, and one open at
+// a time below them. Closed panels stay mounted but hidden, so each reads
+// what it read before and keeps its state while another is open.
+function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const tileRefs = useRef(new Map<string, HTMLButtonElement>());
+  const close = (id: string) => { setOpen(null); tileRefs.current.get(id)?.focus(); };
+  return <>
+    <ul className="tool-tiles" aria-label="Tools">
+      {tiles.map((tile) => <li key={tile.id}>
+        <button type="button" className={`tool-tile${open === tile.id ? " tool-tile--open" : ""}`} aria-expanded={open === tile.id} aria-controls={`tool-panel-${tile.id}`}
+          ref={(node) => { if (node) tileRefs.current.set(tile.id, node); else tileRefs.current.delete(tile.id); }}
+          onClick={() => setOpen((current) => current === tile.id ? null : tile.id)}>
+          <span className="tool-tile__icon" aria-hidden="true"><Glyph icon={tile.icon} /></span>
+          <span className="tool-tile__name">{tile.name}</span>
+          <span className="tool-tile__detail">{tile.detail}</span>
+          {isStatus(tile.status) ? <StatusBadge status={tile.status} /> : tile.status}
+        </button>
+      </li>)}
+    </ul>
+    {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} className="tool-panel" role="region" aria-label={tile.name} hidden={open !== tile.id}
+      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(tile.id); } }}>
+      <div className="tool-panel__bar"><button type="button" className="quiet-button" onClick={() => close(tile.id)}>Close {tile.name}</button></div>
+      {tile.panel}
+    </div>)}
+  </>;
+}
+
+function isStatus(value: TileStatus | ReactNode): value is TileStatus {
+  return typeof value === "object" && value !== null && !isValidElement(value) && "tone" in value && "text" in value;
+}
+
+function StatusBadge({ status }: { status: TileStatus }) {
+  return <span className={`tool-badge tool-badge--${status.tone}`}>{status.text}</span>;
+}
+
+// The device-names setting, read as its panel reads it.
+function DeviceNamesStatus({ load }: { load: DeviceNamesSettingLoader }) {
+  const { state } = useAutoRead(load);
+  return <StatusBadge status={state.kind === "ready" ? (state.data.enabled ? { text: "On", tone: "good" } : { text: "Off", tone: "neutral" })
+    : state.kind === "error" ? { text: "Couldn't read", tone: "unknown" } : { text: "Reading…", tone: "unknown" }} />;
+}
+
+function storageStatus(storage: StorageOverview | null | undefined, mode: "live" | "demo"): TileStatus {
+  if (!storage) return mode === "live" ? { text: "Couldn't read", tone: "unknown" } : { text: "Not in the demo", tone: "unknown" };
+  if (storage.quota_state === "at-quota" || storage.filesystem_state === "full") return { text: "Full", tone: "warn" };
+  if (storage.retention_apply.state === "stuck") return { text: "Needs attention", tone: "warn" };
+  if (storage.quota_state === "pressure" || storage.filesystem_state === "pressure") return { text: "Low space", tone: "warn" };
+  return { text: "Within quota", tone: "good" };
+}
+
+// From the deletion list its card shows. A list cut short says only what it
+// holds, so it never reads as none pending.
+function deletionsStatus({ state }: AutoReadResult<DeviceDeletionList>): TileStatus {
+  if (state.kind === "loading") return { text: "Reading…", tone: "unknown" };
+  if (state.kind === "error") return { text: "Couldn't read", tone: "unknown" };
+  const stuck = state.data.deletions.filter((record) => record.state === "stuck").length;
+  const pending = state.data.deletions.filter((record) => record.state === "pending").length;
+  const more = state.data.truncated ? "+" : "";
+  if (stuck > 0) return { text: `${stuck.toLocaleString()}${more} stuck`, tone: "warn" };
+  if (pending > 0) return { text: `${pending.toLocaleString()}${more} in progress`, tone: "neutral" };
+  return state.data.truncated ? { text: "More than listed", tone: "unknown" } : { text: "None pending", tone: "good" };
+}
+
+// Whether a service is connected comes from its capability's intent; whether
+// it works, only from that capability's own verification.
+function serviceStatus(tools: ToolsSnapshot, id: string): TileStatus {
+  const capability = tools.capabilities.find((item) => item.id === id);
+  if (capability === undefined) return { text: "Unknown", tone: "unknown" };
+  if (capability.state.desired !== "enabled") return { text: "Not set up", tone: "neutral" };
+  if (capability.state.verification === "degraded" || capability.state.verification === "stale") return { text: "Needs attention", tone: "warn" };
+  return capability.state.verification === "verified" ? { text: "Connected · verified", tone: "good" } : { text: "Connected", tone: "neutral" };
+}
+
+function capabilityStatus(capability: ToolCapability): TileStatus {
+  if (capability.state.desired !== "enabled") return { text: "Off", tone: "neutral" };
+  switch (capability.state.verification) {
+    case "verified": return { text: "On · verified", tone: "good" };
+    case "degraded": case "stale": return { text: "Needs attention", tone: "warn" };
+    case "verifying": return { text: "Checking", tone: "neutral" };
+    default: return { text: "On · not verified", tone: "neutral" };
+  }
+}
+
+function Glyph({ icon }: { icon: TileIcon }) {
+  const paths: Record<TileIcon, ReactNode> = {
+    controller: <><rect x="4" y="5" width="16" height="6" rx="1.5" /><rect x="4" y="13" width="16" height="6" rx="1.5" /><path d="M7 8h.01M7 16h.01" /></>,
+    names: <><path d="M4 12V5h7l9 9-7 7-9-9z" /><path d="M8 9h.01" /></>,
+    storage: <><ellipse cx="12" cy="6" rx="7" ry="2.5" /><path d="M5 6v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6" /><path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" /></>,
+    deletions: <path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" />,
+    shield: <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z" />,
+    router: <><rect x="3" y="13" width="18" height="6" rx="1.5" /><path d="M8 13V9M16 13V9M7 16h.01M11 16h.01" /></>,
+    watch: <><circle cx="12" cy="12" r="3" /><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z" /></>,
+    capability: <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>,
+    diagnostics: <path d="M3 12h4l2-5 4 10 2-5h6" />,
+  };
+  return <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[icon]}</svg>;
+}
+
+function ControllerCard({ tools }: { tools: ToolsSnapshot }) {
+  return <section className="product-card tools-controller" aria-labelledby="controller-title">
+    <div>
+      <p className="eyebrow">Controller</p>
+      <h2 id="controller-title">Local Cozy SOC controller</h2>
+      <details className="card-limits">
+        <summary>What is left out here</summary>
+        <p>Runtime identity is intentionally minimized here. Process IDs and controller credentials never enter the browser.</p>
+      </details>
+    </div>
+    <dl className="tools-facts">
+      <Fact label="Build" value={`${tools.status.controller_version} · ${controllerBuildLabel(tools.status.build_channel)}`} />
+      <Fact label="Started" value={formatTimestamp(tools.status.started_at)} />
+      <Fact label="Config schema" value={`v${tools.status.config_schema_version}`} />
+      <Fact label="Management transport" value="Protected local Unix socket" />
+    </dl>
+  </section>;
+}
+
+// The demo reads no deletions; this stands in for the live read there.
+const noDeletions: DeviceDeletionStatusLoader = async () => ({ deletions: [], truncated: false });
+
+// Deletions are stored on this computer, so their status reads when the page
+// appears and again with each refresh of the page. The tile and the card show
+// the same read.
+function DeviceDeletionsCard({ read }: { read: AutoReadResult<DeviceDeletionList> }) {
+  const { state, reading, reload } = read;
   return <section className="product-card" aria-labelledby="device-deletions-title">
     <p className="eyebrow">Local data</p>
     <h2 id="device-deletions-title">Device deletions</h2>

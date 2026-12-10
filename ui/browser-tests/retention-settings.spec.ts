@@ -49,6 +49,7 @@ test("the standard retention setting previews, needs confirmation, reports an un
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: /^Storage/ }).click();
   await expect(page.getByRole("heading", { name: "Standard retention setting" })).toBeVisible();
   await expect(page.getByRole("radio", { name: "30 days (current) (default)" })).toBeChecked();
   await expect(page.getByRole("button", { name: /Refresh retention setting|Read deletion status/ })).toHaveCount(0);

@@ -47,6 +47,7 @@ test("AdGuard Home query history needs a separate bounded browser review", async
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   // Opening Tools asks the instance nothing; only the person's check does.
   await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: /^AdGuard Home/ }).click();
   const check = page.getByRole("button", { name: "Check AdGuard Home status" });
   await expect(check).toBeVisible();
   expect(statusReads).toBe(0); expect(reviews).toBe(0); expect(runs).toBe(0);
