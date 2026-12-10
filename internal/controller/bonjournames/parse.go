@@ -105,7 +105,31 @@ func hostLabel(owner string, address netip.Addr) (string, bool) {
 			return "", false
 		}
 	}
+	// Some devices announce a random identifier instead of a name.
+	if uuidLike(host) {
+		return "", false
+	}
 	return host, true
+}
+
+// uuidLike reports whether s is a UUID in its 8-4-4-4-12 hexadecimal form.
+func uuidLike(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i, c := range s {
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // ValidName reports whether s is a name this package keeps.

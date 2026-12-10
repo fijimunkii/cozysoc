@@ -23,15 +23,17 @@ type Datagram struct {
 var group = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251)}
 
 // Listen joins the multicast DNS group on one interface and passes each
-// datagram received on that interface to receive until ctx ends. It opens a
-// socket that shares port 5353 with the system's own responder and never
-// writes to it: nothing is sent, and the group is joined only on iface.
+// datagram received on that interface to receive until ctx ends. Its socket
+// is bound to the group address, so it receives only multicast datagrams and
+// never the unicast replies meant for the system's own responder, with which
+// it shares port 5353. It never writes: nothing is sent, and the group is
+// joined only on iface.
 func Listen(ctx context.Context, iface *net.Interface, receive func(Datagram)) error {
 	if iface == nil || receive == nil {
 		return errors.New("bonjour listener needs an interface and a receiver")
 	}
 	lc := net.ListenConfig{Control: shareSocket}
-	conn, err := lc.ListenPacket(ctx, "udp4", "0.0.0.0:5353")
+	conn, err := lc.ListenPacket(ctx, "udp4", "224.0.0.251:5353")
 	if err != nil {
 		return err
 	}

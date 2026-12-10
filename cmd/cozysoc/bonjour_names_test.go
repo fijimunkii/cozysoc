@@ -52,6 +52,7 @@ func bonjourFixture(t *testing.T) (*bonjourNames, *[]recorded, *int, *time.Time,
 		},
 		Now: func() time.Time { return now },
 	}}
+	b.deps.Where = func(context.Context) (bonjourListening, bool) { return at, true }
 	return b, &got, &reads, &now, at
 }
 
@@ -137,4 +138,28 @@ func TestBonjourListenerDoesNotStartWhenOff(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	b.Run(ctx)
+}
+
+func TestBonjourNamesStopTheMomentNamesAreTurnedOff(t *testing.T) {
+	b, got, _, _, at := bonjourFixture(t)
+	b.deps.Where = func(context.Context) (bonjourListening, bool) { return bonjourListening{}, false }
+	b.heard(context.Background(), at, bonjournames.Datagram{Source: netip.MustParseAddr("192.168.1.171"), InterfaceIndex: 11, Data: announcement(t, "Meross Smart Plug-2", "192.168.1.171")})
+	if len(*got) != 0 {
+		t.Fatalf("kept a name after names were turned off: %+v", *got)
+	}
+}
+
+func TestBonjourNamesAreRateLimitedPerAddress(t *testing.T) {
+	b, got, _, now, at := bonjourFixture(t)
+	ctx := context.Background()
+	src := netip.MustParseAddr("192.168.1.171")
+	for i, name := range []string{"One", "Two", "Three"} {
+		b.heard(ctx, at, bonjournames.Datagram{Source: src, InterfaceIndex: 11, Data: announcement(t, name, "192.168.1.171")})
+		if i == 1 {
+			*now = now.Add(bonjourRateLimit)
+		}
+	}
+	if len(*got) != 2 || (*got)[0].name != "One" || (*got)[1].name != "Three" {
+		t.Fatalf("recorded %+v", *got)
+	}
 }

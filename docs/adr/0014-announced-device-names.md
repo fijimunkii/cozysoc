@@ -23,24 +23,29 @@ address.
 
 1. **Passive.** The listener joins the multicast DNS group (224.0.0.251, port
    5353, shared with the system's own responder) on the enrolled interface
-   only and never sends: no question, no announcement, no reply. It receives
-   what reaches the Mac anyway.
+   only and never sends: no question, no announcement, no reply. Its socket is
+   bound to the group address, so it receives only multicast datagrams that
+   reach the Mac anyway, never unicast replies meant for the system responder.
 2. **When.** It runs while Device Watch is on and the device-names setting
    (ADR 0013 §1) is on, which is the default. It needs no automatic-checks
-   approval, because it sends nothing. Turning either off stops it.
+   approval, because it sends nothing. Turning either off stops it: the
+   listener is stopped at the next 30-second poll, and no name is kept from
+   the moment either is off, because each is checked again before a name is
+   stored.
 3. **Only a device's own name.** A datagram counts only if it arrived on the
    enrolled interface from an IPv4 address inside the enrolled prefixes, is a
    well-formed response, and carries an A record `<name>.local.` whose address
    is the sender's own. A device cannot name another address.
 4. **The name.** The single label before `.local.`: readable UTF-8 text of 1
    to 63 bytes, with no control or format characters and no backslash, not
-   only white space, not `localhost`, and not a spelling of the address.
+   only white space, not `localhost`, not a spelling of the address, and not a
+   UUID, which some devices announce in place of a name.
 5. **Which device.** The device seen at the sender's address most recently,
    within the device list's visible window (three minutes), as for router
    names. An address seen earlier may since belong to another device.
 6. **Storage and lifetime.** One row per device and address in
-   `device_announced_names`, like router names: written at most every ten
-   minutes for the same name, deleted with the device, read only within the
+   `device_announced_names`, like router names: written at most once a minute
+   per address, and at most every ten minutes for the same name, deleted with the device, read only within the
    standard retention and before its stored expiry, and clamped when the
    retention shortens. Not part of a settings backup.
 7. **Display.** A device is named by the user's label, then **This Mac**,

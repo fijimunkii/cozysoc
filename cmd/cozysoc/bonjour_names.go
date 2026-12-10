@@ -20,6 +20,7 @@ const (
 	bonjourPoll       = 30 * time.Second
 	bonjourDeviceTTL  = time.Minute
 	bonjourMemoryTime = storage.AnnouncedNameRefresh
+	bonjourRateLimit  = time.Minute
 )
 
 // bonjourListening is where the listener runs: one interface, its IPv4
@@ -60,7 +61,12 @@ type bonjourNames struct {
 	devices   []routerNameDevice
 	devicesAt time.Time
 	devScope  string
-	recent    map[netip.Addr]heardName
+	recent    map[heardKey]heardName
+}
+
+type heardKey struct {
+	scope   string
+	address netip.Addr
 }
 
 type heardName struct {
@@ -105,8 +111,10 @@ func (b *bonjourNames) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-done:
-			// The listener ended on its own, as on an error. It is started
-			// again only at the next poll, never in a tight loop.
+			// The listener ended on its own, as on an error. Its context is
+			// released, and it is started again only at the next poll, never
+			// in a tight loop.
+			stop()
 			running, done = false, nil
 			select {
 			case <-ctx.Done():
@@ -128,8 +136,11 @@ func (b *bonjourNames) heard(ctx context.Context, at bonjourListening, d bonjour
 		return
 	}
 	name, now := names[0], b.deps.Now().UTC()
+	key := heardKey{scope: at.scopeID, address: d.Source}
 	b.mu.Lock()
-	if last, ok := b.recent[d.Source]; ok && last.name == name && now.Sub(last.at) < bonjourMemoryTime && !now.Before(last.at) {
+	// One write per address a minute at most, whatever it announces, and the
+	// same name only every bonjourMemoryTime.
+	if last, ok := b.recent[key]; ok && !now.Before(last.at) && (now.Sub(last.at) < bonjourRateLimit || last.name == name && now.Sub(last.at) < bonjourMemoryTime) {
 		b.mu.Unlock()
 		return
 	}
@@ -153,14 +164,19 @@ func (b *bonjourNames) heard(ctx context.Context, at bonjourListening, d bonjour
 	if !ok {
 		return
 	}
+	// Device Watch or the setting may have been turned off since the last
+	// poll: nothing is kept once either is off.
+	if where, on := b.deps.Where(ctx); !on || !where.same(at) {
+		return
+	}
 	if _, err := b.deps.Record(ctx, at.scopeID, device, d.Source, name); err != nil {
 		return
 	}
 	b.mu.Lock()
 	if b.recent == nil {
-		b.recent = map[netip.Addr]heardName{}
+		b.recent = map[heardKey]heardName{}
 	}
-	b.recent[d.Source] = heardName{name: name, at: now}
+	b.recent[key] = heardName{name: name, at: now}
 	b.mu.Unlock()
 }
 

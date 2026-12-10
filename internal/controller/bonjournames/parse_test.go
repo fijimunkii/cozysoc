@@ -48,7 +48,7 @@ func TestOwnNamesRefusesQueriesMalformedAndUnreadableNames(t *testing.T) {
 		t.Fatalf("a query named %q", got)
 	}
 	response := dnsmessage.Header{Response: true}
-	for _, owner := range []string{"a.b.local.", "192-168-1-171.local.", "localhost.local.", "   .local."} {
+	for _, owner := range []string{"a.b.local.", "192-168-1-171.local.", "localhost.local.", "   .local.", "4107e9b7-c3c7-4d3b-8707-f58a5ea39eef.local."} {
 		if got := OwnNames(announce(t, response, []dnsmessage.Resource{a(owner, "192.168.1.171")}, nil), plug); len(got) != 0 {
 			t.Errorf("%s named %q", owner, got)
 		}
