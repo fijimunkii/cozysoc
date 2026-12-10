@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createDoubt, useAutoRead } from "../auto-read";
 import { automaticDoubt, ReviewDetails } from "../quality/AutomaticChecksPanel";
 import type { AutomaticControlClient, AutomaticReview } from "../quality/automatic-checks";
-import type { DeviceNamesClient, DeviceNamesSettingLoader } from "../quality/device-names";
+import type { DeviceNamesClient, DeviceNamesSetting, DeviceNamesSettingLoader } from "../quality/device-names";
 import { SetupRequestError } from "../setup/setup";
 
 // Raised when a change to the setting ends with an unknown outcome.
@@ -12,12 +12,15 @@ export interface DeviceNamesSettingPanelProps {
   load: DeviceNamesSettingLoader;
   client: DeviceNamesClient;
   control: AutomaticControlClient;
+  // Told what this panel shows of the setting: its value, or null while it is
+  // being read, is doubted, or could not be read ("error").
+  onShown?: ((shown: DeviceNamesSetting | null | "error") => void) | undefined;
 }
 
 // Device names (ADR 0013) are on unless turned off here. The switch pauses or
 // resumes lookups at once. An approval made before device names existed does
 // not cover them, so the first time they need its one review.
-export function DeviceNamesSettingPanel({ load, client, control }: DeviceNamesSettingPanelProps) {
+export function DeviceNamesSettingPanel({ load, client, control, onShown }: DeviceNamesSettingPanelProps) {
   const { state, doubted, show, reload, answeredRaise } = useAutoRead(load, { doubt: deviceNamesDoubt });
   useEffect(() => {
     if (!doubted && state.kind === "ready") deviceNamesDoubt.settle(answeredRaise);
@@ -26,6 +29,8 @@ export function DeviceNamesSettingPanel({ load, client, control }: DeviceNamesSe
   const [review, setReview] = useState<AutomaticReview | null>(null);
   const [notice, setNotice] = useState<{ text: string; alert: boolean } | null>(null);
   const setting = state.kind === "ready" && !doubted ? state.data : null;
+  const shown = setting ?? (state.kind === "error" && !doubted ? "error" : null);
+  useEffect(() => { onShown?.(shown); }, [onShown, shown]);
 
   async function act(run: () => Promise<void>, onError: (error: unknown) => void) {
     if (busy) return;

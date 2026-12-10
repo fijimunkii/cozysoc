@@ -82,6 +82,35 @@ describe("ToolsPage tiles", () => {
     fireEvent.click(controller);
     fireEvent.click(controller);
     expect(controller.getAttribute("aria-expanded")).toBe("false");
+    // Escape on the tile itself closes its open card.
+    fireEvent.click(controller);
+    fireEvent.keyDown(controller, { key: "Escape" });
+    expect(controller.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("follow a change made in the device-names card", async () => {
+    const setDeviceNames = vi.fn(async (enabled: boolean) => ({ enabled, approval_on: false, included: false }));
+    await act(async () => {
+      render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined}
+        deviceNames={{ load: async () => ({ enabled: true, approval_on: false, included: false }), client: { setDeviceNames }, control: { review: vi.fn(), decide: vi.fn() } as never }} />);
+    });
+    expect(badge("Device names")).toBe("On");
+    openTool("Device names");
+    await act(async () => fireEvent.click(screen.getByRole("checkbox", { name: "Find device names automatically" })));
+    expect(setDeviceNames).toHaveBeenCalledWith(false);
+    expect(badge("Device names")).toBe("Off");
+  });
+
+  it("announce a closed tool that needs a look, and call a volume of unknown space unknown", async () => {
+    await act(async () => {
+      render(<ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} storage={parseStorageOverview(storageRaw({ filesystem_state: "unavailable", filesystem_supported: false }))}
+        mode="live" loadDeletions={async () => { throw new Error("private"); }} onNavigate={() => undefined} />);
+    });
+    expect(badge("Storage")).toBe("Volume space unknown");
+    const region = screen.getAllByRole("status").find((node) => node.classList.contains("visually-hidden"))!;
+    expect(region.textContent).toContain("Storage: Volume space unknown.");
+    expect(region.textContent).toContain("Device deletions: Couldn't read.");
+    expect(region.textContent).not.toContain("Controller");
   });
 });
 

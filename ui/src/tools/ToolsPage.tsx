@@ -1,4 +1,4 @@
-import { isValidElement, useContext, useRef, useState, type ReactNode } from "react";
+import { useContext, useRef, useState, type ReactNode } from "react";
 import { TabReturns, useAutoRead, type AutoReadResult, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
@@ -8,7 +8,7 @@ import { OPNsenseStatusPanel } from "./OPNsenseStatusPanel";
 import { OPNsenseNeighborHistoryPanel } from "./OPNsenseNeighborHistoryPanel";
 import { RetentionSettingsPanel } from "./RetentionSettingsPanel";
 import { DeviceNamesSettingPanel } from "./DeviceNamesSettingPanel";
-import type { DeviceNamesClient, DeviceNamesSettingLoader } from "../quality/device-names";
+import type { DeviceNamesClient, DeviceNamesSetting, DeviceNamesSettingLoader } from "../quality/device-names";
 import type { AutomaticControlClient } from "../quality/automatic-checks";
 import type { RetentionSettingsClient, RetentionSettingsLoader } from "./retention";
 import { deletionRecordText } from "../devices/DeviceDeletionPanel";
@@ -46,6 +46,9 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   // reports below are read again without waiting for the page's refresh.
   const [routerCollections, setRouterCollections] = useState(0);
   const deletions = useAutoRead(mode === "live" ? loadDeletions ?? loadDeviceDeletionsFromWeb : noDeletions);
+  // What the device-names card shows of its setting, so the tile says the
+  // same, a change made in the card included.
+  const [namesShown, setNamesShown] = useState<DeviceNamesSetting | null | "error">(null);
   const capabilityCard = (id: string) => {
     const capability = tools.capabilities.find((item) => item.id === id);
     return capability ? <CapabilityCard key={capability.id} capability={capability} onNavigate={onNavigate} /> : null;
@@ -53,9 +56,9 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
   const tiles: ToolTile[] = [
     { id: "controller", name: "Controller", icon: "controller", status: { text: "Running", tone: "good" }, detail: tools.status.controller_version,
       panel: <ControllerCard tools={tools} /> },
-    ...(mode === "live" && deviceNames ? [{ id: "device-names", name: "Device names", icon: "names" as const, status: <DeviceNamesStatus load={deviceNames.load} />,
+    ...(mode === "live" && deviceNames ? [{ id: "device-names", name: "Device names", icon: "names" as const, status: namesStatus(namesShown),
       detail: "From devices and your router",
-      panel: <DeviceNamesSettingPanel key={`device-names-${returns}`} load={deviceNames.load} client={deviceNames.client} control={deviceNames.control} /> }] : []),
+      panel: <DeviceNamesSettingPanel key={`device-names-${returns}`} load={deviceNames.load} client={deviceNames.client} control={deviceNames.control} onShown={setNamesShown} /> }] : []),
     { id: "storage", name: "Storage", icon: "storage", status: storageStatus(storage, mode),
       detail: storage ? `${formatBytes(storage.used_bytes)} of ${formatBytes(storage.max_bytes)}` : "Database and retention",
       panel: <section className="product-card tools-storage" aria-labelledby="storage-title">
@@ -99,28 +102,34 @@ export function ToolsPage({ tools, storage, storageError, mode = "demo", onRetry
 type Tone = "good" | "neutral" | "warn" | "unknown";
 interface TileStatus { text: string; tone: Tone }
 type TileIcon = "controller" | "names" | "storage" | "deletions" | "shield" | "router" | "watch" | "capability" | "diagnostics";
-interface ToolTile { id: string; name: string; icon: TileIcon; status: TileStatus | ReactNode; detail: string; panel: ReactNode }
+interface ToolTile { id: string; name: string; icon: TileIcon; status: TileStatus; detail: string; panel: ReactNode }
 
 // The tools as a grid of tiles, each leading with its status, and one open at
 // a time below them. Closed panels stay mounted but hidden, so each reads
-// what it read before and keeps its state while another is open.
+// what it read before and keeps its state while another is open. A closed
+// card's own alerts are hidden with it, so a status region announces every
+// tile that needs a look or could not be read.
 function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const tileRefs = useRef(new Map<string, HTMLButtonElement>());
   const close = (id: string) => { setOpen(null); tileRefs.current.get(id)?.focus(); };
+  const attention = tiles.filter((tile) => tile.status.tone === "warn" || (tile.status.tone === "unknown" && tile.status.text !== "Reading…"))
+    .map((tile) => `${tile.name}: ${tile.status.text}.`).join(" ");
   return <>
     <ul className="tool-tiles" aria-label="Tools">
       {tiles.map((tile) => <li key={tile.id}>
         <button type="button" className={`tool-tile${open === tile.id ? " tool-tile--open" : ""}`} aria-expanded={open === tile.id} aria-controls={`tool-panel-${tile.id}`}
           ref={(node) => { if (node) tileRefs.current.set(tile.id, node); else tileRefs.current.delete(tile.id); }}
-          onClick={() => setOpen((current) => current === tile.id ? null : tile.id)}>
+          onClick={() => setOpen((current) => current === tile.id ? null : tile.id)}
+          onKeyDown={(event) => { if (event.key === "Escape" && open === tile.id) { event.preventDefault(); setOpen(null); } }}>
           <span className="tool-tile__icon" aria-hidden="true"><Glyph icon={tile.icon} /></span>
           <span className="tool-tile__name">{tile.name}</span>
           <span className="tool-tile__detail">{tile.detail}</span>
-          {isStatus(tile.status) ? <StatusBadge status={tile.status} /> : tile.status}
+          <StatusBadge status={tile.status} />
         </button>
       </li>)}
     </ul>
+    <p className="visually-hidden" role="status">{attention}</p>
     {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} className="tool-panel" role="region" aria-label={tile.name} hidden={open !== tile.id}
       onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(tile.id); } }}>
       <div className="tool-panel__bar"><button type="button" className="quiet-button" onClick={() => close(tile.id)}>Close {tile.name}</button></div>
@@ -129,19 +138,14 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
   </>;
 }
 
-function isStatus(value: TileStatus | ReactNode): value is TileStatus {
-  return typeof value === "object" && value !== null && !isValidElement(value) && "tone" in value && "text" in value;
-}
-
 function StatusBadge({ status }: { status: TileStatus }) {
   return <span className={`tool-badge tool-badge--${status.tone}`}>{status.text}</span>;
 }
 
-// The device-names setting, read as its panel reads it.
-function DeviceNamesStatus({ load }: { load: DeviceNamesSettingLoader }) {
-  const { state } = useAutoRead(load);
-  return <StatusBadge status={state.kind === "ready" ? (state.data.enabled ? { text: "On", tone: "good" } : { text: "Off", tone: "neutral" })
-    : state.kind === "error" ? { text: "Couldn't read", tone: "unknown" } : { text: "Reading…", tone: "unknown" }} />;
+function namesStatus(shown: DeviceNamesSetting | null | "error"): TileStatus {
+  if (shown === "error") return { text: "Couldn't read", tone: "unknown" };
+  if (shown === null) return { text: "Reading…", tone: "unknown" };
+  return shown.enabled ? { text: "On", tone: "good" } : { text: "Off", tone: "neutral" };
 }
 
 function storageStatus(storage: StorageOverview | null | undefined, mode: "live" | "demo"): TileStatus {
@@ -149,6 +153,8 @@ function storageStatus(storage: StorageOverview | null | undefined, mode: "live"
   if (storage.quota_state === "at-quota" || storage.filesystem_state === "full") return { text: "Full", tone: "warn" };
   if (storage.retention_apply.state === "stuck") return { text: "Needs attention", tone: "warn" };
   if (storage.quota_state === "pressure" || storage.filesystem_state === "pressure") return { text: "Low space", tone: "warn" };
+  // Within quota, but the volume's free space is not known.
+  if (!storage.filesystem_supported || storage.filesystem_state !== "current") return { text: "Volume space unknown", tone: "unknown" };
   return { text: "Within quota", tone: "good" };
 }
 

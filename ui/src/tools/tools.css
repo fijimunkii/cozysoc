@@ -344,7 +344,8 @@
 }
 
 /* Every card on this page has the same inset, whichever panel renders it. */
-.tools-stack > .product-card {
+.tools-stack > .product-card,
+.tool-panel > .product-card {
   min-width: 0;
   padding: 26px;
   overflow-wrap: anywhere;
@@ -497,7 +498,6 @@
 .tool-badge--unknown { background: #eceae4; color: #5f625a; }
 
 .tool-panel { display: grid; gap: 16px; min-width: 0; }
-.tools-storage { min-width: 0; padding: 26px; }
 .tool-panel[hidden] { display: none; }
 .tool-panel__bar { display: flex; justify-content: flex-end; }
 
