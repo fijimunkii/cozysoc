@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { DeviceActivityItem, DeviceActivityList } from "../activity/activity";
 import { createDoubt, useAutoRead, useDoubtPending } from "../auto-read";
@@ -57,35 +57,6 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
   }) }, [state, confirmed, doubted]);
   const unreviewed = data?.items.filter((item) => item.acknowledged_at === undefined) ?? [];
   const busy = pendingID !== null || unconfirmed || doubted || reading;
-  // Each finding stays in the group it was first shown in for this visit:
-  // one reviewed now is marked where it is rather than moved, so a row being
-  // read or used is never taken away from under focus.
-  // Only an entry that is no longer reviewed (the controller can drop a
-  // review time that lies in the future after a clock step) moves, back to
-  // To review. The groups are computed here and kept once committed.
-  const committedGroups = useRef<ReadonlyMap<string, "to-review" | "reviewed">>(new Map());
-  const groupOf = useMemo(() => {
-    const groups = new Map(committedGroups.current);
-    for (const item of data?.items ?? []) {
-      if (!groups.has(item.id) || item.acknowledged_at === undefined) groups.set(item.id, item.acknowledged_at === undefined ? "to-review" : "reviewed");
-    }
-    return groups;
-  }, [data]);
-  useEffect(() => { committedGroups.current = groupOf; }, [groupOf]);
-  // Where focus goes once a review run ends, when the button that started it
-  // has gone and focus has fallen to the page: the entry's review time, or for
-  // several entries the To review heading. It waits while the list is not on
-  // screen, and falls back to the card's heading when the target is not
-  // there once the list is. Focus the person has put elsewhere is left alone.
-  const [restoreFocus, setRestoreFocus] = useState<string | null>(null);
-  useEffect(() => {
-    if (restoreFocus === null) return;
-    const active = document.activeElement;
-    if (active !== null && active !== document.body) { setRestoreFocus(null); return; }
-    if (data === null) return;
-    (document.getElementById(restoreFocus) ?? document.getElementById("arrival-findings-title"))?.focus();
-    setRestoreFocus(null);
-  }, [restoreFocus, data]);
   useEffect(() => {
     if (!unconfirmed || doubted || state.kind !== "ready") return;
     findingsDoubt.settle(answeredRaise);
@@ -108,13 +79,11 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
         setConfirmed((current) => new Map(current).set(item.id, at));
       } catch {
         setPendingID(null);
-        setRestoreFocus("arrival-findings-title");
         findingsDoubt.raise();
         return;
       }
     }
     setPendingID(null);
-    setRestoreFocus(items.length === 1 ? reviewedTimeID(items[0]!.id) : "arrival-findings-to-review");
     reload();
   }
 
@@ -122,7 +91,7 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
     <section className="product-card arrival-findings-card" aria-labelledby="arrival-findings-title">
       <header className="arrival-findings-header">
         <div>
-          <h2 id="arrival-findings-title" tabIndex={-1}>New devices</h2>
+          <h2 id="arrival-findings-title">New devices</h2>
           <p>Each entry is a device this Mac saw on your network for the first time. A device you know can also appear here after it changes its address. These are not security verdicts or desktop notifications.</p>
         </div>
         {unreviewed.length > 1 ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void review(unreviewed)}>{pendingID !== null ? "Saving…" : `Mark all ${unreviewed.length} as reviewed`}</button> : null}
@@ -134,21 +103,11 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
         {rereadAfterDoubt && !unconfirmed ? <p role="status">The last review could not be confirmed, so findings were read again. Check the list below before trying again.</p> : null}
         {data !== null ? <>
           {data.truncated ? <p role="status">Older arrival findings are outside this bounded view.</p> : null}
-          {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> : <>
-            {/* What still needed a look when this visit first showed it comes
-                first; entries already reviewed by then follow, quieter. The
-                controller's order is kept within each group. */}
-            {([["to-review", "To review"], ["reviewed", "Already reviewed"]] as const).map(([key, label]) => {
-              const items = data.items.filter((item) => groupOf.get(item.id) === key);
-              return items.length === 0 ? null :
-              <section key={key} className={`arrival-findings-group arrival-findings-group--${key}`} aria-labelledby={`arrival-findings-${key}`}>
-                <h3 className="arrival-findings-group__label" id={`arrival-findings-${key}`} tabIndex={-1}>{label} <span>{key === "to-review" ? items.filter((item) => item.acknowledged_at === undefined).length : items.length}</span></h3>
-                <ol className="arrival-findings-list">{items.map((item) => <FindingRow key={item.id} item={item}
-                  listed={item.device_id === undefined || devicesScope !== item.scope_id ? undefined : devices?.get(item.device_id)}
-                  device={item.evidence_retained && activity?.scope_id === item.scope_id ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol>
-              </section>;
-            })}
-          </>}
+          {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> :
+            <><p className="arrival-findings-summary"><span className="arrival-findings-summary__to-review">{unreviewed.length} to review</span> · {data.items.length - unreviewed.length} already reviewed</p>
+            <ol className="arrival-findings-list">{data.items.map((item) => <FindingRow key={item.id} item={item}
+              listed={item.device_id === undefined || devicesScope !== item.scope_id ? undefined : devices?.get(item.device_id)}
+              device={item.evidence_retained && activity?.scope_id === item.scope_id ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol></>}
         </> : null}
       </div>
       <div className="arrival-findings-actions"><button type="button" className="quiet-button" onClick={() => onNavigate("devices")}>Review devices</button><button type="button" className="quiet-button" onClick={() => onNavigate("activity")}>Review activity</button></div>
@@ -167,9 +126,11 @@ function FindingRow({ item, listed, device, pending, disabled, onReview }: { ite
   // its first sighting in the activity window, if read, says where it was
   // first seen. The two are never mixed.
   const title = listed !== undefined ? deviceName(listed) : device === undefined ? "New device" : `${device.user_label ?? "Unnamed device"} · ${device.address}`;
+  // A reviewed entry stays where it is, quieter, so a review never moves a
+  // row out from under focus or an open reference.
   return <li className={item.acknowledged_at ? "arrival-finding arrival-finding--reviewed" : "arrival-finding"}>
     <div className="arrival-finding-main">
-      <h4>{title}</h4>
+      <h3>{title}</h3>
       <p className="arrival-finding-meta">
         <span>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{device ? <> at {device.address} · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</span>
         {listed ? <span>Now: {nameSourcePrefix(listed)}{deviceSubtitle(listed)}</span> : null}
@@ -181,11 +142,7 @@ function FindingRow({ item, listed, device, pending, disabled, onReview }: { ite
       </details>
     </div>
     {item.acknowledged_at
-      ? <p className="arrival-finding-reviewed" id={reviewedTimeID(item.id)} tabIndex={-1}>Reviewed <time dateTime={item.acknowledged_at}>{shortTime(item.acknowledged_at)}</time></p>
+      ? <p className="arrival-finding-reviewed">Reviewed <time dateTime={item.acknowledged_at}>{shortTime(item.acknowledged_at)}</time></p>
       : <button type="button" className="secondary-action" disabled={disabled} aria-label={`Mark as reviewed: ${title}, first seen ${shortTime(item.observed_at)}`} onClick={onReview}>{pending ? "Saving…" : "Mark as reviewed"}</button>}
   </li>;
-}
-
-function reviewedTimeID(findingID: string): string {
-  return `arrival-finding-reviewed-${findingID}`;
 }

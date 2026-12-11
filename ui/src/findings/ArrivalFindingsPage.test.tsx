@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseDeviceActivity } from "../activity/activity";
@@ -26,101 +26,13 @@ const activity = parseDeviceActivity({ configured: true, scope_id: "scope.home",
 ] });
 
 describe("arrival findings page", () => {
-  it("marks an entry reviewed in place during the visit, keeping its open reference and focus", async () => {
-    const { load, acknowledge } = controller([finding(2), finding(1)]);
-    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
-    await settle();
-    const toReview = screen.getByRole("region", { name: "To review 2" });
-    const reference = within(toReview).getAllByText("Reference")[0]!.closest("details")!;
-    reference.open = true;
-    reference.querySelector("summary")!.focus();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Mark all 2 as reviewed" })));
-    await settle();
-    // Both are reviewed now, and both are still where they were.
-    expect(screen.queryByRole("region", { name: /Already reviewed/ })).toBeNull();
-    const group = screen.getByRole("region", { name: "To review 0" });
-    expect(within(group).getAllByText(/^Reviewed/)).toHaveLength(2);
-    expect(reference.isConnected).toBe(true);
-    expect(reference.open).toBe(true);
-  });
-
-  it("puts focus on the review time when the button that was used goes away", async () => {
-    const { load, acknowledge } = controller([finding(1)]);
-    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
-    await settle();
-    const button = screen.getByRole("button", { name: /^Mark as reviewed/ });
-    button.focus();
-    await act(async () => fireEvent.click(button));
-    await settle();
-    expect(document.activeElement?.textContent).toMatch(/^Reviewed/);
-  });
-
-  it("puts focus on the To review heading after marking several", async () => {
-    const { load, acknowledge } = controller([finding(2), finding(1)]);
-    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
-    await settle();
-    const button = screen.getByRole("button", { name: "Mark all 2 as reviewed" });
-    button.focus();
-    await act(async () => fireEvent.click(button));
-    await settle();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "To review 0" }));
-  });
-
-  it("puts focus on the card heading when a review run stops on an unconfirmed request", async () => {
-    let calls = 0;
-    const acknowledge = vi.fn(async () => { if (++calls === 2) throw new Error("lost"); return "2026-09-26T17:05:00Z"; });
-    const load = vi.fn(async () => list([finding(2), finding(1)]));
-    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
-    await settle();
-    const button = screen.getByRole("button", { name: "Mark all 2 as reviewed" });
-    button.focus();
-    await act(async () => fireEvent.click(button));
-    await settle();
-    await settle();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "New devices" }));
-  });
-
-  it("waits for the list to come back before restoring focus after a review", async () => {
-    let answer!: (at: string) => void;
-    const acknowledge = vi.fn(() => new Promise<string>((resolve) => { answer = resolve; }));
-    const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(1)])).mockRejectedValueOnce(new Error("down"))
-      .mockResolvedValue(list([finding(1, { acknowledged_at: "2026-09-26T17:05:00Z" })]));
-    const { rerender } = render(<RefreshTick.Provider value={0}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} /></RefreshTick.Provider>);
-    await settle();
-    const button = screen.getByRole("button", { name: /^Mark as reviewed/ });
-    button.focus();
-    fireEvent.click(button);
-    // A refresh fails while the review is pending, so the list goes away.
-    rerender(<RefreshTick.Provider value={1}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} /></RefreshTick.Provider>);
-    await settle();
-    expect(screen.getByRole("heading", { name: "Findings are temporarily unavailable" })).toBeTruthy();
-    await act(async () => { answer("2026-09-26T17:05:00Z"); });
-    await settle();
-    await settle();
-    expect(document.activeElement?.textContent).toMatch(/^Reviewed/);
-  });
-
-  it("moves an entry whose review is no longer recorded back to To review", async () => {
-    const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(2), finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" })])).mockResolvedValue(list([finding(2), finding(1)]));
-    const { rerender } = render(<RefreshTick.Provider value={0}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} /></RefreshTick.Provider>);
-    await settle();
-    expect(screen.getByRole("region", { name: "Already reviewed 1" })).toBeTruthy();
-    rerender(<RefreshTick.Provider value={1}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} /></RefreshTick.Provider>);
-    await settle();
-    expect(screen.queryByRole("region", { name: /Already reviewed/ })).toBeNull();
-    expect(within(screen.getByRole("region", { name: "To review 2" })).getAllByRole("button", { name: /^Mark as reviewed/ })).toHaveLength(2);
-  });
-
-  it("lists entries still to review before reviewed ones, each group counted", async () => {
-    const load = vi.fn(async () => list([finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" }), finding(2), finding(3, { acknowledged_at: "2026-09-26T16:31:00Z" }), finding(4)]));
+  it("counts entries to review and keeps reviewed ones in place, quieter", async () => {
+    const load = vi.fn(async () => list([finding(4), finding(3, { acknowledged_at: "2026-09-26T16:31:00Z" }), finding(2), finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" })]));
     render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} />);
     await settle();
-    const toReview = screen.getByRole("region", { name: "To review 2" });
-    const reviewed = screen.getByRole("region", { name: "Already reviewed 2" });
-    expect(toReview.compareDocumentPosition(reviewed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(toReview).getAllByRole("button", { name: /^Mark as reviewed/ })).toHaveLength(2);
-    expect(within(reviewed).queryByRole("button", { name: /^Mark as reviewed/ })).toBeNull();
-    expect(within(reviewed).getAllByText(/^Reviewed/)).toHaveLength(2);
+    expect(document.querySelector(".arrival-findings-summary")?.textContent).toBe("2 to review · 2 already reviewed");
+    const rows = screen.getAllByRole("listitem");
+    expect(rows.map((row) => row.className)).toEqual(["arrival-finding", "arrival-finding arrival-finding--reviewed", "arrival-finding", "arrival-finding arrival-finding--reviewed"]);
   });
 
   it("reads by itself and names each new device by what is known about it", async () => {

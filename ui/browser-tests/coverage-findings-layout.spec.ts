@@ -53,16 +53,13 @@ test("coverage leads with what it covers and lists every limit in a grid", async
   await accessible(page, "Coverage");
 });
 
-test("findings put entries to review first and reflow at 320 pixels with 200% text", async ({ page }) => {
+test("findings count what is left to review and reflow at 320 pixels with 200% text", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await openLive(page);
   await page.getByRole("button", { name: "Findings", exact: true }).click();
-  const toReview = page.getByRole("region", { name: "To review 2" });
-  const reviewed = page.getByRole("region", { name: "Already reviewed 2" });
-  await expect(toReview.getByRole("button", { name: /^Mark as reviewed/ })).toHaveCount(2);
-  await expect(reviewed.getByText(/^Reviewed/)).toHaveCount(2);
-  const order = await toReview.evaluate((first, second) => !!(first.compareDocumentPosition(second as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await reviewed.elementHandle());
-  expect(order).toBe(true);
+  await expect(page.getByText("2 to review", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Mark as reviewed/ })).toHaveCount(2);
+  await expect(page.getByText(/^Reviewed/)).toHaveCount(2);
   await shot(page, "findings-wide");
   await accessible(page, "Findings");
 
