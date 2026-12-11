@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { DeviceCorrectionClient, DeviceLabelClient, DeviceMergeList, DeviceSplitClient, DeviceSplitList } from "../setup/setup";
 import { DeviceLoadError } from "./devices";
@@ -85,15 +85,26 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const listCard = useRef<HTMLDivElement>(null);
   const searchBox = useRef<HTMLInputElement>(null);
   // The control last focused in the list. When a filter, a search or a
-  // refresh removes it, focus would fall to the page body; it goes to the
-  // list heading instead.
+  // refresh removes or hides it, focus would fall to the page body; it goes
+  // to the list heading instead. This runs after the rows' own effects, so a
+  // row that puts focus back on its own control does that first. Focus the
+  // user moved out of the list, or left by clicking elsewhere, is not chased.
   const lastListFocus = useRef<Element | null>(null);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const last = lastListFocus.current;
-    if (last === null || last.isConnected) return;
+    if (last === null || (last.isConnected && last.closest("tr[hidden]") === null)) return;
     lastListFocus.current = null;
-    if (document.activeElement === null || document.activeElement === document.body) listHeading.current?.focus();
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === last) listHeading.current?.focus();
   });
+  useEffect(() => {
+    const away = (event: Event) => {
+      if (event.target instanceof Node && listCard.current?.contains(event.target) !== true) lastListFocus.current = null;
+    };
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("focusin", away, true);
+    return () => { document.removeEventListener("mousedown", away, true); document.removeEventListener("focusin", away, true); };
+  }, []);
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const detailRequest = useRef(0);
   const previousDetailState = useRef<"loading" | "ready" | "error" | null>(null);
@@ -176,7 +187,8 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const visible = devices.devices.filter((device) => device.state === "visible").length;
   const uncertain = devices.devices.length - visible;
   const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
-  const shown = devices.devices.filter((device) => (show === "all" || device.state === show) && words.every((word) => searchText(device, addressHints).includes(word)));
+  const matches = (device: DevicePresence) => (show === "all" || device.state === show) && words.every((word) => searchText(device, addressHints).includes(word));
+  const shown = devices.devices.filter(matches);
   const filtering = show !== "all" || words.length > 0;
   const canEditLabels = labelClient !== undefined && onChanged !== undefined;
   const canViewEvidence = loadDetail !== undefined;
@@ -213,7 +225,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
           No device has a name yet. Your router usually knows them: <button type="button" className="quiet-button" onClick={() => onNavigate("network")}>ask it from Automatic checks</button>, or name a device yourself.
         </p> : null}
 
-        {devices.devices.length > 0 ? <div className="device-list-tools">
+        {devices.devices.length > 0 || filtering ? <div className="device-list-tools">
           <label className="device-search">
             <span className="visually-hidden">Search devices</span>
             <input ref={searchBox} type="search" value={query} placeholder="Search by name or address" onChange={(event) => setQuery(event.target.value)} />
@@ -238,7 +250,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
                 <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence || canEditLabels || canMerge || canSplit ? <th><span className="visually-hidden">Actions</span></th> : null}</tr>
               </thead>
               <tbody>
-                {shown.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
+                {/* Rows a filter leaves out stay mounted, hidden, so a label
+                    change in progress keeps its state and its guard. */}
+                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} hidden={!matches(device)} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
                   listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
@@ -271,7 +285,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   );
 }
 
-function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
+function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { hidden?: boolean; listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // A new list can move this row: an open menu closes rather than stay
@@ -281,6 +295,8 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
     if (menuButtonRef.current?.parentElement?.contains(document.activeElement) && document.activeElement !== menuButtonRef.current) menuButtonRef.current.focus();
     setMenuOpen(false);
   }, [listVersion]);
+  // A row a filter hides closes its menu.
+  useEffect(() => { if (hidden) setMenuOpen(false); }, [hidden]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(device.user_label ?? "");
   const [pending, setPending] = useState(false);
@@ -345,7 +361,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const showMenu = menuItems.length > 0 && !editing && reviewedClearLabel === null;
 
   return (
-    <tr ref={rowRef} onContextMenu={(event) => { if (showMenu) { event.preventDefault(); setMenuOpen(true); } }}>
+    <tr ref={rowRef} hidden={hidden} onContextMenu={(event) => { if (showMenu) { event.preventDefault(); setMenuOpen(true); } }}>
       <td>
         {editing ? (
           <form className="device-label-form" onSubmit={(event) => { event.preventDefault(); void applyLabel(draft); }}>

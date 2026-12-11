@@ -347,7 +347,7 @@ describe("DevicesPage filters and search", () => {
     expect(compactTime(lastYear.toISOString(), false, now)).toBe(format(lastYear, { month: "short", day: "numeric", year: "numeric" }));
     render(<DevicesPage devices={devices} />);
     const first = screen.getAllByRole("cell")[3]!.querySelector("time")!;
-    expect(first.getAttribute("title")).toMatch(/2026/);
+    expect(first.getAttribute("title")).toContain(new Intl.DateTimeFormat(undefined, { year: "numeric" }).format(new Date("2026-09-09T20:00:00Z")));
     expect(first.querySelector(".visually-hidden")?.textContent).toBe(first.getAttribute("title"));
   });
 });
@@ -371,6 +371,48 @@ describe("DevicesPage focus when the list changes", () => {
     rerender(<DevicesPage devices={two("uncertain")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /^More actions for Lamp/ })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
+  });
+
+  it("keeps a rename in progress through a filter that hides its row", async () => {
+    let finish: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Not seen recently/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^All devices/ }));
+    // The same edit is still saving: no second rename can start.
+    expect((screen.getByLabelText("Device label for Living Room TV") as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
+    finish();
+    await waitFor(() => expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull());
+    expect(labelDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns focus to the row's menu button when a saved rename refreshes the list", async () => {
+    const labelDevice = vi.fn(async () => ({ device_id: "device.tv", user_label: "TV", changed: true }));
+    const page = (list: ReturnType<typeof two>, onChanged: () => void) => <DevicesPage devices={list} labelClient={client(labelDevice)} onChanged={onChanged} />;
+    const { rerender } = render(page(two("visible"), () => undefined));
+    const refreshed = parseDeviceList({ ...two("visible"), as_of: "2026-09-10T12:05:00Z", devices: two("visible").devices.map((device) => device.id === "device.tv" ? { ...device, user_label: "TV" } : device) });
+    rerender(page(two("visible"), () => rerender(page(refreshed, () => undefined))));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    await waitFor(() => expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^More actions for TV/ })));
+  });
+
+  it("does not chase focus the user left by clicking elsewhere", () => {
+    const { rerender } = render(<DevicesPage devices={two("visible")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    screen.getByRole("button", { name: /^More actions for Lamp/ }).focus();
+    fireEvent.mouseDown(document.body);
+    (document.activeElement as HTMLElement).blur();
+    rerender(<DevicesPage devices={two("uncertain")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    expect(document.activeElement).toBe(document.body);
   });
 
   it("leaves focus where the user moved it when a rename settles later", async () => {
