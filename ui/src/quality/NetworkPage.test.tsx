@@ -137,6 +137,29 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "History, has an alert" })).toBeTruthy();
   });
 
+  it("treats the same words from another card as a new notice", async () => {
+    function TwoCards() {
+      const [view, setView] = useState<NetworkView>("run");
+      const [dns, setDNS] = useState(false);
+      return <>
+        <button type="button" onClick={() => setDNS(true)}>dns fails</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+          run={<>
+            <section className="product-card"><p role="alert">No route to the target.</p></section>
+            <section className="product-card">{dns ? <p role="alert">No route to the target.</p> : <p>dns check</p>}</section>
+          </>} />
+      </>;
+    }
+    render(<TwoCards />);
+    // The gateway card's alert was seen with its view in front.
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "History" })); });
+    expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "dns fails" })); });
+    expect(screen.getByRole("tab", { name: "Run a check, has an alert" })).toBeTruthy();
+    const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
+    expect(region.textContent).toBe("Run a check: No route to the target.");
+  });
+
   it("has no saved targets view in the demo, and falls back to Status from it", () => {
     render(<Page live={false} initial="targets" />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Status", "Run a check", "History"]);

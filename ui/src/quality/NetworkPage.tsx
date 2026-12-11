@@ -10,6 +10,16 @@ import "./network-page.css";
 
 export type NetworkView = "status" | "run" | "targets" | "history";
 
+// A card keeps its element across its reads, so the element names it.
+const cardIDs = new WeakMap<Element, number>();
+let nextCardID = 0;
+function cardID(el: Element): number {
+  const card = el.closest(".product-card") ?? el.closest("[role=tabpanel]") ?? el;
+  let id = cardIDs.get(card);
+  if (id === undefined) { id = ++nextCardID; cardIDs.set(card, id); }
+  return id;
+}
+
 // How long a notice can be gone from a hidden view and come back as the same one.
 const noticeGraceMS = 10_000;
 
@@ -73,7 +83,7 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
   const front = useRef(view);
   front.current = view;
   const collectRef = useRef<() => void>(() => undefined);
-  const [alerts, setAlerts] = useState<Partial<Record<NetworkView, string[]>>>({});
+  const [alerts, setAlerts] = useState<Partial<Record<NetworkView, { key: string; text: string }[]>>>({});
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const collect = () => {
@@ -83,7 +93,9 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
         for (const el of panels.current[v.id]?.querySelectorAll("[role=alert], [data-network-notice]") ?? []) {
           const text = el.textContent?.trim();
           if (!text) continue;
-          const key = `${v.id}\u0000${text}`;
+          // The card it is in is part of its identity: two cards in one view
+          // can say the same words about different things.
+          const key = `${v.id}\u0000${cardID(el)}\u0000${text}`;
           present.add(key);
           const known = notices.current.get(key);
           if (known === undefined) notices.current.set(key, { view: v.id, text, seen: v.id === front.current });
@@ -101,8 +113,8 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
         if (left <= 0) notices.current.delete(key);
         else soonest = Math.min(soonest, left);
       }
-      const next: Partial<Record<NetworkView, string[]>> = {};
-      for (const notice of notices.current.values()) if (!notice.seen) (next[notice.view] ??= []).push(notice.text);
+      const next: Partial<Record<NetworkView, { key: string; text: string }[]>> = {};
+      for (const [key, notice] of notices.current) if (!notice.seen) (next[notice.view] ??= []).push({ key, text: notice.text });
       setAlerts((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
       clearTimeout(timer);
       if (soonest !== Infinity) timer = setTimeout(collect, soonest + 1);
@@ -128,7 +140,7 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     {/* One paragraph per notice, so a new one is added on its own and an
         earlier one is not read out again with it. */}
     <div className="visually-hidden" role="status" aria-atomic="false">
-      {unseen.flatMap((v) => alerts[v.id]!.map((text) => <p key={`${v.id}:${text}`}>{v.label}: {text}</p>))}
+      {unseen.flatMap((v) => alerts[v.id]!.map((notice) => <p key={notice.key}>{v.label}: {notice.text}</p>))}
     </div>
     {shown.map((v) => <div key={v.id} ref={(el) => { panels.current[v.id] = el; }} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
       aria-labelledby={`network-tab-${v.id}`} tabIndex={0} hidden={view !== v.id}>
