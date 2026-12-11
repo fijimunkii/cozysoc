@@ -51,7 +51,7 @@ test("device evidence failure, retry, details, and Back preserve focus and acces
   await mockLiveDevice(page, true);
   await openDeviceList(page);
   await checkPage(page);
-  await page.getByRole("button", { name: "View evidence" }).press("Enter");
+  await page.getByRole("button", { name: /^Speaker/ }).press("Enter");
   await expect(page.getByRole("heading", { name: "Device evidence is unavailable" })).toBeFocused();
   await checkPage(page);
   await page.getByRole("button", { name: "Retry evidence" }).press("Enter");
@@ -70,7 +70,7 @@ test("device detail and expanded provenance reflow at 320 pixels with 200% text"
   await page.setViewportSize({ width: 320, height: 740 });
   await openDeviceList(page);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await page.getByRole("button", { name: "View evidence" }).click();
+  await page.getByRole("button", { name: /^Speaker/ }).click();
   await expect(page.getByRole("heading", { name: "Speaker" })).toBeVisible();
   await expectNoHorizontalOverflow(page);
   await page.getByText("Technical provenance", { exact: true }).first().click();
@@ -83,7 +83,7 @@ test("device evidence export requires a preview and saves only the reviewed fiel
   await page.setViewportSize({ width: 320, height: 740 });
   await openDeviceList(page);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await page.getByRole("button", { name: "View evidence" }).click();
+  await page.getByRole("button", { name: /^Speaker/ }).click();
   await expect(page.getByRole("button", { name: "Save reviewed JSON" })).toHaveCount(0);
   await page.getByRole("button", { name: "Review JSON before saving" }).click();
   const preview = page.getByLabel("Device evidence export preview");
@@ -99,6 +99,37 @@ test("device evidence export requires a preview and saves only the reviewed fiel
   const saved = await readFile(await download.path(), "utf8");
   expect(saved).toBe(await preview.textContent());
   expect(saved).not.toContain("do-not-export");
+});
+
+test("filter tiles, search and the row menu stay usable at 320 pixels with 200% text", async ({ page }) => {
+  await mockLiveDevice(page, false);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await openDeviceList(page);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  // With the table scrolled to its far side, the no-match note is still in view.
+  await page.getByRole("region", { name: "Device table" }).evaluate((table) => { table.scrollLeft = table.scrollWidth; });
+  await page.getByRole("button", { name: /^Not seen recently/ }).click();
+  await expect(page.getByRole("button", { name: /^Not seen recently/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("No devices match")).toBeVisible();
+  const across = await page.getByRole("button", { name: "Show all devices" }).evaluate((button) => { const box = button.getBoundingClientRect(); return { left: box.left, right: box.right, width: window.innerWidth }; });
+  expect(across.left).toBeGreaterThanOrEqual(0);
+  expect(across.right).toBeLessThanOrEqual(across.width);
+  await expectNoHorizontalOverflow(page);
+  await checkPage(page);
+  await page.getByRole("button", { name: "Show all devices" }).click();
+  await page.getByRole("searchbox", { name: "Search devices" }).fill("speak");
+  await expect(page.getByRole("button", { name: /^Speaker/ })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search devices" }).fill("");
+  await page.getByRole("button", { name: /^More actions for/ }).press("Enter");
+  await expect(page.getByRole("menuitem")).toHaveText(["View evidence", "Rename…", "Clear label", "Group with another record…", "Separate an observation…"]);
+  await page.getByRole("menuitem", { name: "Rename…" }).press("Enter");
+  await expect(page.getByLabel("Device label for Speaker")).toBeFocused();
+  await expectNoHorizontalOverflow(page);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("button", { name: /^More actions for/ })).toBeFocused();
+  await page.getByRole("button", { name: /^More actions for/ }).press("Enter");
+  await page.getByRole("menuitem", { name: "View evidence" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Speaker" })).toBeVisible();
 });
 
 test("clearing a label requires an accessible review and keeps saved exports separate", async ({ page }) => {
@@ -156,7 +187,7 @@ test("deleting a device shows the preview, requires the typed word and reports p
   await page.setViewportSize({ width: 320, height: 740 });
   await openDeviceList(page);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await page.getByRole("button", { name: "View evidence" }).click();
+  await page.getByRole("button", { name: /^Speaker/ }).click();
   await page.getByRole("button", { name: "Preview deletion" }).press("Enter");
   const review = page.getByRole("group", { name: "Review device deletion" });
   await expect(page.getByRole("heading", { name: "Review device deletion" })).toBeFocused();
@@ -175,7 +206,7 @@ test("deleting a device shows the preview, requires the typed word and reports p
   await remove.click();
   await expect(page.getByRole("heading", { name: "Deletion in progress" })).toBeFocused();
   // The reload still returns a list read before the deletion; the device stays out of it.
-  await expect(page.getByRole("button", { name: "View evidence" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Speaker/ })).toHaveCount(0);
   await expect(page.getByText("left out of this list")).toBeVisible();
   await expect(page.getByRole("list", { name: "Device deletion records" })).toContainText("Stuck, not complete: a step found evidence it could not safely read");
   expect(requests).toEqual([

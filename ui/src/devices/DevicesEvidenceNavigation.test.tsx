@@ -14,7 +14,7 @@ describe("Devices evidence navigation", () => {
     const loadDetail = vi.fn(async () => detail);
     const page = (returns: number) => <TabReturns.Provider value={returns}><DevicesPage devices={devices} loadDetail={loadDetail} /></TabReturns.Provider>;
     const { rerender } = render(page(0));
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     await screen.findByRole("heading", { name: "Speaker" });
     rerender(page(1));
     expect(screen.queryByRole("button", { name: "Back to devices" })).toBeNull();
@@ -22,7 +22,7 @@ describe("Devices evidence navigation", () => {
     // Nothing is read again until the person opens the evidence.
     expect(loadDetail).toHaveBeenCalledTimes(1);
     // Opening it right away works: the old view being set aside does not undo it.
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     expect(await screen.findByRole("heading", { name: "Speaker" })).toBeTruthy();
     expect(loadDetail).toHaveBeenCalledTimes(2);
   });
@@ -31,7 +31,7 @@ describe("Devices evidence navigation", () => {
     const loadDetail = vi.fn(async () => detail);
     render(<DevicesPage devices={devices} loadDetail={loadDetail} />);
     expect(loadDetail).not.toHaveBeenCalled();
-    const open = screen.getByRole("button", { name: /^View evidence/ });
+    const open = screen.getByRole("button", { description: "Opens this device's evidence." });
     open.focus();
     fireEvent.click(open);
     const detailHeading = await screen.findByRole("heading", { name: "Speaker" });
@@ -47,7 +47,7 @@ describe("Devices evidence navigation", () => {
       .mockImplementationOnce(() => new Promise<typeof detail>((_resolve, reject) => { rejectRead = reject; }))
       .mockResolvedValue(detail);
     render(<DevicesPage devices={devices} loadDetail={loadDetail} />);
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reading device evidence" }));
     await act(async () => { rejectRead(new Error("offline")); });
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Device evidence is unavailable" }));
@@ -60,12 +60,12 @@ describe("Devices evidence navigation", () => {
 
   it("keeps read-only/demo rows from exposing live evidence fetch controls", () => {
     render(<DevicesPage devices={devices} />);
-    expect(screen.queryByRole("button", { name: /^View evidence/ })).toBeNull();
+    expect(screen.queryByRole("button", { description: "Opens this device's evidence." })).toBeNull();
   });
 
   it("closes old evidence when a refreshed device list changes scope", async () => {
     const { rerender } = render(<DevicesPage devices={devices} loadDetail={async () => detail} />);
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     await screen.findByRole("heading", { name: "Speaker" });
     rerender(<DevicesPage devices={otherScope} loadDetail={async () => detail} />);
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
@@ -75,7 +75,7 @@ describe("Devices evidence navigation", () => {
 
   it("closes detail when its device leaves the retained list", async () => {
     const { rerender } = render(<DevicesPage devices={devices} loadDetail={async () => detail} />);
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     await screen.findByRole("heading", { name: "Speaker" });
     const empty = parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T13:01:00Z", truncated: false, devices: [] });
     rerender(<DevicesPage devices={empty} loadDetail={async () => detail} />);
@@ -87,7 +87,7 @@ describe("Devices evidence navigation", () => {
     let finishRead: (value: typeof detail) => void = () => undefined;
     const loadDetail = vi.fn(() => new Promise<typeof detail>((resolve) => { finishRead = resolve; }));
     const { rerender } = render(<DevicesPage devices={devices} loadDetail={loadDetail} />);
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     expect(screen.getByRole("heading", { name: "Reading device evidence" })).toBeTruthy();
     rerender(<DevicesPage devices={otherScope} loadDetail={loadDetail} />);
     await act(async () => { finishRead(detail); });
@@ -98,7 +98,7 @@ describe("Devices evidence navigation", () => {
   it("rejects detail from a scope different from the current list", async () => {
     const wrongScope = { ...detail, scope_id: "scope.other" };
     render(<DevicesPage devices={devices} loadDetail={async () => wrongScope} />);
-    fireEvent.click(screen.getByRole("button", { name: /^View evidence/ }));
+    fireEvent.click(screen.getByRole("button", { description: "Opens this device's evidence." }));
     expect((await screen.findByText(/different network scope/)).textContent).toContain("Refresh the device list");
     expect(screen.queryByRole("heading", { name: "Speaker" })).toBeNull();
   });
