@@ -47,7 +47,7 @@ describe("retained history panel", () => {
     await read();
     rerender(<RefreshTick.Provider value={1}><GatewayHistoryPanel mode="live" load={load} /></RefreshTick.Provider>);
     expect(load).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(/All three requests answered/)).toBeTruthy();
+    expect(screen.getByText(/All three requests answered/, { selector: "strong" })).toBeTruthy();
     await act(async () => resolve(second));
     expect(screen.getByText(/No gateway checks are saved for this period/)).toBeTruthy();
   });
@@ -145,7 +145,7 @@ describe("retained history panel", () => {
     const load = vi.fn().mockRejectedValueOnce(new Error("private-secret")).mockResolvedValue(historyFixture());
     render(<GatewayHistoryPanel mode="live" load={load} />); await read();
     expect(screen.getByRole("alert")).toBeTruthy(); expect(screen.queryByText(/private-secret/)).toBeNull();
-    await press("Try again"); expect(screen.getByText(/All three requests answered/)).toBeTruthy();
+    await press("Try again"); expect(screen.getByText(/All three requests answered/, { selector: "strong" })).toBeTruthy();
     expect(load).toHaveBeenCalledTimes(2);
   });
   it("bounds a hanging request and ignores its late result", async () => {

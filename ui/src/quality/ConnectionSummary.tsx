@@ -2,6 +2,7 @@ import { useCallback } from "react";
 
 import { useAutoRead } from "../auto-read";
 import { automaticDoubt } from "./AutomaticChecksPanel";
+import { GatewaySparkline } from "./CheckCharts";
 import { loadAutomaticStatusFromWeb, type AutomaticStatus, type AutomaticStatusLoader } from "./automatic-checks";
 import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader, type HistoryRun } from "./gateway-history";
 import { loadResolverHistoryFromWeb, type ResolverEvidence, type ResolverHistoryLoader, type ResolverHistoryRun } from "./resolver-history";
@@ -60,9 +61,12 @@ function LiveSummary({ loadStatus, loadGateway, loadResolver, onOpen }: { loadSt
   const copy = state.kind === "ready" ? describe(state.data) : state.kind === "loading"
     ? { headline: "Reading…", lines: ["Reading the saved results of the latest checks."] }
     : { headline: "Checks unavailable", lines: ["The saved check results could not be read. They are read again with the next refresh."] };
+  // The approved address's saved checks, for the card's line of recent times.
+  const routerRuns = state.kind === "ready" && state.data.status.state !== "off" && state.data.gateway ? state.data.gateway.runs.filter((run) => run.target === state.data.status.gateway) : [];
   return <article className="overview-card" aria-label="Network checks" aria-busy={reading}>
     <span>Network checks</span>
     <strong role="status">{copy.headline}</strong>
+    {routerRuns.length > 1 ? <GatewaySparkline runs={routerRuns} /> : null}
     {copy.lines.map((line) => <p key={line}>{line}</p>)}
     <button type="button" onClick={onOpen}>{state.kind === "ready" && state.data.status.state === "off" && !state.data.status.reason ? "Set up automatic checks" : "View network checks"}</button>
   </article>;

@@ -4,6 +4,7 @@ import type { DeviceCorrectionClient, DeviceLabelClient, DeviceMergeList, Device
 import { DeviceLoadError } from "./devices";
 import { DeviceCorrectionPanel } from "./DeviceCorrectionPanel";
 import { DeviceSplitPanel } from "./DeviceSplitPanel";
+import { FixDialog, RowMenu, type RowMenuItem } from "./RowMenu";
 import { DeviceDetailPanel } from "./DeviceDetailPanel";
 import { DeviceDeletionStatus } from "./DeviceDeletionPanel";
 import type { DeviceDeleteResult, DeviceDeletionClient, DeviceDeletionStatusLoader } from "./deletion";
@@ -43,6 +44,24 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const returns = useContext(TabReturns);
   const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
+  // The record fix open in a dialog, for the tab visit it was opened in.
+  const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined; applied?: true } | null>(null);
+  // Each panel says when it is applying a change; the dialog stays as it is
+  // until both are done.
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [splitBusy, setSplitBusy] = useState(false);
+  const fixBusy = mergeBusy || splitBusy;
+  // An open fix is for the tab visit and network it was opened in; once
+  // either changes it is dropped, so it cannot come back by itself.
+  // Once a change has been applied in it, the dialog stays until it is
+  // closed, through returns to the tab, so its outcome stays in view; only
+  // a change of network drops it, and not while a change is applied.
+  const fixOpen = fix !== null && (fixBusy || (fix.scopeID === listed.scope_id && (fix.applied === true || fix.returns === returns)));
+  useEffect(() => {
+    if (fix === null) return;
+    if (fixBusy && fix.applied !== true) setFix({ ...fix, applied: true });
+    else if (!fixOpen && !fixBusy) setFix(null);
+  }, [fix, fixOpen, fixBusy, returns]);
   const [localDeletionMemory, setLocalDeletionMemory] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
   const memory = deletionMemory ?? localDeletionMemory;
   const setMemory = setDeletionMemory ?? setLocalDeletionMemory;
@@ -144,6 +163,8 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const uncertain = devices.devices.length - visible;
   const canEditLabels = labelClient !== undefined && onChanged !== undefined;
   const canViewEvidence = loadDetail !== undefined;
+  const canMerge = devices.scope_id !== undefined && onChanged !== undefined && correctionClient !== undefined && loadMerges !== undefined;
+  const canSplit = devices.scope_id !== undefined && onChanged !== undefined && splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined;
   return (
     <section className="devices-page" aria-labelledby="devices-title">
       {deletionNotice !== null ? <section key={deletionNotice.serial} className="product-card device-deletion-notice" aria-labelledby="device-deletion-notice-title">
@@ -187,35 +208,53 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
           <div className="device-table-wrap" role="region" aria-label="Device table" tabIndex={0}>
             <table className="device-table">
               <thead>
-                <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence || canEditLabels ? <th><span className="visually-hidden">Actions</span></th> : null}</tr>
+                <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence || canEditLabels || canMerge || canSplit ? <th><span className="visually-hidden">Actions</span></th> : null}</tr>
               </thead>
               <tbody>
-                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined} />)}
+                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
+                  listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
           </div>
         )}
       </div>
-      {/* Corrections are rare, so they stay folded away under the list. */}
-      {devices.scope_id !== undefined && onChanged !== undefined && ((correctionClient !== undefined && loadMerges !== undefined) || (splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined)) ? (
-        <details className="device-fixes">
-          <summary>Fix a wrong record: group duplicates or separate a mixed-up observation</summary>
-          {correctionClient !== undefined && loadMerges !== undefined && onChanged !== undefined && devices.scope_id !== undefined ? <DeviceCorrectionPanel key={`${devices.scope_id}-${returns}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} /> : null}
-          {splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined && onChanged !== undefined && devices.scope_id !== undefined ? <DeviceSplitPanel key={`split-${devices.scope_id}-${returns}`} scopeID={devices.scope_id} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} /> : null}
-        </details>
+      {/* Fixing a record is rare: it opens from that record's menu. The
+          corrections in effect, with their undo, can be reviewed here even
+          when no device is listed. */}
+      {canMerge || canSplit ? <p className="device-corrections-link">
+        <button type="button" className="quiet-button" onClick={() => setFix({ kind: "all", deviceID: "", returns, scopeID: devices.scope_id })}>Review corrections</button>
+      </p> : null}
+      {/* An open fix is for the tab visit and the network it was opened in. */}
+      {fixOpen && fix !== null && fix.scopeID !== undefined && onChanged !== undefined ? (
+        <FixDialog labelledBy={fix.kind === "split" || (fix.kind === "all" && !canMerge) ? "device-split-title" : "device-correction-title"} onClose={() => setFix(null)} fallback={listHeading} busy={fixBusy}>
+          {(fix.kind === "merge" || fix.kind === "all") && correctionClient !== undefined && loadMerges !== undefined
+            ? <DeviceCorrectionPanel key={`merge-${fix.scopeID}`} scopeID={fix.scopeID} devices={devices.devices} hints={addressHints} client={correctionClient} loadMerges={loadMerges} onChanged={onChanged} initialSourceID={fix.deviceID} onBusy={setMergeBusy} />
+            : null}
+          {(fix.kind === "split" || fix.kind === "all") && splitClient !== undefined && loadSplits !== undefined && loadDetail !== undefined
+            ? <DeviceSplitPanel key={`split-${fix.scopeID}`} scopeID={fix.scopeID} devices={devices.devices} hints={addressHints} client={splitClient} loadSplits={loadSplits} loadDetail={loadDetail} onChanged={onChanged} initialSourceID={fix.deviceID} onBusy={setSplitBusy} />
+            : null}
+        </FixDialog>
       ) : null}
     </section>
   );
 }
 
-function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence }: { device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined }) {
+function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  // A new list can move this row: an open menu closes rather than stay
+  // beside another record.
+  useEffect(() => {
+    // Keyboard focus in the closing menu goes back to its button.
+    if (menuButtonRef.current?.parentElement?.contains(document.activeElement) && document.activeElement !== menuButtonRef.current) menuButtonRef.current.focus();
+    setMenuOpen(false);
+  }, [listVersion]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(device.user_label ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reviewedClearLabel, setReviewedClearLabel] = useState<string | null>(null);
   const clearReviewRef = useRef<HTMLDivElement>(null);
-  const clearButtonRef = useRef<HTMLButtonElement>(null);
   const labelActionsRef = useRef<HTMLTableCellElement>(null);
   const returnToClearButton = useRef(false);
   const canEdit = labelClient !== undefined && onChanged !== undefined;
@@ -230,7 +269,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   useEffect(() => {
     if (reviewedClearLabel !== null) clearReviewRef.current?.focus();
     else if (returnToClearButton.current) {
-      clearButtonRef.current?.focus();
+      menuButtonRef.current?.focus();
       returnToClearButton.current = false;
     }
   }, [reviewedClearLabel]);
@@ -252,8 +291,15 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
     }
   }
 
+  const menuItems: RowMenuItem[] = [
+    ...(canEdit && current !== "" ? [{ label: "Clear label", onSelect: () => { setError(null); setReviewedClearLabel(current); } }] : []),
+    ...(onMerge ? [{ label: "Group with another record…", onSelect: onMerge }] : []),
+    ...(onSplit ? [{ label: "Separate an observation…", onSelect: onSplit }] : []),
+  ];
+  const showMenu = menuItems.length > 0 && !editing && reviewedClearLabel === null;
+
   return (
-    <tr>
+    <tr onContextMenu={(event) => { if (showMenu) { event.preventDefault(); setMenuOpen(true); } }}>
       <td>
         {editing ? (
           <form className="device-label-form" onSubmit={(event) => { event.preventDefault(); void applyLabel(draft); }}>
@@ -280,11 +326,11 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
       <td><span className={`presence-pill presence-pill--${device.state}`}>{presenceLabel(device.state)}</span></td>
       <td><time dateTime={device.last_seen}>{shortTime(device.last_seen)}</time></td>
       <td><time dateTime={device.first_seen}>{shortTime(device.first_seen)}</time></td>
-      {onViewEvidence || canEdit ? (
+      {onViewEvidence || canEdit || menuItems.length > 0 ? (
         <td className="device-label-actions" ref={labelActionsRef} tabIndex={-1}>
           {canEdit && !editing && reviewedClearLabel === null ? <button type="button" className="quiet-button" aria-label={current === "" ? `Name ${labelName}` : `Rename ${current}`} onClick={() => { setDraft(current); setError(null); setEditing(true); }}>{current === "" ? "Name" : "Rename"}</button> : null}
-          {canEdit && !editing && current !== "" && reviewedClearLabel === null ? <button type="button" className="quiet-button" ref={clearButtonRef} disabled={pending} aria-label={`Clear label ${current}`} onClick={() => { setError(null); setReviewedClearLabel(current); }}>Clear label</button> : null}
           {onViewEvidence && !editing && reviewedClearLabel === null ? <button type="button" className="quiet-button" aria-label={`View evidence for ${labelName}`} onClick={onViewEvidence}>View evidence</button> : null}
+          {showMenu ? <RowMenu label={`More actions for ${labelName}`} items={menuItems} open={menuOpen} setOpen={setMenuOpen} trigger={menuButtonRef} /> : null}
           {reviewedClearLabel !== null ? <div className="device-label-clear-review" role="group" aria-label="Clear label review" ref={clearReviewRef} tabIndex={-1}>
             <p>Clear “{reviewedClearLabel}” from this device? This leaves its identity evidence unchanged. A redacted change audit remains until audit retention ends; older audit entries may still contain past label text. Saved JSON files are unchanged.</p>
             <div className="device-label-form-actions">

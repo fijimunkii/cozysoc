@@ -1,6 +1,7 @@
 import { useAutoRead } from "../auto-read";
 import { loadResolverHistoryFromWeb, type ResolverHistory, type ResolverHistoryLoader, type ResolverHistoryRun, type ResolverEvidence, type ResolverOutcome } from "./resolver-history";
 import { HistoryExport } from "./HistoryExport";
+import { ResolverChart } from "./CheckCharts";
 import { HistoryRuns } from "./HistoryRuns";
 import { resolverHistoryExportJSON } from "./history-export";
 import "./local-quality.css";
@@ -48,6 +49,7 @@ function HistoryDetails({ data, busy }: { data: ResolverHistory; busy: boolean }
     {!data.enrolled ? <p>No network was enrolled at this read. History is selected only for the enrolled scope; enrollment and monitoring enablement are separate choices.</p> : data.runs.length === 0 && !data.scan_truncated ? <p>No DNS checks are saved for this period. This does not prove no traffic was sent or that the network is healthy.</p> : null}
     {data.scan_truncated ? <p role="note" className="gateway-history-warning">This list may be missing checks: the record read limit was reached{data.truncated ? ", and so was the 20-run limit" : ""}. More retained checks may exist.</p>
       : data.truncated ? <p role="note" className="card-read-line">Only the 20 most recent are listed: the 20-run limit was reached. More retained checks may exist.</p> : null}
+    <ResolverChart data={data} />
     <HistoryRuns runs={data.runs} kind="check" usualLabel="returned the expected reply" usual={(run) => run.outcome === "completed" && run.terminal_retained && run.expectation_matched === true}
       millis={(run) => run.measurement?.exchange === "response-received" ? (run.measurement.response_time_ns === undefined ? undefined : run.measurement.response_time_ns / 1000000) : undefined}
       startedAt={(run) => run.measurement?.started_at ?? run.last_audit_at} render={(run) => <RunDetails run={run} />} />

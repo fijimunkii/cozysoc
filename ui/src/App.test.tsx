@@ -393,7 +393,7 @@ describe("App product navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
     expect(screen.getByText("Living Room TV")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Activity" }));
-    expect(screen.getByText("Address changed")).toBeTruthy();
+    expect(screen.getByText("Address changed", { selector: ".activity-kind" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     fireEvent.click(screen.getByRole("button", { name: /^Device Watch/ }));
     expect(screen.getByRole("heading", { name: "Device Watch" })).toBeTruthy();

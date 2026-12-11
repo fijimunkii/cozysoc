@@ -1,6 +1,7 @@
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 
 import { TabReturns } from "../auto-read";
+import { bucketEvents, StackedTimeBars } from "../charts/StackedTimeBars";
 import { activityHistoryExportJSON, type DeviceActivityItem, type DeviceActivityList } from "./activity";
 import { deviceName, isPrivateHardwareAddress, nameSourcePrefix } from "../devices/display";
 import type { DevicePresence } from "../devices/devices";
@@ -40,6 +41,7 @@ export function ActivityPage({ activity, mode, devices }: { activity: DeviceActi
           <span className="as-of-label">Through {formatTimestamp(activity.as_of)}</span>
         </header>
         {activity.truncated ? <div className="inline-notice" role="status">Only the most recent 100 meaningful activity items are shown.</div> : null}
+        {activity.items.length > 0 ? <ChangesChart activity={activity} /> : null}
         {activity.items.length === 0 ? <div className="empty-list-state"><strong>No positive device activity in this window</strong><p>This can be normal for a quiet neighbor cache. It does not mean the network is empty, safe, or fully observed.</p></div>
           : changes.length === 0 ? <div className="empty-list-state">{activity.truncated
             ? <><strong>No new devices or address changes among the items shown</strong><p>Only the most recent 100 items of this window are here. An earlier change in the window may not be among them.</p></>
@@ -62,6 +64,22 @@ export function ActivityPage({ activity, mode, devices }: { activity: DeviceActi
       </details> : null}
     </section>
   );
+}
+
+// New devices and address changes per hour over the page's 24 hours. When
+// the list stopped at its limit, the hours before its oldest item are shaded
+// as not in the list rather than drawn as quiet.
+const hourMS = 3_600_000;
+const changeSeries = [{ key: "first-observed", label: "First seen", slot: 1 }, { key: "address-changed", label: "Address changed", slot: 2 }] as const;
+function ChangesChart({ activity }: { activity: DeviceActivityList }) {
+  const buckets = useMemo(() => {
+    const to = Date.parse(activity.as_of);
+    const events = activity.items.flatMap((item) => item.kind === "observed" ? [] : [{ at: Date.parse(item.at), series: item.kind }]);
+    return bucketEvents(events, to - 24 * hourMS, to, 24);
+  }, [activity]);
+  const oldest = activity.items.length ? Math.min(...activity.items.map((item) => Date.parse(item.at))) : undefined;
+  return <StackedTimeBars title="Changes per hour" windowLabel="last 24 hours"
+    series={changeSeries} buckets={buckets} unknownBefore={activity.truncated ? oldest : undefined} />;
 }
 
 // A device the device list has is named as it names it: the user's label,
