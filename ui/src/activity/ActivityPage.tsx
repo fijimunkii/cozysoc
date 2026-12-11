@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 
 import { TabReturns } from "../auto-read";
 import { bucketEvents, StackedTimeBars } from "../charts/StackedTimeBars";
@@ -70,13 +70,16 @@ export function ActivityPage({ activity, mode, devices }: { activity: DeviceActi
 // the list stopped at its limit, the hours before its oldest item are shaded
 // as not in the list rather than drawn as quiet.
 const hourMS = 3_600_000;
+const changeSeries = [{ key: "first-observed", label: "First seen", slot: 1 }, { key: "address-changed", label: "Address changed", slot: 2 }] as const;
 function ChangesChart({ activity }: { activity: DeviceActivityList }) {
-  const to = Date.parse(activity.as_of), from = to - 24 * hourMS;
-  const events = activity.items.flatMap((item) => item.kind === "observed" ? [] : [{ at: Date.parse(item.at), series: item.kind }]);
+  const buckets = useMemo(() => {
+    const to = Date.parse(activity.as_of);
+    const events = activity.items.flatMap((item) => item.kind === "observed" ? [] : [{ at: Date.parse(item.at), series: item.kind }]);
+    return bucketEvents(events, to - 24 * hourMS, to, 24);
+  }, [activity]);
   const oldest = activity.items.length ? Math.min(...activity.items.map((item) => Date.parse(item.at))) : undefined;
   return <StackedTimeBars title="Changes per hour" windowLabel="last 24 hours"
-    series={[{ key: "first-observed", label: "First seen", slot: 1 }, { key: "address-changed", label: "Address changed", slot: 2 }]}
-    buckets={bucketEvents(events, from, to, 24)} unknownBefore={activity.truncated ? oldest : undefined} />;
+    series={changeSeries} buckets={buckets} unknownBefore={activity.truncated ? oldest : undefined} />;
 }
 
 // A device the device list has is named as it names it: the user's label,

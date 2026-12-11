@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+
 import { Sparkline } from "../charts/Sparkline";
 import { fullTime } from "../charts/scale";
 import { TimeSeriesChart, type SeriesPoint } from "../charts/TimeSeriesChart";
@@ -75,11 +77,13 @@ function chartWindow(history: { as_of: string; truncated: boolean; scan_truncate
 
 // Gateway checks can include one-off checks of other addresses. The chart
 // follows the address of the newest run, and says when others are left out.
+// Points are built once per read, so a chart's selection lasts until the
+// runs change.
 export function GatewayChart({ data }: { data: GatewayHistory }) {
   const target = data.runs[0]?.target;
+  const runs = useMemo(() => data.runs.filter((run) => run.target === target), [data.runs, target]);
+  const points = useMemo(() => gatewayPoints(runs), [runs]);
   if (target === undefined) return null;
-  const runs = data.runs.filter((run) => run.target === target);
-  const points = gatewayPoints(runs);
   const w = chartWindow(data, points, "checks");
   const others = data.runs.length - runs.length;
   return <TimeSeriesChart title={`Round-trip time to ${target}`} valueLabel="Mean round-trip time" missingLabel="No time"
@@ -88,15 +92,15 @@ export function GatewayChart({ data }: { data: GatewayHistory }) {
 }
 
 export function ResolverChart({ data }: { data: ResolverHistory }) {
+  const points = useMemo(() => resolverPoints(data.runs), [data.runs]);
   if (data.runs.length === 0) return null;
-  const points = resolverPoints(data.runs);
   const w = chartWindow(data, points, "checks");
   return <TimeSeriesChart title="DNS response time" valueLabel="Response time" missingLabel="No time" attentionLabel="Error or unexpected reply" points={points} from={w.from} to={w.to} windowLabel={w.label} />;
 }
 
 export function HTTPSChart({ data }: { data: HTTPSHistory }) {
+  const points = useMemo(() => httpsPoints(data.runs), [data.runs]);
   if (data.runs.length === 0) return null;
-  const points = httpsPoints(data.runs);
   const w = chartWindow(data, points, "checks");
   return <TimeSeriesChart title="HTTPS response time" valueLabel="Response time" missingLabel="No time" attentionLabel="Not the expected status" points={points} from={w.from} to={w.to} windowLabel={w.label} />;
 }

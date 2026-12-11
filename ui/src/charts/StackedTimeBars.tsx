@@ -108,7 +108,7 @@ export function StackedTimeBars({ title, windowLabel, series, buckets, unknownBe
             {stack.map((seg, j) => <path key={seg.s.key} className={`chart-fill-${seg.s.slot}`}
               d={column(cx - barWidth / 2, seg.y, barWidth, seg.h, j === stack.length - 1)} />)}
             <rect className="chart-hit" x={x(b.from)} y={margin.top} width={Math.max(1, x(b.to) - x(b.from))} height={plotBottom - margin.top}
-              onPointerMove={() => { if (active !== i) setActive(i); }} onPointerLeave={() => setActive(null)} />
+              onPointerMove={() => setActive(i)} onPointerLeave={() => setActive(null)} />
           </g>;
         })}
       </svg>
