@@ -18,7 +18,8 @@
 .device-name-button strong { display: block; color: #2b2f29; font-size: .96rem; }
 .device-name-button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
 .device-name-button:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }
-.device-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.device-time { font-variant-numeric: tabular-nums; }
+.device-time--day { white-space: nowrap; }
 .device-list-card { overflow: hidden; }
 .section-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 26px 28px 18px; }
 .section-header h2 { margin: 5px 0 8px; font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.025em; }

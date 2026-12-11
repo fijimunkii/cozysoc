@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
 import type { DeviceCorrectionClient, DeviceLabelClient, DeviceMergeList, DeviceSplitClient, DeviceSplitList } from "../setup/setup";
 import { DeviceLoadError } from "./devices";
@@ -82,6 +82,18 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const shownDetail = useRef<DetailView | null>(null);
   shownDetail.current = detailView;
   const listHeading = useRef<HTMLHeadingElement>(null);
+  const listCard = useRef<HTMLDivElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
+  // The control last focused in the list. When a filter, a search or a
+  // refresh removes it, focus would fall to the page body; it goes to the
+  // list heading instead.
+  const lastListFocus = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const last = lastListFocus.current;
+    if (last === null || last.isConnected) return;
+    lastListFocus.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) listHeading.current?.focus();
+  });
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const detailRequest = useRef(0);
   const previousDetailState = useRef<"loading" | "ready" | "error" | null>(null);
@@ -165,7 +177,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const uncertain = devices.devices.length - visible;
   const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
   const shown = devices.devices.filter((device) => (show === "all" || device.state === show) && words.every((word) => searchText(device, addressHints).includes(word)));
-  const filtering = shown.length !== devices.devices.length;
+  const filtering = show !== "all" || words.length > 0;
   const canEditLabels = labelClient !== undefined && onChanged !== undefined;
   const canViewEvidence = loadDetail !== undefined;
   const canMerge = devices.scope_id !== undefined && onChanged !== undefined && correctionClient !== undefined && loadMerges !== undefined;
@@ -187,7 +199,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         <FilterTile label="Not seen recently" value={uncertain} pressed={show === "uncertain"} onSelect={() => setShow("uncertain")} />
       </div>
 
-      <div className="product-card device-list-card">
+      <div className="product-card device-list-card" ref={listCard} onFocus={(event) => { lastListFocus.current = event.target; }}>
         <header className="section-header">
           <div>
             <h2 id="devices-title" ref={listHeading} tabIndex={-1}>Devices on your network</h2>
@@ -204,9 +216,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         {devices.devices.length > 0 ? <div className="device-list-tools">
           <label className="device-search">
             <span className="visually-hidden">Search devices</span>
-            <input type="search" value={query} placeholder="Search by name or address" onChange={(event) => setQuery(event.target.value)} />
+            <input ref={searchBox} type="search" value={query} placeholder="Search by name or address" onChange={(event) => setQuery(event.target.value)} />
           </label>
-          <span className="device-list-count" role="status">{filtering ? `Showing ${shown.length} of ${devices.devices.length}` : ""}</span>
+          <span className={filtering ? "device-list-count" : "device-list-count visually-hidden"} role="status">{filtering ? `Showing ${shown.length} of ${devices.devices.length}` : `Showing all ${devices.devices.length} devices`}</span>
         </div> : null}
 
         {devices.devices.length === 0 ? (
@@ -220,7 +232,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
           </div>
         ) : (
           <div className="device-table-wrap" role="region" aria-label="Device table" tabIndex={0}>
-            {canViewEvidence ? <span id="device-open-hint" className="visually-hidden">Opens this device's evidence.</span> : null}
+            {canViewEvidence && shown.length > 0 ? <span id="device-open-hint" className="visually-hidden">Opens this device's evidence.</span> : null}
             <table className="device-table">
               <thead>
                 <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence || canEditLabels || canMerge || canSplit ? <th><span className="visually-hidden">Actions</span></th> : null}</tr>
@@ -233,7 +245,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
             {shown.length === 0 ? <div className="empty-list-state">
               <strong>No devices match</strong>
               <p>{show === "all" ? "Nothing listed matches that search." : `No device ${show === "visible" ? "visible now" : "not seen recently"} matches${words.length > 0 ? " that search" : ""}.`}</p>
-              <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); }}>Show all devices</button>
+              <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); searchBox.current?.focus(); }}>Show all devices</button>
             </div> : null}
           </div>
         )}
@@ -288,10 +300,13 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
 
   // Naming starts in the field and ends back on the row's menu button.
   const labelInput = useRef<HTMLInputElement>(null);
+  const rowRef = useRef<HTMLTableRowElement>(null);
+  // A label change that settles after the user moved on leaves focus alone.
+  const focusIsHereOrNowhere = () => document.activeElement === null || document.activeElement === document.body || rowRef.current?.contains(document.activeElement) === true;
   const wasEditing = useRef(false);
   useEffect(() => {
     if (editing) labelInput.current?.focus();
-    else if (wasEditing.current) menuButtonRef.current?.focus();
+    else if (wasEditing.current && focusIsHereOrNowhere()) menuButtonRef.current?.focus();
     wasEditing.current = editing;
   }, [editing]);
 
@@ -309,7 +324,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
     setError(null);
     try {
       await labelClient.labelDevice(device.id, label);
-      if (reviewedClearLabel !== null) labelActionsRef.current?.focus();
+      if (reviewedClearLabel !== null && focusIsHereOrNowhere()) labelActionsRef.current?.focus();
       setEditing(false);
       setReviewedClearLabel(null);
       onChanged();
@@ -330,7 +345,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const showMenu = menuItems.length > 0 && !editing && reviewedClearLabel === null;
 
   return (
-    <tr onContextMenu={(event) => { if (showMenu) { event.preventDefault(); setMenuOpen(true); } }}>
+    <tr ref={rowRef} onContextMenu={(event) => { if (showMenu) { event.preventDefault(); setMenuOpen(true); } }}>
       <td>
         {editing ? (
           <form className="device-label-form" onSubmit={(event) => { event.preventDefault(); void applyLabel(draft); }}>
@@ -360,7 +375,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
       </td>
       <td><span className={`presence-pill presence-pill--${device.state}`}>{presenceLabel(device.state)}</span></td>
       <td className="device-time"><ColumnTime value={device.last_seen} withTime /></td>
-      <td className="device-time"><ColumnTime value={device.first_seen} withTime={false} /></td>
+      <td className="device-time device-time--day"><ColumnTime value={device.first_seen} withTime={false} /></td>
       {menuItems.length > 0 ? (
         <td className="device-label-actions" ref={labelActionsRef} tabIndex={-1}>
           {showMenu ? <RowMenu label={`More actions for ${labelName}`} items={menuItems} open={menuOpen} setOpen={setMenuOpen} trigger={menuButtonRef} /> : null}
@@ -397,7 +412,7 @@ function FilterTile({ label, value, pressed, onSelect }: { label: string; value:
 // Everything a search can match for a device: its names, its shown subtitle,
 // and every address the list carries.
 function searchText(device: DevicePresence, hints?: AddressHints): string {
-  return [deviceName(device), device.user_label, device.router_name?.name, device.announced_name?.name, deviceSubtitle(device, hints),
+  return [deviceName(device), device.user_label, device.router_name?.name, device.announced_name?.name, nameSourcePrefix(device) + deviceSubtitle(device, hints),
     ...(device.ip_addresses ?? []), ...(device.hardware_addresses ?? [])].filter((part) => part !== undefined).join(" ").toLowerCase();
 }
 
@@ -408,12 +423,14 @@ export function compactTime(value: string, withTime: boolean, now: Date = new Da
   if (Number.isNaN(at.getTime())) return value;
   const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate();
   if (sameDay) return new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(at);
-  const day: Intl.DateTimeFormatOptions = at.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" };
+  const year = (date: Date) => new Intl.DateTimeFormat(undefined, { year: "numeric" }).format(date);
+  const day: Intl.DateTimeFormatOptions = year(at) === year(now) ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" };
   return new Intl.DateTimeFormat(undefined, withTime ? { ...day, hour: "numeric", minute: "2-digit" } : day).format(at);
 }
 
 function ColumnTime({ value, withTime }: { value: string; withTime: boolean }) {
-  const full = Number.isNaN(Date.parse(value)) ? value : formatTimestamp(value);
+  // With the time zone, so the two times an hour repeats at are told apart.
+  const full = Number.isNaN(Date.parse(value)) ? value : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" }).format(new Date(value));
   return <time dateTime={value} title={full}><span aria-hidden="true">{compactTime(value, withTime)}</span><span className="visually-hidden">{full}</span></time>;
 }
 

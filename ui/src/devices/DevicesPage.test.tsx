@@ -82,6 +82,16 @@ describe("DevicesPage record menu", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("returns focus to the menu button when a resize closes the menu", () => {
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    fireEvent.click(trigger);
+    expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+    fireEvent(window, new Event("resize"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("has no menu when nothing can be changed", () => {
     render(<DevicesPage devices={devices} />);
     expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
@@ -283,7 +293,11 @@ describe("DevicesPage filters and search", () => {
     expect(names()).toEqual(["Living Room TV", "Smart-Plug"]);
     fireEvent.click(all);
     expect(names()).toHaveLength(3);
-    expect(screen.getByRole("status").textContent).toBe("");
+    // Back to everything, the count still says so, for screen readers.
+    expect(screen.getByRole("status").textContent).toBe("Showing all 3 devices");
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    expect(screen.getByRole("status").textContent).toBe("Showing 2 of 3");
   });
 
   it("searches names and every listed address, and offers a way back when nothing matches", () => {
@@ -297,9 +311,13 @@ describe("DevicesPage filters and search", () => {
     expect(names()).toEqual(["Living Room TV"]);
     fireEvent.click(screen.getByRole("button", { name: /^Not seen recently/ }));
     expect(screen.getByText("No devices match")).toBeTruthy();
+    expect(screen.queryByRole("button", { description: "Opens this device's evidence." })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show all devices" }));
     expect(names()).toHaveLength(3);
     expect((search as HTMLInputElement).value).toBe("");
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: "name from your router" } });
+    expect(names()).toEqual(["Smart-Plug"]);
   });
 
   it("opens evidence from the device's name or its menu", () => {
@@ -321,13 +339,52 @@ describe("DevicesPage filters and search", () => {
 
   it("shows column dates compactly and reads out the full time", () => {
     const now = new Date(2026, 8, 10, 12, 0);
-    expect(compactTime(new Date(2026, 8, 10, 9, 5).toISOString(), true, now)).toMatch(/9:05/);
-    expect(compactTime(new Date(2026, 8, 8, 9, 5).toISOString(), false, now)).toMatch(/^Sep 8$/);
-    expect(compactTime(new Date(2026, 8, 8, 9, 5).toISOString(), true, now)).toMatch(/Sep 8.*9:05/);
-    expect(compactTime(new Date(2025, 11, 30, 9, 5).toISOString(), false, now)).toMatch(/2025/);
+    const format = (date: Date, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, options).format(date);
+    const today = new Date(2026, 8, 10, 9, 5), earlier = new Date(2026, 8, 8, 9, 5), lastYear = new Date(2025, 11, 30, 9, 5);
+    expect(compactTime(today.toISOString(), true, now)).toBe(format(today, { timeStyle: "short" }));
+    expect(compactTime(earlier.toISOString(), false, now)).toBe(format(earlier, { month: "short", day: "numeric" }));
+    expect(compactTime(earlier.toISOString(), true, now)).toBe(format(earlier, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }));
+    expect(compactTime(lastYear.toISOString(), false, now)).toBe(format(lastYear, { month: "short", day: "numeric", year: "numeric" }));
     render(<DevicesPage devices={devices} />);
     const first = screen.getAllByRole("cell")[3]!.querySelector("time")!;
     expect(first.getAttribute("title")).toMatch(/2026/);
     expect(first.querySelector(".visually-hidden")?.textContent).toBe(first.getAttribute("title"));
+  });
+});
+
+describe("DevicesPage focus when the list changes", () => {
+  const two = (secondState: "visible" | "uncertain") => parseDeviceList({
+    configured: true, scope_id: "scope.home", as_of: secondState === "visible" ? "2026-09-10T12:00:00Z" : "2026-09-10T12:01:00Z", truncated: false,
+    devices: [
+      { id: "device.tv", user_label: "Living Room TV", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:59:00Z", state: "visible" },
+      { id: "device.lamp", user_label: "Lamp", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:58:00Z", state: secondState },
+    ],
+  });
+
+  it("moves focus to the list heading when a refresh filters out the focused row", () => {
+    const { rerender } = render(<DevicesPage devices={two("visible")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    const trigger = screen.getByRole("button", { name: /^More actions for Lamp/ });
+    trigger.focus();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu")).toBeTruthy();
+    rerender(<DevicesPage devices={two("uncertain")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /^More actions for Lamp/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
+  });
+
+  it("leaves focus where the user moved it when a rename settles later", async () => {
+    let finish: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    const search = screen.getByRole("searchbox", { name: "Search devices" });
+    search.focus();
+    finish();
+    await waitFor(() => expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull());
+    expect(document.activeElement).toBe(search);
   });
 });

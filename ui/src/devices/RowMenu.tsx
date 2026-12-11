@@ -51,7 +51,12 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
       if (event.target instanceof Node && menu.current?.contains(event.target)) return;
       const at = trigger.current?.getBoundingClientRect();
       const was = placedAt.current;
-      if (at === undefined || was === null || Math.abs(at.top - was.top) > 1 || Math.abs(at.right - was.right) > 1 || event.type === "resize") setOpen(false);
+      if (at === undefined || was === null || Math.abs(at.top - was.top) > 1 || Math.abs(at.right - was.right) > 1 || event.type === "resize") {
+        // Keyboard focus in the closing menu goes back to its button.
+        const focused = menu.current?.contains(document.activeElement) === true;
+        setOpen(false);
+        if (focused) trigger.current?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener("mousedown", outside);
     window.addEventListener("resize", moved);
