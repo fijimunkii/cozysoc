@@ -25,4 +25,8 @@
   border: 0; background: none; padding: 0; color: #3f5a37; font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer;
 }
 .network-charts__head .text-action:hover { text-decoration: underline; }
-.network-charts__grid { display: grid; gap: 8px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-top: 12px; }
+.network-charts__grid { display: grid; gap: 8px 24px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-top: 12px; }
+.network-charts__slot { min-width: 0; }
+.network-charts__note { align-self: start; padding: 10px 0; color: #62675e; font-size: .9rem; }
+.network-charts__note p { margin: 0 0 8px; }
+.network-panel:focus-visible { outline: 2px solid #4f6b46; outline-offset: 6px; border-radius: 12px; }

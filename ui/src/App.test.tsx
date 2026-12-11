@@ -929,7 +929,8 @@ describe("App product navigation", () => {
     for (const name of ["Recent gateway checks", "Check a selected gateway", "DNS check targets"]) expect(screen.queryByRole("heading", { name })).toBeNull();
     expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^DNS response time/).length).toBeGreaterThan(0);
-    expect(loadHTTPSHistory).toHaveBeenCalledTimes(1);
+    // Every view stays mounted, so the History card reads beside the chart.
+    await waitFor(() => expect(loadHTTPSHistory).toHaveBeenCalledTimes(2));
     expect(loadQualityDiagnosis).toHaveBeenCalledTimes(1);
     expect(loadLocalQuality).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: /^(Read|Load) / })).toBeNull();
@@ -945,8 +946,12 @@ describe("App product navigation", () => {
     });
 
     // Every other card is one view away, and reads as soon as it is shown.
-    fireEvent.click(screen.getByRole("button", { name: "Each check" }));
+    const eachCheck = screen.getByRole("button", { name: "Each check" });
+    eachCheck.focus();
+    fireEvent.click(eachCheck);
     expect(screen.getByRole("tab", { name: "History" }).getAttribute("aria-selected")).toBe("true");
+    // The link is hidden with Status, so focus goes to the History tab.
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "History" }));
     for (const name of ["Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
     await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
     expect(screen.queryByRole("heading", { name: "Automatic checks" })).toBeNull();
@@ -961,6 +966,11 @@ describe("App product navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Devices" }));
     fireEvent.click(screen.getByRole("button", { name: "Network" }));
     expect(screen.getByRole("tab", { name: "Saved targets" }).getAttribute("aria-selected")).toBe("true");
+    // A link from another page is about the automatic checks, so it opens Status.
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View network checks" }));
+    expect(screen.getByRole("tab", { name: "Status" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Automatic checks" })).toBeTruthy();
   });
 
   it("raises unreviewed new devices on Overview and opens Findings with their addresses", async () => {

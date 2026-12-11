@@ -230,14 +230,14 @@ Above them, a completed setup is one line naming the watched interface and its p
 
 ### Network
 
-Network holds everything about network checks in four views, chosen with a tab list at the top of the page (arrow keys, Home and End move between them). Only the shown view is on the page, and its cards read when it appears, as every card does.
+Network holds everything about network checks in four views, chosen with a tab list at the top of the page (arrow keys, Home and End move between them). Every view stays mounted and only the chosen one is shown, as closed cards on Tools are, so each card reads, holds a doubt, and finishes a check or change it started exactly as it would on one long page, whichever view is in front.
 
-- **Status**, shown first: the automatic-check schedule and its control, the gateway, DNS and HTTPS charts side by side in one card (with **Each check**, which opens History), and the comparison of the latest saved checks beside this Mac's interface sample. A chart whose history could not be read is left out and named, never drawn empty.
+- **Status**, shown first: the automatic-check schedule and its control, the gateway, DNS and HTTPS charts side by side in one card (with **Each check**, which opens History), and the comparison of the latest saved checks beside this Mac's interface sample. Each chart reads its history on its own, so one slow or failed read leaves the others drawn; a chart whose history could not be read is left out and named, with **Try again**, never drawn empty, and an empty list that stopped at its record limit is not called empty.
 - **Run a check:** the three one-off checks.
 - **Saved targets:** the saved DNS and HTTPS targets. The synthetic demo has none, so it has no such view.
 - **History:** the gateway, DNS and HTTPS histories, each with its chart and its list of runs.
 
-The chosen view stays chosen when the person moves to another page and back. The one-off gateway check offers the gateway that automatic checks were approved for as its address; that only fills the field, and the check still needs its own review and approval.
+The chosen view stays chosen when the person moves to another page and back through the sidebar. A link from another page into Network, such as Overview's network-check card or the Devices page's pointer to automatic checks, opens Status. The one-off gateway check offers the gateway that automatic checks were approved for as its address; that only fills the field, and the check still needs its own review and approval.
 
 ### Charts
 

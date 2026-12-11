@@ -136,6 +136,13 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const [page, setPage] = useState<Page>("overview");
   // The Network view lasts across pages, so coming back finds the same view.
   const [networkView, setNetworkView] = useState<NetworkView>("status");
+  // A link from another page into Network is about what Status shows (the
+  // automatic checks and the latest results), so it opens Status; the
+  // sidebar returns to whichever view was left.
+  const openPage = useCallback((target: Page) => {
+    if (target === "network") setNetworkView("status");
+    setPage(target);
+  }, []);
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
   // Raised with every live read that succeeds, so the panels that read for
   // themselves read again with the page.
@@ -358,8 +365,8 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "overview" ? (
           <>
             {live ? <SetupPanel key={`setup-${tabReturns}`} data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
-            <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={setPage} loadFindings={loadFindings}
-              connection={<ConnectionSummary key={`summary-${quality}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
+            <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={openPage} loadFindings={loadFindings}
+              connection={<ConnectionSummary key={`summary-${quality}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => openPage("network")} />} />
           </>
         ) : null}
         {/* Every card here reads what the controller has saved as soon as it is
@@ -394,7 +401,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : live
-            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
+            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={openPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
             : <DevicesPage devices={activeData.devices} addressHints={hints} />
         ) : null}
         {activeData && page === "activity" ? (
@@ -402,7 +409,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
             : <ActivityPage activity={activeData.activity} mode={quality} devices={deviceMap} />
         ) : null}
-        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} devices={deviceMap} devicesScope={activeData.devices?.scope_id} load={loadFindings} /> : null}
+        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={openPage} activity={activeData.activity} devices={deviceMap} devicesScope={activeData.devices?.scope_id} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
           <section className="product-card empty-product-state"><h2>No coverage reports yet</h2><p>The controller is reachable, but no capability has reported a coverage contract.</p></section>
         ) : null}
@@ -410,7 +417,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "tools" ? (
           activeData.tools === null
             ? <><section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>{live ? <DeviceNamesSettingPanel load={loadDeviceNames} client={liveDeviceNamesClient} control={liveAutomaticControlClient} /> : null}</>
-            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention}
+            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={openPage} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention}
               deviceNames={live ? { load: loadDeviceNames, client: liveDeviceNamesClient, control: liveAutomaticControlClient } : undefined} />
         ) : null}
         </div>

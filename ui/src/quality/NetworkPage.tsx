@@ -1,4 +1,4 @@
-import { useCallback, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { useAutoRead } from "../auto-read";
 import { GatewayChart, HTTPSChart, ResolverChart } from "./CheckCharts";
@@ -17,9 +17,10 @@ const views: { id: NetworkView; label: string }[] = [
 ];
 
 // The Network page in four views, so the answer comes first and the forms
-// and long saved lists are one click away instead of below it. Only the
-// shown view is mounted: each card reads what it shows when it appears, as
-// it did on the single long page.
+// and long saved lists are one click away instead of below it. Every view
+// stays mounted and only the chosen one is shown, as closed cards on Tools
+// are: each card reads, holds its doubts, and finishes what it started
+// exactly as on one long page, whichever view is in front.
 export function NetworkPage({ live, view: requested, onView, status, run, targets, history }: {
   live: boolean;
   view: NetworkView;
@@ -32,11 +33,16 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
   // Saved targets are live settings; the demo has none to show.
   const shown = live ? views : views.filter((v) => v.id !== "targets");
   const view = shown.some((v) => v.id === requested) ? requested : "status";
-  const tabs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const select = (next: NetworkView, focus: boolean) => {
-    onView(next);
-    if (focus) tabs.current[next]?.focus();
-  };
+  const tabs = useRef<Partial<Record<NetworkView, HTMLButtonElement | null>>>({});
+  const previous = useRef(view);
+  // Focus in a view that has just been hidden is lost to the page; it goes
+  // to the chosen view's tab, as if that tab had been chosen from the list.
+  useLayoutEffect(() => {
+    if (previous.current === view) return;
+    previous.current = view;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active.closest("[role=tabpanel][hidden]")) tabs.current[view]?.focus();
+  }, [view]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const index = shown.findIndex((v) => v.id === view);
     const next = event.key === "ArrowRight" ? shown[(index + 1) % shown.length]
@@ -46,30 +52,27 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       : undefined;
     if (next === undefined) return;
     event.preventDefault();
-    select(next.id, true);
+    onView(next.id);
+    tabs.current[next.id]?.focus();
   };
-  const content = view === "status" ? status : view === "run" ? run : view === "targets" ? targets : history;
+  const content: Record<NetworkView, ReactNode> = { status, run, targets, history };
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
       {shown.map((v) => <button key={v.id} ref={(el) => { tabs.current[v.id] = el; }} type="button" role="tab" id={`network-tab-${v.id}`}
         aria-selected={view === v.id} aria-controls={`network-panel-${v.id}`} tabIndex={view === v.id ? 0 : -1}
-        onClick={() => select(v.id, false)}>{v.label}</button>)}
+        onClick={() => onView(v.id)}>{v.label}</button>)}
     </div>
-    <div className={`network-panel network-panel--${view}`} role="tabpanel" id={`network-panel-${view}`} aria-labelledby={`network-tab-${view}`}>
-      {content}
-    </div>
+    {shown.map((v) => <div key={v.id} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
+      aria-labelledby={`network-tab-${v.id}`} tabIndex={0} hidden={view !== v.id}>
+      {content[v.id]}
+    </div>)}
   </>;
 }
 
-interface ChartData {
-  gateway: GatewayHistory | null;
-  resolver: ResolverHistory | null;
-  https: HTTPSHistory | null;
-}
-
 // The three saved-check charts side by side, read from the same saved
-// history the History view lists. A failed read leaves that chart out and
-// says so; it never turns into a flat or empty line.
+// history the History view lists. Each history is read on its own, so one
+// that is slow or fails leaves the others drawn; a failed read is named and
+// never turns into a flat or empty line.
 export function NetworkCharts({ mode, loadGateway = loadGatewayHistoryFromWeb, loadResolver = loadResolverHistoryFromWeb, loadHTTPS = loadHTTPSHistoryFromWeb, onHistory }: {
   mode: "live" | "demo";
   loadGateway?: GatewayHistoryLoader;
@@ -78,35 +81,32 @@ export function NetworkCharts({ mode, loadGateway = loadGatewayHistoryFromWeb, l
   onHistory: () => void;
 }) {
   if (mode === "demo") return null;
-  return <LiveCharts loadGateway={loadGateway} loadResolver={loadResolver} loadHTTPS={loadHTTPS} onHistory={onHistory} />;
-}
-
-function LiveCharts({ loadGateway, loadResolver, loadHTTPS, onHistory }: { loadGateway: GatewayHistoryLoader; loadResolver: ResolverHistoryLoader; loadHTTPS: HTTPSHistoryLoader; onHistory: () => void }) {
-  const load = useCallback(async (signal: AbortSignal): Promise<ChartData> => {
-    const [gateway, resolver, https] = await Promise.all([
-      loadGateway(signal).catch(() => null),
-      loadResolver(signal).catch(() => null),
-      loadHTTPS(signal).catch(() => null),
-    ]);
-    return { gateway, resolver, https };
-  }, [loadGateway, loadResolver, loadHTTPS]);
-  const { state, reading } = useAutoRead(load);
-  const data = state.kind === "ready" ? state.data : undefined;
-  const failed = data ? [data.gateway === null ? "gateway" : "", data.resolver === null ? "DNS" : "", data.https === null ? "HTTPS" : ""].filter(Boolean) : [];
-  const charts = data ? [
-    data.gateway && data.gateway.runs.length > 0 ? <GatewayChart key="gateway" data={data.gateway} /> : null,
-    data.resolver && data.resolver.runs.length > 0 ? <ResolverChart key="resolver" data={data.resolver} /> : null,
-    data.https && data.https.runs.length > 0 ? <HTTPSChart key="https" data={data.https} /> : null,
-  ].filter(Boolean) : [];
-  return <section className="product-card network-charts" aria-labelledby="network-charts-title" aria-busy={reading}>
+  return <section className="product-card network-charts" aria-labelledby="network-charts-title">
     <div className="network-charts__head">
       <h2 id="network-charts-title">Saved checks over time</h2>
       <button type="button" className="text-action" onClick={onHistory}>Each check</button>
     </div>
-    {state.kind === "loading" ? <p role="status">Reading saved checks…</p> : null}
-    {state.kind === "error" ? <p role="alert">Saved checks could not be read. They are read again with the next refresh.</p> : null}
-    {data && charts.length === 0 && failed.length === 0 ? <p>No checks are saved from the last 24 hours. A missing check does not prove the connection was down.</p> : null}
-    {charts.length > 0 ? <div className="network-charts__grid">{charts}</div> : null}
-    {failed.length > 0 ? <p role="alert">Saved {failed.join(", ")} checks could not be read, so {failed.length === 1 ? "that chart is" : "those charts are"} left out.</p> : null}
+    <div className="network-charts__grid">
+      <ChartSlot name="gateway" load={loadGateway} chart={(data: GatewayHistory) => <GatewayChart data={data} />} />
+      <ChartSlot name="DNS" load={loadResolver} chart={(data: ResolverHistory) => <ResolverChart data={data} />} />
+      <ChartSlot name="HTTPS" load={loadHTTPS} chart={(data: HTTPSHistory) => <HTTPSChart data={data} />} />
+    </div>
   </section>;
+}
+
+function ChartSlot<T extends { runs: readonly unknown[]; scan_truncated: boolean }>({ name, load, chart }: { name: string; load: (signal: AbortSignal) => Promise<T>; chart: (data: T) => ReactNode }) {
+  const { state, reading, reload } = useAutoRead(load);
+  if (state.kind === "ready" && state.data.runs.length > 0) return <div className="network-charts__slot" aria-busy={reading}>{chart(state.data)}</div>;
+  return <div className="network-charts__slot network-charts__note" aria-busy={reading}>
+    {state.kind === "loading" ? <p role="status">Reading saved {name} checks…</p> : null}
+    {state.kind === "error" ? <>
+      <p role="alert">Saved {name} checks could not be read, so their chart is left out.</p>
+      <button type="button" onClick={reload}>Try again</button>
+    </> : null}
+    {/* The read covers the last 24 hours and stops at a record limit: an
+        empty list that stopped there does not mean none is saved. */}
+    {state.kind === "ready" ? <p>{state.data.scan_truncated
+      ? `No ${name} check is among the saved records read; the read stopped at its limit, so more may be saved.`
+      : `No ${name} checks are saved from the last 24 hours. That does not show the connection was down.`}</p> : null}
+  </div>;
 }
