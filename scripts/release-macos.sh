@@ -295,6 +295,19 @@ if [[ $adhoc -eq 0 ]]; then
   signing_identity=$hashes
 fi
 
+# notarytool keeps its profile in the data protection keychain, which
+# `security find-generic-password` does not list and which cannot be read while
+# the Mac is locked. Display sleep locks the Mac, so keep the display awake
+# until this script exits, and check the profile now rather than after the
+# build.
+if [[ $dry_run -eq 0 ]]; then
+  caffeinate -d -i -w $$ &
+  if ! notary_check=$(xcrun notarytool history --keychain-profile "$profile" 2>&1 >/dev/null); then
+    echo "$notary_check" >&2
+    refuse "notarytool cannot use the keychain profile $profile: unlock the Mac and check the network, or store it with xcrun notarytool store-credentials $profile"
+  fi
+fi
+
 umask 022
 work=$(mktemp -d "${TMPDIR:-/tmp}/cozysoc-release.XXXXXX")
 work=$(cd -- "$work" && pwd -P)
