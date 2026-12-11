@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { DeviceActivityItem, DeviceActivityList } from "../activity/activity";
 import { createDoubt, useAutoRead, useDoubtPending } from "../auto-read";
@@ -57,6 +57,11 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
   }) }, [state, confirmed, doubted]);
   const unreviewed = data?.items.filter((item) => item.acknowledged_at === undefined) ?? [];
   const busy = pendingID !== null || unconfirmed || doubted || reading;
+  // Each finding stays in the group it was first shown in for this visit:
+  // one reviewed now is marked where it is rather than moved, so a row being
+  // read or used is never taken away from under focus.
+  const groupOf = useRef(new Map<string, "to-review" | "reviewed">());
+  for (const item of data?.items ?? []) if (!groupOf.current.has(item.id)) groupOf.current.set(item.id, item.acknowledged_at === undefined ? "to-review" : "reviewed");
   useEffect(() => {
     if (!unconfirmed || doubted || state.kind !== "ready") return;
     findingsDoubt.settle(answeredRaise);
@@ -104,15 +109,19 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
         {data !== null ? <>
           {data.truncated ? <p role="status">Older arrival findings are outside this bounded view.</p> : null}
           {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> : <>
-            {/* What still needs a look comes first; reviewed entries follow,
-                quieter, in the controller's order within each group. */}
-            {([["to-review", "To review", data.items.filter((item) => item.acknowledged_at === undefined)], ["reviewed", "Already reviewed", data.items.filter((item) => item.acknowledged_at !== undefined)]] as const).map(([key, label, items]) => items.length === 0 ? null :
+            {/* What still needed a look when this visit first showed it comes
+                first; entries already reviewed by then follow, quieter. The
+                controller's order is kept within each group. */}
+            {([["to-review", "To review"], ["reviewed", "Already reviewed"]] as const).map(([key, label]) => {
+              const items = data.items.filter((item) => groupOf.current.get(item.id) === key);
+              return items.length === 0 ? null :
               <section key={key} className={`arrival-findings-group arrival-findings-group--${key}`} aria-labelledby={`arrival-findings-${key}`}>
-                <p className="arrival-findings-group__label" id={`arrival-findings-${key}`}>{label} <span>{items.length}</span></p>
+                <h3 className="arrival-findings-group__label" id={`arrival-findings-${key}`}>{label} <span>{key === "to-review" ? items.filter((item) => item.acknowledged_at === undefined).length : items.length}</span></h3>
                 <ol className="arrival-findings-list">{items.map((item) => <FindingRow key={item.id} item={item}
                   listed={item.device_id === undefined || devicesScope !== item.scope_id ? undefined : devices?.get(item.device_id)}
                   device={item.evidence_retained && activity?.scope_id === item.scope_id ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol>
-              </section>)}
+              </section>;
+            })}
           </>}
         </> : null}
       </div>
@@ -134,7 +143,7 @@ function FindingRow({ item, listed, device, pending, disabled, onReview }: { ite
   const title = listed !== undefined ? deviceName(listed) : device === undefined ? "New device" : `${device.user_label ?? "Unnamed device"} · ${device.address}`;
   return <li className={item.acknowledged_at ? "arrival-finding arrival-finding--reviewed" : "arrival-finding"}>
     <div className="arrival-finding-main">
-      <h3>{title}</h3>
+      <h4>{title}</h4>
       <p className="arrival-finding-meta">
         <span>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{device ? <> at {device.address} · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</span>
         {listed ? <span>Now: {nameSourcePrefix(listed)}{deviceSubtitle(listed)}</span> : null}

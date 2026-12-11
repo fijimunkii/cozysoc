@@ -26,6 +26,24 @@ const activity = parseDeviceActivity({ configured: true, scope_id: "scope.home",
 ] });
 
 describe("arrival findings page", () => {
+  it("marks an entry reviewed in place during the visit, keeping its open reference and focus", async () => {
+    const { load, acknowledge } = controller([finding(2), finding(1)]);
+    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
+    await settle();
+    const toReview = screen.getByRole("region", { name: "To review 2" });
+    const reference = within(toReview).getAllByText("Reference")[0]!.closest("details")!;
+    reference.open = true;
+    reference.querySelector("summary")!.focus();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Mark all 2 as reviewed" })));
+    await settle();
+    // Both are reviewed now, and both are still where they were.
+    expect(screen.queryByRole("region", { name: /Already reviewed/ })).toBeNull();
+    const group = screen.getByRole("region", { name: "To review 0" });
+    expect(within(group).getAllByText(/^Reviewed/)).toHaveLength(2);
+    expect(reference.isConnected).toBe(true);
+    expect(reference.open).toBe(true);
+  });
+
   it("lists entries still to review before reviewed ones, each group counted", async () => {
     const load = vi.fn(async () => list([finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" }), finding(2), finding(3, { acknowledged_at: "2026-09-26T16:31:00Z" }), finding(4)]));
     render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} />);
