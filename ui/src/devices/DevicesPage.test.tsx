@@ -568,6 +568,9 @@ describe("DevicesPage focus when the list changes", () => {
       devices: [{ id: "device.oskar", user_label: "ΟΣΚΑΡ", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:59:00Z", state: "visible" }] })} />);
     fireEvent.change(screen.getByRole("searchbox", { name: "Search devices" }), { target: { value: "ΟΣ" } });
     expect(screen.getAllByRole("row")).toHaveLength(2);
+    // A name that ends in sigma matches a query typed with the medial form.
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search devices" }), { target: { value: "σκαρ" } });
+    expect(screen.getAllByRole("row")).toHaveLength(2);
   });
 
   it("still moves focus to the heading after a click on the field that had it", () => {
