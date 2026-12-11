@@ -210,12 +210,16 @@ describe("DevicesPage fix dialog while applying", () => {
     expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("keeps the menu open while it is scrolled, and closes it when the page scrolls", () => {
+  it("stays open through scrolls that leave its button in place, and closes once the button moves", () => {
     const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
     render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={async () => ({ configured: true as const, scope_id: "scope.home", merges: [] })} onChanged={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    fireEvent.click(trigger);
     fireEvent.scroll(screen.getByRole("menu"));
+    // A scroll that does not move the button, as when focus reveals the menu.
+    fireEvent.scroll(window);
     expect(screen.getByRole("menu")).toBeTruthy();
+    trigger.getBoundingClientRect = () => ({ top: 120, right: 300, bottom: 150, left: 270, width: 30, height: 30, x: 270, y: 120, toJSON: () => ({}) });
     fireEvent.scroll(window);
     expect(screen.queryByRole("menu")).toBeNull();
   });
