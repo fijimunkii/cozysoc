@@ -33,6 +33,9 @@ test("primary sections keep focus and pass automated accessibility checks", asyn
     await expect(page.getByRole("status", { name: "Synthetic demo data" })).toBeVisible();
     await checkPage(page, section.button);
   }
+  await page.getByRole("button", { name: /^Device Watch/ }).press("Enter");
+  // An opened card passes too.
+  await checkPage(page, "Tools with Device Watch open");
   await page.getByRole("button", { name: "View devices" }).press("Enter");
   await expect(page.getByRole("heading", { name: sections[1].heading })).toBeFocused();
 });
@@ -50,5 +53,12 @@ test("primary sections reflow at 320 pixels with 200% text and pass automated ac
     const clipped = await page.evaluate(() => [...document.querySelectorAll(".scope-group li")].filter((li) => li.scrollWidth > li.clientWidth + 1).length);
     expect(clipped, `${section.button} clipped list items`).toBe(0);
     await checkPage(page, `${section.button} at 320 pixels with 200% text`);
+  }
+  // Each Tools card, opened, reflows as well.
+  for (const tile of ["Controller", "Storage", "AdGuard Home", "OPNsense", "Device Watch", "Diagnostics"]) {
+    await page.getByRole("button", { name: new RegExp(`^${tile}`) }).click();
+    const widths = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));
+    expect(widths.content, `${tile} card`).toBeLessThanOrEqual(widths.viewport + 1);
+    await checkPage(page, `${tile} card at 320 pixels with 200% text`);
   }
 });

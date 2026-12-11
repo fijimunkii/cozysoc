@@ -344,18 +344,21 @@
 }
 
 /* Every card on this page has the same inset, whichever panel renders it. */
-.tools-stack > .product-card {
+.tools-stack > .product-card,
+.tool-panel > .product-card {
   min-width: 0;
   padding: 26px;
   overflow-wrap: anywhere;
 }
 
-.tools-stack > .product-card > h2 {
+.tools-stack > .product-card > h2,
+.tool-panel > .product-card > h2 {
   margin: 5px 0 12px;
   font-size: clamp(1.45rem, 3vw, 2rem);
 }
 
-.tools-stack > .product-card p {
+.tools-stack > .product-card p,
+.tool-panel > .product-card p {
   max-width: 760px;
   color: #62675e;
   line-height: 1.55;
@@ -431,3 +434,78 @@
   }
 }
 .tools-checked-at { margin-left: 12px; color: #6c7166; font-size: .82rem; }
+
+.tool-tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 12px;
+}
+
+.tool-tile {
+  width: 100%;
+  height: 100%;
+  min-height: 132px;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  justify-items: start;
+  gap: 4px;
+  padding: 14px 14px 12px;
+  border: 1px solid #e2e0d7;
+  border-radius: 16px;
+  background: #fffdf8;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.tool-tile:hover { border-color: #b9b6a6; transform: translateY(-1px); }
+.tool-tile:focus-visible { outline: 3px solid #4a6b3f; outline-offset: 2px; }
+.tool-tile--open { border-color: #4a6b3f; box-shadow: inset 0 0 0 1px #4a6b3f; }
+
+.tool-tile__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 4px;
+  border-radius: 10px;
+  background: #eef0e6;
+  color: #3f5a35;
+}
+
+.tool-tile__name { font-weight: 650; font-size: .98rem; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.tool-tile__detail { color: #62675e; font-size: .8rem; line-height: 1.35; overflow-wrap: anywhere; }
+
+.tool-tile__badges { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+
+.tool-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: .76rem;
+  font-weight: 600;
+  background: #f0eee6;
+  color: #4b4f46;
+}
+
+.tool-badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.tool-badge--good { background: #e4f0de; color: #2f6a2a; }
+.tool-badge--warn { background: #fbecd6; color: #8a4f0c; }
+.tool-badge--unknown { background: #eceae4; color: #5f625a; }
+
+.tool-panel { display: grid; gap: 16px; min-width: 0; }
+.tool-panel[hidden] { display: none; }
+.tool-panel__bar { display: flex; justify-content: flex-end; }
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-tile { transition: none; }
+  .tool-tile:hover { transform: none; }
+}

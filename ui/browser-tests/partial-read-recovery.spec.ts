@@ -49,6 +49,8 @@ test("partial Activity and storage failures announce gaps and recover with a fre
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("button", { name: "Retry activity" })).toBeVisible();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Storage/ })).toContainText("Couldn't read");
+  await page.getByRole("button", { name: /^Storage/ }).click();
   await expect(page.getByRole("heading", { name: "Storage and retention" })).toBeVisible();
   // The cards that read for themselves fail their own reads against this
   // mock, each with its own alert, so the storage one is found by its text.
@@ -69,6 +71,7 @@ test("partial Activity and storage failures announce gaps and recover with a fre
   await expect(page.getByRole("heading", { name: "Tool information is temporarily unavailable" })).toBeVisible();
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Retry tools" }).press("Enter");
+  await page.getByRole("button", { name: /^Storage/ }).click();
   await expect(page.getByRole("heading", { name: "Storage and retention" })).toBeVisible();
   expect(statusReads).toBe(4);
 });

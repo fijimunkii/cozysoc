@@ -106,6 +106,7 @@ describe("App product navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     expect(heading.textContent).toBe("What Cozy SOC can run");
     expect(document.activeElement).toBe(heading);
+    fireEvent.click(screen.getByRole("button", { name: /^Device Watch/ }));
     fireEvent.click(screen.getByRole("button", { name: "View devices" }));
     expect(heading.textContent).toBe("What Cozy SOC has actually seen");
     expect(document.activeElement).toBe(heading);
@@ -339,6 +340,7 @@ describe("App product navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
     expect(screen.getByRole("heading", { name: "What Cozy SOC can run" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Device Watch/ }));
     expect(screen.getByRole("heading", { name: "Device Watch" })).toBeTruthy();
     expect(screen.getByText("Candidate; release validation is still pending.")).toBeTruthy();
   });
@@ -393,6 +395,7 @@ describe("App product navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Activity" }));
     expect(screen.getByText("Address changed", { selector: ".activity-kind" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Tools" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Device Watch/ }));
     expect(screen.getByRole("heading", { name: "Device Watch" })).toBeTruthy();
     expect(screen.getByRole("status", { name: "Synthetic demo data" })).toBeTruthy();
   });

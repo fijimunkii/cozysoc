@@ -50,6 +50,7 @@ test("OPNsense neighbor collection needs a separate bounded browser review", asy
   // the person's check asks it.
   expect(statusReads).toBe(0); expect(neighborReads).toBe(0); expect(reviews).toBe(0); expect(runs).toBe(0);
   await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.getByRole("button", { name: /^OPNsense/ }).click();
   await expect(page.getByText(/No retained router reports were found/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Read router reports" })).toHaveCount(0);
   const check = page.getByRole("button", { name: "Check OPNsense status" });
