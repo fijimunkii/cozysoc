@@ -124,7 +124,8 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
           const key = `${v.id}\u0000${noticeIdentity(el, text)}\u0000${text}`;
           present.add(key);
           const known = notices.current.get(key);
-          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: v.id === front.current });
+          // Whether it is seen is decided below, with the page's state.
+          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: false });
           else delete known.goneSince;
         }
       }
@@ -132,7 +133,9 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       for (const [key, notice] of notices.current) {
         // Only a notice on screen with its view in front has been seen; one
         // between reads ("Reading…") has not, and comes back unseen.
-        if (notice.view === front.current && present.has(key)) notice.seen = true;
+        // A page made inert while it refreshes cannot be read, so nothing on
+        // it is seen until it is live again.
+        if (notice.view === front.current && present.has(key) && !panels.current[notice.view]?.closest("[inert]")) notice.seen = true;
         if (present.has(key)) continue;
         // An event never comes back once its element is gone (its card was
         // put back, or moved on), so it leaves at once with its tab mark.
@@ -152,6 +155,8 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     collect();
     const observer = new MutationObserver(collect);
     for (const panel of Object.values(panels.current)) if (panel) observer.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
+    // The page becoming live again is when the chosen view's notices are seen.
+    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["inert"] });
     return () => { observer.disconnect(); clearTimeout(timer); };
   }, [live]);
   // Showing a view is seeing its notices.

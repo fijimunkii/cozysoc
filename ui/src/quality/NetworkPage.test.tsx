@@ -226,6 +226,30 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
   });
 
+  it("does not count a notice as seen while the page is inert", async () => {
+    function Inert() {
+      const [view, setView] = useState<NetworkView>("run");
+      const [inert, setInert] = useState(true);
+      const [failed, setFailed] = useState(false);
+      return <>
+        <button type="button" onClick={() => setFailed(true)}>fail</button>
+        <button type="button" onClick={() => setInert(false)}>live</button>
+        <div inert={inert}>
+          <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+            run={<section aria-labelledby="dns-check-title"><h2 id="dns-check-title">Check a selected DNS resolver</h2>
+              {failed ? <p role="alert">Saved DNS targets could not be read.</p> : <p>Reading…</p>}</section>} />
+        </div>
+      </>;
+    }
+    render(<Inert />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
+    const region = document.querySelector(".visually-hidden[role=status]")!;
+    // In front but unreadable: still unseen.
+    expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "live" })); });
+    expect(region.textContent).toBe("");
+  });
+
   it("does not repeat a read failure when its card is put back, with a new heading id, after a return to the tab", async () => {
     function Remount() {
       const [view, setView] = useState<NetworkView>("status");
