@@ -295,6 +295,37 @@ if [[ $adhoc -eq 0 ]]; then
   signing_identity=$hashes
 fi
 
+# notarytool keeps its profile in the data protection keychain, which
+# `security find-generic-password` does not list and which cannot be read while
+# the Mac is locked. Display sleep locks the Mac, so keep the display awake
+# until this script exits, and check the profile now rather than after the
+# build.
+if [[ $dry_run -eq 1 ]]; then
+  printf 'dry run, skipped: xcrun notarytool history --keychain-profile %q\n' "$profile"
+else
+  caffeinate -d -i -w $$ &
+  awake_pid=$!
+  if ! notary_check=$(xcrun notarytool history --keychain-profile "$profile" 2>&1 >/dev/null); then
+    echo "$notary_check" >&2
+    refuse "notarytool cannot use the keychain profile $profile: unlock the Mac, run this from Terminal in your login session (not over SSH) and check the network; store it again with xcrun notarytool store-credentials $profile only if it still fails there"
+  fi
+  # The background launch does not report whether caffeinate got its
+  # assertion, so wait until power management lists it for that process.
+  awake=0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    assertions=$(/usr/bin/pmset -g assertions) || assertions=""
+    if grep -q "pid $awake_pid(caffeinate):.* PreventUserIdleDisplaySleep " <<<"$assertions"; then
+      awake=1
+      break
+    fi
+    kill -0 "$awake_pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [[ $awake -ne 1 ]]; then
+    refuse "caffeinate could not keep the display awake, so the Mac could lock and hide the notary profile mid-build"
+  fi
+fi
+
 umask 022
 work=$(mktemp -d "${TMPDIR:-/tmp}/cozysoc-release.XXXXXX")
 work=$(cd -- "$work" && pwd -P)

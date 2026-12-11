@@ -259,7 +259,7 @@ dry_run_test() {
   fi
   commit=$(git -C "$repo_root" rev-parse HEAD)
 
-  for command in 'xcrun notarytool submit' 'xcrun notarytool log' 'xcrun stapler staple' 'xcrun stapler validate' '/usr/sbin/spctl -a -vvv -t exec' \
+  for command in 'xcrun notarytool history --keychain-profile cozysoc-notary' 'xcrun notarytool submit' 'xcrun notarytool log' 'xcrun stapler staple' 'xcrun stapler validate' '/usr/sbin/spctl -a -vvv -t exec' \
     '/usr/sbin/spctl -a -vvv -t open --context context:primary-signature'; do
     if grep -q "^dry run, skipped: $command" "$work/output"; then
       pass "printed, not run: $command"
