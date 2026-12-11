@@ -230,6 +230,16 @@ Above them, a completed setup is one line naming the watched interface and its p
 
 Network holds everything about network checks, in this order: the automatic-check schedule and its control, the comparison of the latest saved checks, this Mac's interface sample, the three one-off checks, the saved DNS and HTTPS targets, and the gateway, DNS and HTTPS histories. The one-off gateway check offers the gateway that automatic checks were approved for as its address; that only fills the field, and the check still needs its own review and approval.
 
+### Charts
+
+Pages lead with a chart where a picture reads faster than a list, and keep the list below it. The charts are hand-drawn SVG in `ui/src/charts/` with no chart library: each is a titled figure whose plot is hidden from assistive technology and replaced by a summary sentence on a focusable group, arrow keys that read one run or hour at a time into a live region, and a visually hidden table of every value. Times are local, values are milliseconds, and a run that measured no time is a mark in a lane under the plot that breaks the line, never a zero.
+
+- **Network:** each saved history (gateway, DNS, HTTPS) charts its runs' times from the oldest listed run to the read's time; a gateway chart follows the newest run's address and says how many checks of other addresses it leaves out. A run with a result that needs a look (some requests unanswered, or not the expected reply or status) is a warning triangle.
+- **Activity:** first sightings and address changes per hour over the 24 hours, stacked; when the list stopped at its limit, the hours before its oldest item are shaded as not in the list.
+- **Overview:** the Network checks card carries a line of the approved address's recent times.
+
+Like the lists, the charts show what was saved, never the state of the network now, its health, or coverage.
+
 ### Naming devices
 
 Each device row has **Rename** and **View evidence**, and a **⋯** menu, also opened by right-clicking the row, with **Clear label**, **Group with another record…** and **Separate an observation…**. A fix opens its review in a dialog with that record already chosen; the dialog lists the corrections in effect, with their undo, and Escape or **Close** returns focus to the row's menu button, or to the list heading when that row is gone, as after a merge. The dialog cannot be closed while a change is being applied, and it is dropped if the network changes.

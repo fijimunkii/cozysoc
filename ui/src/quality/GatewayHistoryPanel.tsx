@@ -1,6 +1,7 @@
 import { useAutoRead } from "../auto-read";
 import { loadGatewayHistoryFromWeb, type GatewayHistory, type GatewayHistoryLoader, type HistoryEvidence, type HistoryOutcome, type HistoryRun } from "./gateway-history";
 import { HistoryExport } from "./HistoryExport";
+import { GatewayChart } from "./CheckCharts";
 import { HistoryRuns } from "./HistoryRuns";
 import { gatewayHistoryExportJSON } from "./history-export";
 import "./local-quality.css";
@@ -55,6 +56,7 @@ function HistoryDetails({ data, busy }: { data: GatewayHistory; busy: boolean })
         missed runs inside the list's own period, which is worth a warning. */}
     {data.scan_truncated ? <p role="note" className="gateway-history-warning">This list may be missing checks: the record read limit was reached{data.truncated ? ", and so was the 20-run limit" : ""}. More retained checks may exist.</p>
       : data.truncated ? <p role="note" className="card-read-line">Only the 20 most recent are listed: the 20-run limit was reached. More retained checks may exist.</p> : null}
+    <GatewayChart data={data} />
     <HistoryRuns runs={data.runs} kind="check" usualLabel="answered all three requests" usual={(run) => run.outcome === "completed" && run.evidence === "all-replied"}
       millis={(run) => run.measurement?.complete && run.measurement.mean_rtt_ns !== undefined ? run.measurement.mean_rtt_ns / 1000000 : undefined}
       startedAt={(run) => run.measurement?.started_at ?? run.last_audit_at} render={(run) => <RunDetails run={run} />} />

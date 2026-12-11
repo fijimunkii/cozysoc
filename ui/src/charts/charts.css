@@ -1,0 +1,57 @@
+/* Hand-drawn SVG charts. Series colors are the validated reference slots
+   (slot 1 blue, slot 2 orange); status marks use the fixed status colors and
+   always come with a shape and a legend label. Text uses the app's inks. */
+.chart {
+  --chart-series-1: #257de0;
+  --chart-series-2: #f47230;
+  --chart-attention: #fbb315;
+  --chart-critical: #dc3c3d;
+  --chart-surface: #fffffc;
+  --chart-grid: #ebe8df;
+  --chart-axis: #c9c5b8;
+  --chart-ink: #2c302a;
+  --chart-ink-2: #62675e;
+  margin: 4px 0 14px; min-width: 0;
+}
+.chart-title { color: var(--chart-ink); font-size: .9rem; font-weight: 650; margin-bottom: 6px; }
+.chart-window { color: var(--chart-ink-2); font-weight: 400; }
+.chart-empty { color: var(--chart-ink-2); font-size: .88rem; margin: 0; }
+.chart-frame { position: relative; width: 100%; min-width: 0; contain: inline-size; border-radius: 12px; outline-offset: 3px; }
+.chart-frame:focus-visible { outline: 2px solid var(--chart-series-1); }
+.chart-svg { display: block; overflow: visible; }
+.chart-grid { stroke: var(--chart-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-axis { stroke: var(--chart-axis); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-tick { fill: var(--chart-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-line { fill: none; stroke: var(--chart-series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-area { fill: var(--chart-series-1); fill-opacity: .1; stroke: none; }
+.chart-dot { fill: var(--chart-series-1); stroke: var(--chart-surface); stroke-width: 2; }
+.chart-dot--active { stroke-width: 2.5; }
+.chart-mark-attention { fill: var(--chart-attention); stroke: #6b4a00; stroke-width: 1; stroke-linejoin: round; }
+.chart-mark-missing { fill: none; stroke: var(--chart-critical); stroke-width: 2; stroke-linecap: round; }
+.chart-crosshair { stroke: var(--chart-ink-2); stroke-width: 1; shape-rendering: crispEdges; }
+.chart-hit { fill: transparent; }
+.chart-fill-1 { fill: var(--chart-series-1); }
+.chart-fill-2 { fill: var(--chart-series-2); }
+.chart-bar--active path { opacity: .82; }
+.chart-unknown { fill: #efece4; }
+.chart-tooltip {
+  position: absolute; top: -6px; transform: translate(-50%, -100%); pointer-events: none; z-index: 2;
+  display: grid; gap: 2px; min-width: 150px; max-width: 260px; padding: 8px 10px;
+  border: 1px solid rgba(11, 11, 11, .1); border-radius: 10px; background: #fff; box-shadow: 0 8px 24px rgba(40, 36, 26, .14);
+  color: var(--chart-ink-2); font-size: .78rem; line-height: 1.35;
+}
+.chart-tooltip strong { color: var(--chart-ink); font-size: .92rem; }
+.chart-tooltip-row { display: flex; gap: 6px; align-items: center; }
+.chart-tooltip-row strong { font-size: .86rem; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; padding: 0; list-style: none; color: var(--chart-ink-2); font-size: .78rem; }
+.chart-legend li { display: inline-flex; gap: 6px; align-items: center; }
+.sparkline { position: relative; contain: inline-size; display: flex; gap: 8px; align-items: center; margin: 8px 0 2px; }
+.sparkline svg { flex: 1 1 auto; display: block; overflow: visible; }
+.sparkline .chart-dot { fill: #257de0; stroke: #fffffc; stroke-width: 2; }
+.sparkline .chart-line { stroke: #257de0; }
+.sparkline .chart-mark-missing { stroke: #dc3c3d; }
+.sparkline-label { flex: none; color: #62675e; font-size: .76rem; font-variant-numeric: tabular-nums; }
+@media (forced-colors: active) {
+  .chart-line, .chart-mark-missing { stroke: CanvasText; }
+  .chart-dot, .chart-fill-1, .chart-fill-2, .chart-mark-attention { fill: CanvasText; }
+}
