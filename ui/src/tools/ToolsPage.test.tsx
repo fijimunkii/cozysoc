@@ -89,10 +89,18 @@ describe("ToolsPage tiles", () => {
     fireEvent.click(controller);
     fireEvent.click(controller);
     expect(controller.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(controller);
     // Escape on the tile itself closes its open card.
     fireEvent.click(controller);
     fireEvent.keyDown(controller, { key: "Escape" });
     expect(controller.getAttribute("aria-expanded")).toBe("false");
+    // So does Escape after focus fell to the page, as when a check's button
+    // goes away while the check runs.
+    fireEvent.click(controller);
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(controller.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(controller);
   });
 
   it("follow a change made in the device-names card", async () => {

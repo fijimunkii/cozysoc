@@ -154,12 +154,26 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
     panel?.querySelector<HTMLElement>(".tool-panel__bar button")?.focus({ preventScroll: true });
     panel?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
+  // Escape closes the open card from inside it, and also when focus fell to
+  // the page because the control that held it went away, as a check's button
+  // does while the check runs.
+  useEffect(() => {
+    if (open === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const panel = panels.current?.querySelector<HTMLElement>(`[data-tool="${open}"]`);
+      const focus = document.activeElement;
+      if (focus === null || focus === document.body || (panel?.contains(focus) ?? false)) { event.preventDefault(); close(open); }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
   return <>
     <ul className="tool-tiles" aria-label="Tools">
       {tiles.map((tile) => <li key={tile.id}>
         <button type="button" className={`tool-tile${open === tile.id ? " tool-tile--open" : ""}`} aria-expanded={open === tile.id} aria-controls={`tool-panel-${tile.id}`}
           ref={(node) => { if (node) tileRefs.current.set(tile.id, node); else tileRefs.current.delete(tile.id); }}
-          onClick={() => setOpen((current) => current === tile.id ? null : tile.id)}
+          onClick={() => { if (open === tile.id) close(tile.id); else setOpen(tile.id); }}
           onKeyDown={(event) => { if (event.key === "Escape" && open === tile.id) { event.preventDefault(); setOpen(null); } }}>
           <span className="tool-tile__icon" aria-hidden="true"><Glyph icon={tile.icon} /></span>
           <span className="tool-tile__name">{tile.name}</span>
@@ -173,8 +187,7 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
     </ul>
     <p className="visually-hidden" role="status">{announced}</p>
     <div ref={panels} className="tool-panels">
-      {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} data-tool={tile.id} className="tool-panel" hidden={open !== tile.id}
-        onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(tile.id); } }}>
+      {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} data-tool={tile.id} className="tool-panel" hidden={open !== tile.id}>
         <div className="tool-panel__bar"><button type="button" className="quiet-button" onClick={() => close(tile.id)}>Close {tile.name}</button></div>
         {tile.panel}
       </div>)}

@@ -351,12 +351,14 @@
   overflow-wrap: anywhere;
 }
 
-.tools-stack > .product-card > h2 {
+.tools-stack > .product-card > h2,
+.tool-panel > .product-card > h2 {
   margin: 5px 0 12px;
   font-size: clamp(1.45rem, 3vw, 2rem);
 }
 
-.tools-stack > .product-card p {
+.tools-stack > .product-card p,
+.tool-panel > .product-card p {
   max-width: 760px;
   color: #62675e;
   line-height: 1.55;
