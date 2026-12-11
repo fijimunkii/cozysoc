@@ -26,13 +26,12 @@ export function CoveragePanel({ report }: CoveragePanelProps) {
           <p className="coverage-intro">
             {coverageCapabilityTitle(report.capability_id)} is reported from current evidence. Known observation gaps stay visible even when a source is working.
           </p>
+          <p className="state-description">{state.description}</p>
         </div>
         <div className={`status-pill status-pill--${report.state}`} role="status" aria-label={`Coverage status: ${state.label}`}>
           {state.label}
         </div>
       </header>
-
-      <p className="state-description">{state.description}</p>
 
       {!report.configured ? (
         <NextStep text={report.next_step} />
@@ -66,10 +65,10 @@ function ObservationPointCard({ point, repeatsReport = false }: { point: Coverag
       {repeatsReport ? null : <p className="observation-summary">{state.description}</p>}
       <ScopeList point={point} />
 
-      <div className="evidence-strip">
-        <p>{coverageEvidencePresentation(point)}</p>
-        <p>{coverageCadencePresentation(point.cadence)}.</p>
-      </div>
+      <p className="evidence-strip">
+        <span>{coverageEvidencePresentation(point)}</span>
+        <span>{coverageCadencePresentation(point.cadence)}.</span>
+      </p>
 
       {point.directions.length > 0 && (
         <div className="direction-block">
@@ -102,7 +101,7 @@ function ObservationPointCard({ point, repeatsReport = false }: { point: Coverag
                     Affects: {[...gap.dimensions.map((dimension) => coverageDimensionPresentation(dimension).value), ...gap.directions.map(humanize)].join(", ")}
                   </p>
                 )}
-                <p className="gap-next-step">Next step: {gap.next_step}</p>
+                <p className="gap-next-step"><span>Next step:</span> {gap.next_step}</p>
               </li>
             ))}
           </ul>
@@ -151,18 +150,24 @@ function ScopeList({ point }: { point: CoverageObservationPoint }) {
   return (
     <div className="scope-group" role="group" aria-label="What it covers">
       <h4>What it covers</h4>
-      <ul role="list">
+      <ul role="list" className="scope-chips">
         {[...all.values()].map((dimension) => {
           const item = coverageDimensionPresentation(dimension, soleNetwork);
           const id = key(dimension);
+          const isVerified = verified.has(id) && !unverified.has(id);
           // Evidence can find items nobody configured; those say so.
           const found = configured.has(id) ? "" : ", found but not configured";
-          const status = (verified.has(id) && !unverified.has(id) ? "Verified now" : unverified.has(id) ? "Expected, not verified" : "Not verified now") + found;
+          const status = (isVerified ? "Verified now" : unverified.has(id) ? "Expected, not verified" : "Not verified now") + found;
           return (
-            <li key={id}>
-              <span>{item.label}</span>
+            <li key={id} className={`scope-chip scope-chip--${isVerified ? "verified" : "unverified"}`}>
+              <span className="scope-chip__label">{item.label}</span>
               <strong>{item.value}</strong>
-              <span className={`scope-status scope-status--${verified.has(id) && !unverified.has(id) ? "verified" : "unverified"}`}>{status}</span>
+              {/* A configured item verified now is the usual case: a check
+                  mark, with the words for screen readers. Anything else is
+                  spelled out on screen. */}
+              {isVerified && found === ""
+                ? <span className="scope-status scope-status--verified"><span aria-hidden="true">✓</span><span className="visually-hidden">{status}</span></span>
+                : <span className={`scope-status scope-status--${isVerified ? "verified" : "unverified"}`}>{status}</span>}
             </li>
           );
         })}
