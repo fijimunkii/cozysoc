@@ -56,8 +56,9 @@ On an Apple Silicon Mac, not under Rosetta, as the maintainer and not as root:
   error persists in a Terminal window of an unlocked login session. Before building, the script
   checks the profile the same way, and it keeps the display awake with
   `caffeinate -d -i` until it exits, because display sleep locks the Mac. It
-  refuses to build unless `pmset -g assertions` lists the `caffeinate`
-  display assertion within five seconds.
+  refuses to build unless, after the profile check, `pmset -g assertions`
+  lists the `caffeinate` display assertion within ten checks half a second
+  apart.
 - **Update key.** The EdDSA key of the current generation, `k1`, in the login
   keychain under the account `cozysoc-sparkle-k1`, with its public key in
   `SUPublicEDKey` (see [Update keys](#update-keys)).

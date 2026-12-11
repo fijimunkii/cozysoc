@@ -307,7 +307,7 @@ else
   awake_pid=$!
   if ! notary_check=$(xcrun notarytool history --keychain-profile "$profile" 2>&1 >/dev/null); then
     echo "$notary_check" >&2
-    refuse "notarytool cannot use the keychain profile $profile: unlock the Mac and check the network, or store it with xcrun notarytool store-credentials $profile"
+    refuse "notarytool cannot use the keychain profile $profile: unlock the Mac, run this from Terminal in your login session (not over SSH) and check the network; store it again with xcrun notarytool store-credentials $profile only if it still fails there"
   fi
   # The background launch does not report whether caffeinate got its
   # assertion, so wait until power management lists it for that process.
