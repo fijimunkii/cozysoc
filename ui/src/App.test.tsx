@@ -162,7 +162,7 @@ describe("App product navigation", () => {
     expect(screen.getByRole("alert", { name: "Live evidence out of date" })).toBeTruthy();
     expect(screen.queryByText(/private controller diagnostic/)).toBeNull();
     expect(screen.queryByText("Living Room TV")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Rename Living Room TV" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^More actions for Living Room TV/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(screen.queryByRole("button", { name: "Pause Device Watch" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Waiting for fresh evidence" })).toBeTruthy();

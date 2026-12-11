@@ -11,7 +11,6 @@ import type { DeviceDeleteResult, DeviceDeletionClient, DeviceDeletionStatusLoad
 import type { DeviceDetail } from "./detail";
 import { SetupRequestError, validateDeviceLabelInput } from "../setup/setup";
 import { deviceName, nameSourcePrefix, deviceSubtitle, type AddressHints } from "./display";
-import { shortTime } from "../quality/ConnectionSummary";
 import { RefreshTick, TabReturns } from "../auto-read";
 import "./devices.css";
 import type { DeviceList, DevicePresence, DevicePresenceState } from "./devices";
@@ -44,6 +43,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   const returns = useContext(TabReturns);
   const tick = useContext(RefreshTick);
   const [detailView, setDetailView] = useState<DetailView | null>(null);
+  // Which rows the list shows: all, or one presence state; and a search.
+  const [show, setShow] = useState<"all" | DevicePresenceState>("all");
+  const [query, setQuery] = useState("");
   // The record fix open in a dialog, for the tab visit it was opened in.
   const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined; applied?: true } | null>(null);
   // Each panel says when it is applying a change; the dialog stays as it is
@@ -161,6 +163,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
 
   const visible = devices.devices.filter((device) => device.state === "visible").length;
   const uncertain = devices.devices.length - visible;
+  const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
+  const shown = devices.devices.filter((device) => (show === "all" || device.state === show) && words.every((word) => searchText(device, addressHints).includes(word)));
+  const filtering = shown.length !== devices.devices.length;
   const canEditLabels = labelClient !== undefined && onChanged !== undefined;
   const canViewEvidence = loadDetail !== undefined;
   const canMerge = devices.scope_id !== undefined && onChanged !== undefined && correctionClient !== undefined && loadMerges !== undefined;
@@ -175,10 +180,11 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
         <DeviceDeletionStatus key={`deletion-status-${returns}`} load={loadDeletions} readOnMount />
         <button type="button" className="quiet-button" onClick={() => { setMemory((current) => ({ ...current, notice: false })); listHeading.current?.focus(); }}>Dismiss</button>
       </section> : null}
-      <div className="device-summary-grid" aria-label="Device visibility summary">
-        <Summary label="Visible now" value={visible} />
-        <Summary label="Not seen recently" value={uncertain} />
-        <Summary label="Known devices" value={devices.devices.length} />
+      {/* The counts are also the list's filters: a tile shows its rows. */}
+      <div className="device-summary-grid" role="group" aria-label="Show devices">
+        <FilterTile label="All devices" value={devices.devices.length} pressed={show === "all"} onSelect={() => setShow("all")} />
+        <FilterTile label="Visible now" value={visible} pressed={show === "visible"} onSelect={() => setShow("visible")} />
+        <FilterTile label="Not seen recently" value={uncertain} pressed={show === "uncertain"} onSelect={() => setShow("uncertain")} />
       </div>
 
       <div className="product-card device-list-card">
@@ -195,6 +201,14 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
           No device has a name yet. Your router usually knows them: <button type="button" className="quiet-button" onClick={() => onNavigate("network")}>ask it from Automatic checks</button>, or name a device yourself.
         </p> : null}
 
+        {devices.devices.length > 0 ? <div className="device-list-tools">
+          <label className="device-search">
+            <span className="visually-hidden">Search devices</span>
+            <input type="search" value={query} placeholder="Search by name or address" onChange={(event) => setQuery(event.target.value)} />
+          </label>
+          <span className="device-list-count" role="status">{filtering ? `Showing ${shown.length} of ${devices.devices.length}` : ""}</span>
+        </div> : null}
+
         {devices.devices.length === 0 ? (
           <div className="empty-list-state">
             <strong>No devices are visible yet</strong>
@@ -206,15 +220,21 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
           </div>
         ) : (
           <div className="device-table-wrap" role="region" aria-label="Device table" tabIndex={0}>
+            {canViewEvidence ? <span id="device-open-hint" className="visually-hidden">Opens this device's evidence.</span> : null}
             <table className="device-table">
               <thead>
                 <tr><th>Device</th><th>Presence</th><th>Last seen</th><th>First seen</th>{canViewEvidence || canEditLabels || canMerge || canSplit ? <th><span className="visually-hidden">Actions</span></th> : null}</tr>
               </thead>
               <tbody>
-                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
+                {shown.map((device) => <DeviceRow key={`${device.id}-${returns}`} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
                   listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
+            {shown.length === 0 ? <div className="empty-list-state">
+              <strong>No devices match</strong>
+              <p>{show === "all" ? "Nothing listed matches that search." : `No device ${show === "visible" ? "visible now" : "not seen recently"} matches${words.length > 0 ? " that search" : ""}.`}</p>
+              <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); }}>Show all devices</button>
+            </div> : null}
           </div>
         )}
       </div>
@@ -266,6 +286,15 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   const labelName = device.user_label ?? (device.this_mac ? `This Mac, ${subtitle}` : device.announced_name ? `${device.announced_name.name} (name from the device), ${subtitle}` : device.router_name ? `${device.router_name.name} (name from your router), ${subtitle}` : `device ${subtitle}`);
   const bytes = new TextEncoder().encode(draft).length;
 
+  // Naming starts in the field and ends back on the row's menu button.
+  const labelInput = useRef<HTMLInputElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (editing) labelInput.current?.focus();
+    else if (wasEditing.current) menuButtonRef.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+
   useEffect(() => {
     if (reviewedClearLabel !== null) clearReviewRef.current?.focus();
     else if (returnToClearButton.current) {
@@ -292,6 +321,8 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
   }
 
   const menuItems: RowMenuItem[] = [
+    ...(onViewEvidence ? [{ label: "View evidence", onSelect: onViewEvidence }] : []),
+    ...(canEdit ? [{ label: current === "" ? "Name…" : "Rename…", onSelect: () => { setDraft(current); setError(null); setEditing(true); } }] : []),
     ...(canEdit && current !== "" ? [{ label: "Clear label", onSelect: () => { setError(null); setReviewedClearLabel(current); } }] : []),
     ...(onMerge ? [{ label: "Group with another record…", onSelect: onMerge }] : []),
     ...(onSplit ? [{ label: "Separate an observation…", onSelect: onSplit }] : []),
@@ -305,6 +336,7 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
           <form className="device-label-form" onSubmit={(event) => { event.preventDefault(); void applyLabel(draft); }}>
             <label htmlFor={`device-label-${device.id}`}>Device label</label>
             <input
+              ref={labelInput}
               id={`device-label-${device.id}`}
               aria-label={`Device label for ${labelName}`}
               value={draft}
@@ -319,17 +351,18 @@ function DeviceRow({ device, hints, deletionUncertain = false, labelClient, onCh
             </div>
           </form>
         ) : (
-          <><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span>{deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
+          <>{onViewEvidence
+            ? <button type="button" className="device-name-button" aria-describedby="device-open-hint" onClick={onViewEvidence}><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span></button>
+            : <><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span></>}
+          {deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
         )}
         {error ? <div className="device-label-error" role="alert">{error}</div> : null}
       </td>
       <td><span className={`presence-pill presence-pill--${device.state}`}>{presenceLabel(device.state)}</span></td>
-      <td><time dateTime={device.last_seen}>{shortTime(device.last_seen)}</time></td>
-      <td><time dateTime={device.first_seen}>{shortTime(device.first_seen)}</time></td>
-      {onViewEvidence || canEdit || menuItems.length > 0 ? (
+      <td className="device-time"><ColumnTime value={device.last_seen} withTime /></td>
+      <td className="device-time"><ColumnTime value={device.first_seen} withTime={false} /></td>
+      {menuItems.length > 0 ? (
         <td className="device-label-actions" ref={labelActionsRef} tabIndex={-1}>
-          {canEdit && !editing && reviewedClearLabel === null ? <button type="button" className="quiet-button" aria-label={current === "" ? `Name ${labelName}` : `Rename ${current}`} onClick={() => { setDraft(current); setError(null); setEditing(true); }}>{current === "" ? "Name" : "Rename"}</button> : null}
-          {onViewEvidence && !editing && reviewedClearLabel === null ? <button type="button" className="quiet-button" aria-label={`View evidence for ${labelName}`} onClick={onViewEvidence}>View evidence</button> : null}
           {showMenu ? <RowMenu label={`More actions for ${labelName}`} items={menuItems} open={menuOpen} setOpen={setMenuOpen} trigger={menuButtonRef} /> : null}
           {reviewedClearLabel !== null ? <div className="device-label-clear-review" role="group" aria-label="Clear label review" ref={clearReviewRef} tabIndex={-1}>
             <p>Clear “{reviewedClearLabel}” from this device? This leaves its identity evidence unchanged. A redacted change audit remains until audit retention ends; older audit entries may still contain past label text. Saved JSON files are unchanged.</p>
@@ -357,8 +390,31 @@ function deviceLabelErrorMessage(error: unknown): string {
   return error.message;
 }
 
-function Summary({ label, value }: { label: string; value: number }) {
-  return <div className="summary-tile"><span>{label}</span><strong>{value}</strong></div>;
+function FilterTile({ label, value, pressed, onSelect }: { label: string; value: number; pressed: boolean; onSelect: () => void }) {
+  return <button type="button" className="summary-tile summary-filter" aria-pressed={pressed} onClick={onSelect}><span>{label}</span><strong>{value}</strong></button>;
+}
+
+// Everything a search can match for a device: its names, its shown subtitle,
+// and every address the list carries.
+function searchText(device: DevicePresence, hints?: AddressHints): string {
+  return [deviceName(device), device.user_label, device.router_name?.name, device.announced_name?.name, deviceSubtitle(device, hints),
+    ...(device.ip_addresses ?? []), ...(device.hardware_addresses ?? [])].filter((part) => part !== undefined).join(" ").toLowerCase();
+}
+
+// A short date for a column: the time for today, otherwise the day, with
+// the year only when it is not this year. The full time is read out.
+export function compactTime(value: string, withTime: boolean, now: Date = new Date()): string {
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) return value;
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate();
+  if (sameDay) return new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(at);
+  const day: Intl.DateTimeFormatOptions = at.getFullYear() === now.getFullYear() ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" };
+  return new Intl.DateTimeFormat(undefined, withTime ? { ...day, hour: "numeric", minute: "2-digit" } : day).format(at);
+}
+
+function ColumnTime({ value, withTime }: { value: string; withTime: boolean }) {
+  const full = Number.isNaN(Date.parse(value)) ? value : formatTimestamp(value);
+  return <time dateTime={value} title={full}><span aria-hidden="true">{compactTime(value, withTime)}</span><span className="visually-hidden">{full}</span></time>;
 }
 
 function presenceLabel(state: DevicePresenceState): string {

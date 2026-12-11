@@ -204,7 +204,7 @@ describe("DevicesPage deletion", () => {
     const onChanged = vi.fn();
     const loadDeletions = vi.fn(async () => parseDeviceDeletionList({ deletions: [pendingRecord], truncated: false }));
     const view = render(<DevicesPage devices={listAt(before)} onChanged={onChanged} loadDetail={async (id) => detailFor(id)} deletionClient={deletionClient(ready(), confirm)} loadDeletions={loadDeletions} {...props} />);
-    fireEvent.click(screen.getAllByRole("button", { name: /^View evidence/ })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { description: "Opens this device's evidence." })[0]!);
     fireEvent.click(await screen.findByRole("button", { name: "Preview deletion" }));
     fireEvent.change(await screen.findByLabelText("Type “delete” to delete this device"), { target: { value: "delete" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete device" }));
@@ -251,7 +251,7 @@ describe("DevicesPage deletion", () => {
     const { onChanged } = await startDeletion(() => new Promise((resolve) => { settle = resolve; }));
     await screen.findByRole("button", { name: "Deleting…" });
     fireEvent.click(screen.getByRole("button", { name: "Back to devices" }));
-    fireEvent.click(screen.getAllByRole("button", { name: /^View evidence/ })[1]!);
+    fireEvent.click(screen.getAllByRole("button", { description: "Opens this device's evidence." })[1]!);
     await screen.findByRole("heading", { name: "Lamp" });
     settle(accepted);
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
@@ -279,7 +279,7 @@ describe("DevicesPage deletion", () => {
 
   it("offers no deletion without a live deletion client", async () => {
     render(<DevicesPage devices={listAt(before)} onChanged={vi.fn()} loadDetail={async (id) => detailFor(id)} />);
-    fireEvent.click(screen.getAllByRole("button", { name: /^View evidence/ })[0]!);
+    fireEvent.click(screen.getAllByRole("button", { description: "Opens this device's evidence." })[0]!);
     await screen.findByRole("heading", { name: "Speaker" });
     expect(screen.queryByRole("button", { name: "Preview deletion" })).toBeNull();
   });

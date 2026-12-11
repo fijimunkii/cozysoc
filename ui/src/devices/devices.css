@@ -3,6 +3,22 @@
 .summary-tile { padding: 18px 20px; border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.82); }
 .summary-tile span { display: block; color: #6c7166; font-size: .82rem; }
 .summary-tile strong { display: block; margin-top: 4px; font-size: 1.9rem; letter-spacing: -.03em; }
+/* The count tiles filter the list; the pressed one is the list shown. */
+.summary-filter { width: 100%; min-height: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; box-shadow: none; transition: border-color .15s, background .15s; }
+.summary-filter:hover { border-color: #b9bfb0; background: #fffffc; }
+.summary-filter[aria-pressed="true"] { border-color: #485b41; background: #f1f5ec; box-shadow: inset 0 0 0 1px #485b41; }
+.summary-filter[aria-pressed="true"] span { color: #35553a; font-weight: 700; }
+.summary-filter:focus-visible { outline: 3px solid #262923; outline-offset: 2px; }
+.device-list-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 0 28px 16px; }
+.device-search { flex: 1 1 240px; max-width: 360px; }
+.device-search input { width: 100%; box-sizing: border-box; padding: 9px 12px; border: 1px solid #c9c7be; border-radius: 10px; background: #fff; color: #2b2f29; font: inherit; font-size: .9rem; }
+.device-search input:focus-visible { outline: 3px solid rgba(61, 94, 69, .22); outline-offset: 2px; border-color: #647867; }
+.device-list-count { color: #62675e; font-size: .82rem; }
+.device-name-button { display: block; width: 100%; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.device-name-button strong { display: block; color: #2b2f29; font-size: .96rem; }
+.device-name-button:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.device-name-button:focus-visible { outline: 3px solid #262923; outline-offset: 3px; border-radius: 4px; }
+.device-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .device-list-card { overflow: hidden; }
 .section-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; padding: 26px 28px 18px; }
 .section-header h2 { margin: 5px 0 8px; font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.025em; }
@@ -16,7 +32,7 @@
 .device-table-wrap:focus-visible { outline: 3px solid rgba(72, 91, 65, 0.25); outline-offset: 2px; }
 .device-table { width: 100%; border-collapse: collapse; }
 .device-table th, .device-table td { padding: 15px 28px; border-top: 1px solid #ebe8df; text-align: left; vertical-align: middle; }
-.device-table th { color: #70756b; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; }
+.device-table th { color: #70756b; font-size: .74rem; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; white-space: nowrap; }
 .device-table td { color: #4f544c; font-size: .9rem; }
 .device-table td:first-child strong { display: block; color: #2b2f29; font-size: .96rem; }
 .device-table code { display: block; margin-top: 4px; color: #7a7f75; font-size: .73rem; }
@@ -32,11 +48,16 @@
   .section-header { display: block; }
   .as-of-label { display: block; margin-top: 12px; white-space: normal; overflow-wrap: anywhere; }
   .device-table th, .device-table td { padding-left: 18px; padding-right: 18px; }
+  .device-list-tools { padding: 0 18px 14px; }
+  /* On a narrow screen the filters are chips that wrap, not a stack of tiles. */
+  .device-summary-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .summary-filter { display: inline-flex; align-items: baseline; gap: 8px; width: auto; max-width: 100%; padding: 8px 14px; border-radius: 999px; }
+  .summary-filter strong { margin-top: 0; font-size: 1.15rem; }
 }
 
-.device-label-actions { min-width: 210px; }
+.device-label-actions { width: 1%; white-space: nowrap; text-align: right; }
 .device-label-actions .quiet-button { display: block; width: 100%; margin-bottom: 6px; text-align: left; }
-.device-label-clear-review { min-width: 230px; max-width: 340px; }
+.device-label-clear-review { min-width: 230px; max-width: 340px; white-space: normal; text-align: left; }
 .device-label-clear-review p { margin: 0 0 10px; line-height: 1.45; }
 .device-label-clear-review .device-label-form-actions { flex-wrap: wrap; }
 .device-label-form { min-width: 250px; display: grid; gap: 7px; }

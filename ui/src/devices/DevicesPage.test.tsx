@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { TabReturns } from "../auto-read";
 import { SetupRequestError, type DeviceCorrectionClient, type DeviceLabelClient } from "../setup/setup";
-import { DevicesPage } from "./DevicesPage";
+import { compactTime, DevicesPage } from "./DevicesPage";
 import { parseDeviceList } from "./devices";
 
 const devices = parseDeviceList({
@@ -36,12 +36,12 @@ describe("DevicesPage on a return to the tab", () => {
     rerender(page(1));
     // The open fix is gone after a return to the tab.
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
-    expect(screen.getByLabelText("Device label for Living Room TV")).toBeTruthy();
+    openRename();
+    expect(document.activeElement).toBe(screen.getByLabelText("Device label for Living Room TV"));
     rerender(page(2));
     // The half-made edit is gone.
     expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull();
-    expect(screen.getByRole("button", { name: "Rename Living Room TV" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^More actions for Living Room TV/ })).toBeTruthy();
     expect(screen.getByRole("table")).toBe(table);
   });
 });
@@ -56,11 +56,13 @@ describe("DevicesPage record menu", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     fireEvent.contextMenu(screen.getByText("Living Room TV").closest("tr")!);
     const items = screen.getAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual(["Clear label", "Group with another record…"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Rename…", "Clear label", "Group with another record…"]);
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1]!, { key: "ArrowDown" });
+    fireEvent.keyDown(items[1]!, { key: "End" });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(items[0]!, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
@@ -86,6 +88,11 @@ describe("DevicesPage record menu", () => {
   });
 });
 
+function openRename(): void {
+  fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+}
+
 function openClearLabel(): void {
   fireEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
@@ -96,7 +103,7 @@ describe("DevicesPage labels", () => {
     const labelDevice = vi.fn(async (deviceID: string, label: string) => ({ device_id: deviceID, user_label: label, changed: true }));
     const onChanged = vi.fn();
     render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={onChanged} />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
+    openRename();
     fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "Kitchen TV" } });
     fireEvent.click(screen.getByRole("button", { name: "Save label" }));
     await waitFor(() => expect(labelDevice).toHaveBeenCalledWith("device.one", "Kitchen TV"));
@@ -132,7 +139,7 @@ describe("DevicesPage labels", () => {
   it("keeps a scoped not-found error local to the row", async () => {
     const labelDevice = vi.fn(async () => { throw new SetupRequestError("not_found", "not found", 404); });
     render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
+    openRename();
     fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "Kitchen TV" } });
     fireEvent.click(screen.getByRole("button", { name: "Save label" }));
     expect((await screen.findByRole("alert")).textContent).toContain("no longer available in the current authorized scope");
@@ -141,7 +148,7 @@ describe("DevicesPage labels", () => {
   it("blocks untrimmed labels before submission", () => {
     const labelDevice = vi.fn();
     render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
+    openRename();
     fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: " Kitchen TV " } });
     expect(screen.getByText("Device labels cannot start or end with whitespace.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Save label" }) as HTMLButtonElement).disabled).toBe(true);
@@ -246,5 +253,81 @@ describe("DevicesPage fix dialog across a tab return", () => {
     fail(new SetupRequestError("conflict", "conflict"));
     expect(await screen.findByText(/conflicts with a current merge/)).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});
+
+describe("DevicesPage filters and search", () => {
+  const many = parseDeviceList({
+    configured: true,
+    scope_id: "scope.home",
+    as_of: "2026-09-10T12:00:00Z",
+    devices: [
+      { id: "device.tv", user_label: "Living Room TV", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:59:00Z", state: "visible", ip_addresses: ["192.168.1.20"], hardware_addresses: ["aa:bb:cc:00:00:01"] },
+      { id: "device.plug", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:58:00Z", state: "visible", router_name: { name: "Smart-Plug", learned_at: "2026-09-10T11:00:00Z" }, ip_addresses: ["192.168.1.31"] },
+      { id: "device.phone", first_seen: "2026-09-08T20:00:00Z", last_seen: "2026-09-09T08:00:00Z", state: "uncertain", hardware_addresses: ["de:ad:be:ef:00:02"] },
+    ],
+    truncated: false,
+  });
+  const names = () => screen.getAllByRole("row").slice(1).map((row) => row.querySelector("strong")?.textContent);
+
+  it("filters the list by the count tiles, which say which list is shown", () => {
+    render(<DevicesPage devices={many} />);
+    const all = screen.getByRole("button", { name: /^All devices\s*3$/ });
+    expect(all.getAttribute("aria-pressed")).toBe("true");
+    expect(names()).toEqual(["Living Room TV", "Smart-Plug", "Unnamed device"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Not seen recently\s*1$/ }));
+    expect(names()).toEqual(["Unnamed device"]);
+    expect(screen.getByRole("status").textContent).toBe("Showing 1 of 3");
+    expect(all.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now\s*2$/ }));
+    expect(names()).toEqual(["Living Room TV", "Smart-Plug"]);
+    fireEvent.click(all);
+    expect(names()).toHaveLength(3);
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("searches names and every listed address, and offers a way back when nothing matches", () => {
+    render(<DevicesPage devices={many} />);
+    const search = screen.getByRole("searchbox", { name: "Search devices" });
+    fireEvent.change(search, { target: { value: "plug" } });
+    expect(names()).toEqual(["Smart-Plug"]);
+    fireEvent.change(search, { target: { value: "DE:AD" } });
+    expect(names()).toEqual(["Unnamed device"]);
+    fireEvent.change(search, { target: { value: "192.168.1.20" } });
+    expect(names()).toEqual(["Living Room TV"]);
+    fireEvent.click(screen.getByRole("button", { name: /^Not seen recently/ }));
+    expect(screen.getByText("No devices match")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show all devices" }));
+    expect(names()).toHaveLength(3);
+    expect((search as HTMLInputElement).value).toBe("");
+  });
+
+  it("opens evidence from the device's name or its menu", () => {
+    const loadDetail = vi.fn(() => new Promise<never>(() => undefined));
+    render(<DevicesPage devices={many} loadDetail={loadDetail} />);
+    fireEvent.click(screen.getAllByRole("button", { description: "Opens this device's evidence." })[1]!);
+    expect(loadDetail).toHaveBeenCalledWith("device.plug");
+  });
+
+  it("returns focus to the row's menu button when a rename is cancelled", () => {
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Device label for Living Room TV"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+  });
+
+  it("shows column dates compactly and reads out the full time", () => {
+    const now = new Date(2026, 8, 10, 12, 0);
+    expect(compactTime(new Date(2026, 8, 10, 9, 5).toISOString(), true, now)).toMatch(/9:05/);
+    expect(compactTime(new Date(2026, 8, 8, 9, 5).toISOString(), false, now)).toMatch(/^Sep 8$/);
+    expect(compactTime(new Date(2026, 8, 8, 9, 5).toISOString(), true, now)).toMatch(/Sep 8.*9:05/);
+    expect(compactTime(new Date(2025, 11, 30, 9, 5).toISOString(), false, now)).toMatch(/2025/);
+    render(<DevicesPage devices={devices} />);
+    const first = screen.getAllByRole("cell")[3]!.querySelector("time")!;
+    expect(first.getAttribute("title")).toMatch(/2026/);
+    expect(first.querySelector(".visually-hidden")?.textContent).toBe(first.getAttribute("title"));
   });
 });
