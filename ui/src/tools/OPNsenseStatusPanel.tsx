@@ -41,7 +41,7 @@ export function OPNsenseStatusPanel({ mode, connection = "unknown", load = loadO
 
 function LiveOPNsenseStatus({ connection, load, collection, webHostname, onCollected, onChecked }: { connection: ExternalConnection; load: StatusLoader; collection: OPNsenseCollectionClient; webHostname: string; onCollected: (() => void) | undefined; onChecked: ((check: ServiceCheck) => void) | undefined }) {
   const { state, reading, ask: reload } = useAskedRead(load, connection !== "not-connected");
-  const checked = state.kind === "error" ? "failed" : state.kind === "loading" ? "checking" : state.kind === "ready" ? state.data.connected : null;
+  const checked = state.kind === "loading" || reading ? "checking" : state.kind === "error" ? "failed" : state.kind === "ready" ? state.data.connected : null;
   useEffect(() => { onChecked?.(typeof checked === "boolean" ? { connected: checked } : checked); }, [onChecked, checked]);
   const [review, setReview] = useState<OPNsenseCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<OPNsenseCollectionResult | null>(null);

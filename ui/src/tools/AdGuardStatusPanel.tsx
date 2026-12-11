@@ -32,7 +32,7 @@ export function AdGuardStatusPanel({ mode, connection = "unknown", load = loadAd
 
 function LiveAdGuardStatus({ connection, load, collection, webHostname, onChecked }: { connection: ExternalConnection; load: StatusLoader; collection: AdGuardCollectionClient; webHostname: string; onChecked: ((check: ServiceCheck) => void) | undefined }) {
   const { state, reading, ask: reload } = useAskedRead(load, connection !== "not-connected");
-  const checked = state.kind === "error" ? "failed" : state.kind === "loading" ? "checking" : state.kind === "ready" ? state.data.connected : null;
+  const checked = state.kind === "loading" || reading ? "checking" : state.kind === "error" ? "failed" : state.kind === "ready" ? state.data.connected : null;
   useEffect(() => { onChecked?.(typeof checked === "boolean" ? { connected: checked } : checked); }, [onChecked, checked]);
   const [review, setReview] = useState<AdGuardCollectionReview | null>(null);
   const [collectionResult, setCollectionResult] = useState<AdGuardCollectionResult | null>(null);

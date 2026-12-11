@@ -125,7 +125,7 @@ describe("ToolsPage tiles", () => {
       expect(badge("Storage")).toBe("Within quota");
       expect(flagged("Storage")).toBe(true);
       const region = screen.getAllByRole("status").find((node) => node.classList.contains("visually-hidden"))!;
-      expect(region.textContent).toContain("Storage: its card has an alert.");
+      expect(region.textContent).toContain("Storage: The retention setting could not be read.");
       expect(badge("OPNsense")).toBe("Connected · verified");
       openTool("OPNsense");
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check OPNsense status" })));
@@ -135,6 +135,30 @@ describe("ToolsPage tiles", () => {
       // After the tab was away the card starts over, and so does its tile.
       await act(async () => { view.rerender(page(1)); });
       expect(badge("OPNsense")).toBe("Connected · verified");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("say a repeat check is under way rather than keep the earlier answer", async () => {
+    let answer: (value: Response) => void = () => undefined;
+    const fetched = vi.fn((input: string) => {
+      if (input === "/api/opnsense/status" && fetched.mock.calls.filter((call) => call[0] === input).length > 1) return new Promise<Response>((resolve) => { answer = resolve; });
+      if (input === "/api/opnsense/status") return Promise.resolve(new Response(JSON.stringify({ connected: true, endpoint: "https://192.0.2.1", version: "26.7.4" }), { headers: { "Content-Type": "application/json" } }));
+      return Promise.reject(new Error("unavailable"));
+    });
+    vi.stubGlobal("fetch", fetched);
+    try {
+      await act(async () => {
+        render(<ToolsPage tools={withServices("disabled", "enabled")} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
+      });
+      openTool("OPNsense");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check OPNsense status" })));
+      expect(badge("OPNsense")).toBe("Connected · verified");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check again" })));
+      expect(badge("OPNsense")).toBe("Checking…");
+      await act(async () => answer(new Response(JSON.stringify({ connected: false }), { headers: { "Content-Type": "application/json" } })));
+      expect(badge("OPNsense")).toBe("Not connected");
     } finally {
       vi.unstubAllGlobals();
     }

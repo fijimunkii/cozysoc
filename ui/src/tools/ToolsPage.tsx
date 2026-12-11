@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { TabReturns, useAutoRead, type AutoReadResult, type ExternalConnection } from "../auto-read";
 import type { ToolCapability, ToolsSnapshot } from "./tools";
 import type { StorageOverview } from "./storage";
@@ -132,16 +132,24 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
   const [open, setOpen] = useState<string | null>(null);
   const tileRefs = useRef(new Map<string, HTMLButtonElement>());
   const close = (id: string) => { setOpen(null); tileRefs.current.get(id)?.focus(); };
-  const alerts = usePanelAlerts();
+  const panels = useRef<HTMLDivElement>(null);
+  const alerts = usePanelAlerts(panels);
   const flagged = (tile: ToolTile) => open !== tile.id && alerts.has(tile.id);
+  // A closed card's alerts are announced in its own words, so a new one in a
+  // card that already held one is announced too.
   const attention = tiles.flatMap((tile) => [
     ...(needsLook(tile.status) ? [`${tile.name}: ${tile.status.text}.`] : []),
-    ...(flagged(tile) ? [`${tile.name}: its card has an alert.`] : []),
+    ...(flagged(tile) ? [`${tile.name}: ${alerts.get(tile.id)}`] : []),
   ]).join(" ");
   // Filled after the region is on the page, so what it already holds when the
   // page opens is announced too.
   const [announced, setAnnounced] = useState("");
   useEffect(() => { setAnnounced(attention); }, [attention]);
+  // An opened card is brought into view: on a narrow screen it can start
+  // below every tile.
+  useEffect(() => {
+    if (open !== null) panels.current?.querySelector<HTMLElement>(`[data-tool="${open}"]`)?.scrollIntoView?.({ block: "nearest" });
+  }, [open]);
   return <>
     <ul className="tool-tiles" aria-label="Tools">
       {tiles.map((tile) => <li key={tile.id}>
@@ -160,31 +168,36 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
       </li>)}
     </ul>
     <p className="visually-hidden" role="status">{announced}</p>
-    {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} data-tool={tile.id} className="tool-panel" hidden={open !== tile.id}
-      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(tile.id); } }}>
-      <div className="tool-panel__bar"><button type="button" className="quiet-button" onClick={() => close(tile.id)}>Close {tile.name}</button></div>
-      {tile.panel}
-    </div>)}
+    <div ref={panels} className="tool-panels">
+      {tiles.map((tile) => <div key={tile.id} id={`tool-panel-${tile.id}`} data-tool={tile.id} className="tool-panel" hidden={open !== tile.id}
+        onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(tile.id); } }}>
+        <div className="tool-panel__bar"><button type="button" className="quiet-button" onClick={() => close(tile.id)}>Close {tile.name}</button></div>
+        {tile.panel}
+      </div>)}
+    </div>
   </>;
 }
 
-// The ids of the panels that hold an alert with text, kept current as the
-// cards inside them change.
-function usePanelAlerts(): ReadonlySet<string> {
-  const [alerts, setAlerts] = useState<ReadonlySet<string>>(new Set());
+// The text of each panel's alerts, by panel, for the panels that hold any,
+// kept current as the cards inside them change.
+function usePanelAlerts(container: RefObject<HTMLDivElement | null>): ReadonlyMap<string, string> {
+  const [alerts, setAlerts] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
+    const root = container.current;
+    if (root === null) return;
     const scan = () => {
-      const found = new Set<string>();
-      for (const panel of document.querySelectorAll<HTMLElement>(".tool-panel[data-tool]")) {
-        if ([...panel.querySelectorAll('[role="alert"]')].some((node) => (node.textContent ?? "").trim() !== "")) found.add(panel.dataset.tool!);
+      const found = new Map<string, string>();
+      for (const panel of root.querySelectorAll<HTMLElement>(":scope > .tool-panel[data-tool]")) {
+        const text = [...panel.querySelectorAll('[role="alert"]')].map((node) => (node.textContent ?? "").trim()).filter((line) => line !== "").join(" ");
+        if (text !== "") found.set(panel.dataset.tool!, text);
       }
-      setAlerts((current) => current.size === found.size && [...found].every((id) => current.has(id)) ? current : found);
+      setAlerts((current) => current.size === found.size && [...found].every(([id, text]) => current.get(id) === text) ? current : found);
     };
     scan();
     const observer = new MutationObserver(scan);
-    observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
+    observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
     return () => observer.disconnect();
-  }, []);
+  }, [container]);
   return alerts;
 }
 
