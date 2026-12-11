@@ -106,9 +106,14 @@ test("filter tiles, search and the row menu stay usable at 320 pixels with 200% 
   await page.setViewportSize({ width: 320, height: 740 });
   await openDeviceList(page);
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  // With the table scrolled to its far side, the no-match note is still in view.
+  await page.getByRole("region", { name: "Device table" }).evaluate((table) => { table.scrollLeft = table.scrollWidth; });
   await page.getByRole("button", { name: /^Not seen recently/ }).click();
   await expect(page.getByRole("button", { name: /^Not seen recently/ })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("No devices match")).toBeVisible();
+  const across = await page.getByRole("button", { name: "Show all devices" }).evaluate((button) => { const box = button.getBoundingClientRect(); return { left: box.left, right: box.right, width: window.innerWidth }; });
+  expect(across.left).toBeGreaterThanOrEqual(0);
+  expect(across.right).toBeLessThanOrEqual(across.width);
   await expectNoHorizontalOverflow(page);
   await checkPage(page);
   await page.getByRole("button", { name: "Show all devices" }).click();

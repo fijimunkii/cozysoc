@@ -563,6 +563,13 @@ describe("DevicesPage focus when the list changes", () => {
     expect(screen.getAllByRole("row")).toHaveLength(2);
   });
 
+  it("matches a Greek prefix that ends in sigma", () => {
+    render(<DevicesPage devices={parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T12:00:00Z", truncated: false,
+      devices: [{ id: "device.oskar", user_label: "ΟΣΚΑΡ", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:59:00Z", state: "visible" }] })} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search devices" }), { target: { value: "ΟΣ" } });
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+  });
+
   it("still moves focus to the heading after a click on the field that had it", () => {
     const { rerender } = render(<DevicesPage devices={two("visible")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));

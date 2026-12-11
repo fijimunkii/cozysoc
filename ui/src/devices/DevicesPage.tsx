@@ -212,7 +212,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
 
   const visible = devices.devices.filter((device) => device.state === "visible").length;
   const uncertain = devices.devices.length - visible;
-  const words = query.normalize("NFC").trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
+  const words = query.normalize("NFC").trim().toLowerCase().replaceAll("ς", "σ").split(/\s+/).filter((word) => word !== "");
   const matches = (device: DevicePresence) => (show === "all" || device.state === show) && words.every((word) => searchText(device, addressHints).includes(word));
   const shown = devices.devices.filter(matches);
   const filtering = show !== "all" || words.length > 0;
@@ -283,13 +283,14 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
                   listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
-            {shown.length === 0 ? <div className="empty-list-state">
-              <strong>No devices match</strong>
-              <p>{show === "all" ? "Nothing listed matches that search." : `No device ${show === "visible" ? "visible now" : "not seen recently"} matches${words.length > 0 ? " that search" : ""}.`}</p>
-              <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); searchBox.current?.focus(); }}>Show all devices</button>
-            </div> : null}
           </div>
         )}
+        {/* Outside the table's sideways scroller, so it is never scrolled away. */}
+        {devices.devices.length > 0 && shown.length === 0 ? <div className="empty-list-state">
+          <strong>No devices match</strong>
+          <p>{show === "all" ? "Nothing listed matches that search." : `No device ${show === "visible" ? "visible now" : "not seen recently"} matches${words.length > 0 ? " that search" : ""}.`}</p>
+          <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); searchBox.current?.focus(); }}>Show all devices</button>
+        </div> : null}
       </div>
       {/* Fixing a record is rare: it opens from that record's menu. The
           corrections in effect, with their undo, can be reviewed here even
@@ -478,7 +479,7 @@ function FilterTile({ label, value, pressed, onSelect }: { label: string; value:
 // and every address the list carries.
 function searchText(device: DevicePresence, hints?: AddressHints): string {
   return [deviceName(device), device.user_label, device.router_name?.name, device.announced_name?.name, nameSourcePrefix(device) + deviceSubtitle(device, hints),
-    ...(device.ip_addresses ?? []), ...(device.hardware_addresses ?? [])].filter((part) => part !== undefined).join(" ").normalize("NFC").toLowerCase();
+    ...(device.ip_addresses ?? []), ...(device.hardware_addresses ?? [])].filter((part) => part !== undefined).join(" ").normalize("NFC").toLowerCase().replaceAll("ς", "σ");
 }
 
 // A short date for a column: the time for today, otherwise the day, with
