@@ -99,22 +99,25 @@ select {
   justify-content: space-between;
   gap: 28px;
   align-items: flex-start;
-  padding: 28px 30px 18px;
+  padding: 24px 28px 20px;
 }
 
 .coverage-header h2 {
-  margin: 5px 0 8px;
-  font-size: clamp(1.6rem, 3vw, 2.35rem);
+  margin: 5px 0 6px;
+  font-size: clamp(1.45rem, 2.6vw, 2rem);
   letter-spacing: -0.025em;
 }
 
 .coverage-intro,
 .state-description {
   margin: 0;
+  font-size: 0.92rem;
+  line-height: 1.55;
 }
 
-.state-description {
-  padding: 0 30px 26px;
+.coverage-header .state-description {
+  margin-top: 6px;
+  color: #465043;
 }
 
 .status-pill {
@@ -153,11 +156,11 @@ select {
 }
 
 .observation-points > .next-step {
-  margin: 0 30px 30px;
+  margin: 0 28px 24px;
 }
 
 .observation-card {
-  padding: 30px;
+  padding: 22px 28px 24px;
 }
 
 .observation-card + .observation-card {
@@ -174,11 +177,11 @@ select {
 
 .observation-card h3 {
   margin: 4px 0 0;
-  font-size: 1.35rem;
+  font-size: 1.2rem;
 }
 
 .observation-summary {
-  margin: 12px 0 22px;
+  margin: 10px 0 0;
 }
 
 .scope-grid {
@@ -189,16 +192,13 @@ select {
 
 .scope-group {
   min-width: 0;
-  padding: 16px;
-  border: 1px solid #e1dfd7;
-  border-radius: 14px;
-  background: #fbfaf6;
+  margin-top: 14px;
 }
 
 .scope-group h4,
 .direction-block h4,
 .gap-section h4 {
-  margin: 0 0 11px;
+  margin: 0 0 9px;
   font-size: 0.82rem;
   letter-spacing: 0.01em;
 }
@@ -212,52 +212,57 @@ select {
   padding: 0;
 }
 
-.scope-group li {
+.scope-chips {
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 0;
-  border-top: 1px solid #ebe8df;
-  font-size: 0.86rem;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.scope-group li:first-child {
-  border-top: 0;
-  padding-top: 0;
+.scope-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 7px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid #d5ddcf;
+  border-radius: 12px;
+  background: #f3f7f0;
+  font-size: 0.84rem;
 }
 
-.scope-group li span,
+.scope-chip--unverified {
+  border-color: #e0c7af;
+  border-style: dashed;
+  background: #fff8ef;
+}
+
+.scope-chip__label,
 .empty-copy {
   color: #62685e;
 }
 
-.scope-group li {
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: flex-start;
+.scope-chip__label {
+  font-size: 0.76rem;
 }
 
-.scope-group li > span:first-child {
-  flex: 0 1 8rem;
-}
-
-.scope-group li > strong {
-  flex: 1 1 8rem;
+.scope-chip strong {
   min-width: 0;
-}
-
-.scope-group li strong {
   overflow-wrap: anywhere;
 }
 
-.scope-group .scope-status {
-  margin-left: auto;
+.scope-status {
   font-size: 0.78rem;
-  text-align: right;
+  font-weight: 650;
 }
 
-.scope-group .scope-status--verified {
+.scope-status--verified {
   color: #2f6b3a;
+}
+
+.scope-status--unverified {
+  color: #754b28;
 }
 
 .empty-copy {
@@ -269,18 +274,14 @@ select {
 .evidence-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 22px;
-  margin: 18px 0;
+  gap: 4px 18px;
+  margin: 12px 0 0;
   color: #666b62;
-  font-size: 0.86rem;
-}
-
-.evidence-strip p {
-  margin: 0;
+  font-size: 0.82rem;
 }
 
 .direction-block {
-  margin: 18px 0;
+  margin: 14px 0 0;
 }
 
 .chip-list {
@@ -298,7 +299,7 @@ select {
 }
 
 .gap-section {
-  margin-top: 24px;
+  margin-top: 20px;
 }
 
 .section-heading-row span {
@@ -313,37 +314,51 @@ select {
   font-weight: 700;
 }
 
+/* Every limit stays on screen: a grid of small cards, two across when the
+   panel is wide enough, never folded away. */
 .gap-list {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
   gap: 10px;
 }
 
 .gap-card {
-  padding: 16px 17px;
+  min-width: 0;
+  padding: 12px 14px;
   border-left: 3px solid #b7ad87;
   border-radius: 0 12px 12px 0;
   background: #f8f5eb;
+  overflow-wrap: anywhere;
 }
 
 .gap-card strong {
-  font-size: 0.95rem;
+  font-size: 0.9rem;
+  line-height: 1.35;
 }
 
 .gap-card p {
-  margin: 7px 0 0;
+  margin: 5px 0 0;
   color: #64685f;
-  font-size: 0.87rem;
-  line-height: 1.5;
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
 .gap-card .gap-affects {
   color: #68614e;
-  font-size: 0.79rem;
+  font-size: 0.76rem;
 }
 
 .gap-card .gap-next-step {
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid #ebe5d2;
+  color: #5f6459;
+  font-size: 0.78rem;
+}
+
+.gap-card .gap-next-step span {
   color: #4f554d;
-  font-weight: 600;
+  font-weight: 650;
 }
 
 .technical-details {
@@ -401,8 +416,8 @@ select {
 }
 
 .next-step {
-  margin-top: 22px;
-  padding: 15px 17px;
+  margin-top: 18px;
+  padding: 12px 15px;
   border-radius: 14px;
   background: #eef2e9;
 }
@@ -438,11 +453,6 @@ select {
 
   .coverage-header,
   .observation-card {
-    padding-left: 20px;
-    padding-right: 20px;
-  }
-
-  .state-description {
     padding-left: 20px;
     padding-right: 20px;
   }

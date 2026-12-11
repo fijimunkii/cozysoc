@@ -6,6 +6,30 @@ import { CoveragePanel } from "./CoveragePanel";
 import { parseCoverageReport } from "./parse";
 
 describe("CoveragePanel", () => {
+  it("marks verified scope with a check and spells out anything else, with every limit on screen", () => {
+    const report = structuredClone(parseCoverageReport(demoCoverageRaw));
+    const point = report.observation_points[0];
+    if (point === undefined) throw new Error("demo point missing");
+    point.scope.verified = point.scope.verified.filter((dimension) => !(dimension.kind === "address-family" && dimension.value === "ipv6"));
+    point.scope.expected_unverified = [{ kind: "address-family", value: "ipv6" }];
+
+    render(<CoveragePanel report={report} />);
+
+    const covers = screen.getByRole("group", { name: "What it covers" });
+    const ipv4 = within(covers).getByText("IPv4").closest("li")!;
+    expect(ipv4.textContent).toContain("✓");
+    expect(within(ipv4).getByText("Verified now").className).toBe("visually-hidden");
+    const ipv6 = within(covers).getByText("IPv6").closest("li")!;
+    expect(within(ipv6).getByText("Expected, not verified").className).not.toContain("visually-hidden");
+    // Limits are listed in full, not folded behind a control.
+    for (const gap of point.gaps) {
+      const item = screen.getByText(gap.summary).closest("li")!;
+      expect(item.closest("details")).toBeNull();
+      expect(item.textContent).toContain(gap.detail);
+      expect(item.textContent).toContain(gap.next_step);
+    }
+  });
+
   it("keeps configured, verified, and expected-unverified scope visually distinct", () => {
     const report = structuredClone(parseCoverageReport(demoCoverageRaw));
     const point = report.observation_points[0];

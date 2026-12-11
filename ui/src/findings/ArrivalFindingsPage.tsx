@@ -103,10 +103,17 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
         {rereadAfterDoubt && !unconfirmed ? <p role="status">The last review could not be confirmed, so findings were read again. Check the list below before trying again.</p> : null}
         {data !== null ? <>
           {data.truncated ? <p role="status">Older arrival findings are outside this bounded view.</p> : null}
-          {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> :
-            <ol className="arrival-findings-list">{data.items.map((item) => <FindingRow key={item.id} item={item}
-              listed={item.device_id === undefined || devicesScope !== item.scope_id ? undefined : devices?.get(item.device_id)}
-              device={item.evidence_retained && activity?.scope_id === item.scope_id ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol>}
+          {data.items.length === 0 ? <p>No retained arrival findings. This does not prove that no devices joined or that the network is fully observed.</p> : <>
+            {/* What still needs a look comes first; reviewed entries follow,
+                quieter, in the controller's order within each group. */}
+            {([["to-review", "To review", data.items.filter((item) => item.acknowledged_at === undefined)], ["reviewed", "Already reviewed", data.items.filter((item) => item.acknowledged_at !== undefined)]] as const).map(([key, label, items]) => items.length === 0 ? null :
+              <section key={key} className={`arrival-findings-group arrival-findings-group--${key}`} aria-labelledby={`arrival-findings-${key}`}>
+                <p className="arrival-findings-group__label" id={`arrival-findings-${key}`}>{label} <span>{items.length}</span></p>
+                <ol className="arrival-findings-list">{items.map((item) => <FindingRow key={item.id} item={item}
+                  listed={item.device_id === undefined || devicesScope !== item.scope_id ? undefined : devices?.get(item.device_id)}
+                  device={item.evidence_retained && activity?.scope_id === item.scope_id ? seen.get(item.evidence_observation_id) : undefined} pending={pendingID === item.id} disabled={busy} onReview={() => void review([item])} />)}</ol>
+              </section>)}
+          </>}
         </> : null}
       </div>
       <div className="arrival-findings-actions"><button type="button" className="quiet-button" onClick={() => onNavigate("devices")}>Review devices</button><button type="button" className="quiet-button" onClick={() => onNavigate("activity")}>Review activity</button></div>
@@ -125,11 +132,13 @@ function FindingRow({ item, listed, device, pending, disabled, onReview }: { ite
   // its first sighting in the activity window, if read, says where it was
   // first seen. The two are never mixed.
   const title = listed !== undefined ? deviceName(listed) : device === undefined ? "New device" : `${device.user_label ?? "Unnamed device"} · ${device.address}`;
-  return <li>
+  return <li className={item.acknowledged_at ? "arrival-finding arrival-finding--reviewed" : "arrival-finding"}>
     <div className="arrival-finding-main">
       <h3>{title}</h3>
-      <p>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{device ? <> at {device.address} · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</p>
-      {listed ? <p>Now: {nameSourcePrefix(listed)}{deviceSubtitle(listed)}</p> : null}
+      <p className="arrival-finding-meta">
+        <span>First seen <time dateTime={item.observed_at}>{shortTime(item.observed_at)}</time>{device ? <> at {device.address} · <code>{device.hardware_address}</code>{isPrivateHardwareAddress(device.hardware_address) ? " (private address)" : ""}</> : null}</span>
+        {listed ? <span>Now: {nameSourcePrefix(listed)}{deviceSubtitle(listed)}</span> : null}
+      </p>
       {device === undefined && listed === undefined ? <p className="arrival-finding-note">{item.evidence_retained ? "Its first sighting is not in the activity this page has read, so its addresses are not shown here." : "The source observation has expired or is unavailable; this finding remains historical."}</p> : null}
       <details className="arrival-finding-reference">
         <summary>Reference</summary>

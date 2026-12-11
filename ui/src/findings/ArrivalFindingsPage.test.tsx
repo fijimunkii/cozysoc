@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseDeviceActivity } from "../activity/activity";
@@ -26,6 +26,18 @@ const activity = parseDeviceActivity({ configured: true, scope_id: "scope.home",
 ] });
 
 describe("arrival findings page", () => {
+  it("lists entries still to review before reviewed ones, each group counted", async () => {
+    const load = vi.fn(async () => list([finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" }), finding(2), finding(3, { acknowledged_at: "2026-09-26T16:31:00Z" }), finding(4)]));
+    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} />);
+    await settle();
+    const toReview = screen.getByRole("region", { name: "To review 2" });
+    const reviewed = screen.getByRole("region", { name: "Already reviewed 2" });
+    expect(toReview.compareDocumentPosition(reviewed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(toReview).getAllByRole("button", { name: /^Mark as reviewed/ })).toHaveLength(2);
+    expect(within(reviewed).queryByRole("button", { name: /^Mark as reviewed/ })).toBeNull();
+    expect(within(reviewed).getAllByText(/^Reviewed/)).toHaveLength(2);
+  });
+
   it("reads by itself and names each new device by what is known about it", async () => {
     const load = vi.fn(async () => list([finding(1), finding(2), finding(3), finding(4, { evidence_retained: false })]));
     render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} activity={activity} load={load} />);
