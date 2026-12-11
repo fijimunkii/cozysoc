@@ -136,8 +136,19 @@
 
 .device-subtitle { display: block; margin-top: 3px; color: #6f746a; font-size: .78rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .device-label-actions > .quiet-button { display: inline-block; width: auto; margin: 0 14px 0 0; padding: 6px 0; white-space: nowrap; }
-.device-fixes { min-width: 0; border: 1px solid #dedbd1; border-radius: 18px; background: rgba(255,255,252,.6); }
-.device-fixes > summary { padding: 16px 22px; color: #4e6651; font-weight: 700; font-size: .9rem; cursor: pointer; }
-.device-fixes > summary:focus-visible { outline: 3px solid #262923; outline-offset: -3px; border-radius: 18px; }
-.device-fixes[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; padding-bottom: 18px; }
-.device-fixes[open] > .product-card { min-width: 0; margin: 0 18px; }
+
+/* A record's menu and its fix dialog. */
+.row-menu { position: relative; display: inline-block; }
+.row-menu-button { min-width: 34px; height: 30px; padding: 0 8px; border: 1px solid #dedbd1; border-radius: 9px; background: #fffffc; color: #262923; font-size: 1.05rem; line-height: 1; cursor: pointer; }
+.row-menu-button:hover, .row-menu-button[aria-expanded="true"] { background: #f1efe7; }
+.row-menu-button:focus-visible { outline: 3px solid #262923; outline-offset: 2px; }
+.row-menu-list { position: fixed; z-index: 40; display: grid; min-width: min(240px, calc(100vw - 16px)); max-width: calc(100vw - 16px); padding: 6px; border: 1px solid #dedbd1; border-radius: 12px; background: #fffffc; box-shadow: 0 12px 30px rgba(38,41,35,.16); }
+.row-menu .row-menu-list > button[role="menuitem"] { min-height: 0; padding: 9px 12px; border: 0; border-radius: 8px; background: none; box-shadow: none; color: #262923; font: inherit; font-size: .9rem; text-align: left; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.row-menu .row-menu-list > button[role="menuitem"]:hover, .row-menu .row-menu-list > button[role="menuitem"]:focus-visible { background: #eef2ea; outline: none; }
+.row-menu .row-menu-list > button[role="menuitem"]:disabled { color: #9a9d94; cursor: default; }
+.fix-dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px; background: rgba(38,41,35,.35); }
+.fix-dialog { position: relative; width: min(760px, 100%); max-height: calc(100vh - 48px); overflow: auto; border-radius: 20px; background: #fbfaf5; box-shadow: 0 24px 60px rgba(38,41,35,.25); }
+.fix-dialog > .product-card { margin: 0; border: 0; box-shadow: none; }
+.fix-dialog-close { position: absolute; top: 14px; right: 18px; z-index: 1; }
+.device-corrections-link { margin: 0; text-align: right; }
+.fix-dialog > .product-card + .product-card { border-top: 1px solid #e6e3da; border-radius: 0; }

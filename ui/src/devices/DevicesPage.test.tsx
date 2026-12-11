@@ -19,25 +19,77 @@ function client(labelDevice: DeviceLabelClient["labelDevice"]): DeviceLabelClien
 }
 
 describe("DevicesPage on a return to the tab", () => {
-  it("starts an open label edit and the correction lists over, and keeps the list itself", async () => {
+  it("starts an open label edit and an open record fix over, and keeps the list itself", async () => {
     const loadMerges = vi.fn(async () => ({ configured: true as const, scope_id: "scope.home", merges: [] }));
     const correction = { mergeDevices: vi.fn(), unmergeDevices: vi.fn() } as unknown as DeviceCorrectionClient;
     const page = (returns: number) => <TabReturns.Provider value={returns}>
       <DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={() => undefined} />
     </TabReturns.Provider>;
     const { rerender } = render(page(0));
-    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(1));
+    // Corrections are read only when a record's fix is opened.
+    expect(loadMerges).not.toHaveBeenCalled();
     const table = screen.getByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    expect(screen.getByRole("dialog", { name: "Group duplicate devices" })).toBeTruthy();
+    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(1));
+    rerender(page(1));
+    // The open fix is gone after a return to the tab.
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Rename Living Room TV" }));
     expect(screen.getByLabelText("Device label for Living Room TV")).toBeTruthy();
-    rerender(page(1));
-    // The half-made edit is gone and the corrections are read again.
+    rerender(page(2));
+    // The half-made edit is gone.
     expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull();
     expect(screen.getByRole("button", { name: "Rename Living Room TV" })).toBeTruthy();
-    await waitFor(() => expect(loadMerges).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("table")).toBe(table);
   });
 });
+
+describe("DevicesPage record menu", () => {
+  const correction = { mergeDevices: vi.fn(), unmergeDevices: vi.fn() } as unknown as DeviceCorrectionClient;
+  const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+
+  it("opens from the ⋯ button or a right-click, moves with arrow keys and closes with Escape", () => {
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.contextMenu(screen.getByText("Living Room TV").closest("tr")!);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["Clear label", "Group with another record…"]);
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("opens a record's fix in a dialog with that record chosen, and returns focus when closed", async () => {
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: /^More actions for Living Room TV/ });
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    const dialog = screen.getByRole("dialog", { name: "Group duplicate devices" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    await waitFor(() => expect((screen.getByLabelText("Earlier device to group") as HTMLSelectElement).value).toBe("device.one"));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("has no menu when nothing can be changed", () => {
+    render(<DevicesPage devices={devices} />);
+    expect(screen.queryByRole("button", { name: /^More actions/ })).toBeNull();
+  });
+});
+
+function openClearLabel(): void {
+  fireEvent.click(screen.getByRole("button", { name: /^More actions for/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
+}
 
 describe("DevicesPage labels", () => {
   it("renames a device and asks the parent to reload live state", async () => {
@@ -55,12 +107,12 @@ describe("DevicesPage labels", () => {
     const labelDevice = vi.fn(async (deviceID: string, label: string) => ({ device_id: deviceID, user_label: label, changed: true }));
     const onChanged = vi.fn();
     render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={onChanged} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Clear label/ }));
+    openClearLabel();
     expect(labelDevice).not.toHaveBeenCalled();
     expect(screen.getByRole("group", { name: "Clear label review" }).textContent).toContain("older audit entries may still contain past label text");
     fireEvent.click(screen.getByRole("button", { name: "Keep label" }));
     expect(labelDevice).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /^Clear label/ }));
+    openClearLabel();
     fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
     await waitFor(() => expect(labelDevice).toHaveBeenCalledWith("device.one", ""));
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -69,7 +121,7 @@ describe("DevicesPage labels", () => {
   it("rejects a stale clear review after the label changes", () => {
     const labelDevice = vi.fn();
     const { rerender } = render(<DevicesPage devices={devices} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: /^Clear label/ }));
+    openClearLabel();
     const changed = parseDeviceList({ ...devices, devices: [{ ...devices.devices[0]!, user_label: "Kitchen TV" }] });
     rerender(<DevicesPage devices={changed} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
@@ -108,5 +160,87 @@ describe("DevicesPage labels", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(screen.queryByRole("button", { name: /Rename|Name|Clear label/ })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Group duplicate devices" })).toBeNull();
+  });
+});
+
+describe("DevicesPage corrections without a record", () => {
+  it("reviews the corrections in effect, with their undo, even when no device is listed", async () => {
+    const empty = parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T12:00:00Z", devices: [], truncated: false });
+    const loadMerges = vi.fn(async () => ({ configured: true as const, scope_id: "scope.home", merges: [{ source_device_id: "device.old", target_device_id: "device.new", created_at: "2026-09-10T11:00:00Z" }] }));
+    const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    render(<DevicesPage devices={empty} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review corrections" }));
+    expect(screen.getByRole("dialog", { name: "Group duplicate devices" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Review undo" })).toBeTruthy();
+  });
+
+  it("drops an open fix when the network changes", () => {
+    const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+    const { rerender } = render(<DevicesPage devices={devices} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Review corrections" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    const moved = parseDeviceList({ ...devices, scope_id: "scope.other" });
+    rerender(<DevicesPage devices={moved} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("DevicesPage fix dialog while applying", () => {
+  it("cannot be closed while a merge is applied, and shows its failure", async () => {
+    const two = parseDeviceList({ ...devices, devices: [...devices.devices, { id: "device.two", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:58:00Z", state: "visible" }] });
+    let fail: (reason: unknown) => void = () => undefined;
+    const mergeDevices = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+    const correction = { mergeDevices, unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+    render(<DevicesPage devices={two} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    await waitFor(() => expect((screen.getByLabelText("Earlier device to group") as HTMLSelectElement).value).toBe("device.one"));
+    fireEvent.change(screen.getByLabelText("Device to keep"), { target: { value: "device.two" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm merge" }));
+    await waitFor(() => expect(mergeDevices).toHaveBeenCalled());
+    const dialog = screen.getByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    fail(new SetupRequestError("conflict", "conflict"));
+    expect(await screen.findByText(/conflicts with a current merge/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Close" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the menu open while it is scrolled, and closes it when the page scrolls", () => {
+    const correction = { mergeDevices: vi.fn(), unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    render(<DevicesPage devices={devices} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={async () => ({ configured: true as const, scope_id: "scope.home", merges: [] })} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.scroll(screen.getByRole("menu"));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.scroll(window);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("DevicesPage fix dialog across a tab return", () => {
+  it("stays open while a change is applied, and shows its outcome", async () => {
+    const two = parseDeviceList({ ...devices, devices: [...devices.devices, { id: "device.two", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:58:00Z", state: "visible" }] });
+    let fail: (reason: unknown) => void = () => undefined;
+    const mergeDevices = vi.fn(() => new Promise((_, reject) => { fail = reject; }));
+    const correction = { mergeDevices, unmergeDevice: vi.fn() } as unknown as DeviceCorrectionClient;
+    const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+    const page = (returns: number) => <TabReturns.Provider value={returns}><DevicesPage devices={two} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} /></TabReturns.Provider>;
+    const { rerender } = render(page(0));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    await waitFor(() => expect((screen.getByLabelText("Earlier device to group") as HTMLSelectElement).value).toBe("device.one"));
+    fireEvent.change(screen.getByLabelText("Device to keep"), { target: { value: "device.two" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review merge" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm merge" }));
+    await waitFor(() => expect(mergeDevices).toHaveBeenCalled());
+    rerender(page(1));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    fail(new SetupRequestError("conflict", "conflict"));
+    expect(await screen.findByText(/conflicts with a current merge/)).toBeTruthy();
+    expect(screen.getByRole("dialog")).toBeTruthy();
   });
 });
