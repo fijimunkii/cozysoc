@@ -160,7 +160,8 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
   useEffect(() => {
     if (open === null) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // While the page is inert, as during a refresh, nothing on it acts.
+      if (event.key !== "Escape" || event.defaultPrevented || panels.current?.closest("[inert]")) return;
       const panel = panels.current?.querySelector<HTMLElement>(`[data-tool="${open}"]`);
       const focus = document.activeElement;
       if (focus === null || focus === document.body || (panel?.contains(focus) ?? false)) { event.preventDefault(); close(open); }

@@ -103,6 +103,20 @@ describe("ToolsPage tiles", () => {
     expect(document.activeElement).toBe(controller);
   });
 
+  it("leave the open card alone on Escape while the page is inert, as during a refresh", () => {
+    const page = (inert: boolean) => <div inert={inert}><ToolsPage tools={parseToolsSnapshot(demoStatusRaw, demoCapabilitiesRaw)} onNavigate={() => undefined} /></div>;
+    const { rerender, container } = render(page(false));
+    const controller = container.querySelector<HTMLButtonElement>("button.tool-tile")!;
+    fireEvent.click(controller);
+    rerender(page(true));
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(controller.getAttribute("aria-expanded")).toBe("true");
+    rerender(page(false));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(controller.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("follow a change made in the device-names card", async () => {
     const setDeviceNames = vi.fn(async (enabled: boolean) => ({ enabled, approval_on: false, included: false }));
     await act(async () => {
