@@ -78,6 +78,13 @@ describe("NetworkPage", () => {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
       expect(region.textContent).toBe("Run a check: Check outcome: indeterminate.");
       expect(region.firstChild).toBe(shown);
+      // A notice that comes back after a long quiet spell in between (the
+      // next minute's refresh) is still the same one.
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "flicker" })); });
+      await act(async () => { vi.advanceTimersByTime(50); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
+      expect(region.firstChild).toBe(shown);
       // Gone for longer than the grace period, it is gone.
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "flicker" })); });
       await act(async () => { vi.advanceTimersByTime(11_000); });
@@ -86,6 +93,23 @@ describe("NetworkPage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("does not repeat a notice the person saw with its view in front, and clears one once its view is shown", async () => {
+    function Seen() {
+      const [view, setView] = useState<NetworkView>("run");
+      const [run, setRun] = useState<ReactNode>(<p>run view</p>);
+      return <>
+        <button type="button" onClick={() => setRun(<p role="status" data-network-notice>Check outcome: completed.</p>)}>finish</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>} run={run} />
+      </>;
+    }
+    render(<Seen />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "History" })); });
+    const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
+    expect(region.textContent).toBe("");
+    expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
   });
 
   it("has no saved targets view in the demo, and falls back to Status from it", () => {
@@ -101,6 +125,8 @@ describe("NetworkCharts", () => {
     expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^DNS response time/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^HTTPS response time/).length).toBeGreaterThan(0);
+    // Each chart says when it was read, since each card reads on its own.
+    expect(screen.getAllByText(/^Read /)).toHaveLength(3);
     // It links to no list: each card reads on its own and says when.
     expect(screen.queryByRole("button", { name: "Each check" })).toBeNull();
   });

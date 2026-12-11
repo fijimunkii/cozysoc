@@ -28,3 +28,4 @@
 .network-views__alert { display: inline-flex; margin-left: 6px; vertical-align: middle; }
 .network-views__alert > span[aria-hidden] { width: 8px; height: 8px; border-radius: 50%; background: #c2410c; }
 .network-charts__slot:focus-visible { outline: 2px solid #4f6b46; outline-offset: 4px; border-radius: 8px; }
+.network-charts__read { margin: -8px 0 0; color: #62675e; font-size: .8rem; }

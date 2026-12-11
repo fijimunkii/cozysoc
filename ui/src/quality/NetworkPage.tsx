@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 
 import { useAutoRead } from "../auto-read";
 import { GatewayChart, HTTPSChart, ResolverChart } from "./CheckCharts";
+import { shortTime } from "./ConnectionSummary";
 import { loadGatewayHistoryFromWeb, type GatewayHistory, type GatewayHistoryLoader } from "./gateway-history";
 import { loadHTTPSHistoryFromWeb, type HTTPSHistory, type HTTPSHistoryLoader } from "./https-history";
 import { loadResolverHistoryFromWeb, type ResolverHistory, type ResolverHistoryLoader } from "./resolver-history";
@@ -9,7 +10,7 @@ import "./network-page.css";
 
 export type NetworkView = "status" | "run" | "targets" | "history";
 
-// How long a notice that left a hidden view can come back as the same one.
+// How long a notice can be gone from a hidden view and come back as the same one.
 const noticeGraceMS = 10_000;
 
 const views: { id: NetworkView; label: string }[] = [
@@ -61,13 +62,17 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
   const content: Record<NetworkView, ReactNode> = { status, run, targets, history };
   // A card in a hidden view can still raise an alert, or finish a check the
   // person started: a check whose outcome is unknown says traffic may have
-  // been sent. Its tab then says so, and a status region outside the views
-  // repeats each hidden alert or check outcome in its own words, so it is
-  // neither out of sight nor unannounced. A read that fails again on each
-  // refresh shows "Reading…" for a moment in between; a notice that comes
-  // back within that time is the same notice, not a new one to announce.
+  // been sent. A notice that appears while its view is hidden marks that
+  // view's tab, and a status region outside the views repeats it in its own
+  // words, once. It stays until its view is shown or it has been gone for
+  // ten seconds straight: a read that fails again on each refresh shows
+  // "Reading…" for a moment in between, and comes back as the same notice,
+  // not a new one. A notice first seen with its view in front was seen.
   const panels = useRef<Partial<Record<NetworkView, HTMLDivElement | null>>>({});
-  const seen = useRef(new Map<string, number>());
+  const notices = useRef(new Map<string, { view: NetworkView; text: string; seen: boolean; goneSince?: number }>());
+  const front = useRef(view);
+  front.current = view;
+  const collectRef = useRef<() => void>(() => undefined);
   const [alerts, setAlerts] = useState<Partial<Record<NetworkView, string[]>>>({});
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -77,28 +82,37 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       for (const v of views) {
         for (const el of panels.current[v.id]?.querySelectorAll("[role=alert], [data-network-notice]") ?? []) {
           const text = el.textContent?.trim();
-          if (text) present.add(`${v.id}\u0000${text}`);
+          if (!text) continue;
+          const key = `${v.id}\u0000${text}`;
+          present.add(key);
+          const known = notices.current.get(key);
+          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: v.id === front.current });
+          else delete known.goneSince;
         }
       }
-      for (const key of present) seen.current.set(key, now);
-      const next: Partial<Record<NetworkView, string[]>> = {};
       let soonest = Infinity;
-      for (const [key, at] of seen.current) {
-        if (now - at > noticeGraceMS) { seen.current.delete(key); continue; }
-        const [id, text] = key.split("\u0000") as [NetworkView, string];
-        // Still on screen now, or gone for less than the grace period.
-        (next[id] ??= []).push(text);
-        if (!present.has(key)) soonest = Math.min(soonest, at + noticeGraceMS - now);
+      for (const [key, notice] of notices.current) {
+        if (notice.view === front.current) notice.seen = true;
+        if (present.has(key)) continue;
+        notice.goneSince ??= now;
+        const left = notice.goneSince + noticeGraceMS - now;
+        if (left <= 0) notices.current.delete(key);
+        else soonest = Math.min(soonest, left);
       }
+      const next: Partial<Record<NetworkView, string[]>> = {};
+      for (const notice of notices.current.values()) if (!notice.seen) (next[notice.view] ??= []).push(notice.text);
       setAlerts((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
       clearTimeout(timer);
       if (soonest !== Infinity) timer = setTimeout(collect, soonest + 1);
     };
+    collectRef.current = collect;
     collect();
     const observer = new MutationObserver(collect);
     for (const panel of Object.values(panels.current)) if (panel) observer.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
     return () => { observer.disconnect(); clearTimeout(timer); };
   }, [live]);
+  // Showing a view is seeing its notices.
+  useEffect(() => { collectRef.current(); }, [view]);
   const hiddenAlerts = shown.filter((v) => v.id !== view && alerts[v.id]);
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
@@ -138,7 +152,7 @@ export function NetworkCharts({ mode, loadGateway = loadGatewayHistoryFromWeb, l
   </section>;
 }
 
-function ChartSlot<T extends { enrolled: boolean; runs: readonly unknown[]; scan_truncated: boolean }>({ name, load, chart }: { name: string; load: (signal: AbortSignal) => Promise<T>; chart: (data: T) => ReactNode }) {
+function ChartSlot<T extends { enrolled: boolean; as_of: string; runs: readonly unknown[]; scan_truncated: boolean }>({ name, load, chart }: { name: string; load: (signal: AbortSignal) => Promise<T>; chart: (data: T) => ReactNode }) {
   const { state, reading, reload } = useAutoRead(load);
   const slot = useRef<HTMLDivElement>(null);
   // A refresh can replace the control that has focus here (Try again gives
@@ -150,7 +164,11 @@ function ChartSlot<T extends { enrolled: boolean; runs: readonly unknown[]; scan
   // Removing the focused element fires no blur, so focus still counts as
   // here; a blur means it went somewhere else on purpose.
   const track = { onFocus: () => { holding.current = true; }, onBlur: () => { holding.current = false; } };
-  if (state.kind === "ready" && state.data.runs.length > 0) return <div ref={slot} className="network-charts__slot" tabIndex={-1} aria-busy={reading} {...track}>{chart(state.data)}</div>;
+  // Each card reads on its own, so each chart says when it was read.
+  if (state.kind === "ready" && state.data.runs.length > 0) return <div ref={slot} className="network-charts__slot" tabIndex={-1} aria-busy={reading} {...track}>
+    {chart(state.data)}
+    <p className="network-charts__read">Read {shortTime(state.data.as_of)}</p>
+  </div>;
   return <div ref={slot} className="network-charts__slot network-charts__note" tabIndex={-1} aria-busy={reading} {...track}>
     {state.kind === "loading" ? <p role="status">Reading saved {name} checks…</p> : null}
     {/* Try again is replaced by the reading line, so focus stays on the slot. */}

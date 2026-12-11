@@ -136,7 +136,7 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged }: { client: G
 }
 
 function ResultDetails({ result }: { result: GatewayCheckResult }) {
-  if (result.outcome === "declined") return <p role="status">Check declined. No active check was approved.</p>;
+  if (result.outcome === "declined") return <p role="status" data-network-notice>Check declined. No active check was approved.</p>;
   const m = result.measurement;
   return <div role="status" data-network-notice>
     <p><strong>Check outcome:</strong> {result.outcome}. This is execution state, not an internet or security verdict.</p>
