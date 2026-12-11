@@ -134,6 +134,9 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
         // between reads ("Reading…") has not, and comes back unseen.
         if (notice.view === front.current && present.has(key)) notice.seen = true;
         if (present.has(key)) continue;
+        // An event never comes back once its element is gone (its card was
+        // put back, or moved on), so it leaves at once with its tab mark.
+        if (key.split("\u0000")[1]!.startsWith("event:")) { notices.current.delete(key); continue; }
         notice.goneSince ??= now;
         const left = notice.goneSince + noticeGraceMS - now;
         if (left <= 0) notices.current.delete(key);

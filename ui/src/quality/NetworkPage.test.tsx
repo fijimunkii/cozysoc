@@ -207,6 +207,25 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Saved targets, has an alert" })).toBeTruthy();
   });
 
+  it("drops an event's tab mark as soon as the event is gone from its card", async () => {
+    function Reset() {
+      const [view, setView] = useState<NetworkView>("status");
+      const [warned, setWarned] = useState(false);
+      return <>
+        <button type="button" onClick={() => setWarned(true)}>fail</button>
+        <button type="button" onClick={() => setWarned(false)}>remount</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+          run={<section aria-labelledby="https-check-title"><h2 id="https-check-title">Check a selected HTTPS target</h2>
+            {warned ? <p role="alert" data-network-event>HTTPS traffic may have been sent.</p> : <p>ready</p>}</section>} />
+      </>;
+    }
+    render(<Reset />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
+    expect(screen.getByRole("tab", { name: "Run a check, has an alert" })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "remount" })); });
+    expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
+  });
+
   it("does not repeat a read failure when its card is put back, with a new heading id, after a return to the tab", async () => {
     function Remount() {
       const [view, setView] = useState<NetworkView>("status");
