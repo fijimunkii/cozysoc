@@ -17,9 +17,12 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
   // The menu is placed against the window, under its button, so a scrolling
   // table cannot clip it; it flips above the button near the bottom edge.
   const [place, setPlace] = useState<CSSProperties>({});
+  // Where the button was when the menu was placed.
+  const placedAt = useRef<{ top: number; right: number } | null>(null);
   useLayoutEffect(() => {
     if (!open || trigger.current === null) return;
     const at = trigger.current.getBoundingClientRect();
+    placedAt.current = { top: at.top, right: at.right };
     const height = menu.current?.scrollHeight ?? 0;
     const roomBelow = window.innerHeight - at.bottom - 12, roomAbove = at.top - 12;
     // Below when it fits there or there is more room below; otherwise above.
@@ -35,14 +38,21 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
 
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus();
+    // Focus must not scroll the table behind it: a scroll closes the menu.
+    menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus({ preventScroll: true });
     const outside = (event: MouseEvent) => {
       const target = event.target as Node;
       if (!menu.current?.contains(target) && !trigger.current?.contains(target)) setOpen(false);
     };
-    // Scrolling the page or the table moves the button away from the menu,
-    // so it closes; scrolling inside the menu itself does not.
-    const moved = (event: Event) => { if (!(event.target instanceof Node && menu.current?.contains(event.target))) setOpen(false); };
+    // Scrolling the page or the table, or resizing the window, can move the
+    // button away from the menu; then it closes. A scroll that leaves the
+    // button where it was, or one inside the menu, does not.
+    const moved = (event: Event) => {
+      if (event.target instanceof Node && menu.current?.contains(event.target)) return;
+      const at = trigger.current?.getBoundingClientRect();
+      const was = placedAt.current;
+      if (at === undefined || was === null || Math.abs(at.top - was.top) > 1 || Math.abs(at.right - was.right) > 1 || event.type === "resize") setOpen(false);
+    };
     document.addEventListener("mousedown", outside);
     window.addEventListener("resize", moved);
     window.addEventListener("scroll", moved, true);
@@ -57,7 +67,7 @@ export function RowMenu({ label, items, open, setOpen, trigger }: {
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
     const entries = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
     const at = entries.indexOf(document.activeElement as HTMLButtonElement);
-    const move = (to: number) => { event.preventDefault(); entries[(to + entries.length) % entries.length]?.focus(); };
+    const move = (to: number) => { event.preventDefault(); entries[(to + entries.length) % entries.length]?.focus({ preventScroll: true }); };
     if (event.key === "ArrowDown") move(at + 1);
     else if (event.key === "ArrowUp") move(at - 1);
     else if (event.key === "Home") move(0);
