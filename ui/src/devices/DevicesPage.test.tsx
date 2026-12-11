@@ -415,6 +415,57 @@ describe("DevicesPage focus when the list changes", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it("offers no evidence link while a label clear is being saved", () => {
+    const labelDevice = vi.fn(() => new Promise<never>(() => undefined));
+    const loadDetail = vi.fn(() => new Promise<never>(() => undefined));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} loadDetail={loadDetail} />);
+    expect(screen.getAllByRole("button", { description: "Opens this device's evidence." })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
+    expect(screen.getAllByRole("button", { description: "Opens this device's evidence." })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
+    expect(screen.getAllByRole("button", { description: "Opens this device's evidence." })).toHaveLength(1);
+    expect(loadDetail).not.toHaveBeenCalled();
+  });
+
+  it("does not take focus back after a rename when the user clicked elsewhere meanwhile", async () => {
+    let finish: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    fireEvent.mouseDown(document.body);
+    (document.activeElement as HTMLElement).blur();
+    finish();
+    await waitFor(() => expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull());
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("closes a fix dialog to the list heading when its row was hidden meanwhile", async () => {
+    const correction = { mergeDevices: vi.fn(), unmergeDevices: vi.fn() } as unknown as DeviceCorrectionClient;
+    const loadMerges = async () => ({ configured: true as const, scope_id: "scope.home", merges: [] });
+    const page = (list: ReturnType<typeof two>) => <DevicesPage devices={list} labelClient={client(vi.fn())} correctionClient={correction} loadMerges={loadMerges} onChanged={vi.fn()} />;
+    const { rerender } = render(page(two("visible")));
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Lamp/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Group with another record…" }));
+    const dialog = screen.getByRole("dialog", { name: "Group duplicate devices" });
+    rerender(page(two("uncertain")));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
+  });
+
+  it("keeps a way to clear filters when the list empties", () => {
+    const { rerender } = render(<DevicesPage devices={two("visible")} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    rerender(<DevicesPage devices={parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T12:09:00Z", truncated: false, devices: [] })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(screen.getByRole("button", { name: /^All devices/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
   it("leaves focus where the user moved it when a rename settles later", async () => {
     let finish: () => void = () => undefined;
     const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));

@@ -103,7 +103,8 @@ export function FixDialog({ labelledBy, onClose, fallback, busy = false, childre
     opener.current = document.activeElement;
     box.current?.querySelector<HTMLElement>("h2[tabindex]")?.focus();
     return () => {
-      if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
+      // An opener a filter has since hidden cannot take focus.
+      if (opener.current instanceof HTMLElement && opener.current.isConnected && opener.current.closest("[hidden]") === null) opener.current.focus();
       else fallback?.current?.focus();
     };
   }, [fallback]);

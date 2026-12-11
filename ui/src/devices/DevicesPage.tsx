@@ -230,6 +230,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
             <span className="visually-hidden">Search devices</span>
             <input ref={searchBox} type="search" value={query} placeholder="Search by name or address" onChange={(event) => setQuery(event.target.value)} />
           </label>
+          {filtering ? <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); searchBox.current?.focus(); }}>Clear filters</button> : null}
           <span className={filtering ? "device-list-count" : "device-list-count visually-hidden"} role="status">{filtering ? `Showing ${shown.length} of ${devices.devices.length}` : `Showing all ${devices.devices.length} devices`}</span>
         </div> : null}
 
@@ -318,16 +319,25 @@ function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, l
   const labelInput = useRef<HTMLInputElement>(null);
   const rowRef = useRef<HTMLTableRowElement>(null);
   // A label change that settles after the user moved on leaves focus alone.
-  const focusIsHereOrNowhere = () => document.activeElement === null || document.activeElement === document.body || rowRef.current?.contains(document.activeElement) === true;
+  const movedAway = useRef(false);
+  useEffect(() => {
+    if (!pending) return;
+    movedAway.current = false;
+    const away = (event: Event) => { if (event.target instanceof Node && rowRef.current?.contains(event.target) !== true) movedAway.current = true; };
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("focusin", away, true);
+    return () => { document.removeEventListener("mousedown", away, true); document.removeEventListener("focusin", away, true); };
+  }, [pending]);
+  const focusIsHereOrNowhere = () => !movedAway.current && (document.activeElement === null || document.activeElement === document.body || rowRef.current?.contains(document.activeElement) === true);
   const wasEditing = useRef(false);
   useEffect(() => {
-    if (editing) labelInput.current?.focus();
+    if (editing) { movedAway.current = false; labelInput.current?.focus(); }
     else if (wasEditing.current && focusIsHereOrNowhere()) menuButtonRef.current?.focus();
     wasEditing.current = editing;
   }, [editing]);
 
   useEffect(() => {
-    if (reviewedClearLabel !== null) clearReviewRef.current?.focus();
+    if (reviewedClearLabel !== null) { movedAway.current = false; clearReviewRef.current?.focus(); }
     else if (returnToClearButton.current) {
       menuButtonRef.current?.focus();
       returnToClearButton.current = false;
@@ -382,7 +392,7 @@ function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, l
             </div>
           </form>
         ) : (
-          <>{onViewEvidence
+          <>{onViewEvidence && reviewedClearLabel === null && !pending
             ? <button type="button" className="device-name-button" aria-describedby="device-open-hint" onClick={onViewEvidence}><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span></button>
             : <><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span></>}
           {deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
