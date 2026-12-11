@@ -17,7 +17,8 @@ SBOM and notices beside them.
 - **Status.** The script has run end to end against Apple on the reference
   Mac: Developer ID signing, `notarytool`, `stapler` and `spctl` all passed for
   0.1.0 build 1, which was not published, 0.1.1 build 2, the first
-  published release, 0.1.2 build 3, 0.1.3 build 4 and 0.1.4 build 5 (see
+  published release, 0.1.2 build 3, 0.1.3 build 4, 0.1.4 build 5 and 0.1.5
+  build 6 (see
   [gate status](../architecture/v0.1-gate-status.md)). The k1 update key's
   public key is in `App-Info.plist.template`.
 
@@ -518,7 +519,7 @@ enclosure's EdDSA signature are not tested.
   `sparkle:minimumUpdateVersion`.
 - **Build-number history.** The script cannot check that the build number is
   higher than every published release; the maintainer must.
-- **Evidence.** 0.1.0, 0.1.1, 0.1.2, 0.1.3 and 0.1.4 were notarized; 0.1.0 was installed and
+- **Evidence.** 0.1.0, 0.1.1, 0.1.2, 0.1.3, 0.1.4 and 0.1.5 were notarized; 0.1.0 was installed and
   registered its service on the reference Mac, then updated to 0.1.1 in the
   app. The rest of the reference-Mac evidence ADR 0012 requires, including
   refused tampered and downgraded updates, is not recorded (see the
