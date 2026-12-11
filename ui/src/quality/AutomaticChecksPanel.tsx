@@ -113,7 +113,7 @@ function LiveAutomaticPanel({ load, control }: { load: AutomaticStatusLoader; co
       </> : null}
       {status ? <StatusDetails data={status} /> : null}
       {review ? <ReviewDetails review={review} /> : null}
-      {notice ? <p role={notice.alert ? "alert" : "status"}>{notice.text}</p> : null}
+      {notice ? <p role={notice.alert ? "alert" : "status"} data-network-event>{notice.text}</p> : null}
     </div>
     {control && status && !review && status.state === "off" && !status.reason ? <button type="button" className="primary-action" disabled={busy} onClick={() => { void startReview(); }}>Review automatic checks</button> : null}
     {control && review ? <div>

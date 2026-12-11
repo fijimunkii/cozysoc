@@ -56,27 +56,28 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 
-  it("repeats a check outcome finished in a hidden view, and does not announce a notice again when it only flickers", async () => {
+  it("repeats a read failure in a hidden view once, and not again while it only flickers through its reading line", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
       function Flicker() {
         const [view, setView] = useState<NetworkView>("status");
         const [run, setRun] = useState<ReactNode>(<p>run view</p>);
         return <>
-          <button type="button" onClick={() => setRun(<p role="status" data-network-notice>Check outcome: indeterminate.</p>)}>finish</button>
+          <button type="button" onClick={() => setRun(<p role="alert">Saved DNS targets could not be read.</p>)}>finish</button>
           <button type="button" onClick={() => setRun(<p role="status">Reading…</p>)}>flicker</button>
-          <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>} run={run} />
+          <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+            run={<section aria-labelledby="dns-check-title"><h2 id="dns-check-title">DNS</h2>{run}</section>} />
         </>;
       }
       render(<Flicker />);
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
       const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
-      expect(region.textContent).toBe("Run a check: Check outcome: indeterminate.");
+      expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
       const shown = region.firstChild;
       // A refresh shows "Reading…" for a moment: the notice stays as it was.
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "flicker" })); });
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
-      expect(region.textContent).toBe("Run a check: Check outcome: indeterminate.");
+      expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
       expect(region.firstChild).toBe(shown);
       // A notice that comes back after a long quiet spell in between (the
       // next minute's refresh) is still the same one.
@@ -100,7 +101,7 @@ describe("NetworkPage", () => {
       const [view, setView] = useState<NetworkView>("run");
       const [run, setRun] = useState<ReactNode>(<p>run view</p>);
       return <>
-        <button type="button" onClick={() => setRun(<p role="status" data-network-notice>Check outcome: completed.</p>)}>finish</button>
+        <button type="button" onClick={() => setRun(<p role="status" data-network-event>Check outcome: completed.</p>)}>finish</button>
         <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>} run={run} />
       </>;
     }
@@ -158,6 +159,44 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Run a check, has an alert" })).toBeTruthy();
     const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
     expect(region.textContent).toBe("Run a check: No route to the target.");
+  });
+
+  it("announces each event as new, even in the same words from the same card", async () => {
+    function Twice() {
+      const [view, setView] = useState<NetworkView>("run");
+      const [round, setRound] = useState(0);
+      return <>
+        <button type="button" onClick={() => setRound((n) => n + 1)}>review</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+          run={<section aria-labelledby="gateway-check-title"><h2 id="gateway-check-title">Gateway</h2>
+            {round % 2 === 1 ? <p key={round} role="alert" data-network-event>No route to the target. No check was approved.</p> : <p>Reviewing…</p>}</section>} />
+      </>;
+    }
+    render(<Twice />);
+    // The first failure is seen with Run a check in front.
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "review" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "review" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+    // A second review fails in the same words while Run a check is hidden.
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "review" })); });
+    expect(screen.getByRole("tab", { name: "Run a check, has an alert" })).toBeTruthy();
+  });
+
+  it("does not repeat a read failure when its card is put back after a return to the tab", async () => {
+    function Remount() {
+      const [view, setView] = useState<NetworkView>("status");
+      const [mount, setMount] = useState(0);
+      return <>
+        <button type="button" onClick={() => setMount((n) => n + 1)}>remount</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+          run={<section key={mount} aria-labelledby="dns-check-title"><h2 id="dns-check-title">DNS</h2><p role="alert">Saved DNS targets could not be read.</p></section>} />
+      </>;
+    }
+    render(<Remount />);
+    const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
+    expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "remount" })); });
+    expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
   });
 
   it("has no saved targets view in the demo, and falls back to Status from it", () => {

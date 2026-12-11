@@ -157,7 +157,7 @@ export function SavedTargetsCard<T extends SavedTarget>({ noun, article, sends, 
         <button type="submit" className="primary-action" disabled={working || uncertain}>Save {noun} target</button>
       </form>
     </details>
-    {notice ? <p role={notice.alert ? "alert" : "status"}>{notice.text}</p> : null}
+    {notice ? <p role={notice.alert ? "alert" : "status"} data-network-event>{notice.text}</p> : null}
     <details className="card-limits">
       <summary>What saving a target does and what it does not</summary>
       {limits}

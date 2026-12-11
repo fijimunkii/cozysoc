@@ -10,14 +10,25 @@ import "./network-page.css";
 
 export type NetworkView = "status" | "run" | "targets" | "history";
 
-// A card keeps its element across its reads, so the element names it.
-const cardIDs = new WeakMap<Element, number>();
-let nextCardID = 0;
-function cardID(el: Element): number {
-  const card = el.closest(".product-card") ?? el.closest("[role=tabpanel]") ?? el;
-  let id = cardIDs.get(card);
-  if (id === undefined) { id = ++nextCardID; cardIDs.set(card, id); }
+// Two kinds of notice, told apart by how they repeat. An event (a check's
+// outcome, a review that failed or ended, what a change did) is marked
+// data-network-event: each one is a new element, and each is a new notice,
+// even in the same words as the last. Anything else is a card saying it
+// could not read something: it is rendered afresh on every refresh, and is
+// the same notice for as long as the same card says the same words. A card
+// is named by its heading's id, which stays the same when it is remounted.
+const elementIDs = new WeakMap<Element, number>();
+let nextElementID = 0;
+function elementID(el: Element): number {
+  let id = elementIDs.get(el);
+  if (id === undefined) { id = ++nextElementID; elementIDs.set(el, id); }
   return id;
+}
+function noticeIdentity(el: Element): string {
+  if (el.hasAttribute("data-network-event")) return `event:${elementID(el)}`;
+  // The view's own panel is labelled by its tab, so it does not count.
+  const card = el.closest("[aria-labelledby]:not([role=tabpanel])");
+  return `card:${card?.getAttribute("aria-labelledby") ?? elementID(el.closest(".product-card") ?? el)}`;
 }
 
 // How long a notice can be gone from a hidden view and come back as the same one.
@@ -90,12 +101,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       const now = Date.now();
       const present = new Set<string>();
       for (const v of views) {
-        for (const el of panels.current[v.id]?.querySelectorAll("[role=alert], [data-network-notice]") ?? []) {
+        for (const el of panels.current[v.id]?.querySelectorAll("[role=alert], [data-network-event]") ?? []) {
           const text = el.textContent?.trim();
           if (!text) continue;
-          // The card it is in is part of its identity: two cards in one view
-          // can say the same words about different things.
-          const key = `${v.id}\u0000${cardID(el)}\u0000${text}`;
+          const key = `${v.id}\u0000${noticeIdentity(el)}\u0000${text}`;
           present.add(key);
           const known = notices.current.get(key);
           if (known === undefined) notices.current.set(key, { view: v.id, text, seen: v.id === front.current });

@@ -49,7 +49,7 @@ export function HistoryExport<T>({ data, busy = false, label, filename, privacy,
     <summary>Save this {label} history as a file</summary>
     <p>{privacy} This file contains only the records in this bounded read, with its original window and truncation flags. It is not a complete history or backup. Review the exact JSON before saving it locally; Cozy SOC neither rereads the controller nor uploads it.</p>
     <button type="button" disabled={busy} onClick={review}>Review {label} history JSON</button>
-    {failed ? <p role="alert">This history snapshot cannot be exported. Try again after the list refreshes.</p> : null}
+    {failed ? <p role="alert" data-network-event>This history snapshot cannot be exported. Try again after the list refreshes.</p> : null}
     {json !== null ? <>
       {reviewed.current !== data ? <p role="note">The list above has refreshed since this preview was made. Saving saves the preview exactly as shown here; review again to use the newer list.</p> : null}
       <pre tabIndex={0} aria-label={`${label} history JSON preview`}>{json}</pre>
