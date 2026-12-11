@@ -72,6 +72,8 @@ describe("ToolsPage tiles", () => {
     const controller = screen.getByRole("button", { name: /^Controller/ });
     fireEvent.click(controller);
     expect(controller.getAttribute("aria-expanded")).toBe("true");
+    // The opened card takes focus, so the next Tab goes into it.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close Controller" }));
     expect(screen.getByRole("heading", { name: "Local Cozy SOC controller" })).toBeTruthy();
     openTool("Device Watch");
     expect(controller.getAttribute("aria-expanded")).toBe("false");
@@ -135,6 +137,31 @@ describe("ToolsPage tiles", () => {
       // After the tab was away the card starts over, and so does its tile.
       await act(async () => { view.rerender(page(1)); });
       expect(badge("OPNsense")).toBe("Connected · verified");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("announce a new alert in a closed card that already held one", async () => {
+    let fail: (reason: Error) => void = () => undefined;
+    const fetched = vi.fn((input: string) => input === "/api/opnsense/status"
+      ? new Promise<Response>((_resolve, reject) => { fail = reject; })
+      : Promise.reject(new Error("unavailable")));
+    vi.stubGlobal("fetch", fetched);
+    try {
+      await act(async () => {
+        render(<ToolsPage tools={withServices("disabled", "enabled")} mode="live" loadDeletions={async () => ({ deletions: [], truncated: false })} onNavigate={() => undefined} />);
+      });
+      const region = screen.getAllByRole("status").find((node) => node.classList.contains("visually-hidden"))!;
+      // The saved router reports could not be read: the closed card already holds an alert.
+      expect(region.textContent).toContain("OPNsense: Saved router reports could not be read.");
+      openTool("OPNsense");
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check OPNsense status" })));
+      openTool("Diagnostics");
+      await act(async () => fail(new Error("private")));
+      expect(region.textContent).toContain("OPNsense status could not be read.");
+      expect(region.textContent).toContain("Saved router reports could not be read.");
+      expect(badge("OPNsense")).toBe("Check failed");
     } finally {
       vi.unstubAllGlobals();
     }

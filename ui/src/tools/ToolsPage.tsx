@@ -145,10 +145,14 @@ function ToolTiles({ tiles }: { tiles: ToolTile[] }) {
   // page opens is announced too.
   const [announced, setAnnounced] = useState("");
   useEffect(() => { setAnnounced(attention); }, [attention]);
-  // An opened card is brought into view: on a narrow screen it can start
-  // below every tile.
+  // An opened card takes focus at its Close button and is brought into view:
+  // on a narrow screen it can start below every tile, and the next Tab then
+  // goes into the card rather than through the remaining tiles.
   useEffect(() => {
-    if (open !== null) panels.current?.querySelector<HTMLElement>(`[data-tool="${open}"]`)?.scrollIntoView?.({ block: "nearest" });
+    if (open === null) return;
+    const panel = panels.current?.querySelector<HTMLElement>(`[data-tool="${open}"]`);
+    panel?.querySelector<HTMLElement>(".tool-panel__bar button")?.focus({ preventScroll: true });
+    panel?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
   return <>
     <ul className="tool-tiles" aria-label="Tools">
