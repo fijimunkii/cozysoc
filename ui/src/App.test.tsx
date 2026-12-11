@@ -948,7 +948,10 @@ describe("App product navigation", () => {
     // Every other card is one view away, and reads as soon as it is shown.
     const eachCheck = screen.getByRole("button", { name: "Each check" });
     eachCheck.focus();
+    const historyReads = loadGatewayHistory.mock.calls.length;
     fireEvent.click(eachCheck);
+    // It reads everything again, so History lists what the chart just drew.
+    await waitFor(() => expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(historyReads));
     expect(screen.getByRole("tab", { name: "History" }).getAttribute("aria-selected")).toBe("true");
     // The link is hidden with Status, so focus goes to the History tab.
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "History" }));

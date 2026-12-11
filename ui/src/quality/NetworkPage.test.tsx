@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -35,6 +35,27 @@ describe("NetworkPage", () => {
     expect(screen.getAllByRole("tab").map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
   });
 
+  it("marks a hidden view that holds an alert and repeats the alert outside it", async () => {
+    function Alerting() {
+      const [view, setView] = useState<NetworkView>("history");
+      const [raised, setRaised] = useState(false);
+      return <>
+        <button type="button" onClick={() => setRaised(true)}>raise</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+          run={raised ? <p role="alert">Traffic may have been sent.</p> : <p>run view</p>} />
+      </>;
+    }
+    render(<Alerting />);
+    expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "raise" })); });
+    expect(await screen.findByRole("tab", { name: "Run a check, has an alert" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Run a check: Traffic may have been sent.");
+    // Once the view is shown, its own alert speaks for itself.
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Run a check, has an alert" })); });
+    expect(screen.getByRole("tab", { name: "Run a check" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
   it("has no saved targets view in the demo, and falls back to Status from it", () => {
     render(<Page live={false} initial="targets" />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Status", "Run a check", "History"]);
@@ -68,6 +89,24 @@ describe("NetworkCharts", () => {
     render(<NetworkCharts mode="live" loadGateway={async () => empty(historyFixture())} loadResolver={async () => empty(resolverHistoryFixture())} loadHTTPS={async () => empty(httpsHistoryFixture())} onHistory={() => undefined} />);
     expect(await screen.findByText(/^No gateway checks are saved from the last 24 hours/)).toBeTruthy();
     expect(screen.getByText(/^No DNS checks are saved/)).toBeTruthy();
+  });
+
+  it("does not call the lists empty when no network is enrolled", async () => {
+    const none = { ...historyFixture(), enrolled: false, runs: [] };
+    render(<NetworkCharts mode="live" loadGateway={async () => none} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} onHistory={() => undefined} />);
+    expect(await screen.findByText("No network is enrolled, so no saved gateway checks are read. Checks of an earlier network may still be kept.")).toBeTruthy();
+  });
+
+  it("keeps focus in the chart's place when Try again is pressed", async () => {
+    let fail = true;
+    const loadHTTPS = vi.fn(() => fail ? Promise.reject(new Error("x")) : new Promise<never>(() => undefined));
+    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={loadHTTPS} onHistory={() => undefined} />);
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    retry.focus();
+    fail = false;
+    await act(async () => { fireEvent.click(retry); });
+    expect(await screen.findByText("Reading saved HTTPS checks…")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByText("Reading saved HTTPS checks…").parentElement);
   });
 
   it("does not call a list that stopped at its record limit empty", async () => {

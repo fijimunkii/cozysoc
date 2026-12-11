@@ -30,3 +30,6 @@
 .network-charts__note { align-self: start; padding: 10px 0; color: #62675e; font-size: .9rem; }
 .network-charts__note p { margin: 0 0 8px; }
 .network-panel:focus-visible { outline: 2px solid #4f6b46; outline-offset: 6px; border-radius: 12px; }
+.network-views__alert { display: inline-flex; margin-left: 6px; vertical-align: middle; }
+.network-views__alert > span[aria-hidden] { width: 8px; height: 8px; border-radius: 50%; background: #c2410c; }
+.network-charts__slot:focus { outline: none; }

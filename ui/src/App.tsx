@@ -376,7 +376,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           <NetworkPage live={live} view={networkView} onView={setNetworkView}
             status={<>
               <AutomaticChecksPanel key={`automatic-${quality}-${tabReturns}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
-              <NetworkCharts key={`charts-${quality}`} mode={quality} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} loadHTTPS={loadHTTPSHistory} onHistory={() => setNetworkView("history")} />
+              <NetworkCharts key={`charts-${quality}`} mode={quality} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} loadHTTPS={loadHTTPSHistory} onHistory={() => { setNetworkView("history"); retryLive(); }} />
               <div className="network-grid">
                 <QualityDiagnosisPanel key={`diagnosis-${quality}`} mode={quality} load={loadQualityDiagnosis} />
                 <LocalConnectionPanel key={quality} mode={quality} load={loadLocalQuality} />

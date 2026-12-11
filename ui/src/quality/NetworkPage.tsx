@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useAutoRead } from "../auto-read";
 import { GatewayChart, HTTPSChart, ResolverChart } from "./CheckCharts";
@@ -56,13 +56,37 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     tabs.current[next.id]?.focus();
   };
   const content: Record<NetworkView, ReactNode> = { status, run, targets, history };
+  // A card in a hidden view can still raise an alert: a check whose outcome
+  // is unknown says traffic may have been sent. Its tab then says so, and a
+  // status region outside the views repeats each hidden alert in its own
+  // words, so it is neither out of sight nor unannounced.
+  const panels = useRef<Partial<Record<NetworkView, HTMLDivElement | null>>>({});
+  const [alerts, setAlerts] = useState<Partial<Record<NetworkView, string[]>>>({});
+  useEffect(() => {
+    const collect = () => {
+      const next: Partial<Record<NetworkView, string[]>> = {};
+      for (const v of views) {
+        const texts = [...(panels.current[v.id]?.querySelectorAll("[role=alert]") ?? [])].map((el) => el.textContent?.trim() ?? "").filter(Boolean);
+        if (texts.length > 0) next[v.id] = texts;
+      }
+      setAlerts((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+    };
+    collect();
+    const observer = new MutationObserver(collect);
+    for (const panel of Object.values(panels.current)) if (panel) observer.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
+    return () => observer.disconnect();
+  }, [live]);
+  const hiddenAlerts = shown.filter((v) => v.id !== view && alerts[v.id]);
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
       {shown.map((v) => <button key={v.id} ref={(el) => { tabs.current[v.id] = el; }} type="button" role="tab" id={`network-tab-${v.id}`}
         aria-selected={view === v.id} aria-controls={`network-panel-${v.id}`} tabIndex={view === v.id ? 0 : -1}
-        onClick={() => onView(v.id)}>{v.label}</button>)}
+        onClick={() => onView(v.id)}>{v.label}{v.id !== view && alerts[v.id] ? <span className="network-views__alert"><span aria-hidden="true" /><span className="visually-hidden">, has an alert</span></span> : null}</button>)}
     </div>
-    {shown.map((v) => <div key={v.id} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
+    <div className="visually-hidden" role="status">
+      {hiddenAlerts.map((v) => <p key={v.id}>{v.label}: {alerts[v.id]!.join(" ")}</p>)}
+    </div>
+    {shown.map((v) => <div key={v.id} ref={(el) => { panels.current[v.id] = el; }} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
       aria-labelledby={`network-tab-${v.id}`} tabIndex={0} hidden={view !== v.id}>
       {content[v.id]}
     </div>)}
@@ -94,18 +118,23 @@ export function NetworkCharts({ mode, loadGateway = loadGatewayHistoryFromWeb, l
   </section>;
 }
 
-function ChartSlot<T extends { runs: readonly unknown[]; scan_truncated: boolean }>({ name, load, chart }: { name: string; load: (signal: AbortSignal) => Promise<T>; chart: (data: T) => ReactNode }) {
+function ChartSlot<T extends { enrolled: boolean; runs: readonly unknown[]; scan_truncated: boolean }>({ name, load, chart }: { name: string; load: (signal: AbortSignal) => Promise<T>; chart: (data: T) => ReactNode }) {
   const { state, reading, reload } = useAutoRead(load);
-  if (state.kind === "ready" && state.data.runs.length > 0) return <div className="network-charts__slot" aria-busy={reading}>{chart(state.data)}</div>;
-  return <div className="network-charts__slot network-charts__note" aria-busy={reading}>
+  const slot = useRef<HTMLDivElement>(null);
+  if (state.kind === "ready" && state.data.runs.length > 0) return <div ref={slot} className="network-charts__slot" tabIndex={-1} aria-busy={reading}>{chart(state.data)}</div>;
+  return <div ref={slot} className="network-charts__slot network-charts__note" tabIndex={-1} aria-busy={reading}>
     {state.kind === "loading" ? <p role="status">Reading saved {name} checks…</p> : null}
+    {/* Try again is replaced by the reading line, so focus stays on the slot. */}
     {state.kind === "error" ? <>
       <p role="alert">Saved {name} checks could not be read, so their chart is left out.</p>
-      <button type="button" onClick={reload}>Try again</button>
+      <button type="button" onClick={() => { slot.current?.focus(); reload(); }}>Try again</button>
     </> : null}
-    {/* The read covers the last 24 hours and stops at a record limit: an
-        empty list that stopped there does not mean none is saved. */}
-    {state.kind === "ready" ? <p>{state.data.scan_truncated
+    {/* History is read only for the enrolled network, covers the last 24
+        hours, and stops at a record limit: none of those empty lists means
+        nothing is saved. */}
+    {state.kind === "ready" ? <p>{!state.data.enrolled
+      ? `No network is enrolled, so no saved ${name} checks are read. Checks of an earlier network may still be kept.`
+      : state.data.scan_truncated
       ? `No ${name} check is among the saved records read; the read stopped at its limit, so more may be saved.`
       : `No ${name} checks are saved from the last 24 hours. That does not show the connection was down.`}</p> : null}
   </div>;
