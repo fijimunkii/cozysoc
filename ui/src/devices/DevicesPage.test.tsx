@@ -347,7 +347,7 @@ describe("DevicesPage filters and search", () => {
     expect(compactTime(lastYear.toISOString(), false, now)).toBe(format(lastYear, { month: "short", day: "numeric", year: "numeric" }));
     render(<DevicesPage devices={devices} />);
     const first = screen.getAllByRole("cell")[3]!.querySelector("time")!;
-    expect(first.getAttribute("title")).toContain(new Intl.DateTimeFormat(undefined, { year: "numeric" }).format(new Date("2026-09-09T20:00:00Z")));
+    expect(first.getAttribute("title")).toBe(new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "long" }).format(new Date("2026-09-09T20:00:00Z")));
     expect(first.querySelector(".visually-hidden")?.textContent).toBe(first.getAttribute("title"));
   });
 });
