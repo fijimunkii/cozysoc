@@ -66,6 +66,40 @@ describe("arrival findings page", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "To review 0" }));
   });
 
+  it("puts focus on the card heading when a review run stops on an unconfirmed request", async () => {
+    let calls = 0;
+    const acknowledge = vi.fn(async () => { if (++calls === 2) throw new Error("lost"); return "2026-09-26T17:05:00Z"; });
+    const load = vi.fn(async () => list([finding(2), finding(1)]));
+    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
+    await settle();
+    const button = screen.getByRole("button", { name: "Mark all 2 as reviewed" });
+    button.focus();
+    await act(async () => fireEvent.click(button));
+    await settle();
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "New devices" }));
+  });
+
+  it("waits for the list to come back before restoring focus after a review", async () => {
+    let answer!: (at: string) => void;
+    const acknowledge = vi.fn(() => new Promise<string>((resolve) => { answer = resolve; }));
+    const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(1)])).mockRejectedValueOnce(new Error("down"))
+      .mockResolvedValue(list([finding(1, { acknowledged_at: "2026-09-26T17:05:00Z" })]));
+    const { rerender } = render(<RefreshTick.Provider value={0}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} /></RefreshTick.Provider>);
+    await settle();
+    const button = screen.getByRole("button", { name: /^Mark as reviewed/ });
+    button.focus();
+    fireEvent.click(button);
+    // A refresh fails while the review is pending, so the list goes away.
+    rerender(<RefreshTick.Provider value={1}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} /></RefreshTick.Provider>);
+    await settle();
+    expect(screen.getByRole("heading", { name: "Findings are temporarily unavailable" })).toBeTruthy();
+    await act(async () => { answer("2026-09-26T17:05:00Z"); });
+    await settle();
+    await settle();
+    expect(document.activeElement?.textContent).toMatch(/^Reviewed/);
+  });
+
   it("moves an entry whose review is no longer recorded back to To review", async () => {
     const load = vi.fn<() => Promise<ArrivalFindingList>>().mockResolvedValueOnce(list([finding(2), finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" })])).mockResolvedValue(list([finding(2), finding(1)]));
     const { rerender } = render(<RefreshTick.Provider value={0}><ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} /></RefreshTick.Provider>);

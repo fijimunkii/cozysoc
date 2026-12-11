@@ -72,15 +72,18 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
     return groups;
   }, [data]);
   useEffect(() => { committedGroups.current = groupOf; }, [groupOf]);
-  // Where focus goes once a review is confirmed, when the button that started
-  // it has gone and focus has fallen to the page: the entry's review time, or
-  // for several entries the To review heading.
+  // Where focus goes once a review run ends, when the button that started it
+  // has gone and focus has fallen to the page: the entry's review time, or for
+  // several entries the To review heading. It waits while the list is not on
+  // screen, and falls back to the card's heading when the target is not
+  // there once the list is. Focus the person has put elsewhere is left alone.
   const [restoreFocus, setRestoreFocus] = useState<string | null>(null);
   useEffect(() => {
     if (restoreFocus === null) return;
     const active = document.activeElement;
     if (active !== null && active !== document.body) { setRestoreFocus(null); return; }
-    document.getElementById(restoreFocus)?.focus();
+    if (data === null) return;
+    (document.getElementById(restoreFocus) ?? document.getElementById("arrival-findings-title"))?.focus();
     setRestoreFocus(null);
   }, [restoreFocus, data]);
   useEffect(() => {
@@ -105,6 +108,7 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
         setConfirmed((current) => new Map(current).set(item.id, at));
       } catch {
         setPendingID(null);
+        setRestoreFocus("arrival-findings-title");
         findingsDoubt.raise();
         return;
       }
@@ -118,7 +122,7 @@ function LiveFindings({ onNavigate, activity, devices, devicesScope, load, ackno
     <section className="product-card arrival-findings-card" aria-labelledby="arrival-findings-title">
       <header className="arrival-findings-header">
         <div>
-          <h2 id="arrival-findings-title">New devices</h2>
+          <h2 id="arrival-findings-title" tabIndex={-1}>New devices</h2>
           <p>Each entry is a device this Mac saw on your network for the first time. A device you know can also appear here after it changes its address. These are not security verdicts or desktop notifications.</p>
         </div>
         {unreviewed.length > 1 ? <button type="button" className="secondary-action" disabled={busy} onClick={() => void review(unreviewed)}>{pendingID !== null ? "Saving…" : `Mark all ${unreviewed.length} as reviewed`}</button> : null}
