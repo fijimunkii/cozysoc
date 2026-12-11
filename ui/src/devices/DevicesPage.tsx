@@ -120,7 +120,9 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
     // A click anywhere forgets it; a control it focuses records itself again.
     // A click on the control that already has focus keeps it.
     const click = (event: Event) => {
-      if (!(event.target instanceof Node && document.activeElement?.contains(event.target) === true)) lastListFocus.current = null;
+      const active = document.activeElement;
+      const onFocused = active !== null && active !== document.body && event.target instanceof Node && active.contains(event.target);
+      if (!onFocused) lastListFocus.current = null;
     };
     const away = (event: Event) => {
       if (event.target instanceof Node && listCard.current?.contains(event.target) !== true) lastListFocus.current = null;
@@ -210,7 +212,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
 
   const visible = devices.devices.filter((device) => device.state === "visible").length;
   const uncertain = devices.devices.length - visible;
-  const words = query.trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
+  const words = query.normalize("NFC").trim().toLowerCase().split(/\s+/).filter((word) => word !== "");
   const matches = (device: DevicePresence) => (show === "all" || device.state === show) && words.every((word) => searchText(device, addressHints).includes(word));
   const shown = devices.devices.filter(matches);
   const filtering = show !== "all" || words.length > 0;
@@ -476,7 +478,7 @@ function FilterTile({ label, value, pressed, onSelect }: { label: string; value:
 // and every address the list carries.
 function searchText(device: DevicePresence, hints?: AddressHints): string {
   return [deviceName(device), device.user_label, device.router_name?.name, device.announced_name?.name, nameSourcePrefix(device) + deviceSubtitle(device, hints),
-    ...(device.ip_addresses ?? []), ...(device.hardware_addresses ?? [])].filter((part) => part !== undefined).join(" ").toLowerCase();
+    ...(device.ip_addresses ?? []), ...(device.hardware_addresses ?? [])].filter((part) => part !== undefined).join(" ").normalize("NFC").toLowerCase();
 }
 
 // A short date for a column: the time for today, otherwise the day, with

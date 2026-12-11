@@ -535,6 +535,34 @@ describe("DevicesPage focus when the list changes", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("could not update this label");
   });
 
+  it("forgets the remembered control after a click while focus was on the page body", async () => {
+    let finish: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    screen.getByRole("button", { name: "Save label" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    // A browser moves focus from the now-disabled button to the page body;
+    // jsdom keeps it there, so the page body is stood in for it.
+    const onBody = vi.spyOn(document, "activeElement", "get").mockReturnValue(document.body);
+    fireEvent.mouseDown(document.body);
+    onBody.mockRestore();
+    const heading = screen.getByRole("heading", { name: "Devices on your network" });
+    const headingFocus = vi.spyOn(heading, "focus");
+    finish();
+    await waitFor(() => expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull());
+    expect(headingFocus).not.toHaveBeenCalled();
+  });
+
+  it("matches names however their accents are encoded", () => {
+    render(<DevicesPage devices={parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T12:00:00Z", truncated: false,
+      devices: [{ id: "device.cafe", user_label: "Cafe\u0301 Speaker", first_seen: "2026-09-09T20:00:00Z", last_seen: "2026-09-10T11:59:00Z", state: "visible" }] })} />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search devices" }), { target: { value: "caf\u00e9" } });
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+  });
+
   it("still moves focus to the heading after a click on the field that had it", () => {
     const { rerender } = render(<DevicesPage devices={two("visible")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
