@@ -125,9 +125,14 @@ describe("NetworkPage", () => {
     render(<Retry />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
     expect(screen.getByRole("tab", { name: "History, has an alert" })).toBeTruthy();
+    const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
+    expect(region.getAttribute("aria-atomic")).toBe("false");
+    const line = region.firstChild;
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "retry" })); });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "History, has an alert" })); });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+    // Visiting between reads neither saw it nor took it out to put back.
+    expect(region.firstChild).toBe(line);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
     expect(screen.getByRole("tab", { name: "History, has an alert" })).toBeTruthy();
   });

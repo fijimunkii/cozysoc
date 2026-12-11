@@ -115,7 +115,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
   }, [live]);
   // Showing a view is seeing its notices.
   useEffect(() => { collectRef.current(); }, [view]);
-  const hiddenAlerts = shown.filter((v) => v.id !== view && alerts[v.id]);
+  // Every unseen notice stays in the region, the chosen view's too: one
+  // between reads while its view is in front is still unseen, and taking it
+  // out and putting it back would announce it again.
+  const unseen = shown.filter((v) => alerts[v.id]);
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
       {shown.map((v) => <button key={v.id} ref={(el) => { tabs.current[v.id] = el; }} type="button" role="tab" id={`network-tab-${v.id}`}
@@ -124,8 +127,8 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     </div>
     {/* One paragraph per notice, so a new one is added on its own and an
         earlier one is not read out again with it. */}
-    <div className="visually-hidden" role="status">
-      {hiddenAlerts.flatMap((v) => alerts[v.id]!.map((text) => <p key={`${v.id}:${text}`}>{v.label}: {text}</p>))}
+    <div className="visually-hidden" role="status" aria-atomic="false">
+      {unseen.flatMap((v) => alerts[v.id]!.map((text) => <p key={`${v.id}:${text}`}>{v.label}: {text}</p>))}
     </div>
     {shown.map((v) => <div key={v.id} ref={(el) => { panels.current[v.id] = el; }} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
       aria-labelledby={`network-tab-${v.id}`} tabIndex={0} hidden={view !== v.id}>
