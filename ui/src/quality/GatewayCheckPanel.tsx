@@ -120,12 +120,12 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged }: { client: G
         <div><dt>Review expires</dt><dd><time dateTime={phase.review.expires_at}>{new Date(phase.review.expires_at).toLocaleTimeString()}</time></dd></div>
       </dl>
       <p>This active check may be visible to the destination and network infrastructure. The controller keeps an audit and measurement history locally. It does not enable ongoing monitoring. Route and source are rechecked before sending; a changed review is rejected.</p>
-      {reviewInvalid ? <p role="alert">This review expired or the page lost focus. Approval is disabled. Start a fresh review after declining this one.</p> : null}
+      {reviewInvalid ? <p role="alert" data-network-event>This review expired or the page lost focus. Approval is disabled. Start a fresh review after declining this one.</p> : null}
       <button type="button" className="primary-action" disabled={reviewInvalid} onClick={() => { void decide(true); }}>Approve one check to {phase.review.target}</button>{" "}
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
-    {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. Traffic may have been sent. Inspect Recent gateway checks; do not automatically retry.</p> : null}
+    {phase.kind === "unknown" ? <p role="alert" data-network-event>The result could not be confirmed after approval. Traffic may have been sent. Inspect Recent gateway checks; do not automatically retry.</p> : null}
     {phase.kind === "result" ? <ResultDetails result={phase.result} /> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
@@ -136,9 +136,9 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged }: { client: G
 }
 
 function ResultDetails({ result }: { result: GatewayCheckResult }) {
-  if (result.outcome === "declined") return <p role="status">Check declined. No active check was approved.</p>;
+  if (result.outcome === "declined") return <p role="status" data-network-event>Check declined. No active check was approved.</p>;
   const m = result.measurement;
-  return <div role="status">
+  return <div role="status" data-network-event>
     <p><strong>Check outcome:</strong> {result.outcome}. This is execution state, not an internet or security verdict.</p>
     {m ? <p>{m.complete ? "Complete sample" : "Partial sample"}: {m.accepted_requests} accepted requests, {m.replies} replies, {m.timeouts} timeouts. {m.mean_rtt_ns === undefined ? "Mean round-trip time unknown." : `Mean round-trip time ${(m.mean_rtt_ns / 1000000).toFixed(3)} ms.`}</p> : <p>No usable connectivity measurement was returned.</p>}
     <p>Run reference: {result.run_id}. Recent gateway checks has the audit context. Another check requires a separate review and approval.</p>

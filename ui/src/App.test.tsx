@@ -185,9 +185,9 @@ describe("App product navigation", () => {
         loadLocalQuality={async () => ({ enrolled: false as const, as_of: "2026-09-10T12:00:00Z" })} loadArrivalFindings={async () => ({ as_of: "2026-09-10T01:00:00Z", items: [], truncated: false })} />);
       await screen.findByRole("status", { name: "Live controller data" });
       fireEvent.click(screen.getByRole("button", { name: "Network" }));
-      await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
+      expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
       await screen.findByRole("button", { name: "Turn off automatic checks" });
-      const history = screen.getByRole("heading", { name: "Recent gateway checks" });
+      const history = screen.getByRole("heading", { name: "Saved checks over time" });
       const automatic = screen.getByRole("heading", { name: "Automatic checks" });
       const statusReads = loadAutomaticStatus.mock.calls.length, historyReads = loadGatewayHistory.mock.calls.length;
 
@@ -209,10 +209,10 @@ describe("App product navigation", () => {
       // away until that read answers.
       expect(screen.getByRole("heading", { name: "Automatic checks" })).not.toBe(automatic);
       expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(statusReads);
-      // The history card is the same card, and reads again with the refresh.
-      expect(screen.getByRole("heading", { name: "Recent gateway checks" })).toBe(history);
+      // The charts card is the same card, and reads again with the refresh.
+      expect(screen.getByRole("heading", { name: "Saved checks over time" })).toBe(history);
       await waitFor(() => expect(loadGatewayHistory.mock.calls.length).toBeGreaterThan(historyReads));
-      expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/^Round-trip time to/).length).toBeGreaterThan(0);
       await screen.findByRole("button", { name: "Turn off automatic checks" });
     } finally {
       visibility.mockRestore();
@@ -901,7 +901,7 @@ describe("App product navigation", () => {
     });
   });
 
-  it("answers the latest check on Overview, keeps every check card on Network, and reads them all without a click", async () => {
+  it("answers the latest check on Overview, leads Network with the answer, keeps every check card one view away, and reads them without a click", async () => {
     const on: AutomaticStatus = { state: "on", gateway: "192.168.50.1", resolver_included: true, last_cycle_at: "2026-09-12T11:59:59Z", last_cycle: { gateway: "ran", resolver: "ran" } };
     const loadAutomaticStatus = vi.fn(async () => on);
     const loadGatewayHistory = vi.fn(async () => historyFixture());
@@ -923,9 +923,14 @@ describe("App product navigation", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "View network checks" }));
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "How your connection is checking out" }));
-    for (const name of ["Automatic checks", "Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks", "Local connection", "Check a selected gateway"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
-    await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
-    expect(loadHTTPSHistory).toHaveBeenCalledTimes(1);
+    // Network leads with the answer: the schedule, the charts and the summaries.
+    expect(screen.getByRole("tab", { name: "Status" }).getAttribute("aria-selected")).toBe("true");
+    for (const name of ["Automatic checks", "Saved checks over time", "Local connection"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
+    for (const name of ["Recent gateway checks", "Check a selected gateway", "DNS check targets"]) expect(screen.queryByRole("heading", { name })).toBeNull();
+    expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/^DNS response time/).length).toBeGreaterThan(0);
+    // Every view stays mounted, so the History card reads beside the chart.
+    await waitFor(() => expect(loadHTTPSHistory).toHaveBeenCalledTimes(2));
     expect(loadQualityDiagnosis).toHaveBeenCalledTimes(1);
     expect(loadLocalQuality).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: /^(Read|Load) / })).toBeNull();
@@ -939,6 +944,29 @@ describe("App product navigation", () => {
       expect(loadHTTPSHistory.mock.calls.length).toBeGreaterThan(before.https);
       expect(loadAutomaticStatus.mock.calls.length).toBeGreaterThan(before.automatic);
     });
+
+    // Every other card is one view away, and reads as soon as it is shown.
+    fireEvent.click(screen.getByRole("tab", { name: "History" }));
+    expect(screen.getByRole("tab", { name: "History" }).getAttribute("aria-selected")).toBe("true");
+    for (const name of ["Recent gateway checks", "Recent DNS checks", "Recent HTTPS checks"]) expect(screen.getByRole("heading", { name })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/All three requests answered/).length).toBeGreaterThan(0));
+    expect(screen.queryByRole("heading", { name: "Automatic checks" })).toBeNull();
+    // The views follow the arrow keys, and the view lasts across pages.
+    fireEvent.keyDown(screen.getByRole("tab", { name: "History" }), { key: "Home" });
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Status" }));
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Status" }), { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "Run a check" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Check a selected gateway" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Run a check" }), { key: "ArrowRight" });
+    expect(screen.getByRole("heading", { name: "DNS check targets" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    fireEvent.click(screen.getByRole("button", { name: "Network" }));
+    expect(screen.getByRole("tab", { name: "Saved targets" }).getAttribute("aria-selected")).toBe("true");
+    // A link from another page is about the automatic checks, so it opens Status.
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View network checks" }));
+    expect(screen.getByRole("tab", { name: "Status" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Automatic checks" })).toBeTruthy();
   });
 
   it("raises unreviewed new devices on Overview and opens Findings with their addresses", async () => {

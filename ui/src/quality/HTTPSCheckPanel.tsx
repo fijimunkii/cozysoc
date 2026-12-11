@@ -111,13 +111,13 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
       <p><strong>Exact HTTP request bytes (escaped, including CRLF):</strong></p><pre className="https-check-request"><code>{JSON.stringify(phase.review.request_bytes)}</code></pre>
       <p><strong>Privacy and data-use limits:</strong></p><ul>{phase.review.privacy.map((note) => <li key={note}>{note}</li>)}</ul>
       <p>The destination can observe this check; TLS and transport byte limits are not a billing estimate. This one sample does not enable ongoing monitoring.</p>
-      {invalid ? <p role="alert">This review is no longer current: it or its route evidence expired, the page lost focus, or the saved targets may have changed. Approval is disabled. Decline it before starting a fresh review.</p> : null}
+      {invalid ? <p role="alert" data-network-event>This review is no longer current: it or its route evidence expired, the page lost focus, or the saved targets may have changed. Approval is disabled. Decline it before starting a fresh review.</p> : null}
       <button type="button" className="primary-action" disabled={invalid || doubted} onClick={() => { void decide(true); }}>Approve one HTTPS check</button>{" "}
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
-    {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. HTTPS traffic may have been sent. Inspect Recent HTTPS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role="status">{phase.result.outcome === "declined" ? "Check declined. No HTTPS request was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent HTTPS checks has the response and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {phase.kind === "unknown" ? <p role="alert" data-network-event>The result could not be confirmed after approval. HTTPS traffic may have been sent. Inspect Recent HTTPS checks; do not automatically retry.</p> : null}
+    {phase.kind === "result" ? <p role="status" data-network-event>{phase.result.outcome === "declined" ? "Check declined. No HTTPS request was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent HTTPS checks has the response and audit context. Another check requires a new review and approval.</>}</p> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>A single response or timeout does not prove internet health, security or full network coverage. An unexpected HTTP status is still a received response, not packet loss.</p>

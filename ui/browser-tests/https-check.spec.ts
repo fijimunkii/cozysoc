@@ -27,6 +27,7 @@ test("saved HTTPS check lists its saved target without a click, reveals the exac
  });
  await page.setViewportSize({width:320,height:740});await page.goto("/");await expect(page.getByRole("status",{name:"Live controller data"})).toBeVisible();
   await page.getByRole("button", { name: "Network", exact: true }).click();
+  await page.getByRole("tab", { name: "Run a check" }).click();
  // Reading the saved targets sends no request, so it needs no click. A review still does.
  await expect(page.getByLabel("Saved HTTPS target",{exact:true})).toHaveValue(selected);await expect(page.getByRole("button",{name:/^Load saved/})).toHaveCount(0);
  expect(selections).toBeGreaterThan(0);expect(reviews).toBe(0);expect(decisions).toHaveLength(0);

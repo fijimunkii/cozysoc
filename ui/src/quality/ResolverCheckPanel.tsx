@@ -110,13 +110,13 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
         <div><dt>Review expires</dt><dd><time dateTime={phase.review.expires_at}>{new Date(phase.review.expires_at).toLocaleTimeString()}</time></dd></div>
       </dl>
       <p>The selected resolver may forward this exact query upstream, even when it is inside your enrolled network. DNS byte ceilings exclude IP/link overhead and all server-side traffic. This check is locally audited and does not enable ongoing monitoring.</p>
-      {invalid ? <p role="alert">This review is no longer current: it expired, the page lost focus, or the saved targets may have changed. Approval is disabled. Decline it before starting a fresh review.</p> : null}
+      {invalid ? <p role="alert" data-network-event>This review is no longer current: it expired, the page lost focus, or the saved targets may have changed. Approval is disabled. Decline it before starting a fresh review.</p> : null}
       <button type="button" className="primary-action" disabled={invalid || doubted} onClick={() => { void decide(true); }}>Approve one DNS check</button>{" "}
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
-    {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role="status">{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {phase.kind === "unknown" ? <p role="alert" data-network-event>The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
+    {phase.kind === "result" ? <p role="status" data-network-event>{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>One resolver reply or timeout does not prove internet health, security, or full network coverage. This is an experimental one-shot check of only the selected question and endpoint.</p>

@@ -43,6 +43,7 @@ import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type Automatic
 import { DeviceNamesSettingPanel } from "./tools/DeviceNamesSettingPanel";
 import { loadDeviceNamesSettingFromWeb, type DeviceNamesClient, type DeviceNamesSettingLoader } from "./quality/device-names";
 import { LocalConnectionPanel } from "./quality/LocalConnectionPanel";
+import { NetworkCharts, NetworkPage, type NetworkView } from "./quality/NetworkPage";
 import { loadLocalQualityFromWeb, type LocalQualityLoader } from "./quality/local-quality";
 import { SetupPanel } from "./setup/SetupPanel";
 import { createWebSetupClient, loadDeviceMergesFromWeb, loadDeviceSplitsFromWeb, parseNetworkList, type DeviceCorrectionClient, type DeviceLabelClient, type DeviceMergeList, type DeviceSplitClient, type DeviceSplitList, type SetupClient, type ResolverSettingsClient, type HTTPSSettingsClient } from "./setup/setup";
@@ -133,6 +134,15 @@ const pageCopy: Record<Page, { eyebrow: string; title: string; detail: string }>
 export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelClient, deviceCorrectionClient, loadDeviceMerges = loadDeviceMergesFromWeb, deviceSplitClient, loadDeviceSplits = loadDeviceSplitsFromWeb, deviceDeletionClient, loadDeviceDeletions = loadDeviceDeletionsFromWeb, gatewayCheckClient, resolverCheckClient, httpsCheckClient, resolverSettingsClient, httpsSettingsClient, loadLocalQuality = loadLocalQualityFromWeb, loadGatewayHistory = loadGatewayHistoryFromWeb, loadResolverHistory = loadResolverHistoryFromWeb, loadHTTPSHistory = loadHTTPSHistoryFromWeb, loadQualityDiagnosis = loadQualityDiagnosisFromWeb, loadAutomaticStatus = loadAutomaticStatusFromWeb, automaticControlClient, retentionClient, loadRetention = loadRetentionSettingsFromWeb, deviceNamesClient, loadDeviceNames = loadDeviceNamesSettingFromWeb, loadArrivalFindings: loadFindings = loadArrivalFindings }: AppProps) {
   const [attempt, setAttempt] = useState(0);
   const [page, setPage] = useState<Page>("overview");
+  // The Network view lasts across pages, so coming back finds the same view.
+  const [networkView, setNetworkView] = useState<NetworkView>("status");
+  // A link from another page into Network is about what Status shows (the
+  // automatic checks and the latest results), so it opens Status; the
+  // sidebar returns to whichever view was left.
+  const openPage = useCallback((target: Page) => {
+    if (target === "network") setNetworkView("status");
+    setPage(target);
+  }, []);
   const [view, setRenderedView] = useState<DataView>({ mode: "loading" });
   // Raised with every live read that succeeds, so the panels that read for
   // themselves read again with the page.
@@ -355,39 +365,43 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "overview" ? (
           <>
             {live ? <SetupPanel key={`setup-${tabReturns}`} data={activeData} client={liveSetupClient} onChanged={retryLive} onReviewCoverage={() => setPage("coverage")} /> : null}
-            <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={setPage} loadFindings={loadFindings}
-              connection={<ConnectionSummary key={`summary-${quality}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => setPage("network")} />} />
+            <OverviewPage data={activeData} mode={quality} hints={hints} onNavigate={openPage} loadFindings={loadFindings}
+              connection={<ConnectionSummary key={`summary-${quality}`} mode={quality} loadStatus={loadAutomaticStatus} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} onOpen={() => openPage("network")} />} />
           </>
         ) : null}
         {/* Every card here reads what the controller has saved as soon as it is
             shown. Sending a check is still a separate, reviewed step in the
             cards that offer one. */}
         {activeData && page === "network" ? (
-          <>
-            <AutomaticChecksPanel key={`automatic-${quality}-${tabReturns}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
-            <QualityDiagnosisPanel key={`diagnosis-${quality}`} mode={quality} load={loadQualityDiagnosis} />
-            <LocalConnectionPanel key={quality} mode={quality} load={loadLocalQuality} />
-            <h2 className="page-group">Run a check now</h2>
-            <GatewayCheckPanel key={`gateway-check-${quality}-${tabReturns}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
-            <ResolverCheckPanel key={`resolver-check-${quality}-${tabReturns}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
-            <HTTPSCheckPanel key={`https-check-${quality}-${tabReturns}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
-            {live ? <>
-              <h2 className="page-group">Saved check targets</h2>
+          <NetworkPage live={live} view={networkView} onView={setNetworkView}
+            status={<>
+              <AutomaticChecksPanel key={`automatic-${quality}-${tabReturns}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
+              <NetworkCharts key={`charts-${quality}`} mode={quality} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} loadHTTPS={loadHTTPSHistory} />
+              <div className="network-grid">
+                <QualityDiagnosisPanel key={`diagnosis-${quality}`} mode={quality} load={loadQualityDiagnosis} />
+                <LocalConnectionPanel key={quality} mode={quality} load={loadLocalQuality} />
+              </div>
+            </>}
+            run={<div className="network-grid">
+              <GatewayCheckPanel key={`gateway-check-${quality}-${tabReturns}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
+              <ResolverCheckPanel key={`resolver-check-${quality}-${tabReturns}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
+              <HTTPSCheckPanel key={`https-check-${quality}-${tabReturns}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
+            </div>}
+            targets={live ? <div className="network-grid">
               <ResolverSettingsPanel key={`resolver-targets-${tabReturns}`} client={liveResolverSettingsClient} onChanged={retryLive} />
               <HTTPSSettingsPanel key={`https-targets-${tabReturns}`} client={liveHTTPSSettingsClient} onChanged={retryLive} />
-            </> : null}
-            {/* The saved lists are long, so they come last. */}
-            <h2 className="page-group">History</h2>
-            <GatewayHistoryPanel key={`history-${quality}`} mode={quality} load={loadGatewayHistory} />
-            <ResolverHistoryPanel key={`resolver-history-${quality}`} mode={quality} load={loadResolverHistory} />
-            <HTTPSHistoryPanel key={`https-history-${quality}`} mode={quality} load={loadHTTPSHistory} />
-          </>
+            </div> : null}
+            history={<>
+              <GatewayHistoryPanel key={`history-${quality}`} mode={quality} load={loadGatewayHistory} />
+              <ResolverHistoryPanel key={`resolver-history-${quality}`} mode={quality} load={loadResolverHistory} />
+              <HTTPSHistoryPanel key={`https-history-${quality}`} mode={quality} load={loadHTTPSHistory} />
+            </>} />
         ) : null}
         {activeData && page === "devices" ? (
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : live
-            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={setPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
+            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={openPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
             : <DevicesPage devices={activeData.devices} addressHints={hints} />
         ) : null}
         {activeData && page === "activity" ? (
@@ -395,7 +409,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             ? <section className="product-card empty-product-state" aria-labelledby="activity-unavailable-title"><h2 id="activity-unavailable-title">Activity is temporarily unavailable</h2><p role="alert">{activeData.activity_error ?? "The local activity projection could not be read. Existing device and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry activity</button> : null}</section>
             : <ActivityPage activity={activeData.activity} mode={quality} devices={deviceMap} />
         ) : null}
-        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={setPage} activity={activeData.activity} devices={deviceMap} devicesScope={activeData.devices?.scope_id} load={loadFindings} /> : null}
+        {activeData && page === "findings" ? <ArrivalFindingsPage key={`findings-${tabReturns}`} mode={quality} onNavigate={openPage} activity={activeData.activity} devices={deviceMap} devicesScope={activeData.devices?.scope_id} load={loadFindings} /> : null}
         {activeData && page === "coverage" && activeData.coverage.reports.length === 0 ? (
           <section className="product-card empty-product-state"><h2>No coverage reports yet</h2><p>The controller is reachable, but no capability has reported a coverage contract.</p></section>
         ) : null}
@@ -403,7 +417,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
         {activeData && page === "tools" ? (
           activeData.tools === null
             ? <><section className="product-card empty-product-state" aria-labelledby="tools-unavailable-title"><h2 id="tools-unavailable-title">Tool information is temporarily unavailable</h2><p role="alert">{activeData.tools_error ?? "The local capability catalog could not be read. Device, activity, and coverage evidence remains available."}</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry tools</button> : null}</section>{live ? <DeviceNamesSettingPanel load={loadDeviceNames} client={liveDeviceNamesClient} control={liveAutomaticControlClient} /> : null}</>
-            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={(target) => setPage(target)} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention}
+            : <ToolsPage tools={activeData.tools} storage={activeData.storage} storageError={activeData.storage_error} mode={quality} onRetryStorage={retryLive} onNavigate={openPage} loadDeletions={live ? loadDeviceDeletions : undefined} retentionClient={live ? liveRetentionClient : undefined} loadRetention={loadRetention}
               deviceNames={live ? { load: loadDeviceNames, client: liveDeviceNamesClient, control: liveAutomaticControlClient } : undefined} />
         ) : null}
         </div>

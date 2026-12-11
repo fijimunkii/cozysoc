@@ -15,7 +15,9 @@ test("live gateway history reads by itself and saves only the reviewed read with
     if (route.request().method() !== "GET") writes.push(path);
     switch (path) {
       case "/api/coverage": return reply({ as_of: asOf, reports: [] });
-      case "/api/network-quality/history": reads++; return reply(reads === 1 ? first : later);
+      // Opening Network reads it twice: once for the Status chart and once
+      // for the History card, which is mounted, hidden, with the page.
+      case "/api/network-quality/history": reads++; return reply(reads <= 2 ? first : later);
       default: return reply({ error: "unavailable" }, 503);
     }
   });
@@ -24,12 +26,13 @@ test("live gateway history reads by itself and saves only the reviewed read with
   const live = page.getByRole("status", { name: "Live controller data" });
   await expect(live).toBeVisible();
   await page.getByRole("button", { name: "Network", exact: true }).click();
+  await page.getByRole("tab", { name: "History" }).click();
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   // The card reads its stored history once when it appears, with no click.
   const card = page.getByRole("region", { name: "Recent gateway checks" });
   await expect(card.getByRole("status")).toContainText("up to 20 shown");
   await expect(card.getByRole("note")).toContainText("20-run limit");
-  expect(reads).toBe(1);
+  expect(reads).toBe(2);
   await expect(card.getByRole("button", { name: /read|refresh/i })).toHaveCount(0);
   await card.getByText("Save this gateway history as a file").click();
   await card.getByRole("button", { name: "Review gateway history JSON" }).click();
@@ -47,18 +50,18 @@ test("live gateway history reads by itself and saves only the reviewed read with
   await live.getByRole("button", { name: /^Refresh/ }).click();
   await expect(card.getByText(/has refreshed since this preview/)).toBeVisible();
   await expect(card.getByRole("note").filter({ hasText: "20-run limit" })).toHaveCount(0);
-  expect(reads).toBe(2);
+  expect(reads).toBe(4);
   expect(await preview.textContent()).toBe(reviewed);
   const downloadReady = page.waitForEvent("download");
   await card.getByRole("button", { name: "Save gateway history JSON" }).click();
   const download = await downloadReady;
   expect(download.suggestedFilename()).toBe("cozysoc-gateway-history.json");
   expect(await readFile(await download.path(), "utf8")).toBe(reviewed);
-  expect(reads).toBe(2);
+  expect(reads).toBe(4);
   expect(writes).toEqual([]);
   // Reviewing again uses the list now shown.
   await card.getByRole("button", { name: "Review gateway history JSON" }).click();
   await expect(preview).toContainText('"truncated": false');
   await expect(card.getByText(/has refreshed since this preview/)).toHaveCount(0);
-  expect(reads).toBe(2);
+  expect(reads).toBe(4);
 });
