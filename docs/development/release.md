@@ -51,11 +51,13 @@ On an Apple Silicon Mac, not under Rosetta, as the maintainer and not as root:
   while the Mac is locked. To check it, run
   `xcrun notarytool history --keychain-profile cozysoc-notary`. A
   `No Keychain password item found` error for a profile that was stored usually
-  means the Mac was locked; if it persists while the Mac is unlocked, the
-  profile was removed and must be stored again. Before building, the script
+  means the Mac was locked, or that the command ran outside the maintainer's
+  login session (over SSH, for example). Store the profile again only if the
+  error persists in a Terminal window of an unlocked login session. Before building, the script
   checks the profile the same way, and it keeps the display awake with
   `caffeinate -d -i` until it exits, because display sleep locks the Mac. It
-  refuses to build if `caffeinate` cannot hold the display awake.
+  refuses to build unless `pmset -g assertions` lists the `caffeinate`
+  display assertion within five seconds.
 - **Update key.** The EdDSA key of the current generation, `k1`, in the login
   keychain under the account `cozysoc-sparkle-k1`, with its public key in
   `SUPublicEDKey` (see [Update keys](#update-keys)).

@@ -309,9 +309,19 @@ else
     echo "$notary_check" >&2
     refuse "notarytool cannot use the keychain profile $profile: unlock the Mac and check the network, or store it with xcrun notarytool store-credentials $profile"
   fi
-  # A refused assertion makes caffeinate exit at once, which the background
-  # launch does not report; by now it has had the notarytool round trip to fail.
-  if ! kill -0 "$awake_pid" 2>/dev/null; then
+  # The background launch does not report whether caffeinate got its
+  # assertion, so wait until power management lists it for that process.
+  awake=0
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    assertions=$(/usr/bin/pmset -g assertions) || assertions=""
+    if grep -q "pid $awake_pid(caffeinate):.* PreventUserIdleDisplaySleep " <<<"$assertions"; then
+      awake=1
+      break
+    fi
+    kill -0 "$awake_pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [[ $awake -ne 1 ]]; then
     refuse "caffeinate could not keep the display awake, so the Mac could lock and hide the notary profile mid-build"
   fi
 fi
