@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseDeviceActivity } from "../activity/activity";
@@ -26,6 +26,19 @@ const activity = parseDeviceActivity({ configured: true, scope_id: "scope.home",
 ] });
 
 describe("arrival findings page", () => {
+  it("leaves a row where it was when it is reviewed", async () => {
+    const { load, acknowledge } = controller([finding(3), finding(2), finding(1)]);
+    render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} acknowledge={acknowledge} />);
+    await settle();
+    const middle = screen.getAllByRole("listitem")[1]!;
+    await act(async () => fireEvent.click(within(middle).getByRole("button", { name: /^Mark as reviewed/ })));
+    await settle();
+    const rows = screen.getAllByRole("listitem");
+    expect(rows[1]).toBe(middle);
+    expect(middle.className).toContain("arrival-finding--reviewed");
+    expect(document.querySelector(".arrival-findings-summary")?.textContent).toBe("2 to review · 1 already reviewed");
+  });
+
   it("counts entries to review and keeps reviewed ones in place, quieter", async () => {
     const load = vi.fn(async () => list([finding(4), finding(3, { acknowledged_at: "2026-09-26T16:31:00Z" }), finding(2), finding(1, { acknowledged_at: "2026-09-26T16:30:00Z" })]));
     render(<ArrivalFindingsPage mode="live" onNavigate={() => undefined} load={load} />);
