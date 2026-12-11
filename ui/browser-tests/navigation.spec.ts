@@ -55,7 +55,7 @@ test("primary sections reflow at 320 pixels with 200% text and pass automated ac
     await checkPage(page, `${section.button} at 320 pixels with 200% text`);
   }
   // Each Tools card, opened, reflows as well.
-  for (const tile of ["Controller", "AdGuard Home", "OPNsense", "Device Watch", "Diagnostics"]) {
+  for (const tile of ["Controller", "Storage", "AdGuard Home", "OPNsense", "Device Watch", "Diagnostics"]) {
     await page.getByRole("button", { name: new RegExp(`^${tile}`) }).click();
     const widths = await page.evaluate(() => ({ viewport: window.innerWidth, content: document.documentElement.scrollWidth }));
     expect(widths.content, `${tile} card`).toBeLessThanOrEqual(widths.viewport + 1);

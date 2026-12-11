@@ -478,7 +478,7 @@
   color: #3f5a35;
 }
 
-.tool-tile__name { font-weight: 650; font-size: .98rem; }
+.tool-tile__name { font-weight: 650; font-size: .98rem; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .tool-tile__detail { color: #62675e; font-size: .8rem; line-height: 1.35; overflow-wrap: anywhere; }
 
 .tool-tile__badges { display: flex; flex-wrap: wrap; gap: 4px 6px; }
