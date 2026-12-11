@@ -230,13 +230,20 @@ Above them, a completed setup is one line naming the watched interface and its p
 
 ### Network
 
-Network holds everything about network checks, in this order: the automatic-check schedule and its control, the comparison of the latest saved checks, this Mac's interface sample, the three one-off checks, the saved DNS and HTTPS targets, and the gateway, DNS and HTTPS histories. The one-off gateway check offers the gateway that automatic checks were approved for as its address; that only fills the field, and the check still needs its own review and approval.
+Network holds everything about network checks in four views, chosen with a tab list at the top of the page (arrow keys, Home and End move between them). Only the shown view is on the page, and its cards read when it appears, as every card does.
+
+- **Status**, shown first: the automatic-check schedule and its control, the gateway, DNS and HTTPS charts side by side in one card (with **Each check**, which opens History), and the comparison of the latest saved checks beside this Mac's interface sample. A chart whose history could not be read is left out and named, never drawn empty.
+- **Run a check:** the three one-off checks.
+- **Saved targets:** the saved DNS and HTTPS targets. The synthetic demo has none, so it has no such view.
+- **History:** the gateway, DNS and HTTPS histories, each with its chart and its list of runs.
+
+The chosen view stays chosen when the person moves to another page and back. The one-off gateway check offers the gateway that automatic checks were approved for as its address; that only fills the field, and the check still needs its own review and approval.
 
 ### Charts
 
 Pages lead with a chart where a picture reads faster than a list, and keep the list below it. The charts are hand-drawn SVG in `ui/src/charts/` with no chart library: each is a titled figure whose plot is hidden from assistive technology and replaced by a summary sentence on a focusable group, arrow keys that read one run or hour at a time into a live region, and a visually hidden table of every value. Times are local, values are milliseconds, and a run that measured no time is a mark in a lane under the plot that breaks the line, never a zero.
 
-- **Network:** each saved history (gateway, DNS, HTTPS) charts its runs' times from the oldest listed run to the read's time; a gateway chart follows the newest run's address and says how many checks of other addresses it leaves out. A run with a result that needs a look (some requests unanswered, or not the expected reply or status) is a warning triangle.
+- **Network:** the Status view and each History card chart each saved history (gateway, DNS, HTTPS): its runs' times from the oldest listed run to the read's time; a gateway chart follows the newest run's address and says how many checks of other addresses it leaves out. A run with a result that needs a look (some requests unanswered, or not the expected reply or status) is a warning triangle.
 - **Activity:** first sightings and address changes per hour over the 24 hours, stacked; when the list stopped at its limit, the hours before its oldest item are shaded as not in the list.
 - **Overview:** the Network checks card carries a line of the approved address's recent times.
 

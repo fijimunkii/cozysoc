@@ -24,6 +24,11 @@ test("live gateway history reads by itself and saves only the reviewed read with
   const live = page.getByRole("status", { name: "Live controller data" });
   await expect(live).toBeVisible();
   await page.getByRole("button", { name: "Network", exact: true }).click();
+  // The Status view's charts read the same history first; count only the
+  // History view's own read from here.
+  await expect(page.getByRole("region", { name: "Saved checks over time" }).getByRole("alert")).toBeVisible();
+  reads = 0;
+  await page.getByRole("tab", { name: "History" }).click();
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
   // The card reads its stored history once when it appears, with no click.
   const card = page.getByRole("region", { name: "Recent gateway checks" });

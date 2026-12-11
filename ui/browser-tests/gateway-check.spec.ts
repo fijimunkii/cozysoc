@@ -34,6 +34,7 @@ test("gateway check needs a separate visible one-shot approval and reflows", asy
   await page.goto("/");
   await expect(page.getByRole("status", { name: "Live controller data" })).toBeVisible();
   await page.getByRole("button", { name: "Network", exact: true }).click();
+  await page.getByRole("tab", { name: "Run a check" }).click();
   await page.getByLabel("Selected gateway address").fill("192.168.50.1");
   expect(reviews).toBe(0);
   await page.getByRole("button", { name: "Review one-shot check" }).click();

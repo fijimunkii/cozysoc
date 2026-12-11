@@ -1,0 +1,28 @@
+/* The Network page's view switcher and its denser layouts. */
+.network-views {
+  display: inline-flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 18px; padding: 4px;
+  border: 1px solid rgba(11, 11, 11, .08); border-radius: 12px; background: #efece4;
+}
+.network-views button {
+  border: 0; border-radius: 9px; background: transparent; color: #4d5249;
+  font: inherit; font-size: .9rem; font-weight: 600; padding: 7px 14px; cursor: pointer;
+}
+.network-views button:hover { color: #1f231d; }
+.network-views button[aria-selected="true"] { background: #fffffc; color: #1f231d; box-shadow: 0 1px 3px rgba(40, 36, 26, .12); }
+.network-views button:focus-visible { outline: 2px solid #4f6b46; outline-offset: 2px; }
+
+/* Cards that read side by side on a wide window and stack on a narrow one. */
+.network-grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; }
+.network-grid > .product-card { margin: 0; min-width: 0; }
+/* The cards bring their own top margins; the panel spaces them evenly. */
+.network-panel > * { margin-top: 0; }
+.network-panel > * + * { margin-top: 18px; }
+
+.network-charts { padding: 1.5rem; }
+.network-charts__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.network-charts__head h2 { margin: 0; }
+.network-charts__head .text-action {
+  border: 0; background: none; padding: 0; color: #3f5a37; font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer;
+}
+.network-charts__head .text-action:hover { text-decoration: underline; }
+.network-charts__grid { display: grid; gap: 8px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-top: 12px; }

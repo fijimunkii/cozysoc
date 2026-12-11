@@ -32,6 +32,7 @@ test("saved DNS check lists its saved target without a click and needs a separat
   await page.setViewportSize({width:320,height:740});await page.goto("/");
   await expect(page.getByRole("status",{name:"Live controller data"})).toBeVisible();
   await page.getByRole("button", { name: "Network", exact: true }).click();
+  await page.getByRole("tab", { name: "Run a check" }).click();
   // Reading the saved targets sends no query, so it needs no click. A review still does.
   await expect(page.getByLabel("Saved DNS target",{exact:true})).toHaveValue(selected);
   await expect(page.getByRole("button",{name:/^Load saved/})).toHaveCount(0);
