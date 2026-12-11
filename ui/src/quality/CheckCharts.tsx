@@ -76,19 +76,24 @@ function chartWindow(history: { as_of: string; truncated: boolean; scan_truncate
 }
 
 // Gateway checks can include one-off checks of other addresses. The chart
-// follows the address of the newest run, and says when others are left out.
+// follows the address automatic checks use, if any are listed, otherwise
+// that of the newest run, and says when others are left out. Automatic
+// checks run only while macOS reports their address as this network's
+// router, so that address is called the router; the address itself is kept
+// in the smaller line.
 // Points are built once per read, so a chart's selection lasts until the
 // runs change.
 export function GatewayChart({ data }: { data: GatewayHistory }) {
-  const target = data.runs[0]?.target;
+  const automatic = data.runs.find((run) => run.approval === "automatic");
+  const target = (automatic ?? data.runs[0])?.target;
   const runs = useMemo(() => data.runs.filter((run) => run.target === target), [data.runs, target]);
   const points = useMemo(() => gatewayPoints(runs), [runs]);
   if (target === undefined) return null;
   const w = chartWindow(data, points, "checks");
   const others = data.runs.length - runs.length;
-  return <TimeSeriesChart title={`Round-trip time to ${target}`} valueLabel="Mean round-trip time" missingLabel="No time"
+  return <TimeSeriesChart title={automatic !== undefined ? "Round-trip time to your router" : `Round-trip time to ${target}`} valueLabel="Mean round-trip time" missingLabel="No time"
     attentionLabel="Some requests unanswered" points={points} from={w.from} to={w.to}
-    windowLabel={`${w.label}${others ? ` · ${others} ${others === 1 ? "check" : "checks"} of other addresses not shown` : ""}`} />;
+    windowLabel={`${automatic !== undefined ? `${target} · ` : ""}${w.label}${others ? ` · ${others} ${others === 1 ? "check" : "checks"} of other addresses not shown` : ""}`} />;
 }
 
 export function ResolverChart({ data }: { data: ResolverHistory }) {
