@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NetworkCharts, NetworkPage, type NetworkView } from "./NetworkPage";
@@ -56,6 +56,38 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 
+  it("repeats a check outcome finished in a hidden view, and does not announce a notice again when it only flickers", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      function Flicker() {
+        const [view, setView] = useState<NetworkView>("status");
+        const [run, setRun] = useState<ReactNode>(<p>run view</p>);
+        return <>
+          <button type="button" onClick={() => setRun(<p role="status" data-network-notice>Check outcome: indeterminate.</p>)}>finish</button>
+          <button type="button" onClick={() => setRun(<p role="status">Reading…</p>)}>flicker</button>
+          <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>} run={run} />
+        </>;
+      }
+      render(<Flicker />);
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
+      const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
+      expect(region.textContent).toBe("Run a check: Check outcome: indeterminate.");
+      const shown = region.firstChild;
+      // A refresh shows "Reading…" for a moment: the notice stays as it was.
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "flicker" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "finish" })); });
+      expect(region.textContent).toBe("Run a check: Check outcome: indeterminate.");
+      expect(region.firstChild).toBe(shown);
+      // Gone for longer than the grace period, it is gone.
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "flicker" })); });
+      await act(async () => { vi.advanceTimersByTime(11_000); });
+      expect(region.textContent).toBe("");
+      expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("has no saved targets view in the demo, and falls back to Status from it", () => {
     render(<Page live={false} initial="targets" />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Status", "Run a check", "History"]);
@@ -64,18 +96,17 @@ describe("NetworkPage", () => {
 });
 
 describe("NetworkCharts", () => {
-  it("draws each saved check's chart and opens the history from its link", async () => {
-    const onHistory = vi.fn();
-    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} onHistory={onHistory} />);
+  it("draws each saved check's chart", async () => {
+    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} />);
     expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^DNS response time/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^HTTPS response time/).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "Each check" }));
-    expect(onHistory).toHaveBeenCalledTimes(1);
+    // It links to no list: each card reads on its own and says when.
+    expect(screen.queryByRole("button", { name: "Each check" })).toBeNull();
   });
 
   it("leaves out a chart whose read failed and says so, without drawing it empty", async () => {
-    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => { throw new Error("private detail"); }} loadHTTPS={async () => httpsHistoryFixture()} onHistory={() => undefined} />);
+    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => { throw new Error("private detail"); }} loadHTTPS={async () => httpsHistoryFixture()} />);
     expect((await screen.findByRole("alert")).textContent).toBe("Saved DNS checks could not be read, so their chart is left out.");
     expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^HTTPS response time/).length).toBeGreaterThan(0);
@@ -86,21 +117,21 @@ describe("NetworkCharts", () => {
 
   it("says which checks are not saved rather than drawing empty charts", async () => {
     const empty = <T extends { runs: unknown[] }>(history: T): T => ({ ...history, runs: [] });
-    render(<NetworkCharts mode="live" loadGateway={async () => empty(historyFixture())} loadResolver={async () => empty(resolverHistoryFixture())} loadHTTPS={async () => empty(httpsHistoryFixture())} onHistory={() => undefined} />);
+    render(<NetworkCharts mode="live" loadGateway={async () => empty(historyFixture())} loadResolver={async () => empty(resolverHistoryFixture())} loadHTTPS={async () => empty(httpsHistoryFixture())} />);
     expect(await screen.findByText(/^No gateway checks are saved from the last 24 hours/)).toBeTruthy();
     expect(screen.getByText(/^No DNS checks are saved/)).toBeTruthy();
   });
 
   it("does not call the lists empty when no network is enrolled", async () => {
     const none = { ...historyFixture(), enrolled: false, runs: [] };
-    render(<NetworkCharts mode="live" loadGateway={async () => none} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} onHistory={() => undefined} />);
+    render(<NetworkCharts mode="live" loadGateway={async () => none} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} />);
     expect(await screen.findByText("No network is enrolled, so no saved gateway checks are read. Checks of an earlier network may still be kept.")).toBeTruthy();
   });
 
   it("keeps focus in the chart's place when Try again is pressed", async () => {
     let fail = true;
     const loadHTTPS = vi.fn(() => fail ? Promise.reject(new Error("x")) : new Promise<never>(() => undefined));
-    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={loadHTTPS} onHistory={() => undefined} />);
+    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={loadHTTPS} />);
     const retry = await screen.findByRole("button", { name: "Try again" });
     retry.focus();
     fail = false;
@@ -111,20 +142,20 @@ describe("NetworkCharts", () => {
 
   it("does not call a list that stopped at its record limit empty", async () => {
     const stopped = { ...historyFixture(), runs: [], scan_truncated: true };
-    render(<NetworkCharts mode="live" loadGateway={async () => stopped} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} onHistory={() => undefined} />);
+    render(<NetworkCharts mode="live" loadGateway={async () => stopped} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={async () => httpsHistoryFixture()} />);
     expect(await screen.findByText(/^No gateway check is among the saved records read; the read stopped at its limit, so more may be saved\.$/)).toBeTruthy();
     expect(screen.queryByText(/No gateway checks are saved/)).toBeNull();
   });
 
   it("draws the charts that answered while another read is still out", async () => {
-    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={() => new Promise(() => undefined)} onHistory={() => undefined} />);
+    render(<NetworkCharts mode="live" loadGateway={async () => historyFixture()} loadResolver={async () => resolverHistoryFixture()} loadHTTPS={() => new Promise(() => undefined)} />);
     expect((await screen.findAllByText(/^Round-trip time to/)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^DNS response time/).length).toBeGreaterThan(0);
     expect(screen.getByRole("status").textContent).toBe("Reading saved HTTPS checks…");
   });
 
   it("shows nothing in the demo, which has no saved checks", () => {
-    const { container } = render(<NetworkCharts mode="demo" onHistory={() => undefined} />);
+    const { container } = render(<NetworkCharts mode="demo" />);
     expect(container.textContent).toBe("");
   });
 });

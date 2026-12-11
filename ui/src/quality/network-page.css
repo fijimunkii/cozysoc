@@ -19,12 +19,7 @@
 .network-panel > * + * { margin-top: 18px; }
 
 .network-charts { padding: 1.5rem; }
-.network-charts__head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.network-charts__head h2 { margin: 0; }
-.network-charts__head .text-action {
-  border: 0; background: none; padding: 0; color: #3f5a37; font: inherit; font-size: .88rem; font-weight: 600; cursor: pointer;
-}
-.network-charts__head .text-action:hover { text-decoration: underline; }
+.network-charts h2 { margin: 0; }
 .network-charts__grid { display: grid; gap: 8px 24px; align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-top: 12px; }
 .network-charts__slot { min-width: 0; }
 .network-charts__note { align-self: start; padding: 10px 0; color: #62675e; font-size: .9rem; }
@@ -32,4 +27,4 @@
 .network-panel:focus-visible { outline: 2px solid #4f6b46; outline-offset: 6px; border-radius: 12px; }
 .network-views__alert { display: inline-flex; margin-left: 6px; vertical-align: middle; }
 .network-views__alert > span[aria-hidden] { width: 8px; height: 8px; border-radius: 50%; background: #c2410c; }
-.network-charts__slot:focus { outline: none; }
+.network-charts__slot:focus-visible { outline: 2px solid #4f6b46; outline-offset: 4px; border-radius: 8px; }

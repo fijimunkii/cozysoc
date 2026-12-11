@@ -117,7 +117,7 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged }: { t
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
     {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. HTTPS traffic may have been sent. Inspect Recent HTTPS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role="status">{phase.result.outcome === "declined" ? "Check declined. No HTTPS request was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent HTTPS checks has the response and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {phase.kind === "result" ? <p role="status" data-network-notice>{phase.result.outcome === "declined" ? "Check declined. No HTTPS request was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent HTTPS checks has the response and audit context. Another check requires a new review and approval.</>}</p> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>A single response or timeout does not prove internet health, security or full network coverage. An unexpected HTTP status is still a received response, not packet loss.</p>

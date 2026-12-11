@@ -116,7 +116,7 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
     {phase.kind === "unknown" ? <p role="alert">The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role="status">{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {phase.kind === "result" ? <p role="status" data-network-notice>{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>One resolver reply or timeout does not prove internet health, security, or full network coverage. This is an experimental one-shot check of only the selected question and endpoint.</p>

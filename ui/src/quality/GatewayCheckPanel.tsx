@@ -138,7 +138,7 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged }: { client: G
 function ResultDetails({ result }: { result: GatewayCheckResult }) {
   if (result.outcome === "declined") return <p role="status">Check declined. No active check was approved.</p>;
   const m = result.measurement;
-  return <div role="status">
+  return <div role="status" data-network-notice>
     <p><strong>Check outcome:</strong> {result.outcome}. This is execution state, not an internet or security verdict.</p>
     {m ? <p>{m.complete ? "Complete sample" : "Partial sample"}: {m.accepted_requests} accepted requests, {m.replies} replies, {m.timeouts} timeouts. {m.mean_rtt_ns === undefined ? "Mean round-trip time unknown." : `Mean round-trip time ${(m.mean_rtt_ns / 1000000).toFixed(3)} ms.`}</p> : <p>No usable connectivity measurement was returned.</p>}
     <p>Run reference: {result.run_id}. Recent gateway checks has the audit context. Another check requires a separate review and approval.</p>
