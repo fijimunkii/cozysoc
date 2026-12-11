@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { gatewayPoints } from "../quality/CheckCharts";
+import { GatewayChart, gatewayPoints } from "../quality/CheckCharts";
 import { historyFixture } from "../quality/history-fixtures.test-helper";
 import { linear, niceTicks, timeTicks } from "./scale";
 import { Sparkline } from "./Sparkline";
@@ -114,5 +114,18 @@ describe("sparkline", () => {
     rerender(<Sparkline points={points} label="Recent" valueLabel="Time" missingLabel="No time" />);
     expect(screen.getByRole("img").getAttribute("aria-label")).toContain("Recent: 5 runs.");
     expect(container.querySelectorAll("path.chart-mark-missing")).toHaveLength(1);
+  });
+});
+
+describe("GatewayChart title", () => {
+  it("calls the automatic checks' address the router, and keeps a one-off check's address", () => {
+    const history = historyFixture();
+    const automatic = { ...history, runs: history.runs.map((run) => ({ ...run, approval: "automatic" as const })) };
+    render(<GatewayChart data={automatic} />);
+    expect(screen.getAllByText("Round-trip time to your router").length).toBeGreaterThan(0);
+    cleanup();
+    const oneShot = { ...history, runs: history.runs.map((run) => ({ ...run, approval: "one-shot" as const })) };
+    render(<GatewayChart data={oneShot} />);
+    expect(screen.getAllByText(`Round-trip time to ${history.runs[0]!.target}`).length).toBeGreaterThan(0);
   });
 });
