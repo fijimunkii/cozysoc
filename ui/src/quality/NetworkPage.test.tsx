@@ -112,6 +112,26 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Run a check" })).toBeTruthy();
   });
 
+  it("does not count a notice as seen when its view was shown while it was between reads", async () => {
+    function Retry() {
+      const [view, setView] = useState<NetworkView>("status");
+      const [history, setHistory] = useState<ReactNode>(<p>history view</p>);
+      return <>
+        <button type="button" onClick={() => setHistory(<p role="alert">Saved gateway checks could not be read.</p>)}>fail</button>
+        <button type="button" onClick={() => setHistory(<p role="status">Reading…</p>)}>retry</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} run={<p>run view</p>} history={history} />
+      </>;
+    }
+    render(<Retry />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
+    expect(screen.getByRole("tab", { name: "History, has an alert" })).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "retry" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "History, has an alert" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
+    expect(screen.getByRole("tab", { name: "History, has an alert" })).toBeTruthy();
+  });
+
   it("has no saved targets view in the demo, and falls back to Status from it", () => {
     render(<Page live={false} initial="targets" />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Status", "Run a check", "History"]);
@@ -145,6 +165,8 @@ describe("NetworkCharts", () => {
     const empty = <T extends { runs: unknown[] }>(history: T): T => ({ ...history, runs: [] });
     render(<NetworkCharts mode="live" loadGateway={async () => empty(historyFixture())} loadResolver={async () => empty(resolverHistoryFixture())} loadHTTPS={async () => empty(httpsHistoryFixture())} />);
     expect(await screen.findByText(/^No gateway checks are saved from the last 24 hours/)).toBeTruthy();
+    // An empty answer is dated too: it is what that read found.
+    expect(screen.getAllByText(/^Read /)).toHaveLength(3);
     expect(screen.getByText(/^No DNS checks are saved/)).toBeTruthy();
   });
 

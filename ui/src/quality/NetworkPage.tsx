@@ -92,7 +92,9 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       }
       let soonest = Infinity;
       for (const [key, notice] of notices.current) {
-        if (notice.view === front.current) notice.seen = true;
+        // Only a notice on screen with its view in front has been seen; one
+        // between reads ("Reading…") has not, and comes back unseen.
+        if (notice.view === front.current && present.has(key)) notice.seen = true;
         if (present.has(key)) continue;
         notice.goneSince ??= now;
         const left = notice.goneSince + noticeGraceMS - now;
@@ -120,8 +122,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
         aria-selected={view === v.id} aria-controls={`network-panel-${v.id}`} tabIndex={view === v.id ? 0 : -1}
         onClick={() => onView(v.id)}>{v.label}{v.id !== view && alerts[v.id] ? <span className="network-views__alert"><span aria-hidden="true" /><span className="visually-hidden">, has an alert</span></span> : null}</button>)}
     </div>
+    {/* One paragraph per notice, so a new one is added on its own and an
+        earlier one is not read out again with it. */}
     <div className="visually-hidden" role="status">
-      {hiddenAlerts.map((v) => <p key={v.id}>{v.label}: {alerts[v.id]!.join(" ")}</p>)}
+      {hiddenAlerts.flatMap((v) => alerts[v.id]!.map((text) => <p key={`${v.id}:${text}`}>{v.label}: {text}</p>))}
     </div>
     {shown.map((v) => <div key={v.id} ref={(el) => { panels.current[v.id] = el; }} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
       aria-labelledby={`network-tab-${v.id}`} tabIndex={0} hidden={view !== v.id}>
@@ -179,6 +183,7 @@ function ChartSlot<T extends { enrolled: boolean; as_of: string; runs: readonly 
     {/* History is read only for the enrolled network, covers the last 24
         hours, and stops at a record limit: none of those empty lists means
         nothing is saved. */}
+    {state.kind === "ready" ? <p className="network-charts__read">Read {shortTime(state.data.as_of)}</p> : null}
     {state.kind === "ready" ? <p>{!state.data.enrolled
       ? `No network is enrolled, so no saved ${name} checks are read. Checks of an earlier network may still be kept.`
       : state.data.scan_truncated
