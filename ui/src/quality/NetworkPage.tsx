@@ -12,23 +12,40 @@ export type NetworkView = "status" | "run" | "targets" | "history";
 
 // Two kinds of notice, told apart by how they repeat. An event (a check's
 // outcome, a review that failed or ended, what a change did) is marked
-// data-network-event: each one is a new element, and each is a new notice,
-// even in the same words as the last. Anything else is a card saying it
-// could not read something: it is rendered afresh on every refresh, and is
-// the same notice for as long as the same card says the same words. A card
-// is named by its heading's id, which stays the same when it is remounted.
+// data-network-event, and each one is a new notice, even in the same words as
+// the last: React may reuse one element for a card's notices, so an event is
+// that element in one stretch of unchanged text, and any change of its text
+// (such as a progress line in between) starts a new one. Anything else is a
+// card saying it could not read something: it is rendered afresh on every
+// refresh, and is the same notice for as long as the same card says the same
+// words. A card is named by its heading's words, which stay the same when it
+// is put back on a return to the tab (its heading's id may not).
 const elementIDs = new WeakMap<Element, number>();
+const eventTexts = new WeakMap<Element, { text: string; generation: number }>();
 let nextElementID = 0;
 function elementID(el: Element): number {
   let id = elementIDs.get(el);
   if (id === undefined) { id = ++nextElementID; elementIDs.set(el, id); }
   return id;
 }
-function noticeIdentity(el: Element): string {
-  if (el.hasAttribute("data-network-event")) return `event:${elementID(el)}`;
-  // The view's own panel is labelled by its tab, so it does not count.
+function noticeIdentity(el: Element, text: string): string {
+  if (el.hasAttribute("data-network-event")) {
+    const last = eventTexts.get(el);
+    const generation = last === undefined ? 0 : last.text === text ? last.generation : last.generation + 1;
+    eventTexts.set(el, { text, generation });
+    return `event:${elementID(el)}:${generation}`;
+  }
   const card = el.closest("[aria-labelledby]:not([role=tabpanel])");
-  return `card:${card?.getAttribute("aria-labelledby") ?? elementID(el.closest(".product-card") ?? el)}`;
+  const heading = card ? document.getElementById(card.getAttribute("aria-labelledby") ?? "")?.textContent?.trim() : undefined;
+  return heading ? `card:${heading}` : `element:${elementID(el.closest(".product-card") ?? el)}`;
+}
+
+/** Records an event element's text even while it shows no notice, so the
+    same words after something else in between count as a new event. */
+function noteEventText(el: Element) {
+  const text = el.textContent?.trim() ?? "";
+  const last = eventTexts.get(el);
+  if (last !== undefined && last.text !== text) eventTexts.set(el, { text, generation: last.generation + 1 });
 }
 
 // How long a notice can be gone from a hidden view and come back as the same one.
@@ -103,8 +120,8 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       for (const v of views) {
         for (const el of panels.current[v.id]?.querySelectorAll("[role=alert], [data-network-event]") ?? []) {
           const text = el.textContent?.trim();
-          if (!text) continue;
-          const key = `${v.id}\u0000${noticeIdentity(el)}\u0000${text}`;
+          if (!text) { if (el.hasAttribute("data-network-event")) noteEventText(el); continue; }
+          const key = `${v.id}\u0000${noticeIdentity(el, text)}\u0000${text}`;
           present.add(key);
           const known = notices.current.get(key);
           if (known === undefined) notices.current.set(key, { view: v.id, text, seen: v.id === front.current });

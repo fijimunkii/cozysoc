@@ -182,14 +182,39 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Run a check, has an alert" })).toBeTruthy();
   });
 
-  it("does not repeat a read failure when its card is put back after a return to the tab", async () => {
+  it("announces a second completion in the same words from an element React reused", async () => {
+    function Retire() {
+      const [view, setView] = useState<NetworkView>("targets");
+      const [text, setText] = useState("");
+      return <>
+        <button type="button" onClick={() => setText("Retiring the target…")}>start</button>
+        <button type="button" onClick={() => setText("Target retired.")}>done</button>
+        <NetworkPage live view={view} onView={setView} status={<p>status view</p>} run={<p>run view</p>} history={<p>history view</p>}
+          targets={<section aria-labelledby="https-targets-title"><h2 id="https-targets-title">HTTPS check targets</h2>
+            {/* One element throughout, as React keeps it. */}
+            <p role="status" data-network-event>{text}</p></section>} />
+      </>;
+    }
+    render(<Retire />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "start" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "done" })); });
+    // The first retirement was seen. The second is finished out of sight.
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "start" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "done" })); });
+    const region = screen.getAllByRole("status").find((el) => el.classList.contains("visually-hidden"))!;
+    expect(region.textContent).toContain("Saved targets: Target retired.");
+    expect(screen.getByRole("tab", { name: "Saved targets, has an alert" })).toBeTruthy();
+  });
+
+  it("does not repeat a read failure when its card is put back, with a new heading id, after a return to the tab", async () => {
     function Remount() {
       const [view, setView] = useState<NetworkView>("status");
       const [mount, setMount] = useState(0);
       return <>
         <button type="button" onClick={() => setMount((n) => n + 1)}>remount</button>
         <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
-          run={<section key={mount} aria-labelledby="dns-check-title"><h2 id="dns-check-title">DNS</h2><p role="alert">Saved DNS targets could not be read.</p></section>} />
+          run={<section key={mount} aria-labelledby={`dns-check-${mount}`}><h2 id={`dns-check-${mount}`}>Check a selected DNS resolver</h2><p role="alert">Saved DNS targets could not be read.</p></section>} />
       </>;
     }
     render(<Remount />);
