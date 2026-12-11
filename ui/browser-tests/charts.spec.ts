@@ -76,7 +76,7 @@ test("network, activity and overview lead with charts of the saved data", async 
 
   // Network: router and DNS charts above the lists, keyboard-readable.
   await page.getByRole("button", { name: "Network", exact: true }).click();
-  const router = page.getByRole("group", { name: /^Round-trip time to 192\.168\.1\.1\./ });
+  const router = page.getByRole("group", { name: /^Round-trip time to your router\./ });
   await expect(router).toBeVisible();
   await expect(router).toHaveAttribute("aria-label", /the newest 20 saved checks since .*: 20 runs\..*1 no time\. 1 some requests unanswered\./);
   await router.focus();
