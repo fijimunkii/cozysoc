@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { TabReturns } from "../auto-read";
 import { SetupRequestError, type DeviceCorrectionClient, type DeviceLabelClient } from "../setup/setup";
 import { compactTime, DevicesPage } from "./DevicesPage";
+import { parseDeviceDetail } from "./detail";
 import { parseDeviceList } from "./devices";
 
 const devices = parseDeviceList({
@@ -464,6 +465,60 @@ describe("DevicesPage focus when the list changes", () => {
     rerender(<DevicesPage devices={parseDeviceList({ configured: true, scope_id: "scope.home", as_of: "2026-09-10T12:09:00Z", truncated: false, devices: [] })} />);
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByRole("button", { name: /^All devices/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
+  });
+
+  it("keeps a label change's guard while another device's evidence is open", async () => {
+    let finish: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "", changed: true }); }));
+    const lamp = parseDeviceDetail({ scope_id: "scope.home", as_of: "2026-09-10T12:00:00Z", truncated: false, device: two("visible").devices[1], evidence: [] });
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} loadDetail={vi.fn(async () => lamp)} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Lamp/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Back to devices" }));
+    expect(screen.getByText("Saving a label change…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    expect(screen.queryByRole("menuitem", { name: "Rename…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Clear label" })).toBeNull();
+    finish();
+    await waitFor(() => expect(screen.queryByText("Saving a label change…")).toBeNull());
+    expect(labelDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not move focus to the heading after a click on the page while a rename saved", async () => {
+    let finish: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    screen.getByRole("button", { name: "Save label" }).focus();
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    const text = screen.getByText(/is not treated as offline/);
+    fireEvent.mouseDown(text);
+    (document.activeElement as HTMLElement).blur();
+    finish();
+    await waitFor(() => expect(screen.queryByLabelText("Device label for Living Room TV")).toBeNull());
+    expect(document.activeElement).not.toBe(screen.getByRole("heading", { name: "Devices on your network" }));
+  });
+
+  it("returns focus to the menu button after a failed save when the user came back to the form", async () => {
+    let fail: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<never>((_, reject) => { fail = () => reject(new SetupRequestError("controller_unavailable", "down", 503)); }));
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    screen.getByRole("searchbox", { name: "Search devices" }).focus();
+    fail();
+    await screen.findByRole("alert");
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
   });
 
   it("leaves focus where the user moved it when a rename settles later", async () => {

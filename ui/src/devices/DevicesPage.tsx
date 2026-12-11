@@ -46,6 +46,16 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   // Which rows the list shows: all, or one presence state; and a search.
   const [show, setShow] = useState<"all" | DevicePresenceState>("all");
   const [query, setQuery] = useState("");
+  // Devices with a label change on its way to the controller. The page
+  // keeps this, not the row, because a row is unmounted while evidence is
+  // open or after a return to the tab, and its guard must outlive that.
+  const [labelWrites, setLabelWrites] = useState<ReadonlySet<string>>(() => new Set());
+  const markLabelWrite = (deviceID: string, writing: boolean) => setLabelWrites((current) => {
+    if (current.has(deviceID) === writing) return current;
+    const next = new Set(current);
+    if (writing) next.add(deviceID); else next.delete(deviceID);
+    return next;
+  });
   // The record fix open in a dialog, for the tab visit it was opened in.
   const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined; applied?: true } | null>(null);
   // Each panel says when it is applying a change; the dialog stays as it is
@@ -98,12 +108,14 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
     if (active === null || active === document.body || active === last) listHeading.current?.focus();
   });
   useEffect(() => {
+    // A click anywhere forgets it; a control it focuses records itself again.
+    const click = () => { lastListFocus.current = null; };
     const away = (event: Event) => {
       if (event.target instanceof Node && listCard.current?.contains(event.target) !== true) lastListFocus.current = null;
     };
-    document.addEventListener("mousedown", away, true);
+    document.addEventListener("mousedown", click, true);
     document.addEventListener("focusin", away, true);
-    return () => { document.removeEventListener("mousedown", away, true); document.removeEventListener("focusin", away, true); };
+    return () => { document.removeEventListener("mousedown", click, true); document.removeEventListener("focusin", away, true); };
   }, []);
   const statusHeading = useRef<HTMLHeadingElement>(null);
   const detailRequest = useRef(0);
@@ -230,7 +242,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
             <span className="visually-hidden">Search devices</span>
             <input ref={searchBox} type="search" value={query} placeholder="Search by name or address" onChange={(event) => setQuery(event.target.value)} />
           </label>
-          {filtering ? <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); searchBox.current?.focus(); }}>Clear filters</button> : null}
+          {filtering ? <button type="button" className="quiet-button" onClick={() => { setShow("all"); setQuery(""); (devices.devices.length > 0 ? searchBox : listHeading).current?.focus(); }}>Clear filters</button> : null}
           <span className={filtering ? "device-list-count" : "device-list-count visually-hidden"} role="status">{filtering ? `Showing ${shown.length} of ${devices.devices.length}` : `Showing all ${devices.devices.length} devices`}</span>
         </div> : null}
 
@@ -253,7 +265,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
               <tbody>
                 {/* Rows a filter leaves out stay mounted, hidden, so a label
                     change in progress keeps its state and its guard. */}
-                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} hidden={!matches(device)} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
+                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} hidden={!matches(device)} labelWriting={labelWrites.has(device.id)} onLabelWriting={(writing) => markLabelWrite(device.id, writing)} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
                   listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
@@ -286,7 +298,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   );
 }
 
-function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { hidden?: boolean; listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
+function DeviceRow({ hidden = false, labelWriting = false, onLabelWriting, device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { hidden?: boolean; labelWriting?: boolean; onLabelWriting?: (writing: boolean) => void; listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // A new list can move this row: an open menu closes rather than stay
@@ -300,7 +312,9 @@ function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, l
   useEffect(() => { if (hidden) setMenuOpen(false); }, [hidden]);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(device.user_label ?? "");
-  const [pending, setPending] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // A write this row started, or one started before it was last mounted.
+  const pending = saving || labelWriting;
   const [error, setError] = useState<string | null>(null);
   const [reviewedClearLabel, setReviewedClearLabel] = useState<string | null>(null);
   const clearReviewRef = useRef<HTMLDivElement>(null);
@@ -320,14 +334,14 @@ function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, l
   const rowRef = useRef<HTMLTableRowElement>(null);
   // A label change that settles after the user moved on leaves focus alone.
   const movedAway = useRef(false);
+  const labelChangeOpen = editing || reviewedClearLabel !== null || pending;
   useEffect(() => {
-    if (!pending) return;
-    movedAway.current = false;
-    const away = (event: Event) => { if (event.target instanceof Node && rowRef.current?.contains(event.target) !== true) movedAway.current = true; };
+    if (!labelChangeOpen) return;
+    const away = (event: Event) => { if (event.target instanceof Node) movedAway.current = rowRef.current?.contains(event.target) !== true; };
     document.addEventListener("mousedown", away, true);
     document.addEventListener("focusin", away, true);
     return () => { document.removeEventListener("mousedown", away, true); document.removeEventListener("focusin", away, true); };
-  }, [pending]);
+  }, [labelChangeOpen]);
   const focusIsHereOrNowhere = () => !movedAway.current && (document.activeElement === null || document.activeElement === document.body || rowRef.current?.contains(document.activeElement) === true);
   const wasEditing = useRef(false);
   useEffect(() => {
@@ -346,25 +360,32 @@ function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, l
 
   async function applyLabel(label: string): Promise<void> {
     if (!canEdit) return;
-    setPending(true);
+    if (pending) return;
+    setSaving(true);
+    onLabelWriting?.(true);
     setError(null);
     try {
       await labelClient.labelDevice(device.id, label);
-      if (reviewedClearLabel !== null && focusIsHereOrNowhere()) labelActionsRef.current?.focus();
-      setEditing(false);
-      setReviewedClearLabel(null);
-      onChanged();
     } catch (caught: unknown) {
       setError(deviceLabelErrorMessage(caught));
-    } finally {
-      setPending(false);
+      setSaving(false);
+      onLabelWriting?.(false);
+      return;
     }
+    // The write is done before the editor closes and the list reloads, so
+    // the row's menu is back when focus returns to it.
+    setSaving(false);
+    onLabelWriting?.(false);
+    if (reviewedClearLabel !== null && focusIsHereOrNowhere()) labelActionsRef.current?.focus();
+    setEditing(false);
+    setReviewedClearLabel(null);
+    onChanged();
   }
 
   const menuItems: RowMenuItem[] = [
     ...(onViewEvidence ? [{ label: "View evidence", onSelect: onViewEvidence }] : []),
-    ...(canEdit ? [{ label: current === "" ? "Name…" : "Rename…", onSelect: () => { setDraft(current); setError(null); setEditing(true); } }] : []),
-    ...(canEdit && current !== "" ? [{ label: "Clear label", onSelect: () => { setError(null); setReviewedClearLabel(current); } }] : []),
+    ...(canEdit && !pending ? [{ label: current === "" ? "Name…" : "Rename…", onSelect: () => { setDraft(current); setError(null); setEditing(true); } }] : []),
+    ...(canEdit && !pending && current !== "" ? [{ label: "Clear label", onSelect: () => { setError(null); setReviewedClearLabel(current); } }] : []),
     ...(onMerge ? [{ label: "Group with another record…", onSelect: onMerge }] : []),
     ...(onSplit ? [{ label: "Separate an observation…", onSelect: onSplit }] : []),
   ];
@@ -395,7 +416,8 @@ function DeviceRow({ hidden = false, device, hints, deletionUncertain = false, l
           <>{onViewEvidence && reviewedClearLabel === null && !pending
             ? <button type="button" className="device-name-button" aria-describedby="device-open-hint" onClick={onViewEvidence}><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span></button>
             : <><strong>{deviceName(device)}</strong><span className="device-subtitle">{nameSourcePrefix(device)}{subtitle}</span></>}
-          {deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}</>
+          {deletionUncertain ? <span className="device-deletion-mark">Deletion may be in progress</span> : null}
+          {pending && reviewedClearLabel === null ? <span className="device-label-saving" role="status">Saving a label change…</span> : null}</>
         )}
         {error ? <div className="device-label-error" role="alert">{error}</div> : null}
       </td>
