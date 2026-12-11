@@ -521,6 +521,40 @@ describe("DevicesPage focus when the list changes", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
   });
 
+  it("reports a label write that fails after its row was shown again", async () => {
+    let fail: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<never>((_, reject) => { fail = () => reject(new SetupRequestError("controller_unavailable", "down", 503)); }));
+    const lamp = parseDeviceDetail({ scope_id: "scope.home", as_of: "2026-09-10T12:00:00Z", truncated: false, device: two("visible").devices[1], evidence: [] });
+    render(<DevicesPage devices={two("visible")} labelClient={client(labelDevice)} onChanged={vi.fn()} loadDetail={vi.fn(async () => lamp)} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Lamp/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Back to devices" }));
+    fail();
+    expect((await screen.findByRole("alert")).textContent).toContain("could not update this label");
+  });
+
+  it("still moves focus to the heading after a click on the field that had it", () => {
+    const { rerender } = render(<DevicesPage devices={two("visible")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Visible now/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Lamp/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const field = screen.getByLabelText("Device label for Lamp");
+    expect(document.activeElement).toBe(field);
+    fireEvent.mouseDown(field);
+    rerender(<DevicesPage devices={two("uncertain")} labelClient={client(vi.fn())} onChanged={vi.fn()} />);
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Devices on your network" }));
+  });
+
+  it("keeps the clear review and its progress when labels are the only action", () => {
+    render(<DevicesPage devices={two("visible")} labelClient={client(vi.fn(() => new Promise<never>(() => undefined)))} onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Clear label" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm clear label" }));
+    expect(screen.getByRole("button", { name: "Clearing…" })).toBeTruthy();
+  });
+
   it("leaves focus where the user moved it when a rename settles later", async () => {
     let finish: () => void = () => undefined;
     const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((resolve) => { finish = () => resolve({ device_id: "device.tv", user_label: "TV", changed: true }); }));

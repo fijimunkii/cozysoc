@@ -50,6 +50,15 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   // keeps this, not the row, because a row is unmounted while evidence is
   // open or after a return to the tab, and its guard must outlive that.
   const [labelWrites, setLabelWrites] = useState<ReadonlySet<string>>(() => new Set());
+  // The last label change error for each device, kept here for the same
+  // reason: a write that fails after its row was remounted still says so.
+  const [labelErrors, setLabelErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const markLabelError = (deviceID: string, message: string | null) => setLabelErrors((current) => {
+    if ((current.get(deviceID) ?? null) === message) return current;
+    const next = new Map(current);
+    if (message === null) next.delete(deviceID); else next.set(deviceID, message);
+    return next;
+  });
   const markLabelWrite = (deviceID: string, writing: boolean) => setLabelWrites((current) => {
     if (current.has(deviceID) === writing) return current;
     const next = new Set(current);
@@ -109,7 +118,10 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   });
   useEffect(() => {
     // A click anywhere forgets it; a control it focuses records itself again.
-    const click = () => { lastListFocus.current = null; };
+    // A click on the control that already has focus keeps it.
+    const click = (event: Event) => {
+      if (!(event.target instanceof Node && document.activeElement?.contains(event.target) === true)) lastListFocus.current = null;
+    };
     const away = (event: Event) => {
       if (event.target instanceof Node && listCard.current?.contains(event.target) !== true) lastListFocus.current = null;
     };
@@ -265,7 +277,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
               <tbody>
                 {/* Rows a filter leaves out stay mounted, hidden, so a label
                     change in progress keeps its state and its guard. */}
-                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} hidden={!matches(device)} labelWriting={labelWrites.has(device.id)} onLabelWriting={(writing) => markLabelWrite(device.id, writing)} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
+                {devices.devices.map((device) => <DeviceRow key={`${device.id}-${returns}`} hidden={!matches(device)} labelWriting={labelWrites.has(device.id)} onLabelWriting={(writing) => markLabelWrite(device.id, writing)} labelError={labelErrors.get(device.id)} onLabelError={(message) => markLabelError(device.id, message)} device={device} hints={addressHints} deletionUncertain={uncertainDeletions.has(device.id)} labelClient={canEditLabels ? labelClient : undefined} onChanged={canEditLabels ? onChanged : undefined} onViewEvidence={canViewEvidence ? () => void openDetail(device.id) : undefined}
                   listVersion={devices.as_of} onMerge={canMerge ? () => setFix({ kind: "merge", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} onSplit={canSplit ? () => setFix({ kind: "split", deviceID: device.id, returns, scopeID: devices.scope_id }) : undefined} />)}
               </tbody>
             </table>
@@ -298,7 +310,7 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   );
 }
 
-function DeviceRow({ hidden = false, labelWriting = false, onLabelWriting, device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { hidden?: boolean; labelWriting?: boolean; onLabelWriting?: (writing: boolean) => void; listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
+function DeviceRow({ hidden = false, labelWriting = false, onLabelWriting, labelError, onLabelError, device, hints, deletionUncertain = false, labelClient, onChanged, onViewEvidence, onMerge, onSplit, listVersion }: { hidden?: boolean; labelWriting?: boolean; onLabelWriting?: (writing: boolean) => void; labelError?: string | undefined; onLabelError?: (message: string | null) => void; listVersion?: string; device: DevicePresence; hints?: AddressHints | undefined; deletionUncertain?: boolean; labelClient?: DeviceLabelClient | undefined; onChanged?: (() => void) | undefined; onViewEvidence?: (() => void) | undefined; onMerge?: (() => void) | undefined; onSplit?: (() => void) | undefined }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   // A new list can move this row: an open menu closes rather than stay
@@ -315,7 +327,10 @@ function DeviceRow({ hidden = false, labelWriting = false, onLabelWriting, devic
   const [saving, setSaving] = useState(false);
   // A write this row started, or one started before it was last mounted.
   const pending = saving || labelWriting;
-  const [error, setError] = useState<string | null>(null);
+  // The page keeps the error when it gives one; a row on its own keeps it here.
+  const [localError, setLocalError] = useState<string | null>(null);
+  const error = onLabelError !== undefined ? labelError ?? null : localError;
+  const setError = onLabelError ?? setLocalError;
   const [reviewedClearLabel, setReviewedClearLabel] = useState<string | null>(null);
   const clearReviewRef = useRef<HTMLDivElement>(null);
   const labelActionsRef = useRef<HTMLTableCellElement>(null);
@@ -424,7 +439,7 @@ function DeviceRow({ hidden = false, labelWriting = false, onLabelWriting, devic
       <td><span className={`presence-pill presence-pill--${device.state}`}>{presenceLabel(device.state)}</span></td>
       <td className="device-time"><ColumnTime value={device.last_seen} withTime /></td>
       <td className="device-time device-time--day"><ColumnTime value={device.first_seen} withTime={false} /></td>
-      {menuItems.length > 0 ? (
+      {canEdit || menuItems.length > 0 ? (
         <td className="device-label-actions" ref={labelActionsRef} tabIndex={-1}>
           {showMenu ? <RowMenu label={`More actions for ${labelName}`} items={menuItems} open={menuOpen} setOpen={setMenuOpen} trigger={menuButtonRef} /> : null}
           {reviewedClearLabel !== null ? <div className="device-label-clear-review" role="group" aria-label="Clear label review" ref={clearReviewRef} tabIndex={-1}>
