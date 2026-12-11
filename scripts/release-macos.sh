@@ -300,11 +300,19 @@ fi
 # the Mac is locked. Display sleep locks the Mac, so keep the display awake
 # until this script exits, and check the profile now rather than after the
 # build.
-if [[ $dry_run -eq 0 ]]; then
+if [[ $dry_run -eq 1 ]]; then
+  printf 'dry run, skipped: xcrun notarytool history --keychain-profile %q\n' "$profile"
+else
   caffeinate -d -i -w $$ &
+  awake_pid=$!
   if ! notary_check=$(xcrun notarytool history --keychain-profile "$profile" 2>&1 >/dev/null); then
     echo "$notary_check" >&2
     refuse "notarytool cannot use the keychain profile $profile: unlock the Mac and check the network, or store it with xcrun notarytool store-credentials $profile"
+  fi
+  # A refused assertion makes caffeinate exit at once, which the background
+  # launch does not report; by now it has had the notarytool round trip to fail.
+  if ! kill -0 "$awake_pid" 2>/dev/null; then
+    refuse "caffeinate could not keep the display awake, so the Mac could lock and hide the notary profile mid-build"
   fi
 fi
 

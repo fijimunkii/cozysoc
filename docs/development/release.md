@@ -50,10 +50,12 @@ On an Apple Silicon Mac, not under Rosetta, as the maintainer and not as root:
   `security find-generic-password` does not list it, and nothing can read it
   while the Mac is locked. To check it, run
   `xcrun notarytool history --keychain-profile cozysoc-notary`. A
-  `No Keychain password item found` error from a profile that was stored means
-  the Mac was locked. Before building, the script checks the profile the same
-  way, and it keeps the display awake with `caffeinate -d -i` until it exits,
-  because display sleep locks the Mac.
+  `No Keychain password item found` error for a profile that was stored usually
+  means the Mac was locked; if it persists while the Mac is unlocked, the
+  profile was removed and must be stored again. Before building, the script
+  checks the profile the same way, and it keeps the display awake with
+  `caffeinate -d -i` until it exits, because display sleep locks the Mac. It
+  refuses to build if `caffeinate` cannot hold the display awake.
 - **Update key.** The EdDSA key of the current generation, `k1`, in the login
   keychain under the account `cozysoc-sparkle-k1`, with its public key in
   `SUPublicEDKey` (see [Update keys](#update-keys)).
