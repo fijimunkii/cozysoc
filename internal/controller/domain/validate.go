@@ -11,7 +11,23 @@ import (
 	"unicode"
 )
 
+// idPattern documents the ID grammar; validID implements it without the
+// regexp engine because evidence reads validate every stored ID.
 var idPattern = regexp.MustCompile(`^[a-z][a-z0-9._:-]{0,127}$`)
+
+// validID reports whether value matches idPattern.
+func validID(value string) bool {
+	if len(value) == 0 || len(value) > 128 || value[0] < 'a' || value[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(value); i++ {
+		c := value[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == ':' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 func ValidateNetworkScope(scope NetworkScope) error {
 	if err := validateID("network scope id", scope.ID); err != nil {
@@ -321,7 +337,7 @@ func validateRetention(retention RetentionClass) error {
 }
 
 func validateID(label, value string) error {
-	if !idPattern.MatchString(value) {
+	if !validID(value) {
 		return fmt.Errorf("invalid %s %q", label, value)
 	}
 	return nil

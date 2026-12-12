@@ -119,35 +119,58 @@ func readMixedDeviceActivity(ctx context.Context, tx *sql.Tx, now time.Time, q D
 		}
 		var batchCursor int64
 		first := true
-		for {
-			var b evidenceBatchCandidate
-			err := tx.QueryRowContext(ctx, activityCandidateBatchSQL, device.ID, q.ScopeID, q.AsOf.UnixNano(), historySince.UnixNano(), now.UnixNano(), first, batchCursor).Scan(&b.ID, &b.SourceID, &b.GroupID, &b.Entries, &b.NextExpiry, &b.FirstClaim, &b.LastClaim, &b.LastClaimExpiry, &b.Data, &b.Sensor, &b.Stream)
-			if errors.Is(err, sql.ErrNoRows) {
-				break
+		for done := false; !done; {
+			// Read up to activityDecodeChunk candidates, decode them in
+			// parallel, then check and use them in order. A read error or the
+			// batch budget running out stops the chunk where the one-at-a-time
+			// loop would have stopped, and is returned after the batches
+			// before it, so the read fails the same way.
+			chunk := make([]evidenceBatchCandidate, 0, activityDecodeChunk)
+			var stop error
+			for len(chunk) < activityDecodeChunk {
+				var b evidenceBatchCandidate
+				err := tx.QueryRowContext(ctx, activityCandidateBatchSQL, device.ID, q.ScopeID, q.AsOf.UnixNano(), historySince.UnixNano(), now.UnixNano(), first, batchCursor).Scan(&b.ID, &b.SourceID, &b.GroupID, &b.Entries, &b.NextExpiry, &b.FirstClaim, &b.LastClaim, &b.LastClaimExpiry, &b.Data, &b.Sensor, &b.Stream)
+				if errors.Is(err, sql.ErrNoRows) {
+					done = true
+					break
+				}
+				if err != nil {
+					stop = err
+					break
+				}
+				if budget.batches <= 0 {
+					stop = ErrEvidenceBatchQueryLimit
+					break
+				}
+				budget.batches--
+				chunk = append(chunk, b)
+				first, batchCursor = false, b.ID
 			}
-			if err != nil {
-				return DeviceActivityPage{}, err
-			}
-			if budget.batches <= 0 {
-				return DeviceActivityPage{}, ErrEvidenceBatchQueryLimit
-			}
-			budget.batches--
-			records, err := b.records(ctx, tx, q.ScopeID)
-			if err != nil {
-				return DeviceActivityPage{}, err
-			}
-			for _, record := range records {
-				row, ok, err := batchActivityRow(record, device.ID, now, historySince, q.AsOf)
+			decoded := decodeEvidenceBatchCandidates(chunk)
+			for i, b := range chunk {
+				if decoded[i].err != nil {
+					return DeviceActivityPage{}, decoded[i].err
+				}
+				records, err := b.verify(ctx, tx, q.ScopeID, decoded[i].records)
 				if err != nil {
 					return DeviceActivityPage{}, err
 				}
-				if ok {
-					if err := rows.add(row, budget); err != nil {
+				for _, record := range records {
+					row, ok, err := batchActivityRow(record, device.ID, now, historySince, q.AsOf)
+					if err != nil {
 						return DeviceActivityPage{}, err
 					}
+					if ok {
+						if err := rows.add(row, budget); err != nil {
+							return DeviceActivityPage{}, err
+						}
+					}
 				}
+				decoded[i] = decodedEvidenceBatch{}
 			}
-			first, batchCursor = false, b.ID
+			if stop != nil {
+				return DeviceActivityPage{}, stop
+			}
 		}
 		if len(splits.byObservation) != 0 {
 			for _, row := range rows.rows {
