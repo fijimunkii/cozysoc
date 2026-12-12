@@ -272,8 +272,10 @@ describe("App product navigation", () => {
       await act(async () => { lose(); await Promise.resolve(); });
       // It arrived while this card was up, so this card reads it out.
       expect(screen.getByText(warning).closest("[aria-live]")?.getAttribute("aria-live")).toBe("assertive");
-      // Seen in front, the warning raises no tab mark when its card is put
-      // back while another view is in front.
+      // Seen in front once it has had its time to be heard, the warning
+      // raises no tab mark when its card is put back while another view is
+      // in front.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
       fireEvent.click(screen.getByRole("tab", { name: "Status" }));
       await returnToTab();
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });

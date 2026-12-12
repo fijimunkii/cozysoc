@@ -32,8 +32,10 @@ const announcedBy = new Map<string, { by: "card" | "region"; at: number }>();
 const listeners = new Set<() => void>();
 let announcements = 0;
 export function wasAnnounced(id: string): boolean { return announcedBy.has(id); }
-// How long a polite announcement by the region is given to be read out
-// before what it announced may leave the region.
+// How long an announcement, by a card or by the region, is given to be read
+// out before it counts: until then, the notice may not leave the region, and
+// the announcement is taken back if what made it is taken down or can no
+// longer be heard.
 export const regionReadMS = 2000;
 // Whether an outcome has been read out, giving the region's polite
 // announcement its time first.
@@ -43,7 +45,7 @@ export function wasReadOut(id: string, now = Date.now()): boolean { return readO
 export function readOutIn(id: string, now = Date.now()): number {
   const record = announcedBy.get(id);
   if (record === undefined) return Infinity;
-  return record.by === "card" ? 0 : Math.max(0, record.at + regionReadMS - now);
+  return Math.max(0, record.at + regionReadMS - now);
 }
 export function noteAnnounced(id: string, by: "card" | "region"): void {
   if (announcedBy.has(id)) return;
@@ -53,9 +55,9 @@ export function noteAnnounced(id: string, by: "card" | "region"): void {
 }
 // A region's announcement is taken back if the region is taken down or can
 // no longer be read out before it has had its time, so it is made again.
-export function revokeUnheard(id: string, now = Date.now()): boolean {
+export function revokeUnheard(id: string, by: "card" | "region", now = Date.now()): boolean {
   const record = announcedBy.get(id);
-  if (record === undefined || record.by !== "region" || now - record.at >= regionReadMS) return false;
+  if (record === undefined || record.by !== by || now - record.at >= regionReadMS) return false;
   announcedBy.delete(id);
   announcements += 1;
   for (const listener of listeners) listener();
@@ -87,5 +89,7 @@ export function useOutcomeAnnouncement<R>(kept: CheckOutcome<R> | null, card: Re
     placed.current = kept.id;
     if (canBeHeard(card.current)) noteAnnounced(kept.id, "card");
   });
+  // Taken down before it could be heard, the card takes it back.
+  useLayoutEffect(() => () => { if (placed.current !== undefined) revokeUnheard(placed.current, "card"); }, []);
   return live;
 }

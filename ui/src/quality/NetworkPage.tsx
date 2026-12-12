@@ -133,6 +133,8 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
   // Whether the status region can be read out now.
   const [readable, setReadable] = useState(false);
   const region = useRef<HTMLDivElement>(null);
+  // When the region last stopped being readable.
+  const unreadableSince = useRef<number | undefined>(undefined);
   const returningRef = useRef(returning);
   returningRef.current = returning;
   useEffect(() => {
@@ -185,7 +187,9 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
       const next: Partial<Record<NetworkView, { key: string; text: string }[]>> = {};
       for (const [key, notice] of notices.current) if (!notice.seen) (next[notice.view] ??= []).push({ key, text: notice.text });
       setAlerts((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
-      setReadable(!returningRef.current() && canBeHeard(region.current));
+      const canRead = !returningRef.current() && canBeHeard(region.current);
+      if (!canRead) unreadableSince.current ??= now; else unreadableSince.current = undefined;
+      setReadable(canRead);
       clearTimeout(timer);
       if (soonest !== Infinity) timer = setTimeout(collect, soonest + 1);
     };
@@ -220,7 +224,7 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
     clearTimeout(seeLater.current);
     for (const key of listedHere.current) {
       const outcome = outcomeOf(key)?.slice("event:".length);
-      if (outcome !== undefined) revokeUnheard(outcome);
+      if (outcome !== undefined) revokeUnheard(outcome, "region");
     }
   }, []);
   const listed = unseen.flatMap((v) => alerts[v.id]!.filter((notice) => {
@@ -238,7 +242,9 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
       let taken = false;
       for (const key of [...listedHere.current]) {
         const outcome = outcomeOf(key)?.slice("event:".length);
-        if (outcome !== undefined && revokeUnheard(outcome)) { listedHere.current.delete(key); taken = true; }
+        // Measured from when it stopped being readable, not from now: a
+        // hidden tab's work can run long after.
+        if (outcome !== undefined && revokeUnheard(outcome, "region", unreadableSince.current ?? Date.now())) { listedHere.current.delete(key); taken = true; }
       }
       if (taken) relist((n) => n + 1);
       return;
