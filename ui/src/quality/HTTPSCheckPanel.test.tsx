@@ -4,6 +4,20 @@ import {RefreshTick} from "../auto-read";
 import {SetupRequestError} from "../setup/setup";
 import {HTTPSCheckPanel} from "./HTTPSCheckPanel";
 import {parseHTTPSReview,type HTTPSCheckClient,type HTTPSSelection} from "./https-check";
+
+// The notice read out assertively: the card's assertive live region when it
+// holds an outcome, or an alert.
+function alertNotice(): HTMLElement {
+  const live = document.querySelector<HTMLElement>("[aria-live=assertive]");
+  return live?.textContent ? live : screen.getByRole("alert");
+}
+// The notice read out politely: the card's polite live region when it holds
+// an outcome, or a status.
+function statusNotice(): HTMLElement {
+  const live = document.querySelector<HTMLElement>("[aria-live=polite]");
+  return live?.textContent ? live : screen.getByRole("status");
+}
+
 const start=new Date("2026-09-25T12:00:00Z");
 const selection:HTTPSSelection={selection_id:`https-selection.${"a".repeat(32)}`,settings:{endpoint:"192.168.50.53:443",server_name:"private.example",request_target:"/check?test=1",family:"ipv4",method:"HEAD",expected_status:204,destination_policy:"exact-endpoint"}};
 const second:HTTPSSelection={selection_id:`https-selection.${"c".repeat(32)}`,settings:{...selection.settings,endpoint:"192.168.50.54:443"}};
@@ -27,7 +41,7 @@ describe("HTTPS check consent panel",()=>{
   const client={reviewHTTPS:vi.fn(async()=>review()),decideHTTPS:vi.fn(async()=>blocked)};
   const load=vi.fn(async()=>[selection,second]);
   render(<HTTPSCheckPanel mode="live" client={client} loadSelections={load}/>);
-  expect(screen.getByRole("status").textContent).toBe("Reading saved HTTPS targets…");
+  expect(statusNotice().textContent).toBe("Reading saved HTTPS targets…");
   await settle();
   expect(load).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("button",{name:/load/i})).toBeNull();
@@ -58,7 +72,7 @@ describe("HTTPS check consent panel",()=>{
   const load=vi.fn<()=>Promise<HTTPSSelection[]>>().mockRejectedValueOnce(refusal("check_unavailable",503)).mockResolvedValue([selection]);
   render(<HTTPSCheckPanel mode="live" client={{reviewHTTPS:vi.fn(),decideHTTPS:vi.fn()}} loadSelections={load}/>);
   await settle();
-  expect(screen.getByRole("alert").textContent).toContain("Saved HTTPS targets could not be read");
+  expect(alertNotice().textContent).toContain("Saved HTTPS targets could not be read");
   expect(screen.queryByText(/private web message/)).toBeNull();
   await press("Try again");await settle();
   expect(load).toHaveBeenCalledTimes(2);
@@ -97,7 +111,7 @@ describe("HTTPS check consent panel",()=>{
   const client={reviewHTTPS:vi.fn(async()=>review()),decideHTTPS:vi.fn(async()=>{throw new Error("private path")})};
   const onChanged=vi.fn();
   await prepare(client,onChanged);await press("Approve one HTTPS check");
-  expect(screen.getByRole("alert").textContent).toContain("HTTPS traffic may have been sent");expect(screen.getByRole("alert").textContent).toContain("do not automatically retry");
+  expect(alertNotice().textContent).toContain("HTTPS traffic may have been sent");expect(alertNotice().textContent).toContain("do not automatically retry");
   expect(screen.queryByText(/private path/)).toBeNull();expect(client.decideHTTPS).toHaveBeenCalledTimes(1);
   expect(onChanged).toHaveBeenCalledTimes(1);
  });
@@ -105,15 +119,15 @@ describe("HTTPS check consent panel",()=>{
   for(const [code,status,text] of [["review_pending",409,"An earlier review is still pending"],["review_unavailable",412,"route and source could not be verified"],["check_unavailable",503,"A review is unavailable right now"]] as const){
    const client={reviewHTTPS:vi.fn(async()=>{throw refusal(code,status)}),decideHTTPS:vi.fn()};
    await prepare(client);
-   expect(screen.getByRole("alert").textContent).toContain(text);expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
+   expect(alertNotice().textContent).toContain(text);expect(alertNotice().textContent).toContain("No check was approved.");
    expect(screen.queryByText(/private web message/)).toBeNull();expect(client.decideHTTPS).not.toHaveBeenCalled();
    cleanup();
   }
   for(const [code,status,text] of [["check_unavailable",503,"HTTPS checks may be turned off for this controller"],["cooldown",409,"less than a minute ago"],["review_expired",409,"expired or changed"],["precondition_failed",412,"no longer valid"]] as const){
    const client={reviewHTTPS:vi.fn(async()=>review()),decideHTTPS:vi.fn(async()=>{throw refusal(code,status)})};
    await prepare(client);await press("Approve one HTTPS check");
-   expect(screen.getByRole("alert").textContent).toContain(text);expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
-   if(code==="check_unavailable")expect(screen.getByRole("alert").textContent).toContain("cozysoc controller checks set https on");
+   expect(alertNotice().textContent).toContain(text);expect(alertNotice().textContent).toContain("No check was approved.");
+   if(code==="check_unavailable")expect(alertNotice().textContent).toContain("cozysoc controller checks set https on");
    expect(client.decideHTTPS).toHaveBeenCalledTimes(1);
    cleanup();
   }
@@ -123,7 +137,7 @@ describe("HTTPS check consent panel",()=>{
   const client={reviewHTTPS:vi.fn(async()=>{throw refusal("invalid_selection",400)}),decideHTTPS:vi.fn()};
   render(<HTTPSCheckPanel mode="live" client={client} loadSelections={load}/>);
   await settle();await press("Review one-shot HTTPS check");await settle();
-  expect(screen.getByRole("alert").textContent).toContain("no longer available");
+  expect(alertNotice().textContent).toContain("no longer available");
   expect(load).toHaveBeenCalledTimes(2);
   expect((screen.getByLabelText("Saved HTTPS target") as HTMLSelectElement).value).toBe(second.selection_id);
  });

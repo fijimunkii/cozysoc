@@ -291,6 +291,8 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert");
     expect(region().textContent).toBe("");
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /^Run a check/ })); });
+    // Seen once it has had its time to be read out in the region.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
     await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
     // Seen, it marks nothing when its card is put back, or on another visit.
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "remount" })); });

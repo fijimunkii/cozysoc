@@ -40,6 +40,10 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged, outco
   const phase: Phase = kept ?? local;
   const card = useRef<HTMLElement>(null);
   const announce = useOutcomeAnnouncement(kept, card);
+  const outcomeNotice = kept === null || kept.kind === "running" ? null
+    : kept.kind === "unknown" ? <p data-network-event={kept.id}>The result could not be confirmed after approval. HTTPS traffic may have been sent. Inspect Recent HTTPS checks; do not automatically retry.</p>
+    : kept.kind === "result" ? <p data-network-event={kept.id}>{kept.result.outcome === "declined" ? "Check declined. No HTTPS request was approved." : <>Check outcome: {kept.result.outcome}. Run reference: {kept.result.run_id}. Recent HTTPS checks has the response and audit context. Another check requires a new review and approval.</>}</p>
+    : <CheckUnavailableNotice reason={kept.reason} check="https" event={kept.id} live={false} />;
   const busy = useRef(false), mounted = useRef(true);
   // While the saved list is in doubt nothing from it is shown.
   const items = state.kind === "ready" && !doubted ? state.data : null;
@@ -106,7 +110,7 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged, outco
       </form> : null}
     </div>
     {phase.kind === "reviewing" ? <p role="status">Checking current route and source without sending an HTTPS request…</p> : null}
-    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="https" event={phase.id} live={announce} /> : null}
+    {phase.kind === "unavailable" && kept === null ? <CheckUnavailableNotice reason={phase.reason} check="https" /> : null}
     {phase.kind === "review" ? <div role="group" aria-label="HTTPS check review">
       <p><strong>Review before sending:</strong> this is one selected numeric endpoint with an explicit TLS identity and exact HTTP request. The controller will recheck the route, source and settings before sending.</p>
       <dl className="local-quality-facts">
@@ -131,8 +135,13 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged, outco
     </div> : null}
     {kept !== null ? <p className="check-outcome-target">Last decision sent for {kept.target}.</p> : null}
     {phase.kind === "running" ? <p role="status">{phase.approve ? "Submitting this one approval and waiting for the audited result…" : "Submitting this decline…"}</p> : null}
-    {phase.kind === "unknown" ? <p role={announce ? "alert" : undefined} data-network-event={phase.id}>The result could not be confirmed after approval. HTTPS traffic may have been sent. Inspect Recent HTTPS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role={announce ? "status" : undefined} data-network-event={phase.id}>{phase.result.outcome === "declined" ? "Check declined. No HTTPS request was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent HTTPS checks has the response and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {/* Live regions that are there from the start, so an outcome that
+        arrives while this card is up is a change to them, and read out. One
+        the card was put back with, or that was read out elsewhere, is shown
+        outside them. */}
+    <div aria-live="assertive">{announce && outcomeNotice !== null && kept?.kind !== "result" ? outcomeNotice : null}</div>
+    <div aria-live="polite">{announce && kept?.kind === "result" ? outcomeNotice : null}</div>
+    {!announce ? outcomeNotice : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>A single response or timeout does not prove internet health, security or full network coverage. An unexpected HTTP status is still a received response, not packet loss.</p>

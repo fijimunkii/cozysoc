@@ -271,7 +271,7 @@ describe("App product navigation", () => {
       // The answer is lost after the card started over; the new card says so.
       await act(async () => { lose(); await Promise.resolve(); });
       // It arrived while this card was up, so this card reads it out.
-      expect(screen.getByText(warning).getAttribute("role")).toBe("alert");
+      expect(screen.getByText(warning).closest("[aria-live]")?.getAttribute("aria-live")).toBe("assertive");
       // Seen in front, the warning raises no tab mark when its card is put
       // back while another view is in front.
       fireEvent.click(screen.getByRole("tab", { name: "Status" }));
@@ -280,7 +280,7 @@ describe("App product navigation", () => {
       expect(screen.getByRole("tab", { name: "Run a check" }).textContent).toBe("Run a check");
       fireEvent.click(screen.getByRole("tab", { name: "Run a check" }));
       // Put back with the warning, the card shows it without reading it out again.
-      expect(screen.getByText(warning).getAttribute("role")).toBeNull();
+      expect(screen.getByText(warning).closest("[aria-live]")).toBeNull();
       // A new review clears it, and a review never outlives a return.
       fireEvent.change(screen.getByLabelText("Selected gateway address"), { target: { value: "192.168.50.1" } });
       fireEvent.click(screen.getByRole("button", { name: "Review one-shot check" }));
@@ -312,9 +312,9 @@ describe("App product navigation", () => {
       // Network is back on Status; the refusal, not yet seen, marks Run a check.
       await waitFor(() => expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert"));
       fireEvent.click(screen.getByRole("tab", { name: /^Run a check/ }));
-      expect(screen.getByText(/No check was approved\.$/)).toBeTruthy();
+      expect(document.querySelector(".gateway-check")!.textContent).toMatch(/No check was approved\./);
       await returnToTab();
-      expect(screen.getByText(/No check was approved\.$/)).toBeTruthy();
+      expect(document.querySelector(".gateway-check")!.textContent).toMatch(/No check was approved\./);
     });
   });
 

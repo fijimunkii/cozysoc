@@ -47,6 +47,10 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
   const phase: Phase = kept ?? local;
   const card = useRef<HTMLElement>(null);
   const announce = useOutcomeAnnouncement(kept, card);
+  const outcomeNotice = kept === null || kept.kind === "running" ? null
+    : kept.kind === "unknown" ? <p data-network-event={kept.id}>The result could not be confirmed after approval. Traffic may have been sent. Inspect Recent gateway checks; do not automatically retry.</p>
+    : kept.kind === "result" ? <ResultDetails result={kept.result} event={kept.id} />
+    : <CheckUnavailableNotice reason={kept.reason} check="gateway" event={kept.id} live={false} />;
   const [reviewInvalid, setReviewInvalid] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(true);
@@ -118,7 +122,7 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
     </form>
     {typed === null && suggested !== "" ? <p className="gateway-target-suggestion">Filled in with the gateway your automatic checks use. Change it to check another address.</p> : null}
     {phase.kind === "reviewing" ? <p role="status">Checking local route and source without sending a probe…</p> : null}
-    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="gateway" event={phase.id} live={announce} /> : null}
+    {phase.kind === "unavailable" && kept === null ? <CheckUnavailableNotice reason={phase.reason} check="gateway" /> : null}
     {phase.kind === "review" ? <div role="group" aria-label="Gateway check review">
       <p><strong>Review before sending:</strong> the controller selected these details at one point in time. The destination has not been verified as your gateway.</p>
       <dl className="local-quality-facts">
@@ -136,8 +140,13 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
     </div> : null}
     {kept !== null ? <p className="check-outcome-target">Last decision sent for {kept.target}.</p> : null}
     {phase.kind === "running" ? <p role="status">{phase.approve ? "Submitting this one approval and waiting for the audited result…" : "Submitting this decline…"}</p> : null}
-    {phase.kind === "unknown" ? <p role={announce ? "alert" : undefined} data-network-event={phase.id}>The result could not be confirmed after approval. Traffic may have been sent. Inspect Recent gateway checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <ResultDetails result={phase.result} event={phase.id} live={announce} /> : null}
+    {/* Live regions that are there from the start, so an outcome that
+        arrives while this card is up is a change to them, and read out. One
+        the card was put back with, or that was read out elsewhere, is shown
+        outside them. */}
+    <div aria-live="assertive">{announce && outcomeNotice !== null && kept?.kind !== "result" ? outcomeNotice : null}</div>
+    <div aria-live="polite">{announce && kept?.kind === "result" ? outcomeNotice : null}</div>
+    {!announce ? outcomeNotice : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>A reply measures only this selected target during this check. Missing replies alone do not prove a gateway, DNS, internet or security failure. This check does not expand monitoring coverage.</p>
@@ -146,10 +155,10 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
   </section>;
 }
 
-function ResultDetails({ result, event, live }: { result: GatewayCheckResult; event: string; live: boolean }) {
-  if (result.outcome === "declined") return <p role={live ? "status" : undefined} data-network-event={event}>Check declined. No active check was approved.</p>;
+function ResultDetails({ result, event }: { result: GatewayCheckResult; event: string }) {
+  if (result.outcome === "declined") return <p data-network-event={event}>Check declined. No active check was approved.</p>;
   const m = result.measurement;
-  return <div role={live ? "status" : undefined} data-network-event={event}>
+  return <div data-network-event={event}>
     <p><strong>Check outcome:</strong> {result.outcome}. This is execution state, not an internet or security verdict.</p>
     {m ? <p>{m.complete ? "Complete sample" : "Partial sample"}: {m.accepted_requests} accepted requests, {m.replies} replies, {m.timeouts} timeouts. {m.mean_rtt_ns === undefined ? "Mean round-trip time unknown." : `Mean round-trip time ${(m.mean_rtt_ns / 1000000).toFixed(3)} ms.`}</p> : <p>No usable connectivity measurement was returned.</p>}
     <p>Run reference: {result.run_id}. Recent gateway checks has the audit context. Another check requires a separate review and approval.</p>

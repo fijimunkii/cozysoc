@@ -7,6 +7,20 @@ import { ResolverSettingsPanel } from "./ResolverSettingsPanel";
 import { resolverTargetsDoubt } from "./target-doubts";
 import { parseResolverReview, type ResolverCheckClient, type ResolverSelection } from "./resolver-check";
 
+// The notice read out assertively: the card's assertive live region when it
+// holds an outcome, or an alert.
+function alertNotice(): HTMLElement {
+  const live = document.querySelector<HTMLElement>("[aria-live=assertive]");
+  return live?.textContent ? live : screen.getByRole("alert");
+}
+// The notice read out politely: the card's polite live region when it holds
+// an outcome, or a status.
+function statusNotice(): HTMLElement {
+  const live = document.querySelector<HTMLElement>("[aria-live=polite]");
+  return live?.textContent ? live : screen.getByRole("status");
+}
+
+
 const start = new Date("2026-09-25T12:00:00Z");
 const selection: ResolverSelection = { selection_id:`selection.${"a".repeat(32)}`, settings:{ endpoint:"192.168.50.53:53", name:"example.invalid.", family:"ipv4", transport:"udp", query_type:"A", expect:"answer", destination_scope:"enrolled-prefix" } };
 const second: ResolverSelection = { selection_id:`selection.${"c".repeat(32)}`, settings:{ ...selection.settings, endpoint:"192.168.50.54:53" } };
@@ -72,7 +86,7 @@ describe("resolver check consent panel",()=>{
     const client={reviewResolver:vi.fn(async()=>review()),decideResolver:vi.fn(async()=>completed)};
     const load=vi.fn(async()=>[selection, second]);
     render(<ResolverCheckPanel mode="live" client={client} loadSelections={load}/>);
-    expect(screen.getByRole("status").textContent).toBe("Reading saved DNS targets…");
+    expect(statusNotice().textContent).toBe("Reading saved DNS targets…");
     await settle();
     expect(load).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button",{name:/load/i})).toBeNull();
@@ -110,7 +124,7 @@ describe("resolver check consent panel",()=>{
     const load=vi.fn<()=>Promise<ResolverSelection[]>>().mockRejectedValueOnce(refusal("check_unavailable",503)).mockResolvedValue([selection]);
     render(<ResolverCheckPanel mode="live" client={{reviewResolver:vi.fn(),decideResolver:vi.fn()}} loadSelections={load}/>);
     await settle();
-    expect(screen.getByRole("alert").textContent).toContain("Saved DNS targets could not be read");
+    expect(alertNotice().textContent).toContain("Saved DNS targets could not be read");
     expect(screen.queryByText(/private web message/)).toBeNull();
     expect(screen.queryByRole("button",{name:"Review one-shot DNS check"})).toBeNull();
     await press("Try again"); await settle();
@@ -150,8 +164,8 @@ describe("resolver check consent panel",()=>{
     const onChanged=vi.fn();
     await prepare(client,onChanged);
     await press("Approve one DNS check");
-    expect(screen.getByRole("alert").textContent).toContain("DNS traffic may have been sent");
-    expect(screen.getByRole("alert").textContent).toContain("do not automatically retry");
+    expect(alertNotice().textContent).toContain("DNS traffic may have been sent");
+    expect(alertNotice().textContent).toContain("do not automatically retry");
     expect(screen.queryByText(/private path/)).toBeNull();
     expect(client.decideResolver).toHaveBeenCalledTimes(1);
     expect(onChanged).toHaveBeenCalledTimes(1);
@@ -160,7 +174,7 @@ describe("resolver check consent panel",()=>{
     const client={reviewResolver:vi.fn(async()=>review()),decideResolver:vi.fn(async()=>{throw refusal("outcome_unknown",503)})};
     await prepare(client);
     await press("Approve one DNS check");
-    expect(screen.getByRole("alert").textContent).toContain("DNS traffic may have been sent");
+    expect(alertNotice().textContent).toContain("DNS traffic may have been sent");
   });
   it("names each reason a review is refused, without the web service's own text",async()=>{
     for (const [code,status,text] of [
@@ -172,8 +186,8 @@ describe("resolver check consent panel",()=>{
     ] as const) {
       const client={reviewResolver:vi.fn(async()=>{throw refusal(code,status)}),decideResolver:vi.fn()};
       await prepare(client);
-      expect(screen.getByRole("alert").textContent).toContain(text);
-      expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
+      expect(alertNotice().textContent).toContain(text);
+      expect(alertNotice().textContent).toContain("No check was approved.");
       expect(screen.queryByText(/private web message/)).toBeNull();
       expect(client.decideResolver).not.toHaveBeenCalled();
       cleanup();
@@ -185,7 +199,7 @@ describe("resolver check consent panel",()=>{
     render(<ResolverCheckPanel mode="live" client={client} loadSelections={load}/>);
     await settle();
     await press("Review one-shot DNS check"); await settle();
-    expect(screen.getByRole("alert").textContent).toContain("no longer available");
+    expect(alertNotice().textContent).toContain("no longer available");
     expect(load).toHaveBeenCalledTimes(2);
     expect((screen.getByLabelText("Saved DNS target") as HTMLSelectElement).value).toBe(second.selection_id);
   });
@@ -202,9 +216,9 @@ describe("resolver check consent panel",()=>{
       const onChanged=vi.fn();
       await prepare(client,onChanged);
       await press("Approve one DNS check");
-      expect(screen.getByRole("alert").textContent).toContain(text);
-      expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
-      if (code==="check_unavailable") expect(screen.getByRole("alert").textContent).toContain("cozysoc controller checks set resolver on");
+      expect(alertNotice().textContent).toContain(text);
+      expect(alertNotice().textContent).toContain("No check was approved.");
+      if (code==="check_unavailable") expect(alertNotice().textContent).toContain("cozysoc controller checks set resolver on");
       expect(screen.queryByText(/private web message/)).toBeNull();
       expect(client.decideResolver).toHaveBeenCalledTimes(1);
       expect(onChanged).not.toHaveBeenCalled();

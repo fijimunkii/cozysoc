@@ -28,13 +28,26 @@ export function useCheckOutcome<R>(kept: CheckOutcome<R> | null | undefined, kee
 // Outcomes already read out to the person, and where: by the card the
 // outcome arrived in, or by the Network page's own status region. Each is
 // read out once, however often its card or page is put back.
-const announcedBy = new Map<string, "card" | "region">();
+const announcedBy = new Map<string, { by: "card" | "region"; at: number }>();
 const listeners = new Set<() => void>();
 let announcements = 0;
 export function wasAnnounced(id: string): boolean { return announcedBy.has(id); }
+// How long a polite announcement by the region is given to be read out
+// before what it announced may leave the region.
+export const regionReadMS = 2000;
+// Whether an outcome has been read out, giving the region's polite
+// announcement its time first.
+export function wasReadOut(id: string, now = Date.now()): boolean { return readOutIn(id, now) === 0; }
+// How long until an outcome counts as read out: 0 once it does, Infinity
+// while it has not been announced at all.
+export function readOutIn(id: string, now = Date.now()): number {
+  const record = announcedBy.get(id);
+  if (record === undefined) return Infinity;
+  return record.by === "card" ? 0 : Math.max(0, record.at + regionReadMS - now);
+}
 export function noteAnnounced(id: string, by: "card" | "region"): void {
   if (announcedBy.has(id)) return;
-  announcedBy.set(id, by);
+  announcedBy.set(id, { by, at: Date.now() });
   announcements += 1;
   for (const listener of listeners) listener();
 }
@@ -54,7 +67,7 @@ export function useOutcomeAnnouncement<R>(kept: CheckOutcome<R> | null, card: Re
   useSyncExternalStore(subscribe, () => announcements);
   const [atMount] = useState(() => kept?.id);
   // With no outcome kept, the card's own notices are live as always.
-  const live = kept === null || (kept.id !== atMount && announcedBy.get(kept.id) !== "region");
+  const live = kept === null || (kept.id !== atMount && announcedBy.get(kept.id)?.by !== "region");
   useLayoutEffect(() => {
     if (kept !== null && kept.kind !== "running" && live && canBeHeard(card.current)) noteAnnounced(kept.id, "card");
   });

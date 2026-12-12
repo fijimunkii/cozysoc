@@ -6,7 +6,7 @@ import { shortTime } from "./ConnectionSummary";
 import { loadGatewayHistoryFromWeb, type GatewayHistory, type GatewayHistoryLoader } from "./gateway-history";
 import { loadHTTPSHistoryFromWeb, type HTTPSHistory, type HTTPSHistoryLoader } from "./https-history";
 import { loadResolverHistoryFromWeb, type ResolverHistory, type ResolverHistoryLoader } from "./resolver-history";
-import { canBeHeard, noteAnnounced, wasAnnounced } from "./check-outcome";
+import { canBeHeard, noteAnnounced, readOutIn, regionReadMS, wasAnnounced } from "./check-outcome";
 import "./network-page.css";
 
 export type NetworkView = "status" | "run" | "targets" | "history";
@@ -162,9 +162,14 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
         // is shown again, before the read that follows has made the page
         // live: until then the page is about to be made inert.
         // An outcome is seen only once it has been read out, by its card or
-        // by the region below, so one put back in front is read out first.
+        // by the region below, so one put back in front is read out first,
+        // and has stayed in the region long enough to be heard.
         const outcome = outcomeOf(key)?.slice("event:".length);
-        if (notice.view === front.current && present.has(key) && !returningRef.current() && canBeHeard(panels.current[notice.view] ?? null) && (outcome === undefined || wasAnnounced(outcome))) {
+        const visible = notice.view === front.current && present.has(key) && !returningRef.current() && canBeHeard(panels.current[notice.view] ?? null);
+        const wait = outcome === undefined ? 0 : readOutIn(outcome, now);
+        // Shown before it has had its time in the region: look again then.
+        if (visible && wait > 0 && wait !== Infinity) soonest = Math.min(soonest, wait);
+        if (visible && wait === 0) {
           notice.seen = true;
           if (outcome !== undefined) seenOutcomes.add(outcome);
         }
@@ -215,6 +220,9 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
     return readable && (outcome === undefined || !wasAnnounced(outcome));
   }).map((notice) => ({ view: v, notice })));
   useEffect(() => {
+    // A notice that has left the region is listed afresh if it comes back.
+    const current = new Set(listed.map(({ notice }) => notice.key));
+    for (const key of [...listedHere.current]) if (!current.has(key)) listedHere.current.delete(key);
     let fresh = false;
     for (const { notice } of listed) {
       if (listedHere.current.has(notice.key)) continue;
@@ -226,7 +234,7 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
     // had a moment to be read, and then leaves the region.
     if (!fresh) return;
     clearTimeout(seeLater.current);
-    seeLater.current = setTimeout(() => collectRef.current(), 2000);
+    seeLater.current = setTimeout(() => collectRef.current(), regionReadMS + 1);
   });
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
