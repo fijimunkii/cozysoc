@@ -4,6 +4,15 @@ import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { GatewayCheckPanel } from "./GatewayCheckPanel";
 import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClient } from "./gateway-check";
+import { noteAnnounced, outcomeID, wasAnnounced } from "./check-outcome";
+
+// The notice read out assertively: the card's assertive live region when it
+// holds an outcome, or an alert.
+function alertNotice(): HTMLElement {
+  const live = document.querySelector<HTMLElement>("[aria-live=assertive]");
+  return live?.textContent ? live : screen.getByRole("alert");
+}
+
 
 const start = new Date("2026-09-25T12:00:00Z");
 const review = () => parseGatewayCheckReview({
@@ -27,6 +36,83 @@ async function prepare(client: GatewayCheckClient, onChanged?: () => void) {
 }
 
 describe("gateway check consent panel", () => {
+  it("reads out an outcome that arrives while it is up, and not one it is put back with", () => {
+    const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+    const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+    const card = (kept: typeof outcome | null) => <GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} />;
+    const first = render(card(null));
+    // The live region is there, empty, before the outcome arrives in it.
+    const region = document.querySelector("[aria-live=assertive]")!;
+    expect(region.textContent).toBe("");
+    first.rerender(card(outcome));
+    expect(document.querySelector("[aria-live=assertive]")).toBe(region);
+    expect(screen.getByText(/^The result could not be confirmed/).closest("[aria-live]")?.getAttribute("aria-live")).toBe("assertive");
+    first.unmount();
+    // Put back with it, the card shows it without reading it out again.
+    render(card(outcome));
+    expect(screen.getByText(/^The result could not be confirmed/).closest("[aria-live]")).toBeNull();
+    expect(screen.getByText("Last decision sent for 192.168.50.1.")).toBeTruthy();
+  });
+
+  it("stops reading out an outcome once the Network page has read it out", () => {
+    const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+    const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+    const card = (kept: typeof outcome | null) => <div hidden><GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} /></div>;
+    const { rerender } = render(card(null));
+    rerender(card(outcome));
+    const warning = () => document.querySelector("[data-network-event^=outcome-]")!;
+    expect(warning().closest("[aria-live]")?.getAttribute("aria-live")).toBe("assertive");
+    act(() => { noteAnnounced(outcome.id, "region"); });
+    expect(warning().closest("[aria-live]")).toBeNull();
+  });
+
+  it("does not count an outcome as read out when it arrived while the card was hidden", () => {
+    const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+    const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+    const card = (kept: typeof outcome | null, hidden: boolean) => <div hidden={hidden}><GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} /></div>;
+    const { rerender } = render(card(null, true));
+    rerender(card(outcome, true));
+    // Shown later with the warning already in it: nothing was read out.
+    rerender(card(outcome, false));
+    expect(wasAnnounced(outcome.id)).toBe(false);
+  });
+
+  it("takes back an outcome it read out if it is taken down before that could be heard", () => {
+    const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+    const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+    const card = (kept: typeof outcome | null) => <GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} />;
+    const { rerender, unmount } = render(card(null));
+    rerender(card(outcome));
+    expect(wasAnnounced(outcome.id)).toBe(true);
+    unmount();
+    expect(wasAnnounced(outcome.id)).toBe(false);
+  });
+
+  it("takes back an outcome it read out if the browser tab is hidden before that could be heard", () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+      const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+      const card = (kept: typeof outcome | null) => <GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} />;
+      const { rerender } = render(card(null));
+      rerender(card(outcome));
+      expect(wasAnnounced(outcome.id)).toBe(true);
+      visibility.mockReturnValue("hidden");
+      act(() => { fireEvent(document, new Event("visibilitychange")); });
+      expect(wasAnnounced(outcome.id)).toBe(false);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it("says a decline, not an approval, is on its way", async () => {
+    await prepare({ reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(() => new Promise<never>(() => undefined)) });
+    await press("Decline check");
+    expect(screen.getByText("Submitting this decline…")).toBeTruthy();
+    expect(screen.queryByText(/^Submitting this one approval/)).toBeNull();
+    expect(screen.getByText("Last decision sent for 192.168.50.1.")).toBeTruthy();
+  });
+
   it("requires a separate approval after showing source, budget, privacy and limits", async () => {
     const client = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => blocked()) };
     await prepare(client);
@@ -54,7 +140,7 @@ describe("gateway check consent panel", () => {
     const client = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => { throw new Error("private diagnostic"); }) };
     await prepare(client);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Approve one check to 192.168.50.1" })); });
-    expect(screen.getByRole("alert").textContent).toContain("Traffic may have been sent");
+    expect(alertNotice().textContent).toContain("Traffic may have been sent");
     expect(screen.queryByText(/private diagnostic/)).toBeNull();
     expect(client.decideGateway).toHaveBeenCalledTimes(1);
   });
@@ -98,8 +184,8 @@ describe("gateway check consent panel", () => {
     ] as const) {
       const client = { reviewGateway: vi.fn(async () => { throw refusal(code, status); }), decideGateway: vi.fn() };
       await prepare(client);
-      expect(screen.getByRole("alert").textContent).toContain(text);
-      expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
+      expect(alertNotice().textContent).toContain(text);
+      expect(alertNotice().textContent).toContain("No check was approved.");
       expect(screen.queryByText(/private web message/)).toBeNull();
       expect(client.decideGateway).not.toHaveBeenCalled();
       cleanup();
@@ -117,9 +203,9 @@ describe("gateway check consent panel", () => {
       const onChanged = vi.fn();
       await prepare(client, onChanged);
       await press("Approve one check to 192.168.50.1");
-      expect(screen.getByRole("alert").textContent).toContain(text);
-      expect(screen.getByRole("alert").textContent).toContain("No check was approved.");
-      if (code === "check_unavailable") expect(screen.getByRole("alert").textContent).toContain("cozysoc controller checks set gateway on");
+      expect(alertNotice().textContent).toContain(text);
+      expect(alertNotice().textContent).toContain("No check was approved.");
+      if (code === "check_unavailable") expect(alertNotice().textContent).toContain("cozysoc controller checks set gateway on");
       expect(client.decideGateway).toHaveBeenCalledTimes(1);
       expect(onChanged).not.toHaveBeenCalled();
       cleanup();

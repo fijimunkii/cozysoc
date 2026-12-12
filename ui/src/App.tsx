@@ -32,11 +32,12 @@ import { GatewayHistoryPanel } from "./quality/GatewayHistoryPanel";
 import { GatewayCheckPanel } from "./quality/GatewayCheckPanel";
 import { ResolverCheckPanel } from "./quality/ResolverCheckPanel";
 import { ResolverSettingsPanel } from "./quality/ResolverSettingsPanel";
-import { type ResolverCheckClient } from "./quality/resolver-check";
+import { type ResolverCheckClient, type ResolverCheckResult } from "./quality/resolver-check";
 import { HTTPSCheckPanel } from "./quality/HTTPSCheckPanel";
 import { HTTPSSettingsPanel } from "./quality/HTTPSSettingsPanel";
-import { type HTTPSCheckClient } from "./quality/https-check";
-import { type GatewayCheckClient } from "./quality/gateway-check";
+import { type HTTPSCheckClient, type HTTPSCheckResult } from "./quality/https-check";
+import { type GatewayCheckClient, type GatewayCheckResult } from "./quality/gateway-check";
+import type { CheckOutcome } from "./quality/check-outcome";
 import { loadGatewayHistoryFromWeb, type GatewayHistoryLoader } from "./quality/gateway-history";
 import { AutomaticChecksPanel } from "./quality/AutomaticChecksPanel";
 import { loadAutomaticStatusFromWeb, type AutomaticControlClient, type AutomaticStatusLoader } from "./quality/automatic-checks";
@@ -154,6 +155,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const [tabReturns, setTabReturns] = useState(0);
   // The tab came back and the cards keyed by tabReturns have not started over yet.
   const returnPending = useRef(false);
+  const isReturning = useCallback(() => returnPending.current, []);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
   // view a read has just published even before it is rendered.
@@ -169,6 +171,12 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // Label changes still being saved, and their errors, outlive the Devices
   // page, so leaving it mid-save cannot open a second change to that label.
   const [deviceLabels, setDeviceLabels] = useState<DeviceLabelMemory>(emptyDeviceLabelMemory);
+  // The outcome of the last decision sent from each check card outlives the
+  // card, which starts over on a return to the tab and is taken down with
+  // its page, so a warning that traffic may have been sent is never lost.
+  const [gatewayOutcome, setGatewayOutcome] = useState<CheckOutcome<GatewayCheckResult> | null>(null);
+  const [resolverOutcome, setResolverOutcome] = useState<CheckOutcome<ResolverCheckResult> | null>(null);
+  const [httpsOutcome, setHTTPSOutcome] = useState<CheckOutcome<HTTPSCheckResult> | null>(null);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef<Page>(page);
   // The read in flight, if any. interrupted means the page was hidden or shown
@@ -376,7 +384,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             shown. Sending a check is still a separate, reviewed step in the
             cards that offer one. */}
         {activeData && page === "network" ? (
-          <NetworkPage live={live} view={networkView} onView={setNetworkView}
+          <NetworkPage live={live} returning={isReturning} view={networkView} onView={setNetworkView}
             status={<>
               <AutomaticChecksPanel key={`automatic-${quality}-${tabReturns}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
               <NetworkCharts key={`charts-${quality}`} mode={quality} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} loadHTTPS={loadHTTPSHistory} />
@@ -386,9 +394,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
               </div>
             </>}
             run={<div className="network-grid">
-              <GatewayCheckPanel key={`gateway-check-${quality}-${tabReturns}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} />
-              <ResolverCheckPanel key={`resolver-check-${quality}-${tabReturns}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} />
-              <HTTPSCheckPanel key={`https-check-${quality}-${tabReturns}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} />
+              <GatewayCheckPanel key={`gateway-check-${quality}-${tabReturns}`} mode={quality} client={liveGatewayCheckClient} onChanged={retryLive} suggestTarget={suggestGateway} outcome={gatewayOutcome} keepOutcome={setGatewayOutcome} />
+              <ResolverCheckPanel key={`resolver-check-${quality}-${tabReturns}`} mode={quality} client={liveResolverCheckClient} onChanged={retryLive} outcome={resolverOutcome} keepOutcome={setResolverOutcome} />
+              <HTTPSCheckPanel key={`https-check-${quality}-${tabReturns}`} mode={quality} client={liveHTTPSCheckClient} onChanged={retryLive} outcome={httpsOutcome} keepOutcome={setHTTPSOutcome} />
             </div>}
             targets={live ? <div className="network-grid">
               <ResolverSettingsPanel key={`resolver-targets-${tabReturns}`} client={liveResolverSettingsClient} onChanged={retryLive} />

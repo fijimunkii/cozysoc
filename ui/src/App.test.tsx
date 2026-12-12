@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import type { AppData } from "./app-data";
 import { App } from "./App";
@@ -8,8 +8,9 @@ import { parseCoverageBundle } from "./coverage/bundle";
 import { parseDeviceList } from "./devices/devices";
 import { demoCoverageRaw } from "./demo/coverage";
 import { demoCapabilitiesRaw, demoStatusRaw } from "./demo/tools";
-import { parseNetworkList } from "./setup/setup";
+import { parseNetworkList, SetupRequestError } from "./setup/setup";
 import { parseToolsSnapshot } from "./tools/tools";
+import { parseGatewayCheckReview } from "./quality/gateway-check";
 import type { AutomaticStatus } from "./quality/automatic-checks";
 import { diagnosisFixture } from "./quality/diagnosis-fixtures.test-helper";
 import { historyFixture } from "./quality/history-fixtures.test-helper";
@@ -217,6 +218,106 @@ describe("App product navigation", () => {
     } finally {
       visibility.mockRestore();
     }
+  });
+
+  describe("a check's outcome", () => {
+    const review = () => { const now = Date.now(); return parseGatewayCheckReview({
+      review_id: "a".repeat(43), created_at: new Date(now).toISOString(), expires_at: new Date(now + 30000).toISOString(),
+      target: "192.168.50.1", source: "192.168.50.23", interface_name: "en0", interface_index: 4,
+      prefixes: ["192.168.50.0/24"], budget: { max_attempts: 3, min_interval_ms: 1000, attempt_timeout_ms: 1000,
+        total_timeout_ms: 5000, payload_bytes: 32, max_icmp_request_bytes: 120, max_concurrent_runs: 1, min_run_interval_ms: 60000 } }); };
+    const warning = /^The result could not be confirmed after approval\. Traffic may have been sent\./;
+    // Each live read answers with what the test hands it.
+    function setup(decide: () => Promise<never>) {
+      let answer: () => Promise<AppData> = async () => liveData;
+      const loadData = vi.fn(() => answer());
+      const gateway = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(decide) };
+      render(<App loadData={loadData} gatewayCheckClient={gateway} loadAutomaticStatus={async () => ({ state: "off" as const, resolver_included: false })} loadGatewayHistory={async () => historyFixture()}
+        loadResolverHistory={async () => resolverHistoryFixture()} loadHTTPSHistory={async () => httpsHistoryFixture()} loadQualityDiagnosis={async () => diagnosisFixture()}
+        loadLocalQuality={async () => ({ enrolled: false as const, as_of: "2026-09-10T12:00:00Z" })} loadArrivalFindings={async () => ({ as_of: "2026-09-10T01:00:00Z", items: [], truncated: false })} />);
+      return { gateway, loadData, answerWith: (next: () => Promise<AppData>) => { answer = next; } };
+    }
+    async function approve() {
+      await screen.findByRole("status", { name: "Live controller data" });
+      fireEvent.click(screen.getByRole("button", { name: "Network" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Run a check" }));
+      fireEvent.change(screen.getByLabelText("Selected gateway address"), { target: { value: "192.168.50.1" } });
+      fireEvent.click(screen.getByRole("button", { name: "Review one-shot check" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Approve one check to 192.168.50.1" }));
+      expect(screen.getByText(/^Submitting this one approval/)).toBeTruthy();
+    }
+    let visibility: Mock<() => DocumentVisibilityState>;
+    const away = () => { visibility.mockReturnValue("hidden"); fireEvent(document, new Event("visibilitychange")); visibility.mockReturnValue("visible"); fireEvent(document, new Event("visibilitychange")); };
+    async function returnToTab() {
+      away();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      await waitFor(() => expect(document.querySelector(".app-content")?.hasAttribute("inert") ?? false).toBe(false));
+    }
+    beforeEach(() => { visibility = vi.spyOn(document, "visibilityState", "get"); });
+    afterEach(() => { visibility.mockRestore(); });
+
+    it("outlives the check card starting over on a return while the check is still running", async () => {
+      let lose: () => void = () => undefined;
+      const { gateway } = setup(() => new Promise<never>((_resolve, reject) => { lose = () => reject(new Error("lost")); }));
+      await approve();
+      const card = screen.getByRole("heading", { name: "Check a selected gateway" });
+      await returnToTab();
+      // The card started over, and still says the decision is on its way: no
+      // other check can be reviewed until it has an outcome.
+      expect(screen.getByRole("heading", { name: "Check a selected gateway" })).not.toBe(card);
+      expect(screen.getByText(/^Submitting this one approval/)).toBeTruthy();
+      expect(screen.getByText("Last decision sent for 192.168.50.1.")).toBeTruthy();
+      expect((screen.getByRole("button", { name: "Review one-shot check" }) as HTMLButtonElement).disabled).toBe(true);
+      // The answer is lost after the card started over; the new card says so.
+      await act(async () => { lose(); await Promise.resolve(); });
+      // It arrived while this card was up, so this card reads it out.
+      expect(screen.getByText(warning).closest("[aria-live]")?.getAttribute("aria-live")).toBe("assertive");
+      // Seen in front once it has had its time to be heard, the warning
+      // raises no tab mark when its card is put back while another view is
+      // in front.
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+      fireEvent.click(screen.getByRole("tab", { name: "Status" }));
+      await returnToTab();
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(screen.getByRole("tab", { name: "Run a check" }).textContent).toBe("Run a check");
+      fireEvent.click(screen.getByRole("tab", { name: "Run a check" }));
+      // Put back with the warning, the card shows it without reading it out again.
+      expect(screen.getByText(warning).closest("[aria-live]")).toBeNull();
+      // A new review clears it, and a review never outlives a return.
+      fireEvent.change(screen.getByLabelText("Selected gateway address"), { target: { value: "192.168.50.1" } });
+      fireEvent.click(screen.getByRole("button", { name: "Review one-shot check" }));
+      await screen.findByRole("button", { name: "Approve one check to 192.168.50.1" });
+      expect(screen.queryByText(warning)).toBeNull();
+      await returnToTab();
+      expect(screen.queryByRole("group", { name: "Gateway check review" })).toBeNull();
+      expect(screen.queryByText(warning)).toBeNull();
+      expect(gateway.decideGateway).toHaveBeenCalledTimes(1);
+    });
+
+    it("outlives a failed refresh that withholds the page, and a refusal outlives a return", async () => {
+      let refuse: () => void = () => undefined;
+      const { answerWith } = setup(() => new Promise<never>((_resolve, reject) => { refuse = () => reject(new SetupRequestError("cooldown", "private", 429)); }));
+      await approve();
+      fireEvent.click(screen.getByRole("tab", { name: "Status" }));
+      // The refusal arrives while the page is away; the page's return read fails.
+      let fail: () => void = () => undefined;
+      answerWith(() => new Promise<AppData>((_resolve, reject) => { fail = () => reject(new Error("offline")); }));
+      away();
+      await act(async () => { await Promise.resolve(); });
+      await act(async () => { refuse(); await Promise.resolve(); });
+      await act(async () => { fail(); await Promise.resolve(); });
+      expect(screen.getByRole("heading", { name: "Waiting for fresh evidence" })).toBeTruthy();
+      expect(screen.queryByRole("tab", { name: /^Run a check/ })).toBeNull();
+      answerWith(async () => liveData);
+      fireEvent.click(screen.getByRole("button", { name: "Retry live read" }));
+      await screen.findByRole("status", { name: "Live controller data" });
+      // Network is back on Status; the refusal, not yet seen, marks Run a check.
+      await waitFor(() => expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert"));
+      fireEvent.click(screen.getByRole("tab", { name: /^Run a check/ }));
+      expect(document.querySelector(".gateway-check")!.textContent).toMatch(/No check was approved\./);
+      await returnToTab();
+      expect(document.querySelector(".gateway-check")!.textContent).toMatch(/No check was approved\./);
+    });
   });
 
   it("keeps a view on screen after a return only briefly: one whose read has not answered in ten seconds is withheld", async () => {

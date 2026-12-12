@@ -22,3 +22,6 @@
 .saved-target-add form { margin-top: 1rem; }
 .saved-target-hint, .gateway-target-suggestion { color: #62675e; font-size: .88rem; line-height: 1.6; }
 .gateway-check code { overflow-wrap: anywhere; }
+
+/* What a kept check outcome was for; a long HTTPS target still wraps. */
+.check-outcome-target { overflow-wrap: anywhere; }
