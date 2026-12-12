@@ -20,6 +20,13 @@ func validateRetainedBatchBundle(r EvidenceBatchRecord, scope, sensor, stream st
 	if err := validateEvidenceBatchRecord(r); err != nil {
 		return err
 	}
+	return validateRetainedBatchSource(r, scope, sensor, stream)
+}
+
+// validateRetainedBatchSource is validateRetainedBatchBundle for a record that
+// DecodeEvidenceBatch returned, which has already passed
+// validateEvidenceBatchRecord.
+func validateRetainedBatchSource(r EvidenceBatchRecord, scope, sensor, stream string) error {
 	observationID := ""
 	if r.Observation != nil {
 		if r.Observation.ScopeID != scope || r.Observation.SensorID != sensor || r.Observation.SourceStream != stream || !batchTimeFits(r.Observation.IngestedAt) || (r.Observation.SourceTime != nil && !batchTimeFits(*r.Observation.SourceTime)) || !batchTimeFits(*r.ObservationExpiresAt) {
