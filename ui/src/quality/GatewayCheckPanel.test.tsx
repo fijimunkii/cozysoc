@@ -27,6 +27,14 @@ async function prepare(client: GatewayCheckClient, onChanged?: () => void) {
 }
 
 describe("gateway check consent panel", () => {
+  it("says a decline, not an approval, is on its way", async () => {
+    await prepare({ reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(() => new Promise<never>(() => undefined)) });
+    await press("Decline check");
+    expect(screen.getByText("Submitting this decline…")).toBeTruthy();
+    expect(screen.queryByText(/^Submitting this one approval/)).toBeNull();
+    expect(screen.getByText("Last decision sent for 192.168.50.1.")).toBeTruthy();
+  });
+
   it("requires a separate approval after showing source, budget, privacy and limits", async () => {
     const client = { reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(async () => blocked()) };
     await prepare(client);

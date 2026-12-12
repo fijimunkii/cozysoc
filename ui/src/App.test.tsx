@@ -266,6 +266,7 @@ describe("App product navigation", () => {
       // other check can be reviewed until it has an outcome.
       expect(screen.getByRole("heading", { name: "Check a selected gateway" })).not.toBe(card);
       expect(screen.getByText(/^Submitting this one approval/)).toBeTruthy();
+      expect(screen.getByText("Last decision sent for 192.168.50.1.")).toBeTruthy();
       expect((screen.getByRole("button", { name: "Review one-shot check" }) as HTMLButtonElement).disabled).toBe(true);
       // The answer is lost after the card started over; the new card says so.
       await act(async () => { lose(); await Promise.resolve(); });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAutoRead } from "../auto-read";
 import { type CheckUnavailable, CheckUnavailableNotice, checkUnavailable } from "./check-unavailable";
 import { type CheckOutcome, type KeepCheckOutcome, outcomeID, useCheckOutcome } from "./check-outcome";
@@ -49,10 +49,9 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
   const busy = useRef(false);
   const mounted = useRef(true);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  // Cleared as the card is taken down, in the same commit, so a decision
+  // settling just after it was replaced does not act for it.
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
     if (phase.kind !== "review") return;
     const invalidate = () => setReviewInvalid(true);
@@ -91,17 +90,18 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
     }
     busy.current = true;
     const id = phase.review.review_id;
-    setPhase({ kind: "idle" }); keep({ id: outcomeID(), kind: "running" });
+    const decidedFor = phase.review.target;
+    setPhase({ kind: "idle" }); keep({ id: outcomeID(), target: decidedFor, kind: "running", approve });
     try {
       const result = await client.decideGateway(id, approve);
-      keep({ id: outcomeID(), kind: "result", result }); if (mounted.current && result.outcome !== "declined") onChanged?.();
+      keep({ id: outcomeID(), target: decidedFor, kind: "result", result }); if (mounted.current && result.outcome !== "declined") onChanged?.();
     } catch (error) {
       // A request can fail after approval and after packets were sent. Never retry it automatically.
       const noApproval = error instanceof SetupRequestError && ["review_changed", "review_expired", "cooldown", "busy", "precondition_failed", "check_unavailable"].includes(error.code);
       // The outcome is kept even if this card was taken down meanwhile.
       if (!approve) keep(null);
-      else if (noApproval) keep({ id: outcomeID(), kind: "unavailable", reason: checkUnavailable(error, "run") });
-      else { keep({ id: outcomeID(), kind: "unknown" }); if (mounted.current) onChanged?.(); }
+      else if (noApproval) keep({ id: outcomeID(), target: decidedFor, kind: "unavailable", reason: checkUnavailable(error, "run") });
+      else { keep({ id: outcomeID(), target: decidedFor, kind: "unknown" }); if (mounted.current) onChanged?.(); }
     } finally { busy.current = false; }
   }
 
@@ -132,7 +132,8 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
       <button type="button" className="primary-action" disabled={reviewInvalid} onClick={() => { void decide(true); }}>Approve one check to {phase.review.target}</button>{" "}
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
-    {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
+    {kept !== null ? <p className="check-outcome-target">Last decision sent for {kept.target}.</p> : null}
+    {phase.kind === "running" ? <p role="status">{phase.approve ? "Submitting this one approval and waiting for the audited result…" : "Submitting this decline…"}</p> : null}
     {phase.kind === "unknown" ? <p role="alert" data-network-event={phase.id}>The result could not be confirmed after approval. Traffic may have been sent. Inspect Recent gateway checks; do not automatically retry.</p> : null}
     {phase.kind === "result" ? <ResultDetails result={phase.result} event={phase.id} /> : null}
     <details className="card-limits">

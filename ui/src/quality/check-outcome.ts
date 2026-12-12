@@ -8,8 +8,10 @@ import type { CheckUnavailable } from "./check-unavailable";
 // or its view is withheld, so the app keeps this for it: the outcome of a
 // check the person decided on is never lost with the card. It is cleared
 // when the card starts a new review.
-export type CheckOutcome<R> = { id: string } & (
-  { kind: "running" } | { kind: "unknown" } | { kind: "result"; result: R } | { kind: "unavailable"; reason: CheckUnavailable });
+// target names what the decision was for, in the card's own words, since a
+// card put back no longer shows the review it was made on.
+export type CheckOutcome<R> = { id: string; target: string } & (
+  { kind: "running"; approve: boolean } | { kind: "unknown" } | { kind: "result"; result: R } | { kind: "unavailable"; reason: CheckUnavailable });
 export type KeepCheckOutcome<R> = (next: CheckOutcome<R> | null) => void;
 
 let nextOutcome = 0;
