@@ -124,7 +124,9 @@ func readMixedDeviceActivity(ctx context.Context, tx *sql.Tx, now time.Time, q D
 			// parallel, then check and use them in order. A read error or the
 			// batch budget running out stops the chunk where the one-at-a-time
 			// loop would have stopped, and is returned after the batches
-			// before it, so the read fails the same way.
+			// before it. A deadline reached while reading ahead can be
+			// reported instead of an earlier batch's check failure; either
+			// way the read fails with no page.
 			chunk := make([]evidenceBatchCandidate, 0, activityDecodeChunk)
 			var stop error
 			for len(chunk) < activityDecodeChunk {
