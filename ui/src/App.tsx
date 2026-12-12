@@ -8,7 +8,7 @@ import { RefreshTick, TabReturns } from "./auto-read";
 import { type AppData, loadAppDataFromWeb } from "./app-data";
 import { CoveragePanel } from "./coverage/CoveragePanel";
 import { parseCoverageReport } from "./coverage/parse";
-import { DevicesPage, emptyDeviceDeletionMemory, type DeviceDeletionMemory } from "./devices/DevicesPage";
+import { DevicesPage, emptyDeviceDeletionMemory, emptyDeviceLabelMemory, type DeviceDeletionMemory, type DeviceLabelMemory } from "./devices/DevicesPage";
 import { loadDeviceDetailFromWeb } from "./devices/detail";
 import { addressHints, devicesByID } from "./devices/display";
 import { loadDeviceDeletionsFromWeb, type DeviceDeletionClient, type DeviceDeletionStatusLoader } from "./devices/deletion";
@@ -166,6 +166,9 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   // Device deletion outcomes outlive the Devices page, so one that settles
   // while another page is open is shown on return.
   const [deviceDeletions, setDeviceDeletions] = useState<DeviceDeletionMemory>(emptyDeviceDeletionMemory);
+  // Label changes still being saved, and their errors, outlive the Devices
+  // page, so leaving it mid-save cannot open a second change to that label.
+  const [deviceLabels, setDeviceLabels] = useState<DeviceLabelMemory>(emptyDeviceLabelMemory);
   const pageHeading = useRef<HTMLHeadingElement>(null);
   const previousPage = useRef<Page>(page);
   // The read in flight, if any. interrupted means the page was hidden or shown
@@ -401,7 +404,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
           activeData.devices === null
             ? <section className="product-card empty-product-state device-read-unavailable" aria-labelledby="devices-unavailable-title"><h2 id="devices-unavailable-title">Device evidence is temporarily unavailable</h2><p role="alert">Current presence is unknown. Coverage and other local evidence can still be read.</p>{live ? <button type="button" className="primary-action" onClick={retryLive}>Retry device evidence</button> : null}</section>
             : live
-            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={openPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} />
+            ? <DevicesPage devices={activeData.devices} addressHints={hints} labelClient={liveDeviceLabelClient} correctionClient={liveDeviceCorrectionClient} loadMerges={loadDeviceMerges} splitClient={liveDeviceSplitClient} loadSplits={loadDeviceSplits} onChanged={retryLive} onNavigate={openPage} loadDetail={loadDeviceDetailFromWeb} deletionClient={liveDeviceDeletionClient} loadDeletions={loadDeviceDeletions} deletionMemory={deviceDeletions} setDeletionMemory={setDeviceDeletions} labelMemory={deviceLabels} setLabelMemory={setDeviceLabels} />
             : <DevicesPage devices={activeData.devices} addressHints={hints} />
         ) : null}
         {activeData && page === "activity" ? (

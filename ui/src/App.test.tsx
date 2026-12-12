@@ -345,6 +345,36 @@ describe("App product navigation", () => {
     expect(screen.getByText("Candidate; release validation is still pending.")).toBeTruthy();
   });
 
+  it("keeps a label change's guard and its error when Devices is left while it saves", async () => {
+    let fail: () => void = () => undefined;
+    const labelDevice = vi.fn(() => new Promise<{ device_id: string; user_label: string; changed: boolean }>((_resolve, reject) => { fail = () => reject(new Error("write failed")); }));
+    render(<App loadData={async () => liveData} deviceLabelClient={{ labelDevice }} />);
+    expect(await screen.findByRole("status", { name: "Live controller data" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    fireEvent.change(screen.getByLabelText("Device label for Living Room TV"), { target: { value: "TV" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save label" }));
+    // Leave Devices while the change is saving, and come back.
+    fireEvent.click(screen.getByRole("button", { name: "Coverage" }));
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    // The row still says the change is saving and offers no second one.
+    expect(screen.getByText("Saving a label change…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    expect(screen.queryByRole("menuitem", { name: "Rename…" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Clear label" })).toBeNull();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    // A failure while the page was away is still reported on the row.
+    fireEvent.click(screen.getByRole("button", { name: "Coverage" }));
+    await act(async () => { fail(); await Promise.resolve(); });
+    fireEvent.click(screen.getByRole("button", { name: "Devices" }));
+    expect(screen.queryByText("Saving a label change…")).toBeNull();
+    expect(screen.getByText("The label change failed. Existing device evidence and label state are unchanged.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^More actions for Living Room TV/ }));
+    expect(screen.getByRole("menuitem", { name: "Rename…" })).toBeTruthy();
+    expect(labelDevice).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps core evidence live when only activity is unavailable", async () => {
     const degraded: AppData = { ...liveData, activity: null, activity_error: "Activity projection is temporarily unavailable." };
     render(<App loadData={async () => degraded} />);

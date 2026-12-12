@@ -28,6 +28,10 @@ export interface DeviceDeletionOutcome { outcome: DeviceDeleteResult["outcome"] 
  */
 export interface DeviceDeletionMemory { recent: DeviceDeletionOutcome[]; notice: boolean }
 export const emptyDeviceDeletionMemory: DeviceDeletionMemory = { recent: [], notice: false };
+// Label changes on their way to the controller and the last label change
+// error, by device; see DevicesPage.
+export interface DeviceLabelMemory { writes: ReadonlySet<string>; errors: ReadonlyMap<string, string> }
+export const emptyDeviceLabelMemory: DeviceLabelMemory = { writes: new Set(), errors: new Map() };
 const maxRememberedDeletions = 8;
 
 // A device list read no later than the deletion may still contain the device.
@@ -37,7 +41,7 @@ function readBefore(devices: DeviceList, outcome: DeviceDeletionOutcome): boolea
   return Date.parse(devices.as_of) <= outcome.at;
 }
 
-export function DevicesPage({ devices: listed, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail, deletionClient, loadDeletions, deletionMemory, setDeletionMemory, addressHints }: { devices: DeviceList; addressHints?: AddressHints; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage" | "network") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail>; deletionClient?: DeviceDeletionClient; loadDeletions?: DeviceDeletionStatusLoader; deletionMemory?: DeviceDeletionMemory; setDeletionMemory?: Dispatch<SetStateAction<DeviceDeletionMemory>> }) {
+export function DevicesPage({ devices: listed, labelClient, correctionClient, loadMerges, splitClient, loadSplits, onChanged, onNavigate, loadDetail, deletionClient, loadDeletions, deletionMemory, setDeletionMemory, labelMemory: labelMemoryProp, setLabelMemory: setLabelMemoryProp, addressHints }: { devices: DeviceList; addressHints?: AddressHints; labelClient?: DeviceLabelClient; correctionClient?: DeviceCorrectionClient; loadMerges?: () => Promise<DeviceMergeList>; splitClient?: DeviceSplitClient; loadSplits?: () => Promise<DeviceSplitList>; onChanged?: () => void; onNavigate?: (page: "overview" | "coverage" | "network") => void; loadDetail?: (deviceID: string) => Promise<DeviceDetail>; deletionClient?: DeviceDeletionClient; loadDeletions?: DeviceDeletionStatusLoader; deletionMemory?: DeviceDeletionMemory; setDeletionMemory?: Dispatch<SetStateAction<DeviceDeletionMemory>>; labelMemory?: DeviceLabelMemory; setLabelMemory?: Dispatch<SetStateAction<DeviceLabelMemory>> }) {
   // A label being edited, an open correction or deletion review, and the
   // correction lists start over when the tab comes back; the list stays.
   const returns = useContext(TabReturns);
@@ -46,24 +50,27 @@ export function DevicesPage({ devices: listed, labelClient, correctionClient, lo
   // Which rows the list shows: all, or one presence state; and a search.
   const [show, setShow] = useState<"all" | DevicePresenceState>("all");
   const [query, setQuery] = useState("");
-  // Devices with a label change on its way to the controller. The page
-  // keeps this, not the row, because a row is unmounted while evidence is
-  // open or after a return to the tab, and its guard must outlive that.
-  const [labelWrites, setLabelWrites] = useState<ReadonlySet<string>>(() => new Set());
-  // The last label change error for each device, kept here for the same
-  // reason: a write that fails after its row was remounted still says so.
-  const [labelErrors, setLabelErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const markLabelError = (deviceID: string, message: string | null) => setLabelErrors((current) => {
-    if ((current.get(deviceID) ?? null) === message) return current;
-    const next = new Map(current);
-    if (message === null) next.delete(deviceID); else next.set(deviceID, message);
-    return next;
+  // Devices with a label change on its way to the controller, and the last
+  // label change error for each device. A row is unmounted while evidence
+  // is open or after a return to the tab, and the page itself when the user
+  // leaves the Devices tab, so the guard and the error are kept by the app
+  // when it passes them in, and by the page otherwise.
+  const [localLabelMemory, setLocalLabelMemory] = useState<DeviceLabelMemory>(emptyDeviceLabelMemory);
+  const labelMemory = labelMemoryProp ?? localLabelMemory;
+  const setLabelMemory = setLabelMemoryProp ?? setLocalLabelMemory;
+  const labelWrites = labelMemory.writes;
+  const labelErrors = labelMemory.errors;
+  const markLabelError = (deviceID: string, message: string | null) => setLabelMemory((current) => {
+    if ((current.errors.get(deviceID) ?? null) === message) return current;
+    const errors = new Map(current.errors);
+    if (message === null) errors.delete(deviceID); else errors.set(deviceID, message);
+    return { ...current, errors };
   });
-  const markLabelWrite = (deviceID: string, writing: boolean) => setLabelWrites((current) => {
-    if (current.has(deviceID) === writing) return current;
-    const next = new Set(current);
-    if (writing) next.add(deviceID); else next.delete(deviceID);
-    return next;
+  const markLabelWrite = (deviceID: string, writing: boolean) => setLabelMemory((current) => {
+    if (current.writes.has(deviceID) === writing) return current;
+    const writes = new Set(current.writes);
+    if (writing) writes.add(deviceID); else writes.delete(deviceID);
+    return { ...current, writes };
   });
   // The record fix open in a dialog, for the tab visit it was opened in.
   const [fix, setFix] = useState<{ kind: "merge" | "split" | "all"; deviceID: string; returns: number; scopeID: string | undefined; applied?: true } | null>(null);
