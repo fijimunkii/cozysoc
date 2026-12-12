@@ -300,6 +300,23 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Run a check" }).textContent).toBe("Run a check");
   });
 
+  it("keeps what its region listed through a hidden browser tab, so it is not read out again on return", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      render(<NetworkPage live view="status" onView={() => undefined} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+        run={<p role="alert" data-network-event="outcome-test-5">Traffic may have been sent.</p>} />);
+      await act(async () => { await Promise.resolve(); });
+      const entry = screen.getByText("Run a check: Traffic may have been sent.");
+      visibility.mockReturnValue("hidden");
+      await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+      visibility.mockReturnValue("visible");
+      await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+      expect(screen.getByText("Run a check: Traffic may have been sent.")).toBe(entry);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("does not count an outcome as read out while the page is inert", async () => {
     function InertVisit() {
       const [view, setView] = useState<NetworkView>("status");

@@ -4,7 +4,7 @@ import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { GatewayCheckPanel } from "./GatewayCheckPanel";
 import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClient } from "./gateway-check";
-import { outcomeID } from "./check-outcome";
+import { noteAnnounced, outcomeID } from "./check-outcome";
 
 const start = new Date("2026-09-25T12:00:00Z");
 const review = () => parseGatewayCheckReview({
@@ -28,16 +28,30 @@ async function prepare(client: GatewayCheckClient, onChanged?: () => void) {
 }
 
 describe("gateway check consent panel", () => {
-  it("reads a kept outcome out where it is first shown, and not again in a card put back", () => {
+  it("reads out an outcome that arrives while it is up, and not one it is put back with", () => {
     const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
     const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
-    const card = () => <GatewayCheckPanel mode="live" client={client} outcome={outcome} keepOutcome={vi.fn()} />;
-    const first = render(card());
+    const card = (kept: typeof outcome | null) => <GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} />;
+    const first = render(card(null));
+    first.rerender(card(outcome));
     expect(screen.getByText(/^The result could not be confirmed/).getAttribute("role")).toBe("alert");
     first.unmount();
-    render(card());
+    // Put back with it, the card shows it without reading it out again.
+    render(card(outcome));
     expect(screen.getByText(/^The result could not be confirmed/).getAttribute("role")).toBeNull();
     expect(screen.getByText("Last decision sent for 192.168.50.1.")).toBeTruthy();
+  });
+
+  it("stops reading out an outcome once the Network page has read it out", () => {
+    const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+    const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+    const card = (kept: typeof outcome | null) => <div hidden><GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} /></div>;
+    const { rerender } = render(card(null));
+    rerender(card(outcome));
+    const warning = () => document.querySelector("[data-network-event^=outcome-]")!;
+    expect(warning().getAttribute("role")).toBe("alert");
+    act(() => { noteAnnounced(outcome.id, "region"); });
+    expect(warning().getAttribute("role")).toBeNull();
   });
 
   it("says a decline, not an approval, is on its way", async () => {

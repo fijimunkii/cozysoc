@@ -148,7 +148,7 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
           present.add(key);
           const known = notices.current.get(key);
           // Whether it is seen is decided below, with the page's state.
-          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: seenOutcomes.has(outcomeOf(key) ?? "") });
+          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: seenOutcomes.has(outcomeOf(key)?.slice("event:".length) ?? "") });
           else delete known.goneSince;
         }
       }
@@ -161,9 +161,11 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
         // Nor is anything seen while the browser tab is hidden, or once it
         // is shown again, before the read that follows has made the page
         // live: until then the page is about to be made inert.
-        if (notice.view === front.current && present.has(key) && !returningRef.current() && canBeHeard(panels.current[notice.view] ?? null)) {
+        // An outcome is seen only once it has been read out, by its card or
+        // by the region below, so one put back in front is read out first.
+        const outcome = outcomeOf(key)?.slice("event:".length);
+        if (notice.view === front.current && present.has(key) && !returningRef.current() && canBeHeard(panels.current[notice.view] ?? null) && (outcome === undefined || wasAnnounced(outcome))) {
           notice.seen = true;
-          const outcome = outcomeOf(key);
           if (outcome !== undefined) seenOutcomes.add(outcome);
         }
         if (present.has(key)) continue;
@@ -201,17 +203,30 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
   // came while the page was inert or the browser tab hidden is added, and
   // read out, once it can be. An outcome already read out elsewhere, or on an
   // earlier visit, is left out: it still marks its tab until it is seen.
+  // What this region has listed stays listed while it is unseen, even while
+  // the region cannot be read out, so it is not read out again on return.
   const unseen = shown.filter((v) => alerts[v.id]);
-  const readOutHere = useRef(new Set<string>());
-  const listed = readable ? unseen.flatMap((v) => alerts[v.id]!.filter((notice) => {
+  const listedHere = useRef(new Set<string>());
+  const seeLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(seeLater.current), []);
+  const listed = unseen.flatMap((v) => alerts[v.id]!.filter((notice) => {
+    if (listedHere.current.has(notice.key)) return true;
     const outcome = outcomeOf(notice.key)?.slice("event:".length);
-    return outcome === undefined || !wasAnnounced(outcome) || readOutHere.current.has(outcome);
-  }).map((notice) => ({ view: v, notice }))) : [];
+    return readable && (outcome === undefined || !wasAnnounced(outcome));
+  }).map((notice) => ({ view: v, notice })));
   useEffect(() => {
+    let fresh = false;
     for (const { notice } of listed) {
+      if (listedHere.current.has(notice.key)) continue;
+      listedHere.current.add(notice.key);
       const outcome = outcomeOf(notice.key)?.slice("event:".length);
-      if (outcome !== undefined) { readOutHere.current.add(outcome); noteAnnounced(outcome); }
+      if (outcome !== undefined) { noteAnnounced(outcome, "region"); fresh = true; }
     }
+    // An outcome read out here with its view in front is seen once it has
+    // had a moment to be read, and then leaves the region.
+    if (!fresh) return;
+    clearTimeout(seeLater.current);
+    seeLater.current = setTimeout(() => collectRef.current(), 2000);
   });
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
