@@ -463,11 +463,15 @@ select {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* No transitions at all. A short duration on every element would turn
+     every style change into a transition (transition-property defaults to
+     all), so changes such as a larger text size would reach the page a frame
+     at a time, one level of the page after another. */
   *,
   *::before,
   *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
