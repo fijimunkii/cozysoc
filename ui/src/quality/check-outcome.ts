@@ -63,6 +63,17 @@ export function revokeUnheard(id: string, by: "card" | "region", now = Date.now(
   for (const listener of listeners) listener();
   return true;
 }
+// Hiding the browser tab cuts off whatever was still being read out, at
+// that moment, however late the page's own work for it runs.
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "hidden") return;
+  const now = Date.now();
+  let changed = false;
+  for (const [id, record] of announcedBy) if (now - record.at < regionReadMS) { announcedBy.delete(id); changed = true; }
+  if (!changed) return;
+  announcements += 1;
+  for (const listener of listeners) listener();
+});
 function subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; }
 // Something inside a hidden view, an inert page, or a hidden browser tab
 // cannot be read out or seen.

@@ -224,7 +224,7 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
     clearTimeout(seeLater.current);
     for (const key of listedHere.current) {
       const outcome = outcomeOf(key)?.slice("event:".length);
-      if (outcome !== undefined) revokeUnheard(outcome, "region");
+      if (outcome !== undefined) revokeUnheard(outcome, "region", unreadableSince.current ?? Date.now());
     }
   }, []);
   const listed = unseen.flatMap((v) => alerts[v.id]!.filter((notice) => {
@@ -244,7 +244,8 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
         const outcome = outcomeOf(key)?.slice("event:".length);
         // Measured from when it stopped being readable, not from now: a
         // hidden tab's work can run long after.
-        if (outcome !== undefined && revokeUnheard(outcome, "region", unreadableSince.current ?? Date.now())) { listedHere.current.delete(key); taken = true; }
+        if (outcome === undefined) continue;
+        if (revokeUnheard(outcome, "region", unreadableSince.current ?? Date.now()) || !wasAnnounced(outcome)) { listedHere.current.delete(key); taken = true; }
       }
       if (taken) relist((n) => n + 1);
       return;

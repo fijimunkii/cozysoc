@@ -88,6 +88,23 @@ describe("gateway check consent panel", () => {
     expect(wasAnnounced(outcome.id)).toBe(false);
   });
 
+  it("takes back an outcome it read out if the browser tab is hidden before that could be heard", () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+      const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+      const card = (kept: typeof outcome | null) => <GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} />;
+      const { rerender } = render(card(null));
+      rerender(card(outcome));
+      expect(wasAnnounced(outcome.id)).toBe(true);
+      visibility.mockReturnValue("hidden");
+      act(() => { fireEvent(document, new Event("visibilitychange")); });
+      expect(wasAnnounced(outcome.id)).toBe(false);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it("says a decline, not an approval, is on its way", async () => {
     await prepare({ reviewGateway: vi.fn(async () => review()), decideGateway: vi.fn(() => new Promise<never>(() => undefined)) });
     await press("Decline check");
