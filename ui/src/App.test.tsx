@@ -270,7 +270,8 @@ describe("App product navigation", () => {
       expect((screen.getByRole("button", { name: "Review one-shot check" }) as HTMLButtonElement).disabled).toBe(true);
       // The answer is lost after the card started over; the new card says so.
       await act(async () => { lose(); await Promise.resolve(); });
-      expect(screen.getByText(warning)).toBeTruthy();
+      // It arrived while this card was up, so this card reads it out.
+      expect(screen.getByText(warning).getAttribute("role")).toBe("alert");
       // Seen in front, the warning raises no tab mark when its card is put
       // back while another view is in front.
       fireEvent.click(screen.getByRole("tab", { name: "Status" }));
@@ -278,7 +279,8 @@ describe("App product navigation", () => {
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
       expect(screen.getByRole("tab", { name: "Run a check" }).textContent).toBe("Run a check");
       fireEvent.click(screen.getByRole("tab", { name: "Run a check" }));
-      expect(screen.getByText(warning)).toBeTruthy();
+      // Put back with the warning, the card shows it without reading it out again.
+      expect(screen.getByText(warning).getAttribute("role")).toBeNull();
       // A new review clears it, and a review never outlives a return.
       fireEvent.change(screen.getByLabelText("Selected gateway address"), { target: { value: "192.168.50.1" } });
       fireEvent.click(screen.getByRole("button", { name: "Review one-shot check" }));

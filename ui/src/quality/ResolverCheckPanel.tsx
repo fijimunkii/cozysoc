@@ -39,6 +39,11 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged, ou
   const [local, setPhase] = useState<Phase>({ kind: "idle" });
   const [kept, keep] = useCheckOutcome(outcome, keepOutcome);
   const phase: Phase = kept ?? local;
+  // An outcome this card was put back with was already announced where it
+  // first appeared, so here it is shown without being read out again; one
+  // that arrives while this card is up is read out.
+  const [keptAtMount] = useState(() => kept?.id);
+  const announce = kept === null || kept.id !== keptAtMount;
   const [invalid, setInvalid] = useState(false);
   const busy = useRef(false), mounted = useRef(true);
   // While the saved list is in doubt nothing from it is shown.
@@ -108,7 +113,7 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged, ou
       </form> : null}
     </div>
     {phase.kind === "reviewing" ? <p role="status">Checking current resolver binding without sending a DNS question…</p> : null}
-    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="resolver" event={phase.id} /> : null}
+    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="resolver" event={phase.id} live={announce} /> : null}
     {phase.kind === "review" ? <div role="group" aria-label="DNS resolver check review">
       <p><strong>Review before sending:</strong> this is one selected resolver and one exact DNS question. The controller will recheck the selection and source before sending.</p>
       <dl className="local-quality-facts">
@@ -128,8 +133,8 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged, ou
     </div> : null}
     {kept !== null ? <p className="check-outcome-target">Last decision sent for {kept.target}.</p> : null}
     {phase.kind === "running" ? <p role="status">{phase.approve ? "Submitting this one approval and waiting for the audited result…" : "Submitting this decline…"}</p> : null}
-    {phase.kind === "unknown" ? <p role="alert" data-network-event={phase.id}>The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role="status" data-network-event={phase.id}>{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {phase.kind === "unknown" ? <p role={announce ? "alert" : undefined} data-network-event={phase.id}>The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
+    {phase.kind === "result" ? <p role={announce ? "status" : undefined} data-network-event={phase.id}>{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>One resolver reply or timeout does not prove internet health, security, or full network coverage. This is an experimental one-shot check of only the selected question and endpoint.</p>

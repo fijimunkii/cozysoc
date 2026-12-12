@@ -297,6 +297,26 @@ describe("NetworkPage", () => {
     expect(screen.getByRole("tab", { name: "Run a check" }).textContent).toBe("Run a check");
   });
 
+  it("does not count an outcome as read out while the page is inert", async () => {
+    function InertVisit() {
+      const [view, setView] = useState<NetworkView>("status");
+      const [open, setOpen] = useState(true);
+      const [inert, setInert] = useState(true);
+      return <>
+        <button type="button" onClick={() => { setOpen((value) => !value); setInert(false); }}>toggle page</button>
+        <div inert={inert}>
+          {open ? <NetworkPage live view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+            run={<p role="alert" data-network-event="outcome-test-3">No check was approved.</p>} /> : null}
+        </div>
+      </>;
+    }
+    render(<InertVisit />);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "toggle page" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "toggle page" })); });
+    // The first page could not be read, so this one reads it out.
+    expect(document.querySelector(".visually-hidden[role=status]")!.textContent).toBe("Run a check: No check was approved.");
+  });
+
   it("does not count a notice as seen while the browser tab is hidden", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     try {
@@ -313,8 +333,12 @@ describe("NetworkPage", () => {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
       const region = document.querySelector(".visually-hidden[role=status]")!;
       expect(region.textContent).toBe("Run a check: Traffic may have been sent.");
+      // Visible again, it is seen once its view is shown.
       visibility.mockReturnValue("visible");
       await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+      expect(region.textContent).toBe("Run a check: Traffic may have been sent.");
+      await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+      await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /^Run a check/ })); });
       expect(region.textContent).toBe("");
     } finally {
       visibility.mockRestore();

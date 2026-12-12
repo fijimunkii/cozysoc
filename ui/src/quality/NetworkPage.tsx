@@ -175,9 +175,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     for (const panel of Object.values(panels.current)) if (panel) observer.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
     // The page becoming live again is when the chosen view's notices are seen.
     observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["inert"] });
-    // So is the browser tab being shown again.
-    document.addEventListener("visibilitychange", collect);
-    return () => { observer.disconnect(); clearTimeout(timer); document.removeEventListener("visibilitychange", collect); };
+    // A browser tab shown again is not by itself a time to see anything: a
+    // live page made inert for its refresh is seen once it is live again,
+    // above, and the tab being visible is checked whenever notices change.
+    return () => { observer.disconnect(); clearTimeout(timer); };
   }, [live]);
   // Showing a view is seeing its notices.
   useEffect(() => { collectRef.current(); }, [view]);
@@ -188,7 +189,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
   // of this page's region: it still marks its tab until it is seen.
   const [announcedBefore] = useState(() => new Set(announcedOutcomes));
   const unseen = shown.filter((v) => alerts[v.id]);
+  const region = useRef<HTMLDivElement>(null);
   useEffect(() => {
+    // Only a region that can be read out has read anything out.
+    if (document.visibilityState !== "visible" || region.current?.closest("[inert]")) return;
     for (const notices of Object.values(alerts)) for (const notice of notices ?? []) {
       const outcome = outcomeOf(notice.key);
       if (outcome !== undefined) announcedOutcomes.add(outcome);
@@ -202,7 +206,7 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     </div>
     {/* One paragraph per notice, so a new one is added on its own and an
         earlier one is not read out again with it. */}
-    <div className="visually-hidden" role="status" aria-atomic="false">
+    <div ref={region} className="visually-hidden" role="status" aria-atomic="false">
       {unseen.flatMap((v) => alerts[v.id]!.filter((notice) => !announcedBefore.has(outcomeOf(notice.key) ?? "")).map((notice) => <p key={notice.key}>{v.label}: {notice.text}</p>))}
     </div>
     {shown.map((v) => <div key={v.id} ref={(el) => { panels.current[v.id] = el; }} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
