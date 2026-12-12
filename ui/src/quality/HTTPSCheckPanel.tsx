@@ -3,7 +3,7 @@ import { httpsTargetsDoubt } from "./target-doubts";
 import { useAutoRead } from "../auto-read";
 import { SetupRequestError, loadHTTPSSelectionsFromWeb } from "../setup/setup";
 import { type CheckUnavailable, CheckUnavailableNotice, checkUnavailable } from "./check-unavailable";
-import { type CheckOutcome, type KeepCheckOutcome, outcomeID, useCheckOutcome } from "./check-outcome";
+import { type CheckOutcome, type KeepCheckOutcome, outcomeID, useCheckOutcome, useOutcomeAnnouncement } from "./check-outcome";
 import { type HTTPSCheckClient, type HTTPSCheckResult, type HTTPSCheckReview, type HTTPSSelection } from "./https-check";
 import "./local-quality.css";
 
@@ -38,11 +38,8 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged, outco
   const [selected, setSelected] = useState(""), [local, setPhase] = useState<Phase>({ kind: "idle" }), [invalid, setInvalid] = useState(false);
   const [kept, keep] = useCheckOutcome(outcome, keepOutcome);
   const phase: Phase = kept ?? local;
-  // An outcome this card was put back with was already announced where it
-  // first appeared, so here it is shown without being read out again; one
-  // that arrives while this card is up is read out.
-  const [keptAtMount] = useState(() => kept?.id);
-  const announce = kept === null || kept.id !== keptAtMount;
+  const card = useRef<HTMLElement>(null);
+  const announce = useOutcomeAnnouncement(kept, card);
   const busy = useRef(false), mounted = useRef(true);
   // While the saved list is in doubt nothing from it is shown.
   const items = state.kind === "ready" && !doubted ? state.data : null;
@@ -91,7 +88,7 @@ function LiveHTTPSCheckPanel({ titleID, client, loadSelections, onChanged, outco
   useEffect(() => { if (doubted) setInvalid(true); }, [doubted]);
   // No new review while a decision is on its way, even from a card put back.
   const locked = busy.current || phase.kind === "review" || phase.kind === "running" || doubted;
-  return <section className="product-card local-quality gateway-check" aria-labelledby={titleID}>
+  return <section ref={card} className="product-card local-quality gateway-check" aria-labelledby={titleID}>
     <p className="eyebrow">Network checks · run a check</p><h2 id={titleID}>Check a selected HTTPS target</h2>
     <p>Send one HTTPS request to a saved target, after you review and approve it.</p>
     <div aria-busy={reading}>

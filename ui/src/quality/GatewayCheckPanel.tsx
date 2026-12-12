@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAutoRead } from "../auto-read";
 import { type CheckUnavailable, CheckUnavailableNotice, checkUnavailable } from "./check-unavailable";
-import { type CheckOutcome, type KeepCheckOutcome, outcomeID, useCheckOutcome } from "./check-outcome";
+import { type CheckOutcome, type KeepCheckOutcome, outcomeID, useCheckOutcome, useOutcomeAnnouncement } from "./check-outcome";
 import { type GatewayCheckClient, type GatewayCheckResult, type GatewayCheckReview } from "./gateway-check";
 import { SetupRequestError } from "../setup/setup";
 import "./local-quality.css";
@@ -45,11 +45,8 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
   const [local, setPhase] = useState<Phase>({ kind: "idle" });
   const [kept, keep] = useCheckOutcome(outcome, keepOutcome);
   const phase: Phase = kept ?? local;
-  // An outcome this card was put back with was already announced where it
-  // first appeared, so here it is shown without being read out again; one
-  // that arrives while this card is up is read out.
-  const [keptAtMount] = useState(() => kept?.id);
-  const announce = kept === null || kept.id !== keptAtMount;
+  const card = useRef<HTMLElement>(null);
+  const announce = useOutcomeAnnouncement(kept, card);
   const [reviewInvalid, setReviewInvalid] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(true);
@@ -110,7 +107,7 @@ function LiveGatewayCheckPanel({ client, suggestTarget, onChanged, outcome, keep
     } finally { busy.current = false; }
   }
 
-  return <section className="product-card local-quality gateway-check" aria-labelledby="gateway-check-title">
+  return <section ref={card} className="product-card local-quality gateway-check" aria-labelledby="gateway-check-title">
     <p className="eyebrow">Network checks · run a check</p><h2 id="gateway-check-title">Check a selected gateway</h2>
     <p>Send up to three ICMP echo requests to one private IPv4 address on your enrolled network, after you review and approve it.</p>
     <form onSubmit={(event) => { event.preventDefault(); void review(); }}>

@@ -6,6 +6,7 @@ import { shortTime } from "./ConnectionSummary";
 import { loadGatewayHistoryFromWeb, type GatewayHistory, type GatewayHistoryLoader } from "./gateway-history";
 import { loadHTTPSHistoryFromWeb, type HTTPSHistory, type HTTPSHistoryLoader } from "./https-history";
 import { loadResolverHistoryFromWeb, type ResolverHistory, type ResolverHistoryLoader } from "./resolver-history";
+import { canBeHeard, noteAnnounced, wasAnnounced } from "./check-outcome";
 import "./network-page.css";
 
 export type NetworkView = "status" | "run" | "targets" | "history";
@@ -32,9 +33,8 @@ function elementID(el: Element): number {
   if (id === undefined) { id = ++nextElementID; elementIDs.set(el, id); }
   return id;
 }
-// Outcome notices seen, and read out, on any Network page so far, by id.
+// Outcome notices seen on any Network page so far, by id.
 const seenOutcomes = new Set<string>();
-const announcedOutcomes = new Set<string>();
 function outcomeOf(key: string): string | undefined {
   const identity = key.split("\u0000")[1]!;
   return identity.startsWith("event:outcome-") ? identity : undefined;
@@ -64,6 +64,8 @@ function noteEventText(el: Element) {
 // How long a notice can be gone from a hidden view and come back as the same one.
 const noticeGraceMS = 10_000;
 
+const notReturning = () => false;
+
 const views: { id: NetworkView; label: string }[] = [
   { id: "status", label: "Status" },
   { id: "run", label: "Run a check" },
@@ -76,8 +78,11 @@ const views: { id: NetworkView; label: string }[] = [
 // stays mounted and only the chosen one is shown, as closed cards on Tools
 // are: each card reads, holds its doubts, and finishes what it started
 // exactly as on one long page, whichever view is in front.
-export function NetworkPage({ live, view: requested, onView, status, run, targets, history }: {
+export function NetworkPage({ live, returning = notReturning, view: requested, onView, status, run, targets, history }: {
   live: boolean;
+  // Whether the browser tab has been shown again and the read that follows
+  // has not yet made the page live; see App.
+  returning?: () => boolean;
   view: NetworkView;
   onView: (view: NetworkView) => void;
   status: ReactNode;
@@ -125,6 +130,11 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
   front.current = view;
   const collectRef = useRef<() => void>(() => undefined);
   const [alerts, setAlerts] = useState<Partial<Record<NetworkView, { key: string; text: string }[]>>>({});
+  // Whether the status region can be read out now.
+  const [readable, setReadable] = useState(false);
+  const region = useRef<HTMLDivElement>(null);
+  const returningRef = useRef(returning);
+  returningRef.current = returning;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const collect = () => {
@@ -148,8 +158,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
         // between reads ("Reading…") has not, and comes back unseen.
         // A page made inert while it refreshes cannot be read, so nothing on
         // it is seen until it is live again.
-        // Nor is anything seen while the browser tab is hidden.
-        if (notice.view === front.current && present.has(key) && document.visibilityState === "visible" && !panels.current[notice.view]?.closest("[inert]")) {
+        // Nor is anything seen while the browser tab is hidden, or once it
+        // is shown again, before the read that follows has made the page
+        // live: until then the page is about to be made inert.
+        if (notice.view === front.current && present.has(key) && !returningRef.current() && canBeHeard(panels.current[notice.view] ?? null)) {
           notice.seen = true;
           const outcome = outcomeOf(key);
           if (outcome !== undefined) seenOutcomes.add(outcome);
@@ -166,6 +178,7 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
       const next: Partial<Record<NetworkView, { key: string; text: string }[]>> = {};
       for (const [key, notice] of notices.current) if (!notice.seen) (next[notice.view] ??= []).push({ key, text: notice.text });
       setAlerts((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+      setReadable(!returningRef.current() && canBeHeard(region.current));
       clearTimeout(timer);
       if (soonest !== Infinity) timer = setTimeout(collect, soonest + 1);
     };
@@ -175,29 +188,31 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     for (const panel of Object.values(panels.current)) if (panel) observer.observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["role"] });
     // The page becoming live again is when the chosen view's notices are seen.
     observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["inert"] });
-    // A browser tab shown again is not by itself a time to see anything: a
-    // live page made inert for its refresh is seen once it is live again,
-    // above, and the tab being visible is checked whenever notices change.
-    return () => { observer.disconnect(); clearTimeout(timer); };
+    // A browser tab hidden or shown again changes what can be read out.
+    document.addEventListener("visibilitychange", collect);
+    return () => { observer.disconnect(); clearTimeout(timer); document.removeEventListener("visibilitychange", collect); };
   }, [live]);
   // Showing a view is seeing its notices.
   useEffect(() => { collectRef.current(); }, [view]);
   // Every unseen notice stays in the region, the chosen view's too: one
   // between reads while its view is in front is still unseen, and taking it
   // out and putting it back would announce it again.
-  // An outcome already read out by an earlier visit to the page is left out
-  // of this page's region: it still marks its tab until it is seen.
-  const [announcedBefore] = useState(() => new Set(announcedOutcomes));
+  // The region lists them only while it can be read out, so a notice that
+  // came while the page was inert or the browser tab hidden is added, and
+  // read out, once it can be. An outcome already read out elsewhere, or on an
+  // earlier visit, is left out: it still marks its tab until it is seen.
   const unseen = shown.filter((v) => alerts[v.id]);
-  const region = useRef<HTMLDivElement>(null);
+  const readOutHere = useRef(new Set<string>());
+  const listed = readable ? unseen.flatMap((v) => alerts[v.id]!.filter((notice) => {
+    const outcome = outcomeOf(notice.key)?.slice("event:".length);
+    return outcome === undefined || !wasAnnounced(outcome) || readOutHere.current.has(outcome);
+  }).map((notice) => ({ view: v, notice }))) : [];
   useEffect(() => {
-    // Only a region that can be read out has read anything out.
-    if (document.visibilityState !== "visible" || region.current?.closest("[inert]")) return;
-    for (const notices of Object.values(alerts)) for (const notice of notices ?? []) {
-      const outcome = outcomeOf(notice.key);
-      if (outcome !== undefined) announcedOutcomes.add(outcome);
+    for (const { notice } of listed) {
+      const outcome = outcomeOf(notice.key)?.slice("event:".length);
+      if (outcome !== undefined) { readOutHere.current.add(outcome); noteAnnounced(outcome); }
     }
-  }, [alerts]);
+  });
   return <>
     <div className="network-views" role="tablist" aria-label="Network views" onKeyDown={onKeyDown}>
       {shown.map((v) => <button key={v.id} ref={(el) => { tabs.current[v.id] = el; }} type="button" role="tab" id={`network-tab-${v.id}`}
@@ -207,7 +222,7 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
     {/* One paragraph per notice, so a new one is added on its own and an
         earlier one is not read out again with it. */}
     <div ref={region} className="visually-hidden" role="status" aria-atomic="false">
-      {unseen.flatMap((v) => alerts[v.id]!.filter((notice) => !announcedBefore.has(outcomeOf(notice.key) ?? "")).map((notice) => <p key={notice.key}>{v.label}: {notice.text}</p>))}
+      {listed.map(({ view: v, notice }) => <p key={notice.key}>{v.label}: {notice.text}</p>)}
     </div>
     {shown.map((v) => <div key={v.id} ref={(el) => { panels.current[v.id] = el; }} className={`network-panel network-panel--${v.id}`} role="tabpanel" id={`network-panel-${v.id}`}
       aria-labelledby={`network-tab-${v.id}`} tabIndex={0} hidden={view !== v.id}>

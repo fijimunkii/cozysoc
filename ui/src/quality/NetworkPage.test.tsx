@@ -244,10 +244,13 @@ describe("NetworkPage", () => {
     render(<Inert />);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
     const region = document.querySelector(".visually-hidden[role=status]")!;
-    // In front but unreadable: still unseen.
-    expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "live" })); });
+    // In front but unreadable: still unseen, and not yet read out.
     expect(region.textContent).toBe("");
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "live" })); });
+    // Live again, the region reads out what was never seen.
+    expect(region.textContent).toBe("Run a check: Saved DNS targets could not be read.");
+    expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert");
   });
 
   it("does not repeat a read failure when its card is put back, with a new heading id, after a return to the tab", async () => {
@@ -317,6 +320,23 @@ describe("NetworkPage", () => {
     expect(document.querySelector(".visually-hidden[role=status]")!.textContent).toBe("Run a check: No check was approved.");
   });
 
+  it("sees nothing, and reads nothing out, while the app waits for the read after a return", async () => {
+    let returning = true;
+    function Returning() {
+      const [view, setView] = useState<NetworkView>("run");
+      return <NetworkPage live returning={() => returning} view={view} onView={setView} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+        run={<p role="alert" data-network-event={`outcome-test-4`}>Traffic may have been sent.</p>} />;
+    }
+    render(<Returning />);
+    const region = document.querySelector(".visually-hidden[role=status]")!;
+    expect(region.textContent).toBe("");
+    await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
+    returning = false;
+    await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+    expect(region.textContent).toBe("Run a check: Traffic may have been sent.");
+    expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert");
+  });
+
   it("does not count a notice as seen while the browser tab is hidden", async () => {
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     try {
@@ -332,14 +352,14 @@ describe("NetworkPage", () => {
       render(<Hidden />);
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "fail" })); });
       const region = document.querySelector(".visually-hidden[role=status]")!;
-      expect(region.textContent).toBe("Run a check: Traffic may have been sent.");
-      // Visible again, it is seen once its view is shown.
+      // Nothing can be read out while the browser tab is hidden.
+      expect(region.textContent).toBe("");
+      await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
       visibility.mockReturnValue("visible");
       await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+      // It was in front only while hidden, so it was never seen.
       expect(region.textContent).toBe("Run a check: Traffic may have been sent.");
-      await act(async () => { fireEvent.click(screen.getByRole("tab", { name: "Status" })); });
-      await act(async () => { fireEvent.click(screen.getByRole("tab", { name: /^Run a check/ })); });
-      expect(region.textContent).toBe("");
+      expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert");
     } finally {
       visibility.mockRestore();
     }

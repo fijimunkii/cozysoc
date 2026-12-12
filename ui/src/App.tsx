@@ -155,6 +155,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
   const [tabReturns, setTabReturns] = useState(0);
   // The tab came back and the cards keyed by tabReturns have not started over yet.
   const returnPending = useRef(false);
+  const isReturning = useCallback(() => returnPending.current, []);
   // The view as last set, ahead of rendering. Every change goes through
   // setView, which updates this at once, so the page's own handlers read the
   // view a read has just published even before it is rendered.
@@ -383,7 +384,7 @@ export function App({ loadData = loadAppDataFromWeb, setupClient, deviceLabelCli
             shown. Sending a check is still a separate, reviewed step in the
             cards that offer one. */}
         {activeData && page === "network" ? (
-          <NetworkPage live={live} view={networkView} onView={setNetworkView}
+          <NetworkPage live={live} returning={isReturning} view={networkView} onView={setNetworkView}
             status={<>
               <AutomaticChecksPanel key={`automatic-${quality}-${tabReturns}`} mode={quality} load={loadAutomaticStatus} control={liveAutomaticControlClient} />
               <NetworkCharts key={`charts-${quality}`} mode={quality} loadGateway={loadGatewayHistory} loadResolver={loadResolverHistory} loadHTTPS={loadHTTPSHistory} />
