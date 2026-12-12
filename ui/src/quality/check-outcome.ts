@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { CheckUnavailable } from "./check-unavailable";
 
 // What became of the last decision a check card sent: the approval or
@@ -51,6 +51,16 @@ export function noteAnnounced(id: string, by: "card" | "region"): void {
   announcements += 1;
   for (const listener of listeners) listener();
 }
+// A region's announcement is taken back if the region is taken down or can
+// no longer be read out before it has had its time, so it is made again.
+export function revokeUnheard(id: string, now = Date.now()): boolean {
+  const record = announcedBy.get(id);
+  if (record === undefined || record.by !== "region" || now - record.at >= regionReadMS) return false;
+  announcedBy.delete(id);
+  announcements += 1;
+  for (const listener of listeners) listener();
+  return true;
+}
 function subscribe(listener: () => void): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; }
 // Something inside a hidden view, an inert page, or a hidden browser tab
 // cannot be read out or seen.
@@ -68,8 +78,14 @@ export function useOutcomeAnnouncement<R>(kept: CheckOutcome<R> | null, card: Re
   const [atMount] = useState(() => kept?.id);
   // With no outcome kept, the card's own notices are live as always.
   const live = kept === null || (kept.id !== atMount && announcedBy.get(kept.id)?.by !== "region");
+  // Noted only in the commit that puts it in the card's live regions, and
+  // only if it could be heard then: a region shown later with it already in
+  // it reads nothing out, so the page reads it out instead.
+  const placed = useRef(atMount);
   useLayoutEffect(() => {
-    if (kept !== null && kept.kind !== "running" && live && canBeHeard(card.current)) noteAnnounced(kept.id, "card");
+    if (kept === null || kept.kind === "running" || !live || placed.current === kept.id) return;
+    placed.current = kept.id;
+    if (canBeHeard(card.current)) noteAnnounced(kept.id, "card");
   });
   return live;
 }

@@ -4,7 +4,7 @@ import { RefreshTick } from "../auto-read";
 import { SetupRequestError } from "../setup/setup";
 import { GatewayCheckPanel } from "./GatewayCheckPanel";
 import { parseGatewayCheckResult, parseGatewayCheckReview, type GatewayCheckClient } from "./gateway-check";
-import { noteAnnounced, outcomeID } from "./check-outcome";
+import { noteAnnounced, outcomeID, wasAnnounced } from "./check-outcome";
 
 // The notice read out assertively: the card's assertive live region when it
 // holds an outcome, or an alert.
@@ -64,6 +64,17 @@ describe("gateway check consent panel", () => {
     expect(warning().closest("[aria-live]")?.getAttribute("aria-live")).toBe("assertive");
     act(() => { noteAnnounced(outcome.id, "region"); });
     expect(warning().closest("[aria-live]")).toBeNull();
+  });
+
+  it("does not count an outcome as read out when it arrived while the card was hidden", () => {
+    const outcome = { id: outcomeID(), target: "192.168.50.1", kind: "unknown" as const };
+    const client = { reviewGateway: vi.fn(), decideGateway: vi.fn() };
+    const card = (kept: typeof outcome | null, hidden: boolean) => <div hidden={hidden}><GatewayCheckPanel mode="live" client={client} outcome={kept} keepOutcome={vi.fn()} /></div>;
+    const { rerender } = render(card(null, true));
+    rerender(card(outcome, true));
+    // Shown later with the warning already in it: nothing was read out.
+    rerender(card(outcome, false));
+    expect(wasAnnounced(outcome.id)).toBe(false);
   });
 
   it("says a decline, not an approval, is on its way", async () => {

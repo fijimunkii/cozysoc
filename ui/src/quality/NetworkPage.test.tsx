@@ -285,7 +285,12 @@ describe("NetworkPage", () => {
     render(<Visits />);
     const region = () => document.querySelector(".visually-hidden[role=status]")!;
     expect(region().textContent).toBe("Run a check: Traffic may have been sent.");
-    // Opening the page again marks the tab, but does not read it out again.
+    // Left before it could be heard, it is read out again on the next visit.
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "toggle page" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "toggle page" })); });
+    expect(region().textContent).toBe("Run a check: Traffic may have been sent.");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+    // Heard, opening the page again marks the tab, but does not read it out again.
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "toggle page" })); });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "toggle page" })); });
     expect(screen.getByRole("tab", { name: /^Run a check/ }).textContent).toContain("has an alert");
@@ -309,11 +314,31 @@ describe("NetworkPage", () => {
         run={<p role="alert" data-network-event="outcome-test-5">Traffic may have been sent.</p>} />);
       await act(async () => { await Promise.resolve(); });
       const entry = screen.getByText("Run a check: Traffic may have been sent.");
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
       visibility.mockReturnValue("hidden");
       await act(async () => { fireEvent(document, new Event("visibilitychange")); });
       visibility.mockReturnValue("visible");
       await act(async () => { fireEvent(document, new Event("visibilitychange")); });
       expect(screen.getByText("Run a check: Traffic may have been sent.")).toBe(entry);
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
+  it("reads out again on return an outcome hidden before it could be heard", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    try {
+      render(<NetworkPage live view="status" onView={() => undefined} status={<p>status view</p>} targets={<p>targets view</p>} history={<p>history view</p>}
+        run={<p role="alert" data-network-event="outcome-test-6">Traffic may have been sent.</p>} />);
+      await act(async () => { await Promise.resolve(); });
+      const entry = screen.getByText("Run a check: Traffic may have been sent.");
+      visibility.mockReturnValue("hidden");
+      await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+      expect(screen.queryByText("Run a check: Traffic may have been sent.")).toBeNull();
+      visibility.mockReturnValue("visible");
+      await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+      const again = screen.getByText("Run a check: Traffic may have been sent.");
+      expect(again).not.toBe(entry);
     } finally {
       visibility.mockRestore();
     }

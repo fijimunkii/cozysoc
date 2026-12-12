@@ -6,7 +6,7 @@ import { shortTime } from "./ConnectionSummary";
 import { loadGatewayHistoryFromWeb, type GatewayHistory, type GatewayHistoryLoader } from "./gateway-history";
 import { loadHTTPSHistoryFromWeb, type HTTPSHistory, type HTTPSHistoryLoader } from "./https-history";
 import { loadResolverHistoryFromWeb, type ResolverHistory, type ResolverHistoryLoader } from "./resolver-history";
-import { canBeHeard, noteAnnounced, readOutIn, regionReadMS, wasAnnounced } from "./check-outcome";
+import { canBeHeard, noteAnnounced, readOutIn, regionReadMS, revokeUnheard, wasAnnounced } from "./check-outcome";
 import "./network-page.css";
 
 export type NetworkView = "status" | "run" | "targets" | "history";
@@ -213,7 +213,16 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
   const unseen = shown.filter((v) => alerts[v.id]);
   const listedHere = useRef(new Set<string>());
   const seeLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(seeLater.current), []);
+  const [, relist] = useState(0);
+  // Taken down before what it listed could be heard, it takes its
+  // announcements back, so a page put up again reads them out.
+  useEffect(() => () => {
+    clearTimeout(seeLater.current);
+    for (const key of listedHere.current) {
+      const outcome = outcomeOf(key)?.slice("event:".length);
+      if (outcome !== undefined) revokeUnheard(outcome);
+    }
+  }, []);
   const listed = unseen.flatMap((v) => alerts[v.id]!.filter((notice) => {
     if (listedHere.current.has(notice.key)) return true;
     const outcome = outcomeOf(notice.key)?.slice("event:".length);
@@ -223,6 +232,17 @@ export function NetworkPage({ live, returning = notReturning, view: requested, o
     // A notice that has left the region is listed afresh if it comes back.
     const current = new Set(listed.map(({ notice }) => notice.key));
     for (const key of [...listedHere.current]) if (!current.has(key)) listedHere.current.delete(key);
+    // No longer readable before an outcome it listed could be heard: take
+    // it out and back, so it is listed, and read out, once readable again.
+    if (!readable) {
+      let taken = false;
+      for (const key of [...listedHere.current]) {
+        const outcome = outcomeOf(key)?.slice("event:".length);
+        if (outcome !== undefined && revokeUnheard(outcome)) { listedHere.current.delete(key); taken = true; }
+      }
+      if (taken) relist((n) => n + 1);
+      return;
+    }
     let fresh = false;
     for (const { notice } of listed) {
       if (listedHere.current.has(notice.key)) continue;
