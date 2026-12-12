@@ -3,34 +3,42 @@ import { resolverTargetsDoubt } from "./target-doubts";
 import { useAutoRead } from "../auto-read";
 import { SetupRequestError, loadResolverSelectionsFromWeb } from "../setup/setup";
 import { type CheckUnavailable, CheckUnavailableNotice, checkUnavailable } from "./check-unavailable";
+import { type CheckOutcome, type KeepCheckOutcome, outcomeID, useCheckOutcome } from "./check-outcome";
 import { type ResolverCheckClient, type ResolverCheckResult, type ResolverReview, type ResolverSelection } from "./resolver-check";
 import "./local-quality.css";
 
-type Phase = { kind: "idle" | "reviewing" | "running" | "unknown" } | { kind: "unavailable"; reason: CheckUnavailable } |
-  { kind: "review"; review: ResolverReview } | { kind: "result"; result: ResolverCheckResult };
+// The card's own state, or the outcome of the decision it sent, which the
+// app keeps (see CheckOutcome) and which is shown in its place.
+type Phase = { kind: "idle" | "reviewing" } | { kind: "unavailable"; reason: CheckUnavailable; id?: undefined } |
+  { kind: "review"; review: ResolverReview } | CheckOutcome<ResolverCheckResult>;
 interface Props {
   mode: "live" | "demo"; client: ResolverCheckClient; loadSelections?: () => Promise<ResolverSelection[]>;
   // Called when an approved check has an outcome, known or not, so the page
   // can refresh the cards that show saved results.
   onChanged?: () => void;
+  // The outcome of the last decision this card sent, kept by the app.
+  outcome?: CheckOutcome<ResolverCheckResult> | null;
+  keepOutcome?: KeepCheckOutcome<ResolverCheckResult>;
 }
 
-export function ResolverCheckPanel({ mode, client, loadSelections = loadResolverSelectionsFromWeb, onChanged }: Props) {
+export function ResolverCheckPanel({ mode, client, loadSelections = loadResolverSelectionsFromWeb, onChanged, outcome, keepOutcome }: Props) {
   const titleID = useId();
   if (mode === "demo") return <section className="product-card local-quality gateway-check" aria-labelledby={titleID}>
     <p className="eyebrow">Network checks · run a check</p><h2 id={titleID}>Check a selected DNS resolver</h2>
     <p>Synthetic demo: resolver checks are unavailable. Return to live data to review one.</p>
   </section>;
-  return <LiveResolverCheckPanel titleID={titleID} client={client} loadSelections={loadSelections} onChanged={onChanged} />;
+  return <LiveResolverCheckPanel titleID={titleID} client={client} loadSelections={loadSelections} onChanged={onChanged} outcome={outcome} keepOutcome={keepOutcome} />;
 }
 
-function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: { titleID: string; client: ResolverCheckClient; loadSelections: () => Promise<ResolverSelection[]>; onChanged: (() => void) | undefined }) {
+function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged, outcome, keepOutcome }: { titleID: string; client: ResolverCheckClient; loadSelections: () => Promise<ResolverSelection[]>; onChanged: (() => void) | undefined; outcome: CheckOutcome<ResolverCheckResult> | null | undefined; keepOutcome: KeepCheckOutcome<ResolverCheckResult> | undefined }) {
   const selectID = useId();
   // Reading the saved targets reads local settings and sends no query, so it
   // needs no click. A review, and the approval after it, still do.
   const { state, reading, doubted, reload } = useAutoRead(loadSelections, { doubt: resolverTargetsDoubt });
   const [selected, setSelected] = useState("");
-  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const [local, setPhase] = useState<Phase>({ kind: "idle" });
+  const [kept, keep] = useCheckOutcome(outcome, keepOutcome);
+  const phase: Phase = kept ?? local;
   const [invalid, setInvalid] = useState(false);
   const busy = useRef(false), mounted = useRef(true);
   // While the saved list is in doubt nothing from it is shown.
@@ -45,8 +53,8 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
     return () => { window.clearTimeout(timer); window.removeEventListener("blur", invalidate); window.removeEventListener("pagehide", invalidate); document.removeEventListener("visibilitychange", invalidate); };
   }, [phase]);
   async function review() {
-    if (busy.current || chosen === "") return;
-    busy.current = true; setPhase({ kind: "reviewing" });
+    if (busy.current || kept?.kind === "running" || chosen === "") return;
+    busy.current = true; keep(null); setPhase({ kind: "reviewing" });
     // The saved list may come into doubt while the review is being made.
     const raisedBefore = resolverTargetsDoubt.count();
     try {
@@ -61,22 +69,23 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
     if (phase.kind !== "review" || busy.current) return;
     if (approve && (invalid || doubted || Date.now() >= Date.parse(phase.review.expires_at))) { setInvalid(true); return; }
     const id = phase.review.review_id;
-    busy.current = true; setPhase({ kind: "running" });
+    busy.current = true; setPhase({ kind: "idle" }); keep({ id: outcomeID(), kind: "running" });
     try {
       const result = await client.decideResolver(id, approve);
-      if (mounted.current) { setPhase({ kind: "result", result }); if (result.outcome !== "declined") onChanged?.(); }
+      keep({ id: outcomeID(), kind: "result", result }); if (mounted.current && result.outcome !== "declined") onChanged?.();
     } catch (error) {
       const noApproval = error instanceof SetupRequestError && ["review_changed", "review_expired", "cooldown", "busy", "precondition_failed", "check_unavailable"].includes(error.code);
-      if (!mounted.current) return;
-      if (!approve) setPhase({ kind: "idle" });
-      else if (noApproval) setPhase({ kind: "unavailable", reason: checkUnavailable(error, "run") });
-      else { setPhase({ kind: "unknown" }); onChanged?.(); }
+      // The outcome is kept even if this card was taken down meanwhile.
+      if (!approve) keep(null);
+      else if (noApproval) keep({ id: outcomeID(), kind: "unavailable", reason: checkUnavailable(error, "run") });
+      else { keep({ id: outcomeID(), kind: "unknown" }); if (mounted.current) onChanged?.(); }
     } finally { busy.current = false; }
   }
   // The saved list may have changed under an unconfirmed save or retirement:
   // nothing is offered from it, and a review already open cannot be approved.
   useEffect(() => { if (doubted) setInvalid(true); }, [doubted]);
-  const locked = busy.current || phase.kind === "review" || doubted;
+  // No new review while a decision is on its way, even from a card put back.
+  const locked = busy.current || phase.kind === "review" || phase.kind === "running" || doubted;
   return <section className="product-card local-quality gateway-check" aria-labelledby={titleID}>
     <p className="eyebrow">Network checks · run a check</p><h2 id={titleID}>Check a selected DNS resolver</h2>
     <p>Send one DNS question to a saved target, after you review and approve it.</p>
@@ -96,7 +105,7 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
       </form> : null}
     </div>
     {phase.kind === "reviewing" ? <p role="status">Checking current resolver binding without sending a DNS question…</p> : null}
-    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="resolver" /> : null}
+    {phase.kind === "unavailable" ? <CheckUnavailableNotice reason={phase.reason} check="resolver" event={phase.id} /> : null}
     {phase.kind === "review" ? <div role="group" aria-label="DNS resolver check review">
       <p><strong>Review before sending:</strong> this is one selected resolver and one exact DNS question. The controller will recheck the selection and source before sending.</p>
       <dl className="local-quality-facts">
@@ -115,8 +124,8 @@ function LiveResolverCheckPanel({ titleID, client, loadSelections, onChanged }: 
       <button type="button" onClick={() => { void decide(false); }}>Decline check</button>
     </div> : null}
     {phase.kind === "running" ? <p role="status">Submitting this one approval and waiting for the audited result…</p> : null}
-    {phase.kind === "unknown" ? <p role="alert" data-network-event>The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
-    {phase.kind === "result" ? <p role="status" data-network-event>{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
+    {phase.kind === "unknown" ? <p role="alert" data-network-event={phase.id}>The result could not be confirmed after approval. DNS traffic may have been sent. Inspect Recent DNS checks; do not automatically retry.</p> : null}
+    {phase.kind === "result" ? <p role="status" data-network-event={phase.id}>{phase.result.outcome === "declined" ? "Check declined. No DNS question was approved." : <>Check outcome: {phase.result.outcome}. Run reference: {phase.result.run_id}. Recent DNS checks has the measurement and audit context. Another check requires a new review and approval.</>}</p> : null}
     <details className="card-limits">
       <summary>What this shows and what it does not</summary>
       <p>One resolver reply or timeout does not prove internet health, security, or full network coverage. This is an experimental one-shot check of only the selected question and endpoint.</p>

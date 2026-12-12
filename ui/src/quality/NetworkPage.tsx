@@ -19,7 +19,10 @@ export type NetworkView = "status" | "run" | "targets" | "history";
 // card saying it could not read something: it is rendered afresh on every
 // refresh, and is the same notice for as long as the same card says the same
 // words. A card is named by its heading's words, which stay the same when it
-// is put back on a return to the tab (its heading's id may not).
+// is put back on a return to the tab (its heading's id may not). The
+// outcome of a check the person decided on is kept by the app and named by
+// its own id (see CheckOutcome), so it is the same notice wherever and
+// however often its card is put back, and once seen it stays seen.
 const elementIDs = new WeakMap<Element, number>();
 const eventTexts = new WeakMap<Element, { text: string; generation: number }>();
 let nextElementID = 0;
@@ -28,7 +31,10 @@ function elementID(el: Element): number {
   if (id === undefined) { id = ++nextElementID; elementIDs.set(el, id); }
   return id;
 }
+const seenOutcomes = new Set<string>();
 function noticeIdentity(el: Element, text: string): string {
+  const outcome = el.getAttribute("data-network-event");
+  if (outcome?.startsWith("outcome-")) return `event:${outcome}`;
   if (el.hasAttribute("data-network-event")) {
     const last = eventTexts.get(el);
     const generation = last === undefined ? 0 : last.text === text ? last.generation : last.generation + 1;
@@ -125,7 +131,7 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
           present.add(key);
           const known = notices.current.get(key);
           // Whether it is seen is decided below, with the page's state.
-          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: false });
+          if (known === undefined) notices.current.set(key, { view: v.id, text, seen: seenOutcomes.has(key) });
           else delete known.goneSince;
         }
       }
@@ -135,7 +141,10 @@ export function NetworkPage({ live, view: requested, onView, status, run, target
         // between reads ("Reading…") has not, and comes back unseen.
         // A page made inert while it refreshes cannot be read, so nothing on
         // it is seen until it is live again.
-        if (notice.view === front.current && present.has(key) && !panels.current[notice.view]?.closest("[inert]")) notice.seen = true;
+        if (notice.view === front.current && present.has(key) && !panels.current[notice.view]?.closest("[inert]")) {
+          notice.seen = true;
+          if (key.split("\u0000")[1]!.startsWith("event:outcome-")) seenOutcomes.add(key);
+        }
         if (present.has(key)) continue;
         // An event never comes back once its element is gone (its card was
         // put back, or moved on), so it leaves at once with its tab mark.

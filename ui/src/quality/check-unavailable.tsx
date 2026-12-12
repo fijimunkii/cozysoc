@@ -33,8 +33,9 @@ export function checkUnavailable(error: unknown, step: "review" | "run"): CheckU
 
 const names: Record<CheckKind, string> = { gateway: "Gateway", resolver: "DNS", https: "HTTPS" };
 
-export function CheckUnavailableNotice({ reason, check }: { reason: CheckUnavailable; check: CheckKind }) {
-  return <p role="alert" data-network-event>{explain(reason, check)} No check was approved.</p>;
+// event names a kept decision outcome; see CheckOutcome.
+export function CheckUnavailableNotice({ reason, check, event }: { reason: CheckUnavailable; check: CheckKind; event?: string | undefined }) {
+  return <p role="alert" data-network-event={event ?? true}>{explain(reason, check)} No check was approved.</p>;
 }
 
 function explain(reason: CheckUnavailable, check: CheckKind) {
